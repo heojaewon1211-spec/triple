@@ -1,0 +1,161 @@
+"""Hearing the user for `triple voice`: hold-to-talk hotkey, microphone recording, local speech-to-text.
+
+Everything runs on this computer. Recording keeps 16 kHz mono 16-bit PCM as bytes, so only the
+optional `voice` extra (sounddevice, faster-whisper, numpy) is needed, and only when this is used.
+"""
+
+from __future__ import annotations
+
+import array
+import math
+import re
+import threading
+from typing import Callable
+
+STOP_WORDS = {"멈춰", "멈춰줘", "그만", "그만해", "중지", "정지", "스톱", "stop"}
+
+_ALIASES = {"control": "ctrl", "cmd": "super", "win": "super", "windows": "super", "escape": "esc",
+            "return": "enter", "option": "alt", "alt_gr": "alt"}
+
+
+def is_stop(text: str) -> bool:
+    """True when the whole utterance is a stop word, like "멈춰!"; "멈춰 있는 창 닫아줘" is a request."""
+    return re.sub(r"[\s.,!?~。…]+", "", text).lower() in STOP_WORDS
+
+
+def _key_name(name: str) -> str:
+    name = name.strip().lower().strip("<>")
+    for side in ("_l", "_r"):
+        if name.endswith(side) and len(name) > 2:
+            name = name[: -len(side)]
+    return _ALIASES.get(name, name)
+
+
+class HoldHotkey:
+    """Calls on_press when every key of `combo` is held, and on_release when any of them is let go."""
+
+    def __init__(self, combo: str, on_press: Callable[[], None], on_release: Callable[[], None]) -> None:
+        self.keys = {_key_name(k) for k in combo.split("+") if k.strip()}
+        self._on_press, self._on_release = on_press, on_release
+        self._down: set[str] = set()
+        self._active = False
+        self._listener = None
+
+    def key_down(self, name: str) -> None:
+        self._down.add(_key_name(name))
+        if not self._active and self.keys <= self._down:
+            self._active = True
+            self._on_press()
+
+    def key_up(self, name: str) -> None:
+        key = _key_name(name)
+        self._down.discard(key)
+        if self._active and key in self.keys:
+            self._active = False
+            self._on_release()
+
+    def start(self) -> None:
+        from pynput import keyboard
+
+        def name_of(key) -> str | None:
+            if isinstance(key, keyboard.Key):
+                return key.name
+            return getattr(key, "char", None)
+
+        def handler(fn):
+            def on_event(key, *rest):
+                if rest and rest[0]:  # injected by a program (Triple itself), not the user
+                    return
+                name = name_of(key)
+                if name:
+                    fn(name)
+            return on_event
+
+        self._listener = keyboard.Listener(on_press=handler(self.key_down), on_release=handler(self.key_up))
+        self._listener.daemon = True
+        self._listener.start()
+
+    def close(self) -> None:
+        if self._listener is not None:
+            self._listener.stop()
+            self._listener = None
+
+
+def _default_stream(rate: int):
+    def factory(callback):
+        import sounddevice
+
+        return sounddevice.RawInputStream(samplerate=rate, channels=1, dtype="int16",
+                                          blocksize=rate // 10, callback=callback)
+    return factory
+
+
+class Recorder:
+    """Records the microphone while the hotkey is held. `level` (0..1) follows the voice for the overlay."""
+
+    def __init__(self, rate: int = 16000, stream_factory=None) -> None:
+        self.rate = rate
+        self._factory = stream_factory or _default_stream(rate)
+        self._stream = None
+        self._chunks: list[bytes] = []
+        self._lock = threading.Lock()
+        self.level = 0.0
+
+    def _callback(self, indata, frames, time_info, status) -> None:
+        data = bytes(indata)
+        samples = array.array("h")
+        samples.frombytes(data[: len(data) - len(data) % 2])
+        if samples:
+            self.level = min(1.0, math.sqrt(sum(s * s for s in samples) / len(samples)) / 32768)
+        with self._lock:
+            self._chunks.append(data)
+
+    def start(self) -> None:
+        with self._lock:
+            self._chunks = []
+        self.level = 0.0
+        self._stream = self._factory(self._callback)
+        self._stream.start()
+
+    def stop(self) -> tuple[bytes, float]:
+        stream, self._stream = self._stream, None
+        if stream is not None:
+            stream.stop()
+            stream.close()
+        with self._lock:
+            audio, self._chunks = b"".join(self._chunks), []
+        self.level = 0.0
+        return audio, len(audio) / 2 / self.rate
+
+
+def _pcm_to_float(audio: bytes):
+    import numpy
+
+    return numpy.frombuffer(audio, dtype=numpy.int16).astype(numpy.float32) / 32768.0
+
+
+def _whisper(name: str):
+    from faster_whisper import WhisperModel
+
+    return WhisperModel(name, device="cpu", compute_type="int8")
+
+
+class Transcriber:
+    """Local Whisper (faster-whisper). The model loads on first use; `small` is about 460 MB once."""
+
+    def __init__(self, model: str = "small", language: str = "ko", factory=_whisper, to_audio=_pcm_to_float) -> None:
+        self.model_name, self.language = model, language
+        self._factory, self._to_audio = factory, to_audio
+        self._model = None
+        self._lock = threading.Lock()
+
+    def load(self) -> None:
+        with self._lock:
+            if self._model is None:
+                self._model = self._factory(self.model_name)
+
+    def transcribe(self, audio: bytes) -> str:
+        self.load()
+        segments, _info = self._model.transcribe(self._to_audio(audio), language=self.language,
+                                                 beam_size=1, vad_filter=True)
+        return " ".join(seg.text.strip() for seg in segments if seg.text.strip())
