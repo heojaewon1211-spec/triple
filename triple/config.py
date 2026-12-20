@@ -52,7 +52,9 @@ class Config:
     voice_model: str = "small"
     voice_language: str = "ko"
     voice_speak_replies: bool = True
-    # Live mode (triple voice --always): toggle key, and how long after Triple spoke a follow-up
+    # triple voice starts listening all the time (answers when called "트리플"); false = hold-to-talk only.
+    voice_always: bool = True
+    # Live mode: toggle key, and how long after Triple spoke a follow-up
     # needs no "트리플".
     live_hotkey: str = "<ctrl>+<alt>+l"
     # Opens a box to type a request instead of saying it.

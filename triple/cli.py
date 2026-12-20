@@ -117,15 +117,23 @@ def cmd_mcp(args) -> int:
     return 0
 
 
+def _voice_cfg(args) -> Config:
+    cfg = _cfg_from_args(args)
+    if getattr(args, "single", False):
+        cfg = cfg.with_overrides(voice_duplex=False)
+    if getattr(args, "push_to_talk", False):
+        cfg = cfg.with_overrides(voice_always=False)
+    elif getattr(args, "always", False):
+        cfg = cfg.with_overrides(voice_always=True)
+    return cfg
+
+
 def cmd_voice(args) -> int:
     import os
     import shutil
     import tempfile
 
-    cfg = _cfg_from_args(args)
-    if getattr(args, "single", False):
-        cfg = cfg.with_overrides(voice_duplex=False)
-
+    cfg = _voice_cfg(args)
     try:
         import faster_whisper  # noqa: F401
         import sounddevice  # noqa: F401
@@ -252,7 +260,7 @@ def cmd_voice(args) -> int:
     type_key.start()
     keys = cfg.hotkey.replace("<", "").replace(">", "")
     live_keys = cfg.live_hotkey.replace("<", "").replace(">", "")
-    if args.always:
+    if cfg.voice_always:
         loop.set_live(True)
     else:
         overlay.set_state("done")
@@ -375,7 +383,9 @@ def main(argv: list[str] | None = None) -> int:
     p_voice.add_argument("--single", action="store_true",
                          help="one Claude that talks and acts in turn, instead of a talker and a worker at once")
     p_voice.add_argument("--always", action="store_true",
-                         help="start in live mode: always listening, answers when called '트리플'")
+                         help="always listening, answers when called '트리플' (the default)")
+    p_voice.add_argument("--push-to-talk", action="store_true",
+                         help="start without always-listening: hold the hotkey to talk (Ctrl+Alt+L turns it on)")
     p_voice.set_defaults(fn=cmd_voice)
 
     p_doc = sub.add_parser("doctor", help="check this machine")

@@ -94,7 +94,7 @@ settings hold an `apiKeyHelper` or an API key in `env`.
 ```powershell
 .\.venv\Scripts\pip install -e ".[mcp,voice]"
 claude                                  # once: sign in with your Claude plan, then quit
-.\.venv\Scripts\triple voice           # dry run: Claude plans and shows, nothing is clicked
+.\.venv\Scripts\triple voice           # dry run, always listening: Claude plans and shows, nothing is clicked
 .\.venv\Scripts\triple voice --live    # really acts
 ```
 
@@ -107,7 +107,7 @@ claude                                  # once: sign in with your Claude plan, t
 
 ### Live mode: no key to hold
 
-`triple voice --always`, or **Ctrl+Alt+L** while it runs, keeps the microphone open. Triple answers only
+`triple voice` keeps the microphone open from the start (`--push-to-talk` starts without it; **Ctrl+Alt+L** toggles it). Triple answers only
 when it is called: start with **"트리플"** ("트리플, 메모장 열어줘", "트리플아 ..."). For 10 seconds after
 Triple speaks or finishes, a follow-up needs no "트리플". Saying just "트리플" gets "네?" and opens that
 window. Talk while Triple speaks and it stops talking at once.

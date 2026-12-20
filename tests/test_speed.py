@@ -131,3 +131,23 @@ def test_it_can_be_turned_off():
 
 def test_blocked_actions_return_no_picture():
     assert _server(live=True)("press_key", {"keys": "super+l"}) == ["text"]
+
+
+# live listening is the default ---------------------------------------------------------------
+def test_voice_listens_all_the_time_by_default():
+    assert Config().voice_always is True
+
+
+def test_push_to_talk_only_is_a_choice(tmp_path):
+    import triple.cli as cli
+
+    seen = {}
+    old = cli.cmd_voice
+    cli.cmd_voice = lambda a: seen.setdefault("cfg", cli._voice_cfg(a)) and 0
+    try:
+        cli.main(["voice", "--push-to-talk", "--config", str(tmp_path / "none.toml")])
+        assert seen.pop("cfg").voice_always is False
+        cli.main(["voice", "--config", str(tmp_path / "none.toml")])
+        assert seen.pop("cfg").voice_always is True
+    finally:
+        cli.cmd_voice = old
