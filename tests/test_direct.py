@@ -103,3 +103,21 @@ def test_no_task_tools_flag():
     finally:
         cli.cmd_mcp = old
     assert seen["a"].no_task_tools is True
+
+
+def test_esc_esc_during_the_user_pause_cancels_even_if_another_part_resets_the_flag():
+    import threading
+    import time
+
+    t, ex, ov, guard, _ = make()
+    t.rt
+    guard._last_user_input = time.monotonic()  # the user is moving the mouse: the action waits
+
+    def user_stops_then_voice_loop_resets():
+        time.sleep(0.2)
+        guard.request_stop()
+        guard.reset()
+
+    threading.Thread(target=user_stops_then_voice_loop_resets).start()
+    assert t.press_key("Return") == STOPPED
+    assert ex.calls == []

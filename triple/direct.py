@@ -91,6 +91,7 @@ class DirectTools:
             rt.overlay.status("사용자가 멈췄어요")
             return STOPPED
         rt.overlay.set_state("working")
+        started = rt.guard.stop_count
         decision = self.gate.check(name, params)
         if decision.verdict is Verdict.BLOCK:
             return f"Blocked by Triple's safety gate: {decision.reason}. Do not try to work around it."
@@ -107,10 +108,7 @@ class DirectTools:
         if not self.cfg.live:
             return ("Dry run: shown on the user's screen but not executed, so the screen will not change. "
                     "Continue planning the next steps.")
-        self._wait_for_user(rt)
-        if rt.guard.stopped:
-            rt.guard.reset()
-            rt.overlay.set_state("stopped")
+        if self._wait_then_stopped(rt, started):
             return STOPPED
         try:
             return rt.executor.run(name, params)
@@ -173,6 +171,18 @@ class DirectTools:
         if rt.overlay.state == "paused":
             rt.overlay.set_state("working")
 
+    def _wait_then_stopped(self, rt, started: int) -> bool:
+        """Wait out the user's own input, then report whether a stop came at any point since `started`.
+
+        The stop counter catches an Esc Esc even if another part (the voice loop) already cleared the flag.
+        """
+        self._wait_for_user(rt)
+        if rt.guard.stopped or rt.guard.stop_count != started:
+            rt.guard.reset()
+            rt.overlay.set_state("stopped")
+            return True
+        return False
+
     def _stopped(self) -> bool:
         rt = self.rt
         if rt.guard.stopped:
@@ -192,8 +202,7 @@ class DirectTools:
         rt.overlay.status(f"speak: {text}"[:90])
         if not self.cfg.live:
             return "Dry run: shown on the user's screen but not spoken."
-        self._wait_for_user(rt)
-        if self._stopped():
+        if self._wait_then_stopped(rt, rt.guard.stop_count):
             return STOPPED
         if self._speaker is None:
             self._speaker = self._speaker_factory()
@@ -220,8 +229,7 @@ class DirectTools:
         self.log.append("open_shortcut")
         if not self.cfg.live:
             return f"Dry run: would open {key} ({url}); nothing was opened."
-        self._wait_for_user(rt)
-        if self._stopped():
+        if self._wait_then_stopped(rt, rt.guard.stop_count):
             return STOPPED
         self._opener(url)
         return f"opened {url}"

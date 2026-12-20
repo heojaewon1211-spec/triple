@@ -436,3 +436,29 @@ def test_instant_commands_wait_while_claude_works():
     loop._turn_running = True
     loop.on_live_utterance(b"\0" * 32000)
     assert done == [] and session.sent == ["스크롤 내려"]
+
+
+def test_instant_commands_need_the_wake_word_in_live_mode():
+    loop, session, *_ = live_loop("엔터", turns=[[TurnEnd(True, "")]])
+    done = []
+    loop.instant = lambda text: done.append(text) or "엔터"
+    loop.touch()  # inside the follow-up window
+    loop.on_live_utterance(b"\0" * 32000)
+    assert done == [] and session.sent == ["엔터"]  # Claude judges it instead
+
+
+def test_an_instant_command_counts_as_running():
+    loop, session, *_ = live_loop("트리플, 스크롤 내려")
+    seen = []
+    loop.instant = lambda text: seen.append(loop._turn_running) or "스크롤 내림"
+    loop.on_live_utterance(b"\0" * 32000)
+    assert seen == [True] and loop._turn_running is False
+
+
+def test_an_instant_command_does_not_reopen_the_window():
+    loop, session, *_ = live_loop("트리플, 복사")
+    loop.instant = lambda text: "복사" if "복사" in text else None
+    loop.on_live_utterance(b"\0" * 32000)
+    loop.transcriber.text = "혼잣말"
+    loop.on_live_utterance(b"\0" * 32000)
+    assert session.sent == []

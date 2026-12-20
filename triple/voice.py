@@ -154,29 +154,31 @@ class VoiceLoop:
             self.overlay.set_state("stopped")
             self.overlay.status("멈췄어요")
 
-    def handle(self, text: str) -> None:
+    def handle(self, text: str, called: bool = True) -> None:
+        """Run one request. `called` is False for speech that did not use the wake word (follow-ups):
+        those always go to Claude, never straight to an instant command."""
         if is_stop(text):
             self.stop()
             return
-        if self.instant is not None and not self._turn_running:
-            done = self.instant(text)
-            if done is not None:
-                self.overlay.set_state("done")
-                self.overlay.status(done)
-                self.touch()
-                return
-        self._last_request = (text, self._clock())
         with self._lock:
             running = self._turn_running
         if running:  # speaking over a running request replaces it
             self.session.interrupt()
             self._turn_done.wait(3)
+        use_instant = self.instant is not None and called and not running
         with self._lock:
             self._turn_id += 1
             mine = self._turn_id
-            self._turn_running = True
+            self._turn_running = True  # an instant command counts too: one actor at a time
             self._turn_done.clear()
         try:
+            if use_instant:
+                done = self.instant(text)
+                if done is not None:
+                    self.overlay.set_state("done")
+                    self.overlay.status(done)
+                    return  # no touch(): a key press does not open a follow-up window
+            self._last_request = (text, self._clock())
             self._turn(text)
         finally:
             with self._lock:
@@ -282,18 +284,21 @@ class VoiceLoop:
             if self._turn_running:
                 previous, at = self._last_request
                 if now - at <= CONTINUE_SECONDS:  # the rest of a request cut by a pause
-                    self.handle(f"{previous} {text}")
+                    self.handle(f"{previous} {text}", called=False)
                 return  # otherwise background talk while Triple works: ignore it
             if now - self._active_at > self.cfg.live_window_seconds:  # not for Triple
                 self._show_live_idle()
                 return
             request = text
+            called = False
+        else:
+            called = True
         if request == "":
             self._say("네?")
             self.overlay.set_state("live")
             self.overlay.status("네, 말씀하세요")
             return
-        self.handle(request)
+        self.handle(request, called=called)
 
     def _fail(self, detail: str, message: str | None = None) -> None:
         self.overlay.set_state("error")

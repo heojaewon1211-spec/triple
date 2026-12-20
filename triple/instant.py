@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import re
 
+from .direct import STOPPED
+
 _ENDINGS = ("해줘요", "해줘", "줘요", "해요", "줘", "봐", "해", "요")
 
 _DOWN = ("scroll", {"direction": "down"}, "스크롤 내림")
@@ -53,7 +55,7 @@ def make_instant_runner(direct, center: tuple[float, float]):
             result = direct.press_key(params["keys"])
         if result.startswith("Dry run"):
             return f"{label} (미리보기)"
-        if result.startswith(("Blocked", "The user declined", "Error")) or "stop" in result.lower()[:40]:
+        if result == STOPPED or result.startswith(("Blocked", "The user declined", "Error")):
             return f"{label}: 하지 않았어요"
         return label
     return run
