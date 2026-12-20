@@ -77,6 +77,11 @@ window. Talk while Triple speaks and it stops talking at once.
 - Triple ignores its own voice coming back through the speakers, and while it speaks only a clearly louder
   voice interrupts it. Headphones work best.
 - Holding Ctrl+Shift+Space still works and needs no "트리플"; live listening pauses meanwhile.
+- **Instant commands** skip Claude and run at once, through the same dry run and safety gate:
+  스크롤 내려/올려, 뒤로 가, 앞으로 가, 새로고침, 새 탭, 다음 탭, 이전 탭, 복사, 붙여넣기, 전체 선택,
+  되돌리기, 엔터. Anything longer ("스크롤 내려서 로그인 눌러줘") goes to Claude.
+- Claude Code and Triple's MCP server start together with `triple voice`, and replies are read by one
+  voice process that stays open, so sentences follow each other without pauses.
 - `live_hotkey` and `live_window_seconds` in the config change the toggle key and the follow-up window.
 
 - The Claude Code session gets **only Triple's tools** (no shell, no file edits), and every action goes
