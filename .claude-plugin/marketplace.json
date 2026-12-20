@@ -1,0 +1,11 @@
+{
+  "name": "triple",
+  "owner": { "name": "Triple" },
+  "plugins": [
+    {
+      "name": "triple",
+      "source": "./plugins/triple",
+      "description": "The Triple pane inside Claude: live listening, voice commands, spoken replies, acting mode"
+    }
+  ]
+}

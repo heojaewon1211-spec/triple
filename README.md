@@ -17,6 +17,21 @@ It brings together three ideas, hence the name:
 Triple is an independent project. It is not affiliated with OpenAI or the Freefall project, and it
 contains no code from either.
 
+## The Triple pane inside Claude
+
+Triple also lives inside the Claude app (Claude Code in the desktop app's Code tab, or the terminal), as a
+pane beside the chat: turn live listening on or off, say one voice command, have replies read aloud, and
+switch between 미리보기 (dry run), 실행 (drive) and 안내 (guide: it points and explains, never acts).
+What you say goes into the chat as your own words; while Claude works, it joins the running turn.
+
+```text
+/plugin install triple --marketplace heojaewon1211-spec/triple
+```
+
+Then open this repository's folder in Claude Code (the `triple` MCP server in `.mcp.json` does the acting)
+and run `/triple` if the pane is not open. `/triple-live` and `/triple-voice` do the same as the buttons.
+The pane runs `python -m triple bridge` from this folder's `.venv` for the microphone and the voice.
+
 ## Quick start (Windows)
 
 After installing (below), double-click **`Triple.cmd`**: Triple listens all the time and answers when you
