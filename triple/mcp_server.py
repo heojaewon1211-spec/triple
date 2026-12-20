@@ -68,10 +68,14 @@ class TaskRunner:
         return True
 
 
-def _png(img) -> "Image":
+def encode_image(img, fmt: str = "jpeg", quality: int = 80) -> "Image":
+    """JPEG by default: a fifth of the bytes of PNG, so each look at the screen is faster."""
     buf = io.BytesIO()
-    img.save(buf, format="PNG")
-    return Image(data=buf.getvalue(), format="png")
+    if fmt == "jpeg":
+        img.convert("RGB").save(buf, format="JPEG", quality=quality)
+    else:
+        img.save(buf, format="PNG")
+    return Image(data=buf.getvalue(), format=fmt)
 
 
 def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_tools: bool = True):
@@ -104,12 +108,12 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
     @server.tool()
     def screenshot() -> Image:
         """Capture the user's screen. Coordinates in other tools refer to this image's pixels."""
-        return _png(direct.screenshot())
+        return encode_image(direct.screenshot(), cfg.screenshot_format, cfg.jpeg_quality)
 
     @server.tool()
     def zoom(x0: float, y0: float, x1: float, y1: float) -> Image:
         """Capture a region (screenshot coordinates, top-left to bottom-right) at full resolution."""
-        return _png(direct.zoom(x0, y0, x1, y1))
+        return encode_image(direct.zoom(x0, y0, x1, y1), cfg.screenshot_format, cfg.jpeg_quality)
 
     @server.tool()
     def click(x: float, y: float, button: str = "left", clicks: int = 1, modifiers: str = "") -> str:

@@ -33,7 +33,7 @@ class Runtime:
 
 
 def build_default_runtime(cfg: Config) -> Runtime:
-    from .actions import Executor
+    from .actions import MOUSE_SPEEDS, Executor
     from .guard import Guard
     from .overlay import make_overlay
     from .screen import Screen
@@ -41,7 +41,8 @@ def build_default_runtime(cfg: Config) -> Runtime:
     screen = Screen(long_edge=cfg.screenshot_long_edge, monitor_index=cfg.monitor)
     guard = Guard()
     guard.start()
-    executor = Executor(screen.geometry, on_inject=guard.mark_injected, should_stop=lambda: guard.stopped)
+    executor = Executor(screen.geometry, on_inject=guard.mark_injected, should_stop=lambda: guard.stopped,
+                        move_seconds=MOUSE_SPEEDS[cfg.mouse_speed])
     g = screen.geometry
     # stdin/stdout belong to MCP, so never fall back to console prompts here.
     overlay = make_overlay(cfg.overlay, g.left, g.top, g.width, g.height, interactive=False)

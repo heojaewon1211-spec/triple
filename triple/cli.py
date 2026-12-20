@@ -16,7 +16,7 @@ def build_runtime(cfg: Config, teach: bool = False, interactive: bool = True):
     """Wire up screen, guard, executor, overlay and Claude client."""
     import anthropic
 
-    from .actions import Executor
+    from .actions import MOUSE_SPEEDS, Executor
     from .agent import Agent
     from .guard import Guard
     from .overlay import make_overlay
@@ -25,7 +25,8 @@ def build_runtime(cfg: Config, teach: bool = False, interactive: bool = True):
     screen = Screen(long_edge=cfg.screenshot_long_edge, monitor_index=cfg.monitor)
     guard = Guard()
     guard.start()
-    executor = Executor(screen.geometry, on_inject=guard.mark_injected, should_stop=lambda: guard.stopped)
+    executor = Executor(screen.geometry, on_inject=guard.mark_injected, should_stop=lambda: guard.stopped,
+                        move_seconds=MOUSE_SPEEDS[cfg.mouse_speed])
     g = screen.geometry
     overlay = make_overlay(cfg.overlay, g.left, g.top, g.width, g.height, interactive=interactive)
     agent = Agent(cfg, anthropic.Anthropic(), screen, executor, overlay, guard, teach=teach)
@@ -154,7 +155,8 @@ def cmd_voice(args) -> int:
     with open(prompt, "w", encoding="utf-8") as fh:
         fh.write(VOICE_PROMPT + (f"\n{cfg.extra_instructions}\n" if cfg.extra_instructions else ""))
     # A private working folder: no project CLAUDE.md, hooks or settings, and no other conversation to resume.
-    session = ClaudeSession(lambda resume_id: claude_command(mcp, resume_id, prompt, claude=claude), cwd=work)
+    session = ClaudeSession(lambda resume_id: claude_command(mcp, resume_id, prompt, claude=claude,
+                                                             model=cfg.voice_claude_model), cwd=work)
 
     g = Screen(long_edge=cfg.screenshot_long_edge, monitor_index=cfg.monitor).geometry
     overlay = make_overlay(cfg.overlay, g.left, g.top, g.width, g.height, interactive=False, pill_at="bottom")
@@ -168,15 +170,27 @@ def cmd_voice(args) -> int:
     loop.listener = LiveListener(EnergyVAD(echo=lambda: not speech.idle()), loop.on_live_start,
                                  loop.on_live_utterance)
     # Instant commands ("스크롤 내려") run here through Triple's own tools and safety gate.
-    from .actions import Executor
+    from .actions import MOUSE_SPEEDS, Executor
     from .direct import DirectTools, Runtime
     from .instant import make_instant_runner
 
     screen = Screen(long_edge=cfg.screenshot_long_edge, monitor_index=cfg.monitor)
-    executor = Executor(screen.geometry, on_inject=guard.mark_injected, should_stop=lambda: guard.stopped)
+    executor = Executor(screen.geometry, on_inject=guard.mark_injected, should_stop=lambda: guard.stopped,
+                        move_seconds=MOUSE_SPEEDS[cfg.mouse_speed])
     direct = DirectTools(cfg, lambda c: Runtime(screen, executor, overlay, guard))
     w, h = screen.geometry.shot_size
     loop.instant = make_instant_runner(direct, (w / 2, h / 2))
+    if cfg.voice_attach_screen:
+        import io
+
+        def screen_jpeg() -> bytes:
+            # A fresh capture object per call: requests run on worker threads.
+            buf = io.BytesIO()
+            Screen(long_edge=cfg.screenshot_long_edge, monitor_index=cfg.monitor).screenshot().convert("RGB").save(
+                buf, format="JPEG", quality=cfg.jpeg_quality)
+            return buf.getvalue()
+
+        loop.screen_jpeg = screen_jpeg
     loop.watch_stop()
     hotkey = HoldHotkey(cfg.hotkey, loop.on_hotkey_down, loop.on_hotkey_up)
     live_key = HoldHotkey(cfg.live_hotkey, lambda: loop.set_live(not loop.live), lambda: None)

@@ -25,8 +25,9 @@ class FakeSession:
         self.turns, self.sent, self.interrupts = list(turns), [], 0
         self.during = None
 
-    def send(self, text):
+    def send(self, text, images=None):
         self.sent.append(text)
+        self.images = getattr(self, "images", []) + [images]
         for ev in self.turns.pop(0) if self.turns else [TurnEnd(True, "")]:
             if self.during:
                 self.during()
@@ -196,7 +197,7 @@ def test_replacing_a_running_request_does_not_stall_or_lose_track():
     seen_running = []
 
     class Blocking(FakeSession):
-        def send(self, text):
+        def send(self, text, images=None):
             self.sent.append(text)
             if text == "old":
                 release.wait(5)
@@ -462,3 +463,22 @@ def test_an_instant_command_does_not_reopen_the_window():
     loop.transcriber.text = "혼잣말"
     loop.on_live_utterance(b"\0" * 32000)
     assert session.sent == []
+
+
+
+def test_the_screen_goes_with_each_request():
+    loop, session, *_ = make_loop()
+    loop.screen_jpeg = lambda: b"jpg"
+    loop.handle("메모장 열어줘")
+    assert session.images == [[b"jpg"]]
+
+
+def test_a_failed_screenshot_still_sends_the_request():
+    loop, session, *_ = make_loop()
+
+    def broken():
+        raise OSError("capture failed")
+
+    loop.screen_jpeg = broken
+    loop.handle("메모장 열어줘")
+    assert session.sent == ["메모장 열어줘"] and session.images == [None]

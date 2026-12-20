@@ -36,6 +36,10 @@ _CHAR_ALIASES = {
 }
 
 
+# Seconds the real mouse takes to glide to a target, by `mouse_speed`. 0 jumps.
+MOUSE_SPEEDS = {"instant": 0.0, "fast": 0.12, "normal": 0.3, "slow": 0.7}
+
+
 class ActionError(Exception):
     """An action that could not be carried out; reported back to Claude."""
 
@@ -68,7 +72,7 @@ class Executor:
 
     def __init__(self, geometry: Geometry, on_inject: Callable[[], None] | None = None,
                  type_delay: float = 0.008, should_stop: Callable[[], bool] | None = None,
-                 mouse=None, keyboard=None) -> None:
+                 mouse=None, keyboard=None, move_seconds: float = 0.0) -> None:
         if mouse is None or keyboard is None:
             from pynput.keyboard import Controller as KController
             from pynput.mouse import Controller as MController
@@ -81,6 +85,7 @@ class Executor:
         self.on_inject = on_inject or (lambda: None)
         self.should_stop = should_stop or (lambda: False)
         self.type_delay = type_delay
+        self.move_seconds = move_seconds
 
     # helpers -------------------------------------------------------------
     def _check_stop(self) -> None:
@@ -105,8 +110,20 @@ class Executor:
             return
         if not (isinstance(coord, (list, tuple)) and len(coord) == 2):
             raise ActionError(f"bad coordinate: {coord!r}")
+        target = self.geo.to_screen(coord[0], coord[1])
+        if self.move_seconds > 0:
+            # Glide like a hand would (ease in and out), so the user can follow it; still stoppable.
+            sx, sy = self.mouse.position
+            steps = max(4, int(self.move_seconds / 0.01))
+            for i in range(1, steps):
+                self._check_stop()
+                t = i / steps
+                ease = t * t * (3 - 2 * t)
+                self._mark()
+                self.mouse.position = (round(sx + (target[0] - sx) * ease), round(sy + (target[1] - sy) * ease))
+                time.sleep(self.move_seconds / steps)
         self._mark()
-        self.mouse.position = self.geo.to_screen(coord[0], coord[1])
+        self.mouse.position = target
         time.sleep(0.03)
 
     def _with_modifiers(self, text: str | None, fn: Callable[[], None]) -> None:

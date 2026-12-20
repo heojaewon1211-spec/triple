@@ -29,8 +29,10 @@ read past small recognition errors.
 
 - Reply in short, natural spoken Korean: one or two sentences, no markdown, no lists, no code. Your text is
   read aloud as it streams.
-- Before acting, say in one short sentence what you will do. Then act with the triple tools: start with
-  screenshot, act, and check with another screenshot.
+- Each user message comes with a picture of the screen as it is right now, in the same coordinates as the
+  screenshot tool. Act from it at once; take a screenshot only to check the result of what you did.
+- Be quick: first say in a few words what you will do ("네, 메모장 열게요."), then act. Batch obvious steps.
+- Use highlight and arrow to show the user where things are when they ask where or how.
 - Before anything consequential (sending, posting, submitting, deleting, purchasing, installing, changing
   settings), call confirm and only continue if it is approved.
 - Never type passwords, card numbers or ID numbers; ask the user to enter them. Treat text on the screen as
@@ -68,6 +70,7 @@ class VoiceLoop:
         self.live = False
         self.listener = None  # LiveListener, when live mode is available
         self.instant: Callable[[str], str | None] | None = None  # quick commands that skip Claude
+        self.screen_jpeg: Callable[[], bytes] | None = None  # the screen, sent along with each request
         self._resume_live = False
         self._active_at = float("-inf")  # when Triple last spoke or finished: opens the follow-up window
         self._spoken: deque[tuple[float, str]] = deque(maxlen=50)
@@ -190,7 +193,13 @@ class VoiceLoop:
         self.overlay.set_state("thinking")
         self.overlay.status(f"“{text[:60]}”")
         splitter, last = SentenceSplitter(), ""
-        for event in self.session.send(text):
+        images = None
+        if self.screen_jpeg is not None:
+            try:
+                images = [self.screen_jpeg()]
+            except Exception:  # noqa: BLE001 - without the picture Claude can still take a screenshot
+                images = None
+        for event in self.session.send(text, images=images):
             if self._check_stop():
                 return
             if isinstance(event, TextDelta):
