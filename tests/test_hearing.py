@@ -100,3 +100,15 @@ def test_transcriber_joins_segments_and_loads_once():
     assert t.transcribe(b"x") == "메모장 열어줘"
     assert t.transcribe(b"y") == "메모장 열어줘"
     assert FakeModel.loads == 1 and t._model.calls[0]["language"] == "ko"
+
+
+def test_only_the_held_combo_is_kept_from_other_apps():
+    hk, _ = hotkey()
+    assert not hk.should_suppress("space", True)  # Ctrl+Shift not held: the app gets the space
+    hk.key_down("ctrl_l"); hk.key_down("shift")
+    assert hk.should_suppress("space", True)      # completes the combo: swallow it
+    hk.key_down("space")
+    assert hk.should_suppress("space", True)      # auto-repeat while held
+    assert hk.should_suppress("space", False)     # and its release
+    assert not hk.should_suppress("a", True)
+    assert not hk.should_suppress("ctrl", False)  # modifiers always reach the system

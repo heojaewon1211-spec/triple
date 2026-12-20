@@ -105,7 +105,7 @@ def cmd_daemon(args) -> int:
 def cmd_mcp(args) -> int:
     from .mcp_server import serve
 
-    serve(_cfg_from_args(args))
+    serve(_cfg_from_args(args), task_tools=not args.no_task_tools)
     return 0
 
 
@@ -127,7 +127,15 @@ def cmd_voice(args) -> int:
               "with your Claude plan.", file=sys.stderr)
         return 2
 
-    from .claude_session import ClaudeSession, claude_command, write_mcp_config
+    from .claude_session import ClaudeSession, billing_risks, claude_command, write_mcp_config
+
+    risks = billing_risks(Path.home())
+    if risks:
+        print("[triple] Not starting: these Claude Code settings could bill an API key instead of your "
+              "Claude plan. Remove them, or run Claude Code without them:", file=sys.stderr)
+        for risk in risks:
+            print(f"  - {risk}", file=sys.stderr)
+        return 2
     from .guard import Guard
     from .hearing import HoldHotkey, Recorder, Transcriber
     from .overlay import make_overlay
@@ -137,11 +145,15 @@ def cmd_voice(args) -> int:
 
     work = os.path.join(tempfile.gettempdir(), "triple-voice")
     os.makedirs(work, exist_ok=True)
-    mcp = write_mcp_config(os.path.join(work, "mcp.json"), live=cfg.live, speak=False)
+    # The MCP server gets the same config file and display as this process.
+    extra = (["--config", str(Path(args.config).resolve())] if args.config else []) + ["--monitor", str(cfg.monitor)]
+    extra += ["--no-overlay"] if not cfg.overlay else []
+    mcp = write_mcp_config(os.path.join(work, "mcp.json"), live=cfg.live, speak=False, extra_args=extra)
     prompt = os.path.join(work, "prompt.txt")
     with open(prompt, "w", encoding="utf-8") as fh:
         fh.write(VOICE_PROMPT + (f"\n{cfg.extra_instructions}\n" if cfg.extra_instructions else ""))
-    session = ClaudeSession(lambda resume: claude_command(mcp, resume, prompt, claude=claude))
+    # A private working folder: no project CLAUDE.md, hooks or settings, and no other conversation to resume.
+    session = ClaudeSession(lambda resume_id: claude_command(mcp, resume_id, prompt, claude=claude), cwd=work)
 
     g = Screen(long_edge=cfg.screenshot_long_edge, monitor_index=cfg.monitor).geometry
     overlay = make_overlay(cfg.overlay, g.left, g.top, g.width, g.height, interactive=False, pill_at="bottom")
@@ -259,6 +271,8 @@ def main(argv: list[str] | None = None) -> int:
 
     p_mcp = sub.add_parser("mcp", help="serve Triple as an MCP server over stdio")
     common(p_mcp)
+    p_mcp.add_argument("--no-task-tools", action="store_true",
+                       help="leave out triple_run_task and friends (Triple's own Claude API agent)")
     p_mcp.set_defaults(fn=cmd_mcp)
 
     p_voice = sub.add_parser("voice", help="hold the hotkey and talk; Claude acts on your Claude plan")

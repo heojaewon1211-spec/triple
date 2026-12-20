@@ -14,6 +14,13 @@ from typing import Callable
 
 STOP_WORDS = {"멈춰", "멈춰줘", "그만", "그만해", "중지", "정지", "스톱", "stop"}
 
+_MODIFIERS = {"ctrl", "shift", "alt", "super"}
+# Windows virtual-key codes for the low-level keyboard filter.
+_VK = {0x20: "space", 0x10: "shift", 0xA0: "shift", 0xA1: "shift", 0x11: "ctrl", 0xA2: "ctrl", 0xA3: "ctrl",
+       0x12: "alt", 0xA4: "alt", 0xA5: "alt", 0x5B: "super", 0x5C: "super", 0x0D: "enter", 0x09: "tab"}
+_VK.update({vk: chr(vk).lower() for vk in list(range(0x30, 0x3A)) + list(range(0x41, 0x5B))})
+_VK.update({0x70 + i: f"f{i + 1}" for i in range(24)})
+
 _ALIASES = {"control": "ctrl", "cmd": "super", "win": "super", "windows": "super", "escape": "esc",
             "return": "enter", "option": "alt", "alt_gr": "alt"}
 
@@ -54,7 +61,32 @@ class HoldHotkey:
             self._active = False
             self._on_release()
 
+    def should_suppress(self, name: str, down: bool) -> bool:
+        """Whether a key event belongs to the hold and should not reach the app in front.
+
+        Only the combo's non-modifier key is kept back (no stray spaces typed while talking); modifiers
+        always pass, so the system never sees a stuck Ctrl or Shift.
+        """
+        key = _key_name(name)
+        if key not in self.keys or key in _MODIFIERS:
+            return False
+        if not down:
+            return self._active
+        return (self.keys - {key}) <= self._down
+
+    def _win32_filter(self, msg, data) -> bool:
+        if data.flags & 0x10:  # LLKHF_INJECTED: Triple's own typing
+            return True
+        name = _VK.get(data.vkCode)
+        down = msg in (0x0100, 0x0104)  # WM_KEYDOWN, WM_SYSKEYDOWN
+        if name and self.should_suppress(name, down):
+            (self.key_down if down else self.key_up)(name)
+            self._listener.suppress_event()
+        return True
+
     def start(self) -> None:
+        import sys
+
         from pynput import keyboard
 
         def name_of(key) -> str | None:
@@ -71,7 +103,8 @@ class HoldHotkey:
                     fn(name)
             return on_event
 
-        self._listener = keyboard.Listener(on_press=handler(self.key_down), on_release=handler(self.key_up))
+        extra = {"win32_event_filter": self._win32_filter} if sys.platform == "win32" else {}
+        self._listener = keyboard.Listener(on_press=handler(self.key_down), on_release=handler(self.key_up), **extra)
         self._listener.daemon = True
         self._listener.start()
 

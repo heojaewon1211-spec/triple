@@ -74,7 +74,7 @@ def _png(img) -> "Image":
     return Image(data=buf.getvalue(), format="png")
 
 
-def create_server(cfg: Config, runtime_factory=None, direct_factory=None):
+def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_tools: bool = True):
     if runtime_factory is None:
         from .cli import build_runtime
 
@@ -96,7 +96,8 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None):
         "Use annotate to point things out to the user. If a tool says the user stopped, stop at once. "
         "When the user names a site they registered (e.g. \"깃허브 열어줘\"), use open_shortcut; "
         "use speak for short spoken updates when the user wants them.\n"
-        "triple_run_task runs a whole task with Triple's own Claude API agent instead (needs API credentials)."
+        + ("triple_run_task runs a whole task with Triple's own Claude API agent instead (needs API credentials)."
+           if task_tools else "")
     ))
     server._triple_direct = direct  # for tests
 
@@ -170,31 +171,32 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None):
         """Open a site the user registered by name, e.g. "깃허브", in the default browser."""
         return direct.open_shortcut(name)
 
-    @server.tool()
-    def triple_run_task(task: str, live: bool = False) -> str:
-        """Start a desktop task in the background. live=false (default) only shows the planned actions."""
-        task_id = runner.start(task, live)
-        return f"started task {task_id} ({'live' if live else 'dry run'})"
+    if task_tools:  # Triple's own Claude API agent; left out for `triple voice`
+        @server.tool()
+        def triple_run_task(task: str, live: bool = False) -> str:
+            """Start a desktop task in the background. live=false (default) only shows the planned actions."""
+            task_id = runner.start(task, live)
+            return f"started task {task_id} ({'live' if live else 'dry run'})"
 
-    @server.tool()
-    def triple_task_status(task_id: int) -> str:
-        """Report a task's status: running, done, stopped, refused, max_steps or error."""
-        t = runner.tasks.get(task_id)
-        if not t:
-            return f"no task {task_id}"
-        return f"{t['status']}: {t['summary']}".strip()
+        @server.tool()
+        def triple_task_status(task_id: int) -> str:
+            """Report a task's status: running, done, stopped, refused, max_steps or error."""
+            t = runner.tasks.get(task_id)
+            if not t:
+                return f"no task {task_id}"
+            return f"{t['status']}: {t['summary']}".strip()
 
-    @server.tool()
-    def triple_stop() -> str:
-        """Stop the running task."""
-        return "stopping" if runner.stop() else "nothing is running"
+        @server.tool()
+        def triple_stop() -> str:
+            """Stop the running task."""
+            return "stopping" if runner.stop() else "nothing is running"
 
     server._triple_runner = runner  # for tests
     return server
 
 
-def serve(cfg: Config) -> None:
-    server = create_server(cfg)
+def serve(cfg: Config, task_tools: bool = True) -> None:
+    server = create_server(cfg, task_tools=task_tools)
     try:
         server.run("stdio")
     finally:

@@ -149,3 +149,87 @@ def test_speaking_over_a_running_turn_replaces_it():
     loop._turn_running = True  # a previous turn is still going
     loop.handle("다른 거 해줘")
     assert session.interrupts == 1 and session.sent == ["다른 거 해줘"]
+
+
+# Final review fixes -----------------------------------------------------------------------
+import threading  # noqa: E402
+import time  # noqa: E402
+
+
+def test_what_claude_says_before_a_tool_is_spoken_before_the_tool_runs():
+    order = []
+
+    class OrderedSpeech(FakeSpeech):
+        def say(self, s):
+            order.append(("say", s))
+
+    turn = [TextDelta("메모장을 열게요."), ToolUse("mcp__triple__click"), TextDelta("다 열었어요."), TurnEnd(True, "")]
+    loop, session, _, pill, _ = make_loop(turns=[turn])
+    loop.speech = OrderedSpeech()
+    session.during = lambda: order.append(("event", None))
+    loop.handle("메모장")
+    says = [s for kind, s in order if kind == "say"]
+    assert says == ["메모장을 열게요.", "다 열었어요."]
+    first_say = order.index(("say", "메모장을 열게요."))
+    assert first_say < 3  # spoken when the tool call arrives, not after the turn
+
+
+def test_reply_is_muted_while_the_user_holds_the_key():
+    turn = [TextDelta("말하는 중. "), TurnEnd(True, "")]
+    loop, session, speech, *_ = make_loop(turns=[turn])
+    session.during = lambda: loop.on_hotkey_down() if not loop.recorder.started else None
+    loop.handle("x")
+    assert speech.said == []
+
+
+def test_esc_esc_while_idle_cuts_speech_and_is_not_kept():
+    loop, session, speech, _, guard = make_loop(turns=[[TextDelta("네. "), TurnEnd(True, "")]])
+    guard.request_stop()
+    loop.poll_stop()
+    assert speech.cuts == 1 and not guard.stopped
+    loop.handle("다음 요청")
+    assert session.sent == ["다음 요청"] and speech.said == ["네."]
+
+
+def test_replacing_a_running_request_does_not_stall_or_lose_track():
+    release = threading.Event()
+    seen_running = []
+
+    class Blocking(FakeSession):
+        def send(self, text):
+            self.sent.append(text)
+            if text == "old":
+                release.wait(5)
+                yield TurnEnd(False, "stopped")
+                return
+            seen_running.append(loop._turn_running)
+            yield TurnEnd(True, "")
+
+        def interrupt(self):
+            self.interrupts += 1
+            release.set()
+
+    loop, *_ = make_loop()
+    loop.session = Blocking()
+    t = threading.Thread(target=loop.handle, args=("old",))
+    t.start()
+    while not loop._turn_running:
+        time.sleep(0.005)
+    start = time.monotonic()
+    loop.handle("new")
+    t.join(2)
+    assert time.monotonic() - start < 1
+    assert seen_running == [True] and loop._turn_running is False
+
+
+def test_missing_microphone_is_reported_not_fatal():
+    loop, _, speech, pill, _ = make_loop()
+
+    def broken():
+        raise OSError("no input device")
+
+    loop.recorder.start = broken
+    loop.on_hotkey_down()  # must not raise into the keyboard hook
+    assert pill.states[-1] == "error" and any("마이크" in s for s in speech.said)
+    loop.on_hotkey_up()  # releasing after a failed start sends nothing
+    assert loop.session.sent == []

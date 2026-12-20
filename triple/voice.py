@@ -52,18 +52,32 @@ class VoiceLoop:
         self.guard = guard
         self._run_async = run_async
         self._turn_running = False
+        self._turn_id = 0
         self._turn_done = threading.Event()
         self._turn_done.set()
         self._lock = threading.Lock()
+        self._listening = False  # the key is held: replies stay quiet so the mic hears only the user
+        self._recording = False
 
     # hold to talk -------------------------------------------------------------------
     def on_hotkey_down(self) -> None:
         self.speech.cut()  # talking over the reply silences it
+        self._listening = True
+        try:
+            self.recorder.start()
+        except Exception as exc:  # noqa: BLE001 - runs in the keyboard hook: never let it die
+            self._listening = False
+            self._fail(f"{exc}", "마이크를 열 수 없어요. 마이크 연결과 Windows 마이크 권한을 확인해 주세요.")
+            return
+        self._recording = True
         self.overlay.set_state("listening")
         self.overlay.status("말씀하세요 - 다 말하면 키에서 손을 떼세요")
-        self.recorder.start()
 
     def on_hotkey_up(self) -> None:
+        self._listening = False
+        if not self._recording:
+            return
+        self._recording = False
         audio, seconds = self.recorder.stop()
         if seconds < MIN_SECONDS:
             self.overlay.set_state("stopped")
@@ -99,22 +113,38 @@ class VoiceLoop:
             return True
         return False
 
+    def poll_stop(self) -> None:
+        """Esc twice at any time: stop the request if one runs, and always silence the speech."""
+        if not self.guard.stopped:
+            return
+        self.guard.reset()
+        self.speech.cut()
+        if self._turn_running:
+            self.session.interrupt()
+            self.overlay.set_state("stopped")
+            self.overlay.status("멈췄어요")
+
     def handle(self, text: str) -> None:
         if is_stop(text):
             self.stop()
             return
         with self._lock:
-            if self._turn_running:  # speaking over a running request replaces it
-                self.session.interrupt()
-                self._turn_done.wait(3)
+            running = self._turn_running
+        if running:  # speaking over a running request replaces it
+            self.session.interrupt()
+            self._turn_done.wait(3)
+        with self._lock:
+            self._turn_id += 1
+            mine = self._turn_id
             self._turn_running = True
             self._turn_done.clear()
         try:
             self._turn(text)
         finally:
             with self._lock:
-                self._turn_running = False
-                self._turn_done.set()
+                if self._turn_id == mine:  # a newer turn owns the state now
+                    self._turn_running = False
+                    self._turn_done.set()
 
     def _turn(self, text: str) -> None:
         self.overlay.set_state("thinking")
@@ -128,6 +158,9 @@ class VoiceLoop:
                     last = sentence
                     self._say(sentence)
             elif isinstance(event, ToolUse):
+                for sentence in splitter.flush():  # "I'll open Notepad." is said before it happens
+                    last = sentence
+                    self._say(sentence)
                 self.overlay.set_state("working")
             elif isinstance(event, TurnEnd):
                 for sentence in splitter.flush():
@@ -144,15 +177,15 @@ class VoiceLoop:
                 return
 
     def _say(self, sentence: str) -> None:
-        if self.cfg.voice_speak_replies:
+        if self.cfg.voice_speak_replies and not self._listening:
             self.speech.say(sentence)
 
-    def _fail(self, detail: str) -> None:
+    def _fail(self, detail: str, message: str | None = None) -> None:
         self.overlay.set_state("error")
-        if "login" in detail.lower() or "api key" in detail.lower():
-            message = "Claude Code 로그인이 필요해요. 터미널에서 claude 를 실행해 로그인해 주세요."
-        else:
-            message = "문제가 생겼어요. 화면 아래 메시지를 확인해 주세요."
+        if message is None:
+            needs_login = "login" in detail.lower() or "api key" in detail.lower()
+            message = ("Claude Code 로그인이 필요해요. 터미널에서 claude 를 실행해 로그인해 주세요." if needs_login
+                       else "문제가 생겼어요. 화면 아래 메시지를 확인해 주세요.")
         self.overlay.status(f"{message} ({detail[:80]})")
         self.speech.say(message)
 
@@ -160,8 +193,7 @@ class VoiceLoop:
         """Esc twice while Claude is thinking (no events arriving) still stops the request."""
         def loop():
             while True:
-                if self._turn_running:
-                    self._check_stop()
+                self.poll_stop()
                 time.sleep(0.05)
 
         threading.Thread(target=loop, name="triple-voice-stop", daemon=True).start()

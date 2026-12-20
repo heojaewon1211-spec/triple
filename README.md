@@ -45,9 +45,11 @@ the takeover pause and the overlay. The server starts as a **dry run**; to let i
 ## Voice: `triple voice`
 
 Hold a key, say what you want, let go. Claude acts on the screen through Triple and answers out loud.
-It runs on **your Claude plan through Claude Code's own sign-in: no API key**. Triple removes
-`ANTHROPIC_API_KEY` and every other billing override from Claude Code's environment, so usage can only go
-to the plan you signed in with.
+It runs on **your Claude plan through Claude Code's own sign-in: no API key**. Sign Claude Code in with
+your Claude subscription (Pro or Max), not a Console API account. Triple removes `ANTHROPIC_API_KEY` and
+every other billing override from Claude Code's environment, runs it in a private folder (no project
+settings), leaves out Triple's own API-agent tools, and refuses to start while your Claude Code user
+settings hold an `apiKeyHelper` or an API key in `env`.
 
 ```powershell
 .\.venv\Scripts\pip install -e ".[mcp,voice]"
@@ -60,13 +62,15 @@ claude                                  # once: sign in with your Claude plan, t
 | --- | --- |
 | Hold Ctrl+Shift+Space and talk | Listens (bottom pill: 듣는 중); speech-to-text runs on this PC (Whisper `small`, Korean) |
 | Let go | Sends what it heard to one long-running Claude Code session, which keeps the conversation |
-| Talk while it answers or works | The spoken reply stops at once; a new request replaces the running one |
+| Talk while it answers or works | The reply goes quiet while you hold the key; a new request replaces the running one |
 | Say "멈춰" / "그만", or press Esc twice | Stops the request and the speech |
 
 - The Claude Code session gets **only Triple's tools** (no shell, no file edits), and every action goes
   through Triple's dry run, safety gate, confirmation card and Esc Esc stop.
 - The first start downloads the Whisper model (about 460 MB) once. `voice_model`, `voice_language` and
   `voice_speak_replies` in the config change the model, the language and whether replies are spoken.
+- While you hold the hotkey, its Space is kept from the app in front (no stray spaces); Ctrl and Shift
+  still reach Windows. If Ctrl+Shift switches your keyboard layout, set another `hotkey` in the config.
 - The bottom pill is the conversation; the top pill, the agent's cursor and the confirmation card show
   what is being done on screen.
 

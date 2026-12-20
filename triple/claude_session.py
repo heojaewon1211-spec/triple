@@ -48,19 +48,65 @@ def plan_only_env(env: dict[str, str]) -> dict[str, str]:
     return {k: v for k, v in env.items() if k not in BILLING_OVERRIDES}
 
 
-def claude_command(mcp_config: str, resume: bool, prompt_file: str, claude: str | None = None) -> list[str]:
+# The voice session acts only through Triple's direct tools. The task tools would start Triple's own
+# Claude API agent (another bill, and live=True overrides a dry run), so they are refused here and the
+# MCP server is started without them.
+TASK_TOOLS = ("mcp__triple__triple_run_task", "mcp__triple__triple_task_status", "mcp__triple__triple_stop")
+
+
+def claude_command(mcp_config: str, resume_id: str | None, prompt_file: str, claude: str | None = None) -> list[str]:
     exe = claude or shutil.which("claude") or "claude"
     cmd = [exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
            "--include-partial-messages", "--tools", "", "--strict-mcp-config", "--mcp-config", mcp_config,
-           "--allowedTools", "mcp__triple", "--append-system-prompt-file", prompt_file]
-    return cmd + (["--continue"] if resume else [])
+           "--allowedTools", "mcp__triple", "--disallowedTools", ",".join(TASK_TOOLS),
+           "--append-system-prompt-file", prompt_file]
+    # Resume this session by id: --continue would pick the folder's latest conversation, maybe not ours.
+    return cmd + (["--resume", resume_id] if resume_id else [])
 
 
-def write_mcp_config(path: str | Path, live: bool, speak: bool, python: str | None = None) -> str:
-    args = ["-m", "triple", "mcp"] + (["--live"] if live else []) + (["--speak"] if speak else [])
+def write_mcp_config(path: str | Path, live: bool, speak: bool, python: str | None = None,
+                     extra_args: list[str] | tuple[str, ...] = ()) -> str:
+    args = (["-m", "triple", "mcp", "--no-task-tools"] + (["--live"] if live else [])
+            + (["--speak"] if speak else []) + list(extra_args))
     data = {"mcpServers": {"triple": {"command": python or sys.executable, "args": args}}}
     Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     return str(path)
+
+
+def billing_risks(home: str | Path) -> list[str]:
+    """Claude Code user settings that could bill an API key or another provider instead of the plan."""
+    risks = []
+    for name in ("settings.json", "settings.local.json"):
+        path = Path(home) / ".claude" / name
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        if data.get("apiKeyHelper"):
+            risks.append(f"{path}: apiKeyHelper")
+        env = data.get("env") if isinstance(data.get("env"), dict) else {}
+        risks += [f"{path}: env {k}" for k in env if k in BILLING_OVERRIDES]
+    return risks
+
+
+def _kill_tree(proc) -> None:
+    """Kill Claude Code and everything it started (on Windows `claude` is often a .cmd shim over node)."""
+    if sys.platform == "win32":
+        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True,
+                       creationflags=0x08000000)
+    else:
+        proc.kill()
+
+
+def _session_id(line: str) -> str | None:
+    try:
+        msg = json.loads(line)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    sid = msg.get("session_id") if isinstance(msg, dict) else None
+    return sid if isinstance(sid, str) and sid else None
 
 
 def parse_events(line: str) -> list[Event]:
@@ -88,9 +134,12 @@ def parse_events(line: str) -> list[Event]:
 
 
 class ClaudeSession:
-    def __init__(self, command_factory: Callable[[bool], list[str]], env: dict[str, str] | None = None,
-                 popen=subprocess.Popen) -> None:
+    def __init__(self, command_factory: Callable[[str | None], list[str]], env: dict[str, str] | None = None,
+                 popen=subprocess.Popen, cwd: str | None = None, kill_tree=_kill_tree) -> None:
         self._command = command_factory
+        self._cwd = cwd
+        self._kill_tree = kill_tree
+        self._session: str | None = None
         self._env = plan_only_env(dict(os.environ) if env is None else env)
         self._popen = popen
         self._proc = None
@@ -103,9 +152,9 @@ class ClaudeSession:
 
     def _start(self) -> None:
         extra = {"creationflags": 0x08000000} if sys.platform == "win32" else {}  # CREATE_NO_WINDOW
-        proc = self._popen(self._command(self._started_once), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                           stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
-                           env=self._env, **extra)
+        proc = self._popen(self._command(self._session if self._started_once else None), stdin=subprocess.PIPE,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                           errors="replace", env=self._env, cwd=self._cwd, **extra)
         self._started_once = True
         self._proc, self._lines, self._stderr = proc, queue.Queue(), deque(maxlen=20)
 
@@ -143,11 +192,13 @@ class ClaudeSession:
             except queue.Empty:
                 continue
             if line is None:
-                yield TurnEnd(False, self._exit_message(proc))
+                stopped = self._interrupted.is_set()
+                yield TurnEnd(False, "stopped" if stopped else self._exit_message(proc))
                 with self._lock:
                     if self._proc is proc:
                         self._proc = None
                 return
+            self._session = _session_id(line) or self._session
             for event in parse_events(line):
                 yield event
                 if isinstance(event, TurnEnd):
@@ -160,12 +211,18 @@ class ClaudeSession:
         return tail[-300:] or f"Claude Code stopped (exit {proc.poll()})."
 
     def interrupt(self) -> None:
-        """Stop the running turn now. The next send() starts Claude Code again with --continue."""
+        """Stop the running turn now. The next send() starts Claude Code again and resumes this session."""
         self._interrupted.set()
         with self._lock:
             proc, self._proc = self._proc, None
-        if proc is not None and proc.poll() is None:
-            proc.kill()
+        if proc is None:
+            return
+        try:
+            proc.stdin.close()
+        except (OSError, ValueError):
+            pass
+        if proc.poll() is None:
+            self._kill_tree(proc)
 
     def close(self) -> None:
         self.interrupt()

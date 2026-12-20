@@ -81,3 +81,25 @@ def test_mcp_server_lists_direct_tools():
     names = {t.name for t in asyncio.run(server.list_tools())}
     assert {"screenshot", "zoom", "click", "type_text", "press_key", "scroll", "drag",
             "annotate", "confirm", "triple_run_task", "speak", "open_shortcut"} <= names
+
+
+def test_mcp_server_without_task_tools():
+    from triple.mcp_server import create_server
+
+    ex, ov, guard = Exec(), RecordingOverlay(), Guard()
+    server = create_server(Config(), runtime_factory=lambda c: None,
+                           direct_factory=lambda c: Runtime(FakeScreen(), ex, ov, guard), task_tools=False)
+    names = {t.name for t in asyncio.run(server.list_tools())}
+    assert "click" in names and not names & {"triple_run_task", "triple_task_status", "triple_stop"}
+
+
+def test_no_task_tools_flag():
+    import triple.cli as cli
+
+    seen = {}
+    cli.cmd_mcp, old = (lambda a: seen.setdefault("a", a) and 0), cli.cmd_mcp
+    try:
+        cli.main(["mcp", "--no-task-tools"])
+    finally:
+        cli.cmd_mcp = old
+    assert seen["a"].no_task_tools is True
