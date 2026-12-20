@@ -42,7 +42,8 @@ def build_default_runtime(cfg: Config) -> Runtime:
     guard = Guard()
     guard.start()
     executor = Executor(screen.geometry, on_inject=guard.mark_injected, should_stop=lambda: guard.stopped,
-                        move_seconds=MOUSE_SPEEDS[cfg.mouse_speed], should_yield=guard.user_active)
+                        move_seconds=MOUSE_SPEEDS[cfg.mouse_speed], should_yield=guard.user_active,
+                        type_delay=cfg.type_delay_ms / 1000)
     g = screen.geometry
     # stdin/stdout belong to MCP, so never fall back to console prompts here.
     overlay = make_overlay(cfg.overlay, g.left, g.top, g.width, g.height, interactive=False,

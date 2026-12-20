@@ -22,6 +22,10 @@ contains no code from either.
 After installing (below), double-click **`Triple.cmd`**: Triple listens all the time and answers when you
 say **"트리플, ..."**. It shows what it would do but clicks nothing. **`Triple-Live.cmd`** really acts.
 
+**`Triple-Fastest.cmd`** acts too, on the fastest settings: both agents on Claude Haiku thinking little, the
+mouse jumps instead of gliding, quicker typing and speech, the end of a sentence heard after 420 ms
+(`--fastest` on any command).
+
 | Say or press | What happens |
 | --- | --- |
 | "트리플, 메모장 열고 안녕이라고 써줘" | Claude (your plan, no API key) does it while telling you what it does |

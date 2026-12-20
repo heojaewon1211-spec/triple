@@ -26,7 +26,8 @@ def build_runtime(cfg: Config, teach: bool = False, interactive: bool = True):
     guard = Guard()
     guard.start()
     executor = Executor(screen.geometry, on_inject=guard.mark_injected, should_stop=lambda: guard.stopped,
-                        move_seconds=MOUSE_SPEEDS[cfg.mouse_speed], should_yield=guard.user_active)
+                        move_seconds=MOUSE_SPEEDS[cfg.mouse_speed], should_yield=guard.user_active,
+                        type_delay=cfg.type_delay_ms / 1000)
     g = screen.geometry
     overlay = make_overlay(cfg.overlay, g.left, g.top, g.width, g.height, interactive=interactive,
                            flight_seconds=MOUSE_SPEEDS[cfg.mouse_speed])
@@ -46,6 +47,10 @@ def _cfg_from_args(args) -> Config:
         speak=True if getattr(args, "speak", False) or getattr(args, "voice", False) else None,
         voice=True if getattr(args, "voice", False) else None,
     )
+    if getattr(args, "fastest", False):
+        from .config import fastest
+
+        cfg = fastest(cfg)
     validate(cfg)
     return cfg
 
@@ -120,6 +125,7 @@ def cmd_voice(args) -> int:
     cfg = _cfg_from_args(args)
     if getattr(args, "single", False):
         cfg = cfg.with_overrides(voice_duplex=False)
+
     try:
         import faster_whisper  # noqa: F401
         import sounddevice  # noqa: F401
@@ -154,6 +160,7 @@ def cmd_voice(args) -> int:
     # The MCP server gets the same config file and display as this process.
     extra = (["--config", str(Path(args.config).resolve())] if args.config else []) + ["--monitor", str(cfg.monitor)]
     extra += ["--no-overlay"] if not cfg.overlay else []
+    extra += ["--fastest"] if getattr(args, "fastest", False) else []
     mcp = write_mcp_config(os.path.join(work, "mcp.json"), live=cfg.live, speak=False, extra_args=extra)
     extra_text = f"\n{cfg.extra_instructions}\n" if cfg.extra_instructions else ""
 
@@ -167,16 +174,18 @@ def cmd_voice(args) -> int:
 
     prompt = prompt_file("prompt.txt", WORKER_PROMPT if cfg.voice_duplex else VOICE_PROMPT)
     worker_model = cfg.duplex_worker_model if cfg.voice_duplex else cfg.voice_claude_model
+    worker_effort = cfg.duplex_worker_effort if cfg.voice_duplex else cfg.voice_effort
     # A private working folder: no project CLAUDE.md, hooks or settings, and no other conversation to resume.
     session = ClaudeSession(lambda resume_id: claude_command(mcp, resume_id, prompt, claude=claude,
-                                                             model=worker_model), cwd=work)
+                                                             model=worker_model, effort=worker_effort), cwd=work)
     talker = None
     if cfg.voice_duplex:  # a second, tool-free session that only talks
         talk_prompt = prompt_file("talker.txt", TALKER_PROMPT)
         talk_dir = os.path.join(work, "talker")
         os.makedirs(talk_dir, exist_ok=True)
         talker = ClaudeSession(lambda resume_id: claude_command(None, resume_id, talk_prompt, claude=claude,
-                                                                model=cfg.voice_claude_model), cwd=talk_dir)
+                                                                model=cfg.voice_claude_model,
+                                                                effort=cfg.voice_effort), cwd=talk_dir)
 
     g = Screen(long_edge=cfg.screenshot_long_edge, monitor_index=cfg.monitor).geometry
     from .actions import MOUSE_SPEEDS
@@ -193,7 +202,7 @@ def cmd_voice(args) -> int:
     transcriber = Transcriber(cfg.voice_model, cfg.voice_language)
     loop = VoiceLoop(cfg, session, Recorder(), transcriber, speech, overlay, guard)
     # Live mode: the mic stays open; Triple's own speech raises the bar for barging in.
-    loop.listener = LiveListener(EnergyVAD(echo=lambda: not speech.idle()), loop.on_live_start,
+    loop.listener = LiveListener(EnergyVAD(end_ms=cfg.live_end_ms, echo=lambda: not speech.idle()), loop.on_live_start,
                                  loop.on_live_utterance)
     # Instant commands ("스크롤 내려") run here through Triple's own tools and safety gate.
     from .actions import Executor
@@ -202,7 +211,8 @@ def cmd_voice(args) -> int:
 
     screen = Screen(long_edge=cfg.screenshot_long_edge, monitor_index=cfg.monitor)
     executor = Executor(screen.geometry, on_inject=guard.mark_injected, should_stop=lambda: guard.stopped,
-                        move_seconds=MOUSE_SPEEDS[cfg.mouse_speed], should_yield=guard.user_active)
+                        move_seconds=MOUSE_SPEEDS[cfg.mouse_speed], should_yield=guard.user_active,
+                        type_delay=cfg.type_delay_ms / 1000)
     direct = DirectTools(cfg, lambda c: Runtime(screen, executor, overlay, guard))
     w, h = screen.geometry.shot_size
     loop.instant = make_instant_runner(direct, (w / 2, h / 2))
@@ -339,6 +349,8 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--live", action="store_true", help="actually click and type (default: dry run)")
         p.add_argument("--teach", action="store_true", help="only point at things on screen; never act")
         p.add_argument("--no-overlay", action="store_true")
+        p.add_argument("--fastest", action="store_true",
+                       help="fastest preset: Haiku with low effort, instant mouse, quick typing and speech")
         p.add_argument("--speak", action="store_true", help="let the speak tool read updates aloud")
 
     p_run = sub.add_parser("run", help="run one task")

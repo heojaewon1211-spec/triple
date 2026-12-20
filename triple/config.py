@@ -58,12 +58,19 @@ class Config:
     # Opens a box to type a request instead of saying it.
     type_hotkey: str = "<ctrl>+<alt>+t"
     live_window_seconds: float = 10.0
+    # Quiet (ms) after which live listening takes a sentence as finished.
+    live_end_ms: int = 540
     # The Claude model the voice conversation runs on (a Claude Code alias): fast first.
     voice_claude_model: str = "haiku"
     # Talk while it works: a fast talker (voice_claude_model, no tools) answers at once while a worker
     # (duplex_worker_model, Triple's tools) acts in the background.
     voice_duplex: bool = True
     duplex_worker_model: str = "sonnet"
+    # How much Claude thinks before answering: the talker little, the worker more (low .. max).
+    voice_effort: str = "low"
+    duplex_worker_effort: str = "medium"
+    # Milliseconds between typed characters.
+    type_delay_ms: float = 8.0
     # Send the screen with every voice request, so Claude can act without a screenshot round trip.
     voice_attach_screen: bool = True
     # Screenshots sent to Claude: "jpeg" (small, fast) or "png" (exact).
@@ -120,6 +127,13 @@ def validate(cfg: Config) -> None:
         raise ValueError("keep_tool_results must be >= 0")
     if not 640 <= cfg.screenshot_long_edge <= 2576:
         raise ValueError("screenshot_long_edge must be between 640 and 2576")
+    for name in ("voice_effort", "duplex_worker_effort"):
+        if getattr(cfg, name) not in _VALID_EFFORT:
+            raise ValueError(f"{name} must be one of {sorted(_VALID_EFFORT)}")
+    if not 250 <= cfg.live_end_ms <= 2000:
+        raise ValueError("live_end_ms must be between 250 and 2000")
+    if not 0 <= cfg.type_delay_ms <= 100:
+        raise ValueError("type_delay_ms must be between 0 and 100")
     if cfg.screenshot_format not in ("jpeg", "png"):
         raise ValueError('screenshot_format must be "jpeg" or "png"')
     if not 30 <= cfg.jpeg_quality <= 95:
@@ -132,3 +146,10 @@ def validate(cfg: Config) -> None:
         parts = urlsplit(url)
         if parts.scheme not in ("http", "https") or not parts.hostname:
             raise ValueError(f"shortcut {name!r} must be an http(s) address with a host, got {url!r}")
+
+
+def fastest(cfg: Config) -> Config:
+    """The Fastest preset: both agents on Haiku thinking little, the mouse jumps, typing and speech hurry."""
+    return replace(cfg, voice_claude_model="haiku", duplex_worker_model="haiku", voice_effort="low",
+                   duplex_worker_effort="low", mouse_speed="instant", voice_rate=max(cfg.voice_rate, 3),
+                   type_delay_ms=min(cfg.type_delay_ms, 2.0), live_end_ms=min(cfg.live_end_ms, 420))

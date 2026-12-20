@@ -167,10 +167,25 @@ def _pcm_to_float(audio: bytes):
     return numpy.frombuffer(audio, dtype=numpy.int16).astype(numpy.float32) / 32768.0
 
 
+def whisper_device(cuda_devices: int) -> tuple[str, str]:
+    """The GPU when there is one (several times faster), else int8 on the CPU."""
+    return ("cuda", "float16") if cuda_devices > 0 else ("cpu", "int8")
+
+
 def _whisper(name: str):
     from faster_whisper import WhisperModel
 
-    return WhisperModel(name, device="cpu", compute_type="int8")
+    try:
+        import ctranslate2
+
+        cuda = ctranslate2.get_cuda_device_count()
+    except Exception:  # noqa: BLE001 - no CUDA build or driver
+        cuda = 0
+    device, compute = whisper_device(cuda)
+    try:
+        return WhisperModel(name, device=device, compute_type=compute)
+    except Exception:  # noqa: BLE001 - a CUDA library missing at load time: fall back to the CPU
+        return WhisperModel(name, device="cpu", compute_type="int8")
 
 
 class Transcriber:
@@ -189,6 +204,9 @@ class Transcriber:
 
     def transcribe(self, audio: bytes) -> str:
         self.load()
-        segments, _info = self._model.transcribe(self._to_audio(audio), language=self.language,
-                                                 beam_size=1, vad_filter=True)
+        # The audio is one utterance already cut by Triple's own detector: skip Whisper's VAD, timestamps
+        # and context, which only cost time here.
+        segments, _info = self._model.transcribe(self._to_audio(audio), language=self.language, beam_size=1,
+                                                 vad_filter=False, without_timestamps=True,
+                                                 condition_on_previous_text=False)
         return " ".join(seg.text.strip() for seg in segments if seg.text.strip())
