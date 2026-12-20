@@ -80,4 +80,4 @@ def test_mcp_server_lists_direct_tools():
                            direct_factory=lambda c: Runtime(FakeScreen(), ex, ov, guard))
     names = {t.name for t in asyncio.run(server.list_tools())}
     assert {"screenshot", "zoom", "click", "type_text", "press_key", "scroll", "drag",
-            "annotate", "confirm", "triple_run_task"} <= names
+            "annotate", "confirm", "triple_run_task", "speak", "open_shortcut"} <= names

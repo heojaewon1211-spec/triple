@@ -131,3 +131,101 @@ def test_failed_speech_reports_exit_code():
 
 def test_unavailable_speaker():
     assert "not available" in UnavailableSpeaker().say("x", never_stop)
+
+
+# Task 3: DirectTools.speak / open_shortcut ------------------------------------------------
+from triple.config import Config  # noqa: E402
+from triple.direct import STOPPED, DirectTools, Runtime  # noqa: E402
+from triple.guard import Guard  # noqa: E402
+
+from test_core import FakeScreen, RecordingOverlay  # noqa: E402
+
+SITES = {"깃허브": "https://github.com", "GitHub": "https://github.com/heojaewon1211-spec"}
+
+
+class FakeSpeaker:
+    def __init__(self, result="spoken"):
+        self.said = []
+        self.result = result
+
+    def say(self, text, should_stop):
+        self.said.append(text)
+        return self.result
+
+
+def tools(live=True, speak=True, speaker=None, shortcuts=SITES):
+    ov, guard, opened, statuses = RecordingOverlay(), Guard(), [], []
+    ov.status = statuses.append
+    speaker = speaker or FakeSpeaker()
+    t = DirectTools(Config(live=live, speak=speak, shortcuts=shortcuts, confirm_seconds=0),
+                    lambda c: Runtime(FakeScreen(), None, ov, guard),
+                    speaker_factory=lambda: speaker, opener=opened.append)
+    return t, speaker, opened, statuses, guard
+
+
+def test_speak_off_says_how_to_turn_it_on():
+    t, speaker, *_ = tools(speak=False)
+    assert "--speak" in t.speak("안녕")
+    assert speaker.said == []
+
+
+def test_speak_dry_run_only_shows_text():
+    t, speaker, _, statuses, _ = tools(live=False)
+    assert "Dry run" in t.speak("작업을 시작합니다")
+    assert speaker.said == []
+    assert any("speak:" in s and "작업을 시작합니다" in s for s in statuses)
+
+
+def test_speak_live_speaks():
+    t, speaker, *_ = tools()
+    assert t.speak("완료했어요") == "spoken"
+    assert speaker.said == ["완료했어요"]
+
+
+def test_speak_after_stop_reports_stopped():
+    t, speaker, _, _, guard = tools()
+    t.rt
+    guard.request_stop()
+    assert t.speak("안녕") == STOPPED
+    assert speaker.said == []
+
+
+def test_speech_cut_off_by_stop_reports_stopped():
+    t, *_ = tools(speaker=FakeSpeaker(result="stopped"))
+    assert t.speak("길게 말하기") == STOPPED
+
+
+def test_open_shortcut_live_opens_registered_url():
+    t, _, opened, *_ = tools()
+    assert "opened" in t.open_shortcut("깃허브")
+    assert opened == ["https://github.com"]
+
+
+def test_open_shortcut_ignores_case_and_spaces():
+    t, _, opened, *_ = tools()
+    t.open_shortcut("  github ")
+    assert opened == ["https://github.com/heojaewon1211-spec"]
+
+
+def test_open_shortcut_unknown_name_lists_registered():
+    t, _, opened, *_ = tools()
+    out = t.open_shortcut("https://evil.example")
+    assert opened == [] and "깃허브" in out
+
+
+def test_open_shortcut_none_registered():
+    t, _, opened, *_ = tools(shortcuts={})
+    assert "no shortcuts" in t.open_shortcut("깃허브").lower() and opened == []
+
+
+def test_open_shortcut_dry_run_opens_nothing():
+    t, _, opened, statuses, _ = tools(live=False)
+    assert "Dry run" in t.open_shortcut("깃허브")
+    assert opened == [] and any("open:" in s for s in statuses)
+
+
+def test_open_shortcut_after_stop_reports_stopped():
+    t, _, opened, _, guard = tools()
+    t.rt
+    guard.request_stop()
+    assert t.open_shortcut("깃허브") == STOPPED and opened == []

@@ -7,11 +7,13 @@ stop/takeover guard and overlay, and runs as a dry run unless the server was sta
 
 from __future__ import annotations
 
+import webbrowser
 from dataclasses import dataclass
 
 from .actions import ActionError
 from .config import Config
 from .safety import SafetyGate, Verdict
+from .speech import MAX_SPEAK_CHARS, make_speaker
 
 STOPPED = ("The user pressed Esc twice to stop. Stop now: do not take further actions, "
            "and ask the user what to do next.")
@@ -47,9 +49,13 @@ def build_default_runtime(cfg: Config) -> Runtime:
 
 
 class DirectTools:
-    def __init__(self, cfg: Config, runtime_factory=build_default_runtime) -> None:
+    def __init__(self, cfg: Config, runtime_factory=build_default_runtime,
+                 speaker_factory=make_speaker, opener=webbrowser.open) -> None:
         self.cfg = cfg
         self._factory = runtime_factory
+        self._speaker_factory = speaker_factory
+        self._speaker = None
+        self._opener = opener
         self._rt: Runtime | None = None
         self.gate = SafetyGate(cfg.max_type_chars)
         self.log: list[str] = []
@@ -152,3 +158,55 @@ class DirectTools:
     def status(self, text: str) -> str:
         self.rt.overlay.status(text[:90])
         return "shown"
+
+    def _stopped(self) -> bool:
+        rt = self.rt
+        if rt.guard.stopped:
+            rt.guard.reset()
+            rt.overlay.status("stopped by you")
+            return True
+        return False
+
+    def speak(self, text: str) -> str:
+        if not self.cfg.speak:
+            return "Speech is off. The user can turn it on with speak = true in config or `triple mcp --speak`."
+        if self._stopped():
+            return STOPPED
+        rt = self.rt
+        text = text.strip()[:MAX_SPEAK_CHARS]
+        rt.overlay.status(f"speak: {text}"[:90])
+        if not self.cfg.live:
+            return "Dry run: shown on the user's screen but not spoken."
+        rt.guard.wait_while_user_active(on_pause=lambda: rt.overlay.status("Paused - you have control"))
+        if self._stopped():
+            return STOPPED
+        if self._speaker is None:
+            self._speaker = self._speaker_factory()
+        result = self._speaker.say(text, lambda: rt.guard.stopped)
+        if result == "stopped":
+            rt.guard.reset()
+            return STOPPED
+        return result
+
+    def open_shortcut(self, name: str) -> str:
+        if self._stopped():
+            return STOPPED
+        shortcuts = self.cfg.shortcuts
+        if not shortcuts:
+            return ("No shortcuts are registered. The user can add them under [shortcuts] in Triple's "
+                    "config; do not open sites any other way unless the user asks.")
+        wanted = name.strip().casefold()
+        match = next(((k, v) for k, v in shortcuts.items() if k.strip().casefold() == wanted), None)
+        if match is None:
+            return f"No shortcut named {name!r}. Registered: {', '.join(shortcuts)}."
+        key, url = match
+        rt = self.rt
+        rt.overlay.status(f"open: {key}")
+        self.log.append("open_shortcut")
+        if not self.cfg.live:
+            return f"Dry run: would open {key} ({url}); nothing was opened."
+        rt.guard.wait_while_user_active(on_pause=lambda: rt.overlay.status("Paused - you have control"))
+        if self._stopped():
+            return STOPPED
+        self._opener(url)
+        return f"opened {url}"

@@ -42,6 +42,23 @@ Claude then uses Triple's tools (`screenshot`, `zoom`, `click`, `type_text`, `pr
 the takeover pause and the overlay. The server starts as a **dry run**; to let it really act, add
 `"--live"` to `args` in `.mcp.json` and restart the session.
 
+## Voice
+
+Talk to Claude with Windows voice typing: press **Win+H** in the Claude app's input box and speak.
+Triple adds two tools for the other direction, both dry runs unless the server runs with `--live`, and
+both cut off by Esc twice:
+
+- `speak(text)` reads a short update aloud (up to 200 characters) with Windows' built-in voice, Korean
+  when installed. It is off until you set `speak = true` in the config or add `"--speak"` to `args` in
+  `.mcp.json`.
+- `open_shortcut(name)` opens a site you registered, so *"깃허브 열어줘"* goes straight there. Only
+  names in the config are opened, and only http/https addresses are accepted:
+
+```toml
+[shortcuts]
+"깃허브" = "https://github.com"
+```
+
 ## Design work: PowerPoint
 
 Build slides in code, and use Triple only to look at the result. Clicking through PowerPoint is slow,
@@ -129,7 +146,7 @@ claude mcp add triple -- triple mcp
 ```
 
 Direct tools (Claude is the brain): `screenshot`, `zoom`, `click`, `move`, `drag`, `scroll`,
-`type_text`, `press_key`, `wait`, `annotate`, `confirm`, `show_status`. Task tools (Triple's own API
+`type_text`, `press_key`, `wait`, `annotate`, `confirm`, `show_status`, `speak`, `open_shortcut`. Task tools (Triple's own API
 agent is the brain): `triple_run_task`, `triple_task_status`, `triple_stop`. Everything is a dry run
 unless the server was started with `--live` (or a task passes `live=true`).
 

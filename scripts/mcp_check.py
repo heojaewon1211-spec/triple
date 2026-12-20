@@ -74,8 +74,9 @@ async def run(overlay: bool, shots: int) -> None:
         report("server starts", True, f"{(time.perf_counter() - t0) * 1000:.0f} ms to initialize")
         tools = {t.name for t in (await session.list_tools()).tools}
         expected = {"screenshot", "zoom", "click", "move", "drag", "scroll", "type_text", "press_key", "wait",
-                    "annotate", "confirm", "show_status", "triple_run_task", "triple_task_status", "triple_stop"}
-        report("all 15 tools listed", tools == expected, f"missing {sorted(expected - tools)} extra {sorted(tools - expected)}")
+                    "annotate", "confirm", "show_status", "speak", "open_shortcut",
+                    "triple_run_task", "triple_task_status", "triple_stop"}
+        report("all 17 tools listed", tools == expected, f"missing {sorted(expected - tools)} extra {sorted(tools - expected)}")
 
         print("\n[observe]")
         first = time.perf_counter()
@@ -143,6 +144,9 @@ async def run(overlay: bool, shots: int) -> None:
         await check(session, "annotate", "annotate", {"x": 300, "y": 300, "text": "여기를 누르세요"}, "shown")
         await check(session, "show_status", "show_status", {"text": "테스트 중"}, "shown")
         await check(session, "confirm (no click)", "confirm", {"action": "테스트"}, "declined")
+        await check(session, "speak is off by default", "speak", {"text": "안녕하세요"}, "--speak")
+        await check(session, "open_shortcut with none registered opens nothing", "open_shortcut",
+                    {"name": "깃허브"}, "no shortcuts")
 
         print("\n[task tools]")
         await check(session, "triple_stop with nothing running", "triple_stop", {}, "nothing is running")
