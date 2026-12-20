@@ -173,7 +173,8 @@ class VoiceLoop:
         if running:  # speaking over a running request replaces it
             self.session.interrupt()
             self._turn_done.wait(3)
-        use_instant = self.instant is not None and called and not running
+        worker_busy = self.conductor is not None and self.conductor.busy
+        use_instant = self.instant is not None and called and not running and not worker_busy
         with self._lock:
             self._turn_id += 1
             mine = self._turn_id
@@ -308,7 +309,7 @@ class VoiceLoop:
             return
         now = self._clock()
         if request is None:
-            if self._turn_running:
+            if self._turn_running or (self.conductor is not None and self.conductor.busy):
                 previous, at = self._last_request
                 if now - at <= CONTINUE_SECONDS:  # the rest of a request cut by a pause
                     self.handle(f"{previous} {text}", called=False)

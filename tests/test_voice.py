@@ -503,3 +503,34 @@ def test_follow_ups_do_not_send_another_screenshot():
     loop.screen_jpeg = lambda: b"jpg"
     loop.handle("다음은 저장해줘", called=False)
     assert session.images == [None]
+
+
+class BusyConductor:
+    busy = True
+
+    def __init__(self):
+        self.heard = []
+
+    def hear(self, text):
+        self.heard.append(text)
+
+    def stop_all(self):
+        pass
+
+
+def test_no_instant_command_while_the_worker_acts():
+    loop, session, *_ = live_loop("트리플, 엔터")
+    done = []
+    loop.instant = lambda text: done.append(text) or "엔터"
+    loop.conductor = BusyConductor()
+    loop.on_live_utterance(b"\0" * 32000)
+    assert done == [] and loop.conductor.heard == ["엔터"]
+
+
+def test_background_talk_is_ignored_while_the_worker_acts():
+    loop, session, _, _, clock = live_loop("그거 지워")
+    loop.conductor = BusyConductor()
+    loop.touch()
+    loop._last_request = ("메일 정리", clock.t - 20)
+    loop.on_live_utterance(b"\0" * 32000)
+    assert loop.conductor.heard == []
