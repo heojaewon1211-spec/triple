@@ -180,7 +180,10 @@ def cmd_voice(args) -> int:
 
     from .duplex import TALKER_PROMPT, WORKER_PROMPT, Conductor
 
-    prompt = prompt_file("prompt.txt", WORKER_PROMPT if cfg.voice_duplex else VOICE_PROMPT)
+    from .duplex import worker_prompt
+
+    prompt = prompt_file("prompt.txt", worker_prompt(cfg.live) if cfg.voice_duplex
+                         else VOICE_PROMPT + ("\nMode: LIVE." if cfg.live else "\nMode: DRY RUN: nothing really runs."))
     worker_model = cfg.duplex_worker_model if cfg.voice_duplex else cfg.voice_claude_model
     worker_effort = cfg.duplex_worker_effort if cfg.voice_duplex else cfg.voice_effort
     # A private working folder: no project CLAUDE.md, hooks or settings, and no other conversation to resume.

@@ -53,7 +53,7 @@ def test_transcription_skips_work_already_done():
     m = Model()
     t = Transcriber(factory=lambda name: m, to_audio=lambda b: b)
     assert t.transcribe(b"x") == "안녕"
-    assert m.kw["vad_filter"] is False and m.kw["without_timestamps"] is True
+    assert m.kw["vad_filter"] is True and m.kw["without_timestamps"] is True
     assert m.kw["condition_on_previous_text"] is False and m.kw["beam_size"] == 1
 
 
@@ -118,7 +118,8 @@ def _server(live, **cfg):
 def test_live_actions_return_the_screen_after():
     call = _server(live=True)
     assert call("click", {"x": 1, "y": 1}) == ["text", "image"]
-    assert call("type_text", {"text": "안녕"}) == ["text", "image"]
+    assert call("press_key", {"keys": "Return"}) == ["text", "image"]
+    assert call("type_text", {"text": "안녕"}) == ["text"]  # typing rarely changes the screen
 
 
 def test_dry_run_actions_do_not():
@@ -151,3 +152,45 @@ def test_push_to_talk_only_is_a_choice(tmp_path):
         assert seen.pop("cfg").voice_always is True
     finally:
         cli.cmd_voice = old
+
+
+
+# speed review fixes ------------------------------------------------------------------------
+class Seg(NS):
+    pass
+
+
+def test_cuda_that_fails_at_transcribe_time_falls_back_to_the_cpu():
+    class Broken:
+        def transcribe(self, audio, **kw):
+            raise RuntimeError("Library cublas64_12.dll is not found")
+
+    cpu = Model()
+    t = Transcriber(factory=lambda name: Broken(), to_audio=lambda b: b, cpu_factory=lambda name: cpu)
+    assert t.transcribe(b"x") == "안녕"
+    assert t.transcribe(b"y") == "안녕" and cpu.kw is not None
+
+
+def test_whisper_hallucinations_on_noise_are_dropped():
+    class Noisy:
+        def __init__(self, segs):
+            self.segs = segs
+
+        def transcribe(self, audio, **kw):
+            return iter(self.segs), None
+
+    def run(*segs):
+        return Transcriber(factory=lambda n: Noisy(list(segs)), to_audio=lambda b: b).transcribe(b"x")
+
+    assert run(Seg(text="시청해 주셔서 감사합니다.", no_speech_prob=0.1, avg_logprob=-0.3)) == ""
+    assert run(Seg(text="구독과 좋아요 부탁드립니다", no_speech_prob=0.1, avg_logprob=-0.3)) == ""
+    assert run(Seg(text="메모장", no_speech_prob=0.9, avg_logprob=-1.5)) == ""
+    assert run(Seg(text="메모장 열어줘", no_speech_prob=0.2, avg_logprob=-0.4)) == "메모장 열어줘"
+
+
+@pytest.mark.parametrize("live,word", [(True, "LIVE"), (False, "DRY RUN")])
+def test_worker_prompt_carries_the_mode_and_tool_basics(live, word):
+    from triple.duplex import worker_prompt
+
+    text = worker_prompt(live)
+    assert word in text and "top-left" in text and "zoom" in text and "open_shortcut" in text

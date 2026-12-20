@@ -172,6 +172,17 @@ def whisper_device(cuda_devices: int) -> tuple[str, str]:
     return ("cuda", "float16") if cuda_devices > 0 else ("cpu", "int8")
 
 
+# Phrases Whisper invents on noise or silence (subtitle credits of its training videos).
+HALLUCINATIONS = ("시청해 주셔서 감사합니다", "시청해주셔서 감사합니다", "구독과 좋아요", "구독 좋아요",
+                  "다음 영상에서 만나요", "자막 제공", "자막 by", "thank you for watching", "thanks for watching")
+
+
+def _cpu_whisper(name: str):
+    from faster_whisper import WhisperModel
+
+    return WhisperModel(name, device="cpu", compute_type="int8")
+
+
 def _whisper(name: str):
     from faster_whisper import WhisperModel
 
@@ -182,18 +193,27 @@ def _whisper(name: str):
     except Exception:  # noqa: BLE001 - no CUDA build or driver
         cuda = 0
     device, compute = whisper_device(cuda)
+    if device == "cpu":
+        return _cpu_whisper(name)
     try:
-        return WhisperModel(name, device=device, compute_type=compute)
-    except Exception:  # noqa: BLE001 - a CUDA library missing at load time: fall back to the CPU
-        return WhisperModel(name, device="cpu", compute_type="int8")
+        model = WhisperModel(name, device=device, compute_type=compute)
+        import numpy
+
+        # CUDA libraries load lazily: run once now so a missing cuBLAS/cuDNN shows up here, not later.
+        list(model.transcribe(numpy.zeros(8000, dtype=numpy.float32), beam_size=1)[0])
+        return model
+    except Exception:  # noqa: BLE001 - no usable CUDA: the CPU it is
+        return _cpu_whisper(name)
 
 
 class Transcriber:
     """Local Whisper (faster-whisper). The model loads on first use; `small` is about 460 MB once."""
 
-    def __init__(self, model: str = "small", language: str = "ko", factory=_whisper, to_audio=_pcm_to_float) -> None:
+    def __init__(self, model: str = "small", language: str = "ko", factory=_whisper, to_audio=_pcm_to_float,
+                 cpu_factory=_cpu_whisper) -> None:
         self.model_name, self.language = model, language
-        self._factory, self._to_audio = factory, to_audio
+        self._factory, self._to_audio, self._cpu_factory = factory, to_audio, cpu_factory
+        self._on_cpu = False
         self._model = None
         self._lock = threading.Lock()
 
@@ -204,9 +224,32 @@ class Transcriber:
 
     def transcribe(self, audio: bytes) -> str:
         self.load()
-        # The audio is one utterance already cut by Triple's own detector: skip Whisper's VAD, timestamps
-        # and context, which only cost time here.
+        try:
+            segments = self._run(audio)
+        except Exception:  # noqa: BLE001 - e.g. a CUDA library that fails only now
+            if self._on_cpu:
+                raise
+            with self._lock:
+                self._model, self._on_cpu = self._cpu_factory(self.model_name), True
+            segments = self._run(audio)
+        text = " ".join(seg.text.strip() for seg in segments if self._real(seg))
+        plain = text.replace(" ", "").lower()
+        if any(h.replace(" ", "").lower() in plain for h in HALLUCINATIONS) and len(plain) < 40:
+            return ""
+        return text
+
+    def _run(self, audio: bytes) -> list:
+        # beam 1 and no timestamps or carried-over context: one short utterance, as fast as possible.
+        # Whisper's own VAD stays on: it turns coughs, typing and music into nothing, not invented words.
         segments, _info = self._model.transcribe(self._to_audio(audio), language=self.language, beam_size=1,
-                                                 vad_filter=False, without_timestamps=True,
+                                                 vad_filter=True, without_timestamps=True,
                                                  condition_on_previous_text=False)
-        return " ".join(seg.text.strip() for seg in segments if seg.text.strip())
+        return list(segments)
+
+    @staticmethod
+    def _real(seg) -> bool:
+        if not seg.text.strip():
+            return False
+        no_speech = getattr(seg, "no_speech_prob", 0.0) or 0.0
+        logprob = getattr(seg, "avg_logprob", 0.0) or 0.0
+        return not (no_speech > 0.6 and logprob < -1.0)

@@ -95,7 +95,7 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         "Triple lets you see and operate this Windows desktop while the user watches. "
         f"Mode: {mode}.\n"
         "Start with screenshot. All coordinates are pixels in the latest screenshot (origin top-left). "
-        "Use zoom to read small text. In live mode click, type_text, press_key, scroll and drag return the "
+        "Use zoom to read small text. In live mode click, press_key, scroll and drag return the "
         "screen right after the action: use it instead of calling screenshot again. "
         "Call confirm before anything consequential (sending, posting, submitting, deleting, purchasing, "
         "installing, changing settings) and only continue if it says approved. Never type passwords, "
@@ -156,9 +156,9 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         return with_screen(direct.scroll(x, y, direction, amount))
 
     @server.tool()
-    def type_text(text: str):
-        """Type text at the current keyboard focus (up to 1000 characters). Returns the screen after."""
-        return with_screen(direct.type_text(text))
+    def type_text(text: str) -> str:
+        """Type text at the current keyboard focus (up to 1000 characters)."""
+        return direct.type_text(text)  # typing rarely changes the screen: no picture, less plan usage
 
     @server.tool()
     def press_key(keys: str, repeat: int = 1):
