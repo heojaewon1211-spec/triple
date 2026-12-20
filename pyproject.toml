@@ -19,6 +19,7 @@ dependencies = [
 [project.optional-dependencies]
 mcp = ["mcp>=1.0"]
 dev = ["pytest>=8"]
+design = ["python-pptx>=1.0"]
 
 [project.scripts]
 triple = "triple.cli:main"

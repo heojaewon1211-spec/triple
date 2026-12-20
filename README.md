@@ -42,6 +42,34 @@ Claude then uses Triple's tools (`screenshot`, `zoom`, `click`, `type_text`, `pr
 the takeover pause and the overlay. The server starts as a **dry run**; to let it really act, add
 `"--live"` to `args` in `.mcp.json` and restart the session.
 
+## Design work: PowerPoint
+
+Build slides in code, and use Triple only to look at the result. Clicking through PowerPoint is slow,
+fragile (coordinates, Korean IME, pop-ups) and hard to redo; a generated deck is exact and repeatable,
+and the visual check catches what code cannot see, such as overflowing text or misplaced boxes.
+
+```powershell
+.\.venv\Scripts\pip install -e ".[design]"   # python-pptx
+```
+
+Then ask Claude in Claude Code, for example: *"python-pptx로 Triple 소개 5장짜리 16:9 발표자료 만들고,
+파워포인트로 열어서 트리플로 한 장씩 확인해줘"*. The loop is:
+
+1. Claude writes a python-pptx script and runs it to save `deck.pptx`.
+2. Claude opens it with its own shell (`start "" deck.pptx`), not by clicking.
+3. With Triple: `screenshot`, then `press_key "Page_Down"` to step through the slides, `zoom` for small text.
+4. Anything wrong is fixed in the script and the deck is generated again.
+
+Notes:
+
+- python-pptx's default template is 4:3. Setting a 16:9 slide size leaves the template's placeholders in
+  4:3 positions, so start from a 16:9 `.pptx` template (`Presentation("template.pptx")`) or place text
+  boxes yourself.
+- Use clicking in PowerPoint only for what python-pptx cannot do (animations, SmartArt), and keep it to
+  a few steps.
+- Figma is on hold: drawing through the Figma MCP server needs a paid Figma plan; the Starter plan hits
+  its MCP call limit within a few calls.
+
 ## Use it with the Claude API
 
 Sign in to the Claude API with `ant auth login`, or set `ANTHROPIC_API_KEY`.
