@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "triple": {
+      "command": ".venv/Scripts/python.exe",
+      "args": ["-m", "triple", "mcp"]
+    }
+  }
+}

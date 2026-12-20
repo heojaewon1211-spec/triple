@@ -11,7 +11,7 @@ from . import __version__
 from .config import Config, default_config_path, load_config, validate
 
 
-def build_runtime(cfg: Config, teach: bool = False):
+def build_runtime(cfg: Config, teach: bool = False, interactive: bool = True):
     """Wire up screen, guard, executor, overlay and Claude client."""
     import anthropic
 
@@ -26,7 +26,7 @@ def build_runtime(cfg: Config, teach: bool = False):
     guard.start()
     executor = Executor(screen.geometry, on_inject=guard.mark_injected, should_stop=lambda: guard.stopped)
     g = screen.geometry
-    overlay = make_overlay(cfg.overlay, g.left, g.top, g.width, g.height)
+    overlay = make_overlay(cfg.overlay, g.left, g.top, g.width, g.height, interactive=interactive)
     agent = Agent(cfg, anthropic.Anthropic(), screen, executor, overlay, guard, teach=teach)
     return agent, guard, overlay
 

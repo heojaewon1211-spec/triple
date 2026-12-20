@@ -50,22 +50,31 @@ def _make_click_through(widget_id: int) -> None:
 
 
 class BaseOverlay:
-    """Console fallback used when the overlay is off or Tk is unavailable."""
+    """Console fallback used when the overlay is off or Tk is unavailable.
+
+    Messages go to stderr: under `triple mcp`, stdout and stdin carry the MCP protocol. For the same
+    reason a non-interactive overlay never reads stdin; it declines confirmations instead.
+    """
+
+    interactive = True
 
     def start(self) -> None: ...
     def close(self) -> None: ...
 
     def status(self, text: str) -> None:
-        print(f"[triple] {text}", flush=True)
+        print(f"[triple] {text}", file=sys.stderr, flush=True)
 
     def mark(self, x: int, y: int, label: str = "", color: str = _ACCENT, seconds: float = 1.5) -> None: ...
 
     def annotate(self, x: int, y: int, text: str, seconds: float = 6.0) -> None:
-        print(f"[triple] (at {x},{y}) {text}", flush=True)
+        print(f"[triple] (at {x},{y}) {text}", file=sys.stderr, flush=True)
 
     def clear(self) -> None: ...
 
     def confirm(self, message: str, seconds: float, proceed_on_timeout: bool = False) -> bool:
+        if not self.interactive:
+            print(f"[triple] declined (no overlay to ask on): {message}", file=sys.stderr, flush=True)
+            return False
         try:
             answer = input(f"[triple] Allow: {message}? [y/N] ")
         except EOFError:
@@ -73,6 +82,8 @@ class BaseOverlay:
         return answer.strip().lower() in {"y", "yes"}
 
     def ask_task(self) -> str | None:
+        if not self.interactive:
+            return None
         try:
             return input("[triple] Task: ").strip() or None
         except EOFError:
@@ -278,13 +289,16 @@ class Overlay(BaseOverlay):
         return result["task"]
 
 
-def make_overlay(enabled: bool, left: int, top: int, width: int, height: int) -> BaseOverlay:
+def make_overlay(enabled: bool, left: int, top: int, width: int, height: int,
+                 interactive: bool = True) -> BaseOverlay:
+    fallback = BaseOverlay()
+    fallback.interactive = interactive
     if not enabled:
-        return BaseOverlay()
+        return fallback
     overlay = Overlay(left, top, width, height)
     try:
         overlay.start()
     except RuntimeError as exc:
         print(f"[triple] {exc}; using the console instead", file=sys.stderr)
-        return BaseOverlay()
+        return fallback
     return overlay

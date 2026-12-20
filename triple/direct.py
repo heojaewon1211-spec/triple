@@ -1,0 +1,154 @@
+"""Direct tools: Triple's screen, input, overlay and safety gate, driven by Claude inside the Claude app.
+
+Here the brain is Claude itself (Claude Code / the Claude desktop app, on the user's own Claude plan),
+talking to Triple over MCP. No API key is needed. Every action still goes through Triple's safety gate,
+stop/takeover guard and overlay, and runs as a dry run unless the server was started with --live.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from .actions import ActionError
+from .config import Config
+from .safety import SafetyGate, Verdict
+
+STOPPED = ("The user pressed Esc twice to stop. Stop now: do not take further actions, "
+           "and ask the user what to do next.")
+
+_BUTTONS = {
+    ("left", 1): "left_click", ("left", 2): "double_click", ("left", 3): "triple_click",
+    ("right", 1): "right_click", ("middle", 1): "middle_click",
+}
+
+
+@dataclass
+class Runtime:
+    screen: object
+    executor: object
+    overlay: object
+    guard: object
+
+
+def build_default_runtime(cfg: Config) -> Runtime:
+    from .actions import Executor
+    from .guard import Guard
+    from .overlay import make_overlay
+    from .screen import Screen
+
+    screen = Screen(long_edge=cfg.screenshot_long_edge, monitor_index=cfg.monitor)
+    guard = Guard()
+    guard.start()
+    executor = Executor(screen.geometry, on_inject=guard.mark_injected, should_stop=lambda: guard.stopped)
+    g = screen.geometry
+    # stdin/stdout belong to MCP, so never fall back to console prompts here.
+    overlay = make_overlay(cfg.overlay, g.left, g.top, g.width, g.height, interactive=False)
+    return Runtime(screen, executor, overlay, guard)
+
+
+class DirectTools:
+    def __init__(self, cfg: Config, runtime_factory=build_default_runtime) -> None:
+        self.cfg = cfg
+        self._factory = runtime_factory
+        self._rt: Runtime | None = None
+        self.gate = SafetyGate(cfg.max_type_chars)
+        self.log: list[str] = []
+
+    @property
+    def rt(self) -> Runtime:
+        if self._rt is None:
+            self._rt = self._factory(self.cfg)
+            mode = "live" if self.cfg.live else "dry run"
+            self._rt.overlay.status(f"{mode} - Claude is connected")
+        return self._rt
+
+    def close(self) -> None:
+        if self._rt is not None:
+            self._rt.overlay.close()
+            self._rt.guard.close()
+            self._rt = None
+
+    # observation ---------------------------------------------------------------
+    def screenshot(self):
+        return self.rt.screen.screenshot()
+
+    def zoom(self, x0: float, y0: float, x1: float, y1: float):
+        return self.rt.screen.zoom([x0, y0, x1, y1])
+
+    # actions ---------------------------------------------------------------------
+    def _act(self, name: str, params: dict) -> str:
+        rt = self.rt
+        if rt.guard.stopped:
+            rt.guard.reset()
+            rt.overlay.status("stopped by you")
+            return STOPPED
+        decision = self.gate.check(name, params)
+        if decision.verdict is Verdict.BLOCK:
+            return f"Blocked by Triple's safety gate: {decision.reason}. Do not try to work around it."
+        if decision.verdict is Verdict.CONFIRM:
+            proceed = self.cfg.confirm_timeout_action == "proceed"
+            if not rt.overlay.confirm(decision.reason, self.cfg.confirm_seconds, proceed):
+                return f"The user declined: {decision.reason}. Do not do this; ask the user instead."
+
+        coord = params.get("coordinate") or params.get("start_coordinate")
+        if coord:
+            label = name if self.cfg.live else f"dry run: {name}"
+            rt.overlay.mark(*rt.screen.geometry.to_screen(*coord), label=label)
+        self.log.append(name)
+        if not self.cfg.live:
+            return ("Dry run: shown on the user's screen but not executed, so the screen will not change. "
+                    "Continue planning the next steps.")
+        rt.guard.wait_while_user_active(on_pause=lambda: rt.overlay.status("Paused - you have control"))
+        if rt.guard.stopped:
+            rt.guard.reset()
+            return STOPPED
+        try:
+            return rt.executor.run(name, params)
+        except ActionError as exc:
+            if rt.guard.stopped:
+                rt.guard.reset()
+                return STOPPED
+            return f"Error: {exc}"
+
+    def click(self, x: float, y: float, button: str = "left", clicks: int = 1, modifiers: str = "") -> str:
+        name = _BUTTONS.get((button, clicks))
+        if name is None:
+            return f"Error: unsupported button/clicks combination: {button} x{clicks}"
+        params = {"coordinate": [x, y]}
+        if modifiers:
+            params["text"] = modifiers
+        return self._act(name, params)
+
+    def move(self, x: float, y: float) -> str:
+        return self._act("mouse_move", {"coordinate": [x, y]})
+
+    def drag(self, x0: float, y0: float, x1: float, y1: float) -> str:
+        return self._act("left_click_drag", {"start_coordinate": [x0, y0], "coordinate": [x1, y1]})
+
+    def scroll(self, x: float, y: float, direction: str = "down", amount: int = 3) -> str:
+        return self._act("scroll", {"coordinate": [x, y], "scroll_direction": direction, "scroll_amount": amount})
+
+    def type_text(self, text: str) -> str:
+        return self._act("type", {"text": text})
+
+    def press_key(self, keys: str, repeat: int = 1) -> str:
+        return self._act("key", {"text": keys, "repeat": repeat})
+
+    def wait(self, seconds: float) -> str:
+        return self._act("wait", {"duration": seconds})
+
+    # talking to the user -----------------------------------------------------------
+    def annotate(self, x: float, y: float, text: str) -> str:
+        rt = self.rt
+        rt.overlay.annotate(*rt.screen.geometry.to_screen(x, y), text[:200])
+        return "shown"
+
+    def confirm(self, action: str) -> str:
+        proceed = self.cfg.confirm_timeout_action == "proceed"
+        if self.rt.overlay.confirm(action, self.cfg.confirm_seconds, proceed):
+            return "approved"
+        return "declined: do not do this; ask the user what to do instead"
+
+    def status(self, text: str) -> str:
+        self.rt.overlay.status(text[:90])
+        return "shown"

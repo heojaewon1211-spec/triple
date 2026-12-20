@@ -29,9 +29,22 @@ py -3 -m venv .venv
 .\.venv\Scripts\triple doctor
 ```
 
-Sign in to the Claude API with `ant auth login`, or set `ANTHROPIC_API_KEY`.
+## Use it inside Claude (no API key)
 
-## Use
+Triple can be driven by Claude in the Claude desktop app (Code tab) or Claude Code, on your own Claude
+plan. The repo ships a [`.mcp.json`](.mcp.json) that registers Triple as an MCP server:
+
+1. Install as above, then open this folder in a new Claude Code session and approve the `triple` server.
+2. Ask, for example: *"트리플로 메모장 열어서 장보기 목록 써줘"*.
+
+Claude then uses Triple's tools (`screenshot`, `zoom`, `click`, `type_text`, `press_key`, `scroll`,
+`drag`, `annotate`, `confirm`, ...). Each action still goes through the safety gate, the Esc Esc stop,
+the takeover pause and the overlay. The server starts as a **dry run**; to let it really act, add
+`"--live"` to `args` in `.mcp.json` and restart the session.
+
+## Use it with the Claude API
+
+Sign in to the Claude API with `ant auth login`, or set `ANTHROPIC_API_KEY`.
 
 ```powershell
 # Dry run (default): Claude plans and the overlay shows each action, but nothing is clicked.
@@ -87,8 +100,10 @@ virtual machine or a user account with minimal privileges.
 claude mcp add triple -- triple mcp
 ```
 
-Tools: `triple_observe`, `triple_run_task`, `triple_task_status`, `triple_stop`. Tasks are dry runs
-unless `live=true`.
+Direct tools (Claude is the brain): `screenshot`, `zoom`, `click`, `move`, `drag`, `scroll`,
+`type_text`, `press_key`, `wait`, `annotate`, `confirm`, `show_status`. Task tools (Triple's own API
+agent is the brain): `triple_run_task`, `triple_task_status`, `triple_stop`. Everything is a dry run
+unless the server was started with `--live` (or a task passes `live=true`).
 
 ## Development
 
