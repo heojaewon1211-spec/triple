@@ -84,6 +84,36 @@ def triad(cx: float, cy: float, spread: float, angle: float) -> list[tuple[float
              cy + spread * math.sin(angle + k * 2 * math.pi / 3 - math.pi / 2)) for k in range(3)]
 
 
+def companion_look(state: str, live: bool) -> tuple[str, str]:
+    """Colour and motion of the companion by state (the three dots beside the pointer)."""
+    styles = {"listening": "rings", "transcribing": "spin", "thinking": "spin", "working": "trail",
+              "paused": "still", "error": "shake", "done": "check", "live": "follow"}
+    style = styles.get(state, "follow")
+    if state in ("paused", "error", "done"):
+        return PALETTE[state], style
+    if state in ("listening", "transcribing", "live"):
+        return PALETTE["live"], style
+    return (PALETTE["live"] if live else PALETTE["dry"]), style
+
+
+def ring_radii(level: float, t: float) -> list[float]:
+    """Two rings that swell with the voice and breathe a little on their own."""
+    r = 13 + 46 * min(max(level, 0.0), 0.6) + 2 * math.sin(t * 6)
+    return [r, r + 9]
+
+
+def shake_offsets(amp: int = 7) -> list[int]:
+    """One short shake, then still: what an error does."""
+    return [amp, -amp, amp - 2, -(amp - 2), 3, -3, 0]
+
+
+def trail(path: list[tuple[float, float]], n: int = 4) -> list[tuple[float, float, float]]:
+    """The last `n` positions of a flight, the oldest the smallest: the dots' trail."""
+    pts = path[-n:]
+    k = len(pts)
+    return [(x, y, 1.2 + 2.4 * (i + 1) / k) for i, (x, y) in enumerate(pts)]
+
+
 # Windows window styles ----------------------------------------------------------------------
 def _toplevel_hwnd(widget_id: int) -> int:
     import ctypes
@@ -138,6 +168,8 @@ class BaseOverlay:
     def set_state(self, state: str) -> None:
         self.state = state
 
+    def set_level(self, level: float) -> None: ...
+
     def status(self, text: str) -> None:
         print(f"[triple] {text}", file=sys.stderr, flush=True)
 
@@ -189,6 +221,9 @@ class Overlay(BaseOverlay):
         self._cursor_gen = 0
         self._cursor_at: tuple[float, float] | None = None
         self._cursor_items: list[int] = []
+        self._companion_items: list[int] = []
+        self._level = 0.0
+        self._state_at = time.monotonic()
 
     # lifecycle ---------------------------------------------------------------
     def start(self) -> None:
@@ -230,6 +265,7 @@ class Overlay(BaseOverlay):
             self._glyph_at = (0.0, 0.0)
             root.after(30, self._pump)
             root.after(60, self._spin)
+            root.after(50, self._companion)
         except Exception as exc:  # noqa: BLE001 - reported to the caller
             self._failed = exc
             self._ready.set()
@@ -288,8 +324,51 @@ class Overlay(BaseOverlay):
         self._post(self._draw_status)
 
     def set_state(self, state: str) -> None:
+        if state != self.state:
+            self._state_at = time.monotonic()
         super().set_state(state)
         self._post(self._draw_status)
+
+    def set_level(self, level: float) -> None:
+        """The voice's loudness (0..1) while listening: the companion's rings follow it."""
+        self._level = level
+
+    # the companion ---------------------------------------------------------------------
+    def _companion(self) -> None:
+        try:
+            self._draw_companion()
+        finally:
+            if self._root is not None:
+                self._root.after(50, self._companion)
+
+    def _draw_companion(self) -> None:
+        c = self._canvas
+        for item in self._companion_items:
+            c.delete(item)
+        self._companion_items = []
+        state, age = self.state, time.monotonic() - self._state_at
+        hidden = (state in ("working", "stopped", "idle") or (state == "done" and age > 1.6)
+                  or (state == "error" and age > 4) or self._cursor_items)
+        if hidden:
+            return
+        px, py = self._root.winfo_pointerxy()
+        x, y = self._local(px + 24, py + 26)
+        color, style = companion_look(state, self.live)
+        items = []
+        if style == "shake":
+            offs = shake_offsets()
+            x += offs[min(int(age / 0.05), len(offs) - 1)]
+        if style == "rings":
+            for r in ring_radii(self._level, age):
+                items.append(c.create_oval(x - r, y - r, x + r, y + r, outline=color, width=2))
+        if style == "check":
+            items.append(c.create_oval(x - 12, y - 12, x + 12, y + 12, fill=PALETTE["ink"], outline=color, width=2))
+            items.append(c.create_line(x - 6, y, x - 1, y + 5, x + 7, y - 5, fill=color, width=3, capstyle="round"))
+        else:
+            angle = age * 4 if style == "spin" else 2.1
+            items += self._dots(x, y, 7, angle, 3.6, color, hollow=not self.live and state not in
+                                ("listening", "transcribing", "live", "paused", "error"))
+        self._companion_items = items
 
     def status(self, text: str) -> None:
         super().status(text)
@@ -337,6 +416,7 @@ class Overlay(BaseOverlay):
         self._cursor_gen += 1
         gen = self._cursor_gen
         sx, sy = self._cursor_at or (tx - 60, ty - 60)
+        path: list[tuple[float, float]] = []
         n = flight_frames(self.flight_seconds)
         frames = [("fly", i / n) for i in range(1, n + 1)] + [("close", i / 3) for i in range(1, 4)] \
             + [("ring", i / 9) for i in range(1, 10)]
@@ -351,7 +431,10 @@ class Overlay(BaseOverlay):
                 ease = 1 - (1 - t) ** 3
                 if phase == "fly":
                     cx, cy = sx + (tx - sx) * ease, sy + (ty - sy) * ease
-                    self._cursor_items = self._dots(cx, cy, 16, ease * 2.1, 5, color, hollow)
+                    path.append((cx, cy))
+                    self._cursor_items = [c.create_oval(px - r, py - r, px + r, py + r, fill=color, outline="")
+                                          for px, py, r in trail(path[:-1])]
+                    self._cursor_items += self._dots(cx, cy, 16, ease * 2.1, 5, color, hollow)
                 elif phase == "close":
                     self._cursor_items = self._dots(tx, ty, 16 - 11 * ease, 2.1, 5, color, hollow)
                 else:

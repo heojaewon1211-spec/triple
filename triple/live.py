@@ -63,6 +63,7 @@ class EnergyVAD:
         self.calibrate_frames = calibrate_ms // frame_ms
         self.echo = echo
         self.floor = 0.005
+        self.level = 0.0
         self._pending = b""
         self._pre: deque[bytes] = deque(maxlen=max(self.start_frames, pre_ms // frame_ms))
         self._loud = 0
@@ -91,6 +92,7 @@ class EnergyVAD:
 
     def _frame(self, frame: bytes) -> list[tuple]:
         level = self._level(frame)
+        self.level = level  # read by the overlay's listening rings
         self._seen += 1
         if self._seen <= self.calibrate_frames:  # learn the room before listening
             self.floor += (level - self.floor) * 0.3

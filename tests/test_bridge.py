@@ -136,3 +136,24 @@ def test_lines_are_json():
     emit = json_emitter(lines.append)
     emit({"event": "heard", "text": "안녕"})
     assert json.loads(lines[0]) == {"event": "heard", "text": "안녕"}
+
+
+class Pill:
+    def __init__(self):
+        self.states = []
+
+    def set_state(self, s):
+        self.states.append(s)
+
+    def status(self, t):
+        pass
+
+
+def test_the_companion_shows_what_the_bridge_hears():
+    out, speech, listener, clock, pill = [], Speech(), Listener(), Clock(), Pill()
+    b = Bridge(Config(), out.append, Words("트리플, 메모장"), speech, lambda a, c: listener,
+               run_async=lambda fn: fn(), clock=clock, overlay=pill)
+    b.command("live on")
+    b.on_start()
+    b.on_utterance(b"x")
+    assert pill.states[:3] == ["live", "listening", "transcribing"]

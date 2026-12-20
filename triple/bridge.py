@@ -29,6 +29,10 @@ from .live import is_echo, wake
 ECHO_MEMORY_SECONDS = 30
 
 
+_SHOWN = {"live": "live", "listening": "listening", "transcribing": "transcribing", "off": "stopped",
+          "idle": "stopped"}
+
+
 def json_emitter(write: Callable[[str], None]) -> Callable[[dict], None]:
     lock = threading.Lock()
 
@@ -44,17 +48,27 @@ def _spawn(fn: Callable[[], None]) -> None:
 
 
 class Bridge:
+    def _emit(self, event: dict) -> None:
+        if self.overlay is not None and event.get("event") == "state" and event.get("state") in _SHOWN:
+            try:
+                self.overlay.set_state(_SHOWN[event["state"]])
+            except Exception:  # noqa: BLE001 - the companion is decoration
+                pass
+        self._raw_emit(event)
+
     def __init__(self, cfg, emit: Callable[[dict], None], transcriber, speech, listener_factory,
                  run_async: Callable[[Callable[[], None]], None] = _spawn, clock: Callable[[], float] = time.monotonic,
-                 capture: Callable[[float], bytes | None] | None = None) -> None:
+                 capture: Callable[[float], bytes | None] | None = None, overlay=None) -> None:
         self.cfg = cfg
-        self.emit = emit
+        self._raw_emit = emit
+        self.emit = self._emit
         self.transcriber = transcriber
         self.speech = speech
         self.listener = listener_factory(self.on_start, self.on_utterance)
         self._run_async = run_async
         self._clock = clock
         self._capture = capture
+        self.overlay = overlay  # Triple's companion beside the pointer, when there is a screen
         self._active_at = float("-inf")
         self._spoken: deque[tuple[float, str]] = deque(maxlen=50)
         self._lock = threading.Lock()
@@ -171,8 +185,23 @@ def run(cfg) -> int:
             return LiveListener(EnergyVAD(end_ms=cfg.live_end_ms, echo=lambda: not speech.idle()),
                                 on_start, on_utterance, stream_factory=factory)
 
+        overlay = None
+        if cfg.overlay:
+            from .overlay import make_overlay
+            from .screen import Screen
+
+            g = Screen(monitor_index=cfg.monitor).geometry
+            overlay = make_overlay(True, g.left, g.top, g.width, g.height, interactive=False, pill_at="bottom")
         bridge = Bridge(cfg, emit, transcriber, speech, listener,
-                        capture=lambda timeout: capture_utterance(factory, timeout, lambda: False))
+                        capture=lambda timeout: capture_utterance(factory, timeout, lambda: False), overlay=overlay)
+        if overlay is not None:
+            def levels():
+                while True:
+                    vad = getattr(bridge.listener, "vad", None)
+                    overlay.set_level(getattr(vad, "level", 0.0))
+                    time.sleep(0.05)
+
+            threading.Thread(target=levels, daemon=True).start()
         threading.Thread(target=transcriber.load, daemon=True).start()
         if hasattr(speaker, "warm"):
             threading.Thread(target=speaker.warm, daemon=True).start()

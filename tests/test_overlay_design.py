@@ -69,3 +69,33 @@ def test_listening_and_transcribing_are_the_users_turn(live):
 
 def test_live_state():
     assert mode_style(False, "live") == ("라이브", PALETTE["live"])
+
+
+# the companion -------------------------------------------------------------------------------
+from triple.overlay import companion_look, ring_radii, shake_offsets, trail  # noqa: E402
+
+
+def test_the_companion_looks_different_in_each_state():
+    looks = {s: companion_look(s, live=True) for s in
+             ("live", "listening", "transcribing", "thinking", "working", "paused", "error", "done")}
+    assert looks["paused"][0] == PALETTE["paused"] and looks["error"][0] == PALETTE["error"]
+    assert looks["done"][0] == PALETTE["done"] and looks["listening"][1] == "rings"
+    assert looks["thinking"][1] == "spin" and looks["done"][1] == "check" and looks["error"][1] == "shake"
+    assert companion_look("working", live=False)[0] == PALETTE["dry"]
+
+
+def test_rings_follow_the_voice():
+    quiet, loud = ring_radii(0.0, 0.0), ring_radii(0.5, 0.0)
+    assert len(quiet) == 2 and loud[0] > quiet[0]
+
+
+def test_one_shake_then_still():
+    offs = shake_offsets()
+    assert offs[-1] == 0 and max(offs) > 0 > min(offs) and len(offs) >= 6
+
+
+def test_trail_shrinks_behind_the_dots():
+    pts = trail([(0, 0), (10, 0), (20, 0), (30, 0)], n=3)
+    assert [p[:2] for p in pts] == [(10, 0), (20, 0), (30, 0)]
+    radii = [p[2] for p in pts]
+    assert radii == sorted(radii)
