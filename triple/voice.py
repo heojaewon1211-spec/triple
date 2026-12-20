@@ -9,11 +9,15 @@ from __future__ import annotations
 
 import threading
 import time
+from collections import deque
 from typing import Callable
 
 from .claude_session import TextDelta, ToolUse, TurnEnd
 from .hearing import is_stop
+from .live import is_echo, wake
 from .speech import SentenceSplitter
+
+ECHO_MEMORY_SECONDS = 30
 
 MIN_SECONDS = 0.3
 
@@ -42,7 +46,8 @@ def _spawn(fn: Callable[[], None]) -> None:
 
 class VoiceLoop:
     def __init__(self, cfg, session, recorder, transcriber, speech, overlay, guard,
-                 run_async: Callable[[Callable[[], None]], None] = _spawn) -> None:
+                 run_async: Callable[[Callable[[], None]], None] = _spawn,
+                 clock: Callable[[], float] = time.monotonic) -> None:
         self.cfg = cfg
         self.session = session
         self.recorder = recorder
@@ -58,6 +63,10 @@ class VoiceLoop:
         self._lock = threading.Lock()
         self._listening = False  # the key is held: replies stay quiet so the mic hears only the user
         self._recording = False
+        self._clock = clock
+        self.live = False
+        self._active_at = float("-inf")  # when Triple last spoke or finished: opens the follow-up window
+        self._spoken: deque[tuple[float, str]] = deque(maxlen=50)
 
     # hold to talk -------------------------------------------------------------------
     def on_hotkey_down(self) -> None:
@@ -166,6 +175,7 @@ class VoiceLoop:
                 for sentence in splitter.flush():
                     last = sentence
                     self._say(sentence)
+                self.touch()
                 if event.ok:
                     self.overlay.set_state("done")
                     self.overlay.status(last[:80] or "끝났어요")
@@ -177,8 +187,66 @@ class VoiceLoop:
                 return
 
     def _say(self, sentence: str) -> None:
+        self.touch()
+        self._spoken.append((self._clock(), sentence))
         if self.cfg.voice_speak_replies and not self._listening:
             self.speech.say(sentence)
+
+    # live mode ------------------------------------------------------------------------
+    def touch(self) -> None:
+        """Triple just spoke or finished: a follow-up in the next few seconds needs no wake word."""
+        self._active_at = self._clock()
+
+    def recent_spoken(self) -> list[str]:
+        cutoff = self._clock() - ECHO_MEMORY_SECONDS
+        return [s for t, s in self._spoken if t >= cutoff]
+
+    def _show_live_idle(self) -> None:
+        if self.live:
+            self.overlay.set_state("live")
+            self.overlay.status("라이브 - '트리플'이라고 부르고 말씀하세요")
+
+    def set_live(self, on: bool) -> None:
+        self.live = on
+        if on:
+            self._show_live_idle()
+        else:
+            self.overlay.set_state("done")
+            self.overlay.status("라이브 꺼짐 - 키를 누른 채로 말하세요")
+
+    def on_live_start(self) -> None:
+        """The voice detector heard speech start: if Triple is talking, it stops (barge-in)."""
+        self.speech.cut()
+        self.overlay.set_state("listening")
+        self.overlay.status("듣는 중")
+
+    def on_live_utterance(self, audio: bytes) -> None:
+        self.overlay.set_state("transcribing")
+        self.overlay.status("받아 적는 중")
+        self._run_async(lambda: self._after_live(audio))
+
+    def _after_live(self, audio: bytes) -> None:
+        try:
+            text = self.transcriber.transcribe(audio).strip()
+        except Exception as exc:  # noqa: BLE001
+            self._fail(f"음성 인식 오류: {exc}")
+            return
+        if not text or is_echo(text, self.recent_spoken()):
+            self._show_live_idle()
+            return
+        in_window = self._clock() - self._active_at <= self.cfg.live_window_seconds
+        request = wake(text)
+        if request is None:
+            if not in_window:  # not for Triple
+                self._show_live_idle()
+                return
+            request = text
+        if request == "":
+            self._say("네?")
+            self.overlay.set_state("live")
+            self.overlay.status("네, 말씀하세요")
+            return
+        self.handle(request)
 
     def _fail(self, detail: str, message: str | None = None) -> None:
         self.overlay.set_state("error")
@@ -194,6 +262,9 @@ class VoiceLoop:
         def loop():
             while True:
                 self.poll_stop()
+                idle = getattr(self.speech, "idle", None)
+                if idle is not None and not idle():
+                    self.touch()  # the follow-up window counts from the end of Triple's speech
                 time.sleep(0.05)
 
         threading.Thread(target=loop, name="triple-voice-stop", daemon=True).start()

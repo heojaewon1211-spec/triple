@@ -50,6 +50,10 @@ class Config:
     voice_model: str = "small"
     voice_language: str = "ko"
     voice_speak_replies: bool = True
+    # Live mode (triple voice --always): toggle key, and how long after Triple spoke a follow-up
+    # needs no "트리플".
+    live_hotkey: str = "<ctrl>+<shift>+l"
+    live_window_seconds: float = 10.0
 
     def with_overrides(self, **kwargs) -> "Config":
         clean = {k: v for k, v in kwargs.items() if v is not None}

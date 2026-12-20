@@ -65,3 +65,7 @@ def test_triad_is_an_equilateral_triangle_around_the_center():
 def test_listening_and_transcribing_are_the_users_turn(live):
     assert mode_style(live, "listening") == ("듣는 중", PALETTE["live"])
     assert mode_style(live, "transcribing") == ("받아 적는 중", PALETTE["live"])
+
+
+def test_live_state():
+    assert mode_style(False, "live") == ("라이브", PALETTE["live"])

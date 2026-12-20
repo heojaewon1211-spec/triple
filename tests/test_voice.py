@@ -233,3 +233,85 @@ def test_missing_microphone_is_reported_not_fatal():
     assert pill.states[-1] == "error" and any("마이크" in s for s in speech.said)
     loop.on_hotkey_up()  # releasing after a failed start sends nothing
     assert loop.session.sent == []
+
+
+# Live mode ------------------------------------------------------------------------------
+class Clock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+def live_loop(text, turns=()):
+    session, speech, pill, guard, clock = FakeSession(*turns), FakeSpeech(), Pill(), Guard(), Clock()
+    loop = VoiceLoop(Config(live_window_seconds=10), session, FakeRecorder(), FakeTranscriber(text), speech, pill,
+                     guard, run_async=lambda fn: fn(), clock=clock)
+    loop.set_live(True)
+    return loop, session, speech, pill, clock
+
+
+def test_live_ignores_speech_that_does_not_call_triple():
+    loop, session, *_ = live_loop("오늘 날씨 좋다")
+    loop.on_live_utterance(b"\0" * 32000)
+    assert session.sent == []
+
+
+def test_live_takes_a_request_that_calls_triple():
+    loop, session, *_ = live_loop("트리플, 메모장 열어줘")
+    loop.on_live_utterance(b"\0" * 32000)
+    assert session.sent == ["메모장 열어줘"]
+
+
+def test_live_follow_up_inside_the_window_needs_no_wake_word():
+    loop, session, _, _, clock = live_loop("트리플 메모장 열어줘", turns=[[TurnEnd(True, "")], [TurnEnd(True, "")]])
+    loop.on_live_utterance(b"\0" * 32000)
+    clock.t += 5
+    loop.transcriber.text = "글자 크게 해줘"
+    loop.on_live_utterance(b"\0" * 32000)
+    assert session.sent == ["메모장 열어줘", "글자 크게 해줘"]
+    clock.t += 30
+    loop.transcriber.text = "이건 혼잣말"
+    loop.on_live_utterance(b"\0" * 32000)
+    assert session.sent == ["메모장 열어줘", "글자 크게 해줘"]
+
+
+def test_bare_call_answers_and_opens_the_window():
+    loop, session, speech, _, clock = live_loop("트리플!")
+    loop.on_live_utterance(b"\0" * 32000)
+    assert session.sent == [] and speech.said == ["네?"]
+    clock.t += 3
+    loop.transcriber.text = "계산기 열어줘"
+    loop.on_live_utterance(b"\0" * 32000)
+    assert session.sent == ["계산기 열어줘"]
+
+
+def test_triples_own_voice_is_not_a_request():
+    turn = [TextDelta("메모장을 열게요. "), TurnEnd(True, "")]
+    loop, session, *_ = live_loop("트리플 메모장 열어줘", turns=[turn])
+    loop.on_live_utterance(b"\0" * 32000)
+    loop.transcriber.text = "메모장을 열게요"  # the speakers, heard by the mic, inside the window
+    loop.on_live_utterance(b"\0" * 32000)
+    assert session.sent == ["메모장 열어줘"]
+
+
+def test_talking_over_triple_cuts_its_speech():
+    loop, _, speech, pill, _ = live_loop("x")
+    loop.on_live_start()
+    assert speech.cuts == 1 and pill.states[-1] == "listening"
+
+
+def test_stop_word_in_the_window_stops():
+    loop, session, speech, pill, clock = live_loop("트리플 메모장")
+    loop.on_live_utterance(b"\0" * 32000)
+    loop.transcriber.text = "멈춰"
+    loop.on_live_utterance(b"\0" * 32000)
+    assert session.interrupts >= 1 and pill.states[-1] == "stopped"
+
+
+def test_turning_live_off():
+    loop, _, _, pill, _ = live_loop("x")
+    assert pill.states[-1] == "live"
+    loop.set_live(False)
+    assert loop.live is False and pill.states[-1] != "live"
