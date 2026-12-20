@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sys
 import tomllib
+from urllib.parse import urlsplit
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
@@ -43,6 +44,8 @@ class Config:
     max_type_chars: int = 1000
     extra_instructions: str = ""
     allowed_apps: tuple[str, ...] = field(default_factory=tuple)
+    # Sites `open_shortcut` may open, by name: {"깃허브": "https://github.com"}. http/https only.
+    shortcuts: dict[str, str] = field(default_factory=dict)
 
     def with_overrides(self, **kwargs) -> "Config":
         clean = {k: v for k, v in kwargs.items() if v is not None}
@@ -66,6 +69,8 @@ def load_config(path: Path | None = None) -> Config:
     values = {k: v for k, v in data.items() if k in known}
     if "allowed_apps" in values:
         values["allowed_apps"] = tuple(values["allowed_apps"])
+    if "shortcuts" in values:
+        values["shortcuts"] = {str(k): str(v) for k, v in values["shortcuts"].items()}
     cfg = replace(cfg, **values)
     validate(cfg)
     return cfg
@@ -86,3 +91,7 @@ def validate(cfg: Config) -> None:
         raise ValueError("keep_tool_results must be >= 0")
     if not 640 <= cfg.screenshot_long_edge <= 2576:
         raise ValueError("screenshot_long_edge must be between 640 and 2576")
+    for name, url in cfg.shortcuts.items():
+        parts = urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.netloc:
+            raise ValueError(f"shortcut {name!r} must be an http(s) address with a host, got {url!r}")

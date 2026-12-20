@@ -40,6 +40,7 @@ def _cfg_from_args(args) -> Config:
         monitor=args.monitor,
         live=True if args.live else None,
         overlay=False if args.no_overlay else None,
+        speak=True if getattr(args, "speak", False) else None,
     )
     validate(cfg)
     return cfg
@@ -175,6 +176,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--live", action="store_true", help="actually click and type (default: dry run)")
         p.add_argument("--teach", action="store_true", help="only point at things on screen; never act")
         p.add_argument("--no-overlay", action="store_true")
+        p.add_argument("--speak", action="store_true", help="let the speak tool read updates aloud")
 
     p_run = sub.add_parser("run", help="run one task")
     p_run.add_argument("task")

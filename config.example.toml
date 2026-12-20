@@ -13,3 +13,9 @@ hotkey = "<ctrl>+<shift>+<space>"
 overlay = true
 max_type_chars = 1000
 extra_instructions = ""
+speak = false              # true lets the MCP speak tool read updates aloud (or: triple mcp --speak)
+
+# Sites the MCP open_shortcut tool may open, by name. http/https only.
+# [shortcuts]
+# "깃허브" = "https://github.com"
+# "유튜브" = "https://www.youtube.com"
