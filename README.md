@@ -52,14 +52,17 @@ triple daemon --live
 | Ctrl+Shift+Space (daemon) | Opens the task box; pressing it again during a task stops it |
 | Esc twice within 1 second | Stops the task immediately |
 | Move the mouse or type | Pauses; resumes 2 seconds after you stop |
-| Cancel on the pill | Skips that consequential action |
+| Cancel on the pill (or no click) | Skips that consequential action |
 
 ## Safety
 
 - **Dry run by default.** Pass `--live` or set `live = true` to act.
 - **Confirmation pill.** Claude must call `request_confirmation` before sending, posting, submitting,
   deleting, purchasing, installing or changing settings. The pill counts down (4 s by default) and
-  you can Cancel or run it Now.
+  you can Cancel or run it Now. If nobody clicks, it cancels; set `confirm_timeout_action = "proceed"`
+  to have it go ahead instead.
+- **Bounded context.** Older screenshots are cleared on the server once a run grows past 60K input
+  tokens, keeping the 8 most recent tool results (`keep_tool_results`, `context_trigger_tokens`).
 - **Safety gate.** Win+L, Ctrl+Alt+Del and Ctrl+Shift+Esc are never sent. Alt+F4, Ctrl+W, Ctrl+Q,
   Win+R, Win+X and Shift+Delete always ask. Typed text that looks like a recursive delete, disk format,
   encoded PowerShell or piped download-and-run asks first. Text over 1,000 characters is refused.

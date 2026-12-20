@@ -26,6 +26,12 @@ class Config:
     live: bool = False
     # Seconds the confirmation pill counts down before a consequential action.
     confirm_seconds: float = 4.0
+    # What happens when the countdown ends without a click: "cancel" (safe) or "proceed".
+    confirm_timeout_action: str = "cancel"
+    # Server-side context editing: once the prompt passes `context_trigger_tokens`, older tool
+    # results (screenshots) are cleared, keeping the most recent `keep_tool_results`. 0 turns it off.
+    keep_tool_results: int = 8
+    context_trigger_tokens: int = 60000
     # Long edge of screenshots sent to the model (1080p is a good balance).
     screenshot_long_edge: int = 1920
     hotkey: str = "<ctrl>+<shift>+<space>"
@@ -70,5 +76,9 @@ def validate(cfg: Config) -> None:
         raise ValueError("max_steps must be >= 1")
     if not 0 <= cfg.confirm_seconds <= 60:
         raise ValueError("confirm_seconds must be between 0 and 60")
+    if cfg.confirm_timeout_action not in ("cancel", "proceed"):
+        raise ValueError('confirm_timeout_action must be "cancel" or "proceed"')
+    if cfg.keep_tool_results < 0:
+        raise ValueError("keep_tool_results must be >= 0")
     if not 640 <= cfg.screenshot_long_edge <= 2576:
         raise ValueError("screenshot_long_edge must be between 640 and 2576")

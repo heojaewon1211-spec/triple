@@ -15,6 +15,7 @@ from .screen import image_block
 
 TOOLSET = "computer"
 BETAS = ["server-side-fallback-2026-07-01", "thinking-display-updates-2026-08-18"]
+CONTEXT_BETA = "context-management-2025-06-27"
 OBSERVE_ONLY = {"screenshot", "zoom", "cursor_position", "wait"}
 
 CUSTOM_TOOLS = [
@@ -155,9 +156,18 @@ class Agent:
             messages=messages,
             thinking={"type": "adaptive", "display": "updates"},
             output_config={"effort": self.cfg.effort},
-            betas=BETAS,
+            betas=list(BETAS),
             fallbacks="default",
         )
+        if self.cfg.keep_tool_results > 0:
+            # Cleared on the server; our own history stays append-only.
+            params["betas"].append(CONTEXT_BETA)
+            params["context_management"] = {"edits": [{
+                "type": "clear_tool_uses_20250919",
+                "trigger": {"type": "input_tokens", "value": self.cfg.context_trigger_tokens},
+                "keep": {"type": "tool_uses", "value": self.cfg.keep_tool_results},
+                "exclude_tools": ["request_confirmation"],
+            }]}
         with self.client.beta.messages.stream(**params) as stream:
             # Watch for Esc Esc while the response streams in; leaving the block closes the stream.
             for _event in stream:
@@ -179,6 +189,10 @@ class Agent:
             res["is_error"] = True
         return res
 
+    def _confirm(self, message: str) -> bool:
+        proceed = self.cfg.confirm_timeout_action == "proceed"
+        return self.overlay.confirm(message, self.cfg.confirm_seconds, proceed)
+
     def _computer(self, name: str, params: dict) -> list[dict]:
         if name == "screenshot":
             return [image_block(self.screen.screenshot())]
@@ -194,7 +208,7 @@ class Agent:
         if decision.verdict is Verdict.BLOCK:
             raise ActionError(f"blocked by Triple's safety gate: {decision.reason}")
         if decision.verdict is Verdict.CONFIRM:
-            if not self.overlay.confirm(decision.reason, self.cfg.confirm_seconds):
+            if not self._confirm(decision.reason):
                 raise ActionError(f"the user declined: {decision.reason}")
 
         point = self._screen_point(params.get("coordinate"))
@@ -210,7 +224,7 @@ class Agent:
     def _custom(self, name: str, params: dict) -> list[dict]:
         if name == "request_confirmation":
             action = str(params.get("action", "continue"))
-            ok = self.overlay.confirm(action, self.cfg.confirm_seconds)
+            ok = self._confirm(action)
             text = "approved" if ok else "declined: do not do this; ask the user what to do instead"
             return [{"type": "text", "text": text}]
         if name == "annotate":

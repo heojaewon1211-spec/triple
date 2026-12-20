@@ -120,8 +120,8 @@ class RecordingOverlay(BaseOverlay):
     def status(self, text):
         pass
 
-    def confirm(self, message, seconds):
-        self.confirms.append(message)
+    def confirm(self, message, seconds, proceed_on_timeout=False):
+        self.confirms.append((message, proceed_on_timeout))
         return self.approve
 
 
@@ -196,6 +196,23 @@ def test_agent_runs_batch_and_finishes():
     req = client.requests[0]
     assert req["tools"][0] == {"type": "computer_toolset_20260801"}
     assert req["fallbacks"] == "default"
+    edit = req["context_management"]["edits"][0]
+    assert edit["type"] == "clear_tool_uses_20250919" and edit["keep"]["value"] == 8
+    assert "context-management-2025-06-27" in req["betas"]
+
+
+def test_context_editing_can_be_turned_off():
+    client = FakeClient([resp("end_turn", text("hi"))])
+    Agent(Config(keep_tool_results=0), client, FakeScreen(), FakeExecutor(), RecordingOverlay(), Guard()).run("x")
+    assert "context_management" not in client.requests[0]
+    assert "context-management-2025-06-27" not in client.requests[0]["betas"]
+
+
+def test_confirm_timeout_action_validated(tmp_path):
+    p = tmp_path / "c.toml"
+    p.write_text('confirm_timeout_action = "maybe"\n', encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_config(p)
 
 
 def test_batch_without_screenshot_gets_one_attached():
@@ -234,7 +251,7 @@ def test_declined_confirmation():
         resp("end_turn", text("Did not send.")),
     ], approve=False)
     agent.run("send")
-    assert ov.confirms == ["send the email"]
+    assert ov.confirms == [("send the email", False)]  # cancels on timeout by default
     result = client.requests[1]["messages"][-1]["content"][0]
     assert "declined" in result["content"][0]["text"]
     assert "toolset_name" not in result

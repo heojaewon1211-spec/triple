@@ -65,7 +65,7 @@ class BaseOverlay:
 
     def clear(self) -> None: ...
 
-    def confirm(self, message: str, seconds: float) -> bool:
+    def confirm(self, message: str, seconds: float, proceed_on_timeout: bool = False) -> bool:
         try:
             answer = input(f"[triple] Allow: {message}? [y/N] ")
         except EOFError:
@@ -199,8 +199,8 @@ class Overlay(BaseOverlay):
         self._post(lambda: (self._canvas.delete("all"), self._status_items.clear()))
 
     # dialogs -------------------------------------------------------------------
-    def confirm(self, message: str, seconds: float) -> bool:
-        """Countdown pill: proceeds when the countdown ends, unless the user presses Cancel."""
+    def confirm(self, message: str, seconds: float, proceed_on_timeout: bool = False) -> bool:
+        """Countdown pill with Cancel / Now. When the countdown ends it cancels, or proceeds if asked to."""
         done = threading.Event()
         result = {"ok": False}
 
@@ -232,9 +232,10 @@ class Overlay(BaseOverlay):
                     return
                 left_s = deadline - time.monotonic()
                 if left_s <= 0:
-                    finish(True)
+                    finish(proceed_on_timeout)
                     return
-                text.config(text=f"About to {message}\nRunning in {left_s:0.1f}s")
+                then = "Running" if proceed_on_timeout else "Cancelling"
+                text.config(text=f"About to {message}\n{then} in {left_s:0.1f}s")
                 win.after(100, tick)
 
             win.update_idletasks()
