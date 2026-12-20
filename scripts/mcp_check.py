@@ -94,7 +94,7 @@ async def run(overlay: bool, shots: int) -> None:
             return
         w, h, nbytes = image_size(res)
         report("screenshot round trip", True,
-               f"{w}x{h}, {nbytes / 1024:.0f} KB PNG, median {statistics.median(times):.0f} ms, "
+               f"{w}x{h}, {nbytes / 1024:.0f} KB image, median {statistics.median(times):.0f} ms, "
                f"max {max(times):.0f} ms over {shots}")
         await check(session, "zoom", "zoom", {"x0": 0, "y0": 0, "x1": 200, "y1": 100},
                     lambda r: (image_size(r) is not None, str(image_size(r))))

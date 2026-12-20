@@ -17,6 +17,23 @@ It brings together three ideas, hence the name:
 Triple is an independent project. It is not affiliated with OpenAI or the Freefall project, and it
 contains no code from either.
 
+## Quick start (Windows)
+
+After installing (below), double-click **`Triple.cmd`**: Triple listens all the time and answers when you
+say **"트리플, ..."**. It shows what it would do but clicks nothing. **`Triple-Live.cmd`** really acts.
+
+| Say or press | What happens |
+| --- | --- |
+| "트리플, 메모장 열고 안녕이라고 써줘" | Claude (your plan, no API key) does it while telling you what it does |
+| "트리플, 스크롤 내려" | Instant: done at once, without Claude |
+| "트리플, 설정 어디서 바꿔?" | Claude points: draws a box or an arrow on the screen |
+| Talk while Triple speaks | It stops talking and listens |
+| Ctrl+Shift+Space (hold) | Talk without saying "트리플" |
+| Ctrl+Shift+T | Type a request instead of saying it |
+| Ctrl+Shift+L | Turn always-listening on or off |
+| "멈춰" or Esc twice | Stop everything |
+| Move the mouse or type | Triple pauses and lets you work |
+
 ## Install
 
 Requires Windows 10 2004 or later and Python 3.10+.

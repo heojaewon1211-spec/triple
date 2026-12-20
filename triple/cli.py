@@ -201,6 +201,7 @@ def cmd_voice(args) -> int:
     loop.watch_stop()
     hotkey = HoldHotkey(cfg.hotkey, loop.on_hotkey_down, loop.on_hotkey_up)
     live_key = HoldHotkey(cfg.live_hotkey, lambda: loop.set_live(not loop.live), lambda: None)
+    type_key = HoldHotkey(cfg.type_hotkey, loop.type_request, lambda: None)
 
     threading.Thread(target=session.warm, daemon=True).start()  # Claude and the MCP server start meanwhile
     overlay.set_state("thinking")
@@ -208,6 +209,7 @@ def cmd_voice(args) -> int:
     transcriber.load()
     hotkey.start()
     live_key.start()
+    type_key.start()
     keys = cfg.hotkey.replace("<", "").replace(">", "")
     live_keys = cfg.live_hotkey.replace("<", "").replace(">", "")
     if args.always:
@@ -217,7 +219,8 @@ def cmd_voice(args) -> int:
         overlay.status(f"{keys} 를 누른 채로 말하세요 ({live_keys}: 라이브)")
     mode = "live" if cfg.live else "dry run"
     print(f"[triple] voice, {mode}, on your Claude plan (no API key). Hold {keys} and talk, or press "
-          f"{live_keys} for hands-free live listening (say '트리플, ...'); Esc twice stops; Ctrl+C here quits.")
+          f"{live_keys} for hands-free live listening (say '트리플, ...'), "
+          f"{cfg.type_hotkey.replace('<', '').replace('>', '')} to type instead; Esc twice stops; Ctrl+C here quits.")
     try:
         while True:
             time.sleep(0.5)
@@ -226,6 +229,7 @@ def cmd_voice(args) -> int:
     finally:
         hotkey.close()
         live_key.close()
+        type_key.close()
         if loop.listener is not None:
             loop.listener.stop()
         session.close()

@@ -234,6 +234,15 @@ class VoiceLoop:
         if self.cfg.voice_speak_replies and not self._listening:
             self.speech.say(sentence)
 
+    def type_request(self) -> None:
+        """Switch to typing: a box opens on screen; Enter sends what was typed like a spoken request."""
+        def ask():
+            text = self.overlay.ask_task()
+            if text and text.strip():
+                self.handle(text.strip(), called=True)
+
+        self._run_async(ask)  # never block the keyboard hook while the box is open
+
     # live mode ------------------------------------------------------------------------
     def touch(self) -> None:
         """Triple just spoke or finished: a follow-up in the next few seconds needs no wake word."""

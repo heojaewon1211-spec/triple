@@ -51,7 +51,7 @@ class EnergyVAD:
     speakers does not barge in on itself.
     """
 
-    def __init__(self, rate: int = 16000, frame_ms: int = 30, start_ms: int = 150, end_ms: int = 700,
+    def __init__(self, rate: int = 16000, frame_ms: int = 30, start_ms: int = 150, end_ms: int = 540,
                  pre_ms: int = 300, max_s: float = 30, calibrate_ms: int = 300, echo_start_ms: int = 400,
                  echo: Callable[[], bool] = lambda: False) -> None:
         self.frame_bytes = rate * frame_ms // 1000 * 2

@@ -482,3 +482,17 @@ def test_a_failed_screenshot_still_sends_the_request():
     loop.screen_jpeg = broken
     loop.handle("메모장 열어줘")
     assert session.sent == ["메모장 열어줘"] and session.images == [None]
+
+
+def test_typing_a_request_instead_of_saying_it():
+    loop, session, _, pill, _ = make_loop()
+    pill.ask_task = lambda: "메모장 열어줘"
+    loop.type_request()
+    assert session.sent == ["메모장 열어줘"]
+
+
+def test_closing_the_typing_box_does_nothing():
+    loop, session, _, pill, _ = make_loop()
+    pill.ask_task = lambda: None
+    loop.type_request()
+    assert session.sent == []
