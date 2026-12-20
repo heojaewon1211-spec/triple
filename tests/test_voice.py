@@ -496,3 +496,10 @@ def test_closing_the_typing_box_does_nothing():
     pill.ask_task = lambda: None
     loop.type_request()
     assert session.sent == []
+
+
+def test_follow_ups_do_not_send_another_screenshot():
+    loop, session, *_ = make_loop()
+    loop.screen_jpeg = lambda: b"jpg"
+    loop.handle("다음은 저장해줘", called=False)
+    assert session.images == [None]

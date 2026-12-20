@@ -52,9 +52,9 @@ class Config:
     voice_speak_replies: bool = True
     # Live mode (triple voice --always): toggle key, and how long after Triple spoke a follow-up
     # needs no "트리플".
-    live_hotkey: str = "<ctrl>+<shift>+l"
+    live_hotkey: str = "<ctrl>+<alt>+l"
     # Opens a box to type a request instead of saying it.
-    type_hotkey: str = "<ctrl>+<shift>+t"
+    type_hotkey: str = "<ctrl>+<alt>+t"
     live_window_seconds: float = 10.0
     # The Claude model the voice conversation runs on (a Claude Code alias): fast first.
     voice_claude_model: str = "haiku"

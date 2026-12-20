@@ -6,7 +6,7 @@ if not exist ".venv\Scripts\triple.exe" (
   echo Triple is not installed yet. In this folder run:
   echo   py -3 -m venv .venv
   echo   .venv\Scripts\pip install -e ".[mcp,voice]"
-  echo   claude   (sign in once with your Claude plan)
+  echo   claude   - sign in once with your Claude plan
   pause
   exit /b 1
 )

@@ -26,7 +26,7 @@ def build_runtime(cfg: Config, teach: bool = False, interactive: bool = True):
     guard = Guard()
     guard.start()
     executor = Executor(screen.geometry, on_inject=guard.mark_injected, should_stop=lambda: guard.stopped,
-                        move_seconds=MOUSE_SPEEDS[cfg.mouse_speed])
+                        move_seconds=MOUSE_SPEEDS[cfg.mouse_speed], should_yield=guard.user_active)
     g = screen.geometry
     overlay = make_overlay(cfg.overlay, g.left, g.top, g.width, g.height, interactive=interactive,
                            flight_seconds=MOUSE_SPEEDS[cfg.mouse_speed])
@@ -160,10 +160,10 @@ def cmd_voice(args) -> int:
                                                              model=cfg.voice_claude_model), cwd=work)
 
     g = Screen(long_edge=cfg.screenshot_long_edge, monitor_index=cfg.monitor).geometry
-    from .actions import MOUSE_SPEEDS as _SPEEDS
+    from .actions import MOUSE_SPEEDS
 
     overlay = make_overlay(cfg.overlay, g.left, g.top, g.width, g.height, interactive=False, pill_at="bottom",
-                           flight_seconds=_SPEEDS[cfg.mouse_speed])
+                           flight_seconds=MOUSE_SPEEDS[cfg.mouse_speed])
     overlay.set_mode(cfg.live)
     guard = Guard()
     guard.start()
@@ -177,13 +177,13 @@ def cmd_voice(args) -> int:
     loop.listener = LiveListener(EnergyVAD(echo=lambda: not speech.idle()), loop.on_live_start,
                                  loop.on_live_utterance)
     # Instant commands ("스크롤 내려") run here through Triple's own tools and safety gate.
-    from .actions import MOUSE_SPEEDS, Executor
+    from .actions import Executor
     from .direct import DirectTools, Runtime
     from .instant import make_instant_runner
 
     screen = Screen(long_edge=cfg.screenshot_long_edge, monitor_index=cfg.monitor)
     executor = Executor(screen.geometry, on_inject=guard.mark_injected, should_stop=lambda: guard.stopped,
-                        move_seconds=MOUSE_SPEEDS[cfg.mouse_speed])
+                        move_seconds=MOUSE_SPEEDS[cfg.mouse_speed], should_yield=guard.user_active)
     direct = DirectTools(cfg, lambda c: Runtime(screen, executor, overlay, guard))
     w, h = screen.geometry.shot_size
     loop.instant = make_instant_runner(direct, (w / 2, h / 2))
@@ -193,8 +193,11 @@ def cmd_voice(args) -> int:
         def screen_jpeg() -> bytes:
             # A fresh capture object per call: requests run on worker threads.
             buf = io.BytesIO()
-            Screen(long_edge=cfg.screenshot_long_edge, monitor_index=cfg.monitor).screenshot().convert("RGB").save(
-                buf, format="JPEG", quality=cfg.jpeg_quality)
+            shot = Screen(long_edge=cfg.screenshot_long_edge, monitor_index=cfg.monitor)
+            try:
+                shot.screenshot().convert("RGB").save(buf, format="JPEG", quality=cfg.jpeg_quality)
+            finally:
+                shot.close()
             return buf.getvalue()
 
         loop.screen_jpeg = screen_jpeg

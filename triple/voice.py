@@ -182,19 +182,19 @@ class VoiceLoop:
                     self.overlay.status(done)
                     return  # no touch(): a key press does not open a follow-up window
             self._last_request = (text, self._clock())
-            self._turn(text)
+            self._turn(text, with_screen=called)
         finally:
             with self._lock:
                 if self._turn_id == mine:  # a newer turn owns the state now
                     self._turn_running = False
                     self._turn_done.set()
 
-    def _turn(self, text: str) -> None:
+    def _turn(self, text: str, with_screen: bool = True) -> None:
         self.overlay.set_state("thinking")
         self.overlay.status(f"“{text[:60]}”")
         splitter, last = SentenceSplitter(), ""
         images = None
-        if self.screen_jpeg is not None:
+        if self.screen_jpeg is not None and with_screen:  # follow-ups reuse the picture Claude already has
             try:
                 images = [self.screen_jpeg()]
             except Exception:  # noqa: BLE001 - without the picture Claude can still take a screenshot

@@ -152,3 +152,70 @@ def test_drawing_tools_are_listed():
                            direct_factory=lambda c: Runtime(None, None, BaseOverlay(), Guard()))
     names = {t.name for t in asyncio.run(server.list_tools())}
     assert {"highlight", "arrow"} <= names
+
+
+# review fixes -----------------------------------------------------------------------------
+from pathlib import Path  # noqa: E402
+
+from triple.actions import ActionError  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+@pytest.mark.parametrize("name", ["Triple.cmd", "Triple-Live.cmd"])
+def test_launcher_block_has_no_bare_parentheses(name):
+    lines = (ROOT / name).read_text(encoding="ascii").splitlines()
+    start = next(i for i, l in enumerate(lines) if l.startswith("if not exist"))
+    end = next(i for i in range(start + 1, len(lines)) if lines[i].strip() == ")")
+    for line in lines[start + 1:end]:
+        stripped = line.replace("^(", "").replace("^)", "")
+        assert "(" not in stripped and ")" not in stripped, line
+
+
+def test_the_glide_gives_way_when_the_user_takes_the_mouse():
+    m = Mouse()
+    calls = {"n": 0}
+
+    def user_active():
+        calls["n"] += 1
+        return calls["n"] > 3
+
+    ex = Executor(Geometry(0, 0, 1000, 1000, 1.0), mouse=m, keyboard=object(), move_seconds=0.2,
+                  should_yield=user_active)
+    with pytest.raises(ActionError, match="took"):
+        ex._move([900, 900])
+    assert m.path[-1] != (900, 900) and len(m.path) <= 4
+
+
+def test_a_drag_glides_once_then_moves_straight():
+    import time as _t
+
+    class DragMouse(Mouse):
+        def press(self, b):
+            pass
+
+        def release(self, b):
+            pass
+
+    m = DragMouse()
+    ex = Executor(Geometry(0, 0, 1000, 1000, 1.0), mouse=m, keyboard=object(), move_seconds=0.2)
+    start = _t.monotonic()
+    ex.run("left_click_drag", {"start_coordinate": [100, 100], "coordinate": [500, 500]})
+    assert _t.monotonic() - start < 0.2 + 12 * 0.03 + 0.3
+    assert m.path[-1] == (500, 500)
+
+
+def test_hotkeys_avoid_common_app_shortcuts():
+    cfg = Config()
+    assert cfg.type_hotkey == "<ctrl>+<alt>+t" and cfg.live_hotkey == "<ctrl>+<alt>+l"
+
+
+def test_screen_capture_can_be_closed():
+    from triple.screen import Screen
+
+    closed = []
+    s = Screen.__new__(Screen)
+    s._mss = type("M", (), {"close": lambda self: closed.append(1)})()
+    s.close()
+    s.close()
+    assert closed == [1]

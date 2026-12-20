@@ -29,8 +29,8 @@ say **"트리플, ..."**. It shows what it would do but clicks nothing. **`Tripl
 | "트리플, 설정 어디서 바꿔?" | Claude points: draws a box or an arrow on the screen |
 | Talk while Triple speaks | It stops talking and listens |
 | Ctrl+Shift+Space (hold) | Talk without saying "트리플" |
-| Ctrl+Shift+T | Type a request instead of saying it |
-| Ctrl+Shift+L | Turn always-listening on or off |
+| Ctrl+Alt+T | Type a request instead of saying it |
+| Ctrl+Alt+L | Turn always-listening on or off |
 | "멈춰" or Esc twice | Stop everything |
 | Move the mouse or type | Triple pauses and lets you work |
 
@@ -84,7 +84,7 @@ claude                                  # once: sign in with your Claude plan, t
 
 ### Live mode: no key to hold
 
-`triple voice --always`, or **Ctrl+Shift+L** while it runs, keeps the microphone open. Triple answers only
+`triple voice --always`, or **Ctrl+Alt+L** while it runs, keeps the microphone open. Triple answers only
 when it is called: start with **"트리플"** ("트리플, 메모장 열어줘", "트리플아 ..."). For 10 seconds after
 Triple speaks or finishes, a follow-up needs no "트리플". Saying just "트리플" gets "네?" and opens that
 window. Talk while Triple speaks and it stops talking at once.
@@ -97,6 +97,8 @@ window. Talk while Triple speaks and it stops talking at once.
 - **Instant commands** skip Claude and run at once, through the same dry run and safety gate:
   스크롤 내려/올려, 뒤로 가, 앞으로 가, 새로고침, 새 탭, 다음 탭, 이전 탭, 복사, 붙여넣기, 전체 선택,
   되돌리기, 엔터. Anything longer ("스크롤 내려서 로그인 눌러줘") goes to Claude.
+- Your screen goes with each request you start by name, push-to-talk or typing (not with follow-ups),
+  so Claude can act at once. Turn it off with `voice_attach_screen = false`.
 - Claude Code and Triple's MCP server start together with `triple voice`, and replies are read by one
   voice process that stays open, so sentences follow each other without pauses.
 - `live_hotkey` and `live_window_seconds` in the config change the toggle key and the follow-up window.
