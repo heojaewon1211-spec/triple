@@ -315,3 +315,34 @@ def test_turning_live_off():
     assert pill.states[-1] == "live"
     loop.set_live(False)
     assert loop.live is False and pill.states[-1] != "live"
+
+
+class FakeListener:
+    def __init__(self):
+        self.running, self.starts, self.stops = False, 0, 0
+
+    def start(self):
+        self.running, self.starts = True, self.starts + 1
+
+    def stop(self):
+        self.running, self.stops = False, self.stops + 1
+
+
+def test_live_switches_the_listener():
+    loop, *_ = live_loop("x")
+    li = FakeListener()
+    loop.listener = li
+    loop.set_live(False)
+    loop.set_live(True)
+    assert li.running and li.starts == 1 and li.stops == 1
+
+
+def test_push_to_talk_pauses_live_listening_and_resumes_it():
+    loop, session, *_ = live_loop("메모장 열어줘")
+    li = FakeListener()
+    loop.listener = li
+    li.running = True
+    loop.on_hotkey_down()
+    assert not li.running
+    loop.on_hotkey_up()
+    assert li.running and session.sent == ["메모장 열어줘"]  # push-to-talk needs no wake word

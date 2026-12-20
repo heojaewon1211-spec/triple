@@ -113,3 +113,40 @@ class EnergyVAD:
             audio, self._speech, self._loud = b"".join(self._speech), None, 0
             return [("end", audio)]
         return []
+
+
+class LiveListener:
+    """Keeps the microphone open and hands each utterance to `on_utterance`, on the audio thread."""
+
+    def __init__(self, vad: EnergyVAD, on_start: Callable[[], None], on_utterance: Callable[[bytes], None],
+                 stream_factory=None, rate: int = 16000) -> None:
+        self.vad = vad
+        self._on_start, self._on_utterance = on_start, on_utterance
+        if stream_factory is None:
+            from .hearing import _default_stream
+
+            stream_factory = _default_stream(rate)
+        self._factory = stream_factory
+        self._stream = None
+
+    @property
+    def running(self) -> bool:
+        return self._stream is not None
+
+    def _callback(self, indata, frames, time_info, status) -> None:
+        for event in self.vad.feed(bytes(indata)):
+            if event[0] == "start":
+                self._on_start()
+            else:
+                self._on_utterance(event[1])
+
+    def start(self) -> None:
+        if self._stream is None:
+            self._stream = self._factory(self._callback)
+            self._stream.start()
+
+    def stop(self) -> None:
+        stream, self._stream = self._stream, None
+        if stream is not None:
+            stream.stop()
+            stream.close()

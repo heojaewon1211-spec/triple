@@ -65,12 +65,17 @@ class VoiceLoop:
         self._recording = False
         self._clock = clock
         self.live = False
+        self.listener = None  # LiveListener, when live mode is available
+        self._resume_live = False
         self._active_at = float("-inf")  # when Triple last spoke or finished: opens the follow-up window
         self._spoken: deque[tuple[float, str]] = deque(maxlen=50)
 
     # hold to talk -------------------------------------------------------------------
     def on_hotkey_down(self) -> None:
         self.speech.cut()  # talking over the reply silences it
+        if self.listener is not None and self.listener.running:  # one capture at a time
+            self.listener.stop()
+            self._resume_live = True
         self._listening = True
         try:
             self.recorder.start()
@@ -85,9 +90,11 @@ class VoiceLoop:
     def on_hotkey_up(self) -> None:
         self._listening = False
         if not self._recording:
+            self._resume_listener()
             return
         self._recording = False
         audio, seconds = self.recorder.stop()
+        self._resume_listener()
         if seconds < MIN_SECONDS:
             self.overlay.set_state("stopped")
             self.overlay.status("너무 짧아요 - 키를 누른 채로 말해 주세요")
@@ -95,6 +102,14 @@ class VoiceLoop:
         self.overlay.set_state("transcribing")
         self.overlay.status("받아 적는 중")
         self._run_async(lambda: self._after_recording(audio))
+
+    def _resume_listener(self) -> None:
+        if self._resume_live and self.listener is not None and self.live:
+            self._resume_live = False
+            try:
+                self.listener.start()
+            except Exception as exc:  # noqa: BLE001
+                self._fail(f"{exc}", "마이크를 다시 열 수 없어요. 마이크 연결을 확인해 주세요.")
 
     def _after_recording(self, audio: bytes) -> None:
         try:
@@ -208,6 +223,13 @@ class VoiceLoop:
 
     def set_live(self, on: bool) -> None:
         self.live = on
+        if self.listener is not None:
+            try:
+                self.listener.start() if on else self.listener.stop()
+            except Exception as exc:  # noqa: BLE001 - runs from the keyboard hook
+                self.live = False
+                self._fail(f"{exc}", "마이크를 열 수 없어요. 마이크 연결과 Windows 마이크 권한을 확인해 주세요.")
+                return
         if on:
             self._show_live_idle()
         else:

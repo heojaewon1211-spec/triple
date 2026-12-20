@@ -83,3 +83,37 @@ def test_echo():
     assert is_echo("메모장 을 열게 요!", recent)
     assert not is_echo("계산기 열어줘", recent)
     assert not is_echo("메모장 열어줘", [])
+
+
+# Task 3: the listener ----------------------------------------------------------------------
+from triple.live import LiveListener  # noqa: E402
+
+
+class FakeStream:
+    def __init__(self, callback):
+        self.callback, self.started, self.closed = callback, False, False
+
+    def start(self):
+        self.started = True
+
+    def stop(self):
+        pass
+
+    def close(self):
+        self.closed = True
+
+
+def test_listener_turns_the_stream_into_utterances():
+    streams, starts, utterances = [], [], []
+    li = LiveListener(EnergyVAD(), lambda: starts.append(1), utterances.append,
+                      stream_factory=lambda cb: streams.append(FakeStream(cb)) or streams[-1])
+    li.start()
+    assert li.running and streams[0].started
+    for level, ms in [(0.001, 600), (0.2, 400), (0.001, 900)]:
+        pcm = sound(level, ms)
+        for i in range(0, len(pcm), 3200):
+            streams[0].callback(pcm[i:i + 3200], 1600, None, None)
+    assert starts == [1] and len(utterances) == 1
+    li.stop()
+    assert not li.running and streams[0].closed
+    li.stop()  # twice is fine

@@ -65,6 +65,20 @@ claude                                  # once: sign in with your Claude plan, t
 | Talk while it answers or works | The reply goes quiet while you hold the key; a new request replaces the running one |
 | Say "멈춰" / "그만", or press Esc twice | Stops the request and the speech |
 
+### Live mode: no key to hold
+
+`triple voice --always`, or **Ctrl+Shift+L** while it runs, keeps the microphone open. Triple answers only
+when it is called: start with **"트리플"** ("트리플, 메모장 열어줘", "트리플아 ..."). For 10 seconds after
+Triple speaks or finishes, a follow-up needs no "트리플". Saying just "트리플" gets "네?" and opens that
+window. Talk while Triple speaks and it stops talking at once.
+
+- Speech is cut into sentences on this PC (a loudness detector that learns the room's noise), Whisper writes
+  them down, and only a request that called Triple goes to Claude. Audio never leaves the PC.
+- Triple ignores its own voice coming back through the speakers, and while it speaks only a clearly louder
+  voice interrupts it. Headphones work best.
+- Holding Ctrl+Shift+Space still works and needs no "트리플"; live listening pauses meanwhile.
+- `live_hotkey` and `live_window_seconds` in the config change the toggle key and the follow-up window.
+
 - The Claude Code session gets **only Triple's tools** (no shell, no file edits), and every action goes
   through Triple's dry run, safety gate, confirmation card and Esc Esc stop.
 - The first start downloads the Whisper model (about 460 MB) once. `voice_model`, `voice_language` and

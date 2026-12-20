@@ -138,6 +138,7 @@ def cmd_voice(args) -> int:
         return 2
     from .guard import Guard
     from .hearing import HoldHotkey, Recorder, Transcriber
+    from .live import EnergyVAD, LiveListener
     from .overlay import make_overlay
     from .screen import Screen
     from .speech import SpeechQueue, make_speaker
@@ -163,19 +164,28 @@ def cmd_voice(args) -> int:
     speech = SpeechQueue(make_speaker())
     transcriber = Transcriber(cfg.voice_model, cfg.voice_language)
     loop = VoiceLoop(cfg, session, Recorder(), transcriber, speech, overlay, guard)
+    # Live mode: the mic stays open; Triple's own speech raises the bar for barging in.
+    loop.listener = LiveListener(EnergyVAD(echo=lambda: not speech.idle()), loop.on_live_start,
+                                 loop.on_live_utterance)
     loop.watch_stop()
     hotkey = HoldHotkey(cfg.hotkey, loop.on_hotkey_down, loop.on_hotkey_up)
+    live_key = HoldHotkey(cfg.live_hotkey, lambda: loop.set_live(not loop.live), lambda: None)
 
     overlay.set_state("thinking")
     overlay.status("음성 인식 모델을 불러오는 중 (처음 한 번은 내려받아요)")
     transcriber.load()
     hotkey.start()
-    overlay.set_state("done")
+    live_key.start()
     keys = cfg.hotkey.replace("<", "").replace(">", "")
-    overlay.status(f"{keys} 를 누른 채로 말하세요")
+    live_keys = cfg.live_hotkey.replace("<", "").replace(">", "")
+    if args.always:
+        loop.set_live(True)
+    else:
+        overlay.set_state("done")
+        overlay.status(f"{keys} 를 누른 채로 말하세요 ({live_keys}: 라이브)")
     mode = "live" if cfg.live else "dry run"
-    print(f"[triple] voice, {mode}, on your Claude plan (no API key). Hold {keys} and talk; "
-          "Esc twice stops; Ctrl+C here quits.")
+    print(f"[triple] voice, {mode}, on your Claude plan (no API key). Hold {keys} and talk, or press "
+          f"{live_keys} for hands-free live listening (say '트리플, ...'); Esc twice stops; Ctrl+C here quits.")
     try:
         while True:
             time.sleep(0.5)
@@ -183,6 +193,9 @@ def cmd_voice(args) -> int:
         pass
     finally:
         hotkey.close()
+        live_key.close()
+        if loop.listener is not None:
+            loop.listener.stop()
         session.close()
         speech.close()
         overlay.close()
@@ -277,6 +290,8 @@ def main(argv: list[str] | None = None) -> int:
 
     p_voice = sub.add_parser("voice", help="hold the hotkey and talk; Claude acts on your Claude plan")
     common(p_voice)
+    p_voice.add_argument("--always", action="store_true",
+                         help="start in live mode: always listening, answers when called '트리플'")
     p_voice.set_defaults(fn=cmd_voice)
 
     p_doc = sub.add_parser("doctor", help="check this machine")
