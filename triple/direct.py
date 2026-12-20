@@ -52,12 +52,14 @@ def build_default_runtime(cfg: Config) -> Runtime:
 
 class DirectTools:
     def __init__(self, cfg: Config, runtime_factory=build_default_runtime,
-                 speaker_factory=None, opener=webbrowser.open) -> None:
+                 speaker_factory=None, opener=webbrowser.open, stream_factory=None, transcriber=None) -> None:
         self.cfg = cfg
         self._factory = runtime_factory
         self._speaker_factory = speaker_factory or (lambda: make_speaker(cfg.voice_rate))
         self._speaker = None
         self._opener = opener
+        self._stream_factory = stream_factory
+        self._transcriber = transcriber
         self._rt: Runtime | None = None
         self.gate = SafetyGate(cfg.max_type_chars)
         self.log: list[str] = []
@@ -225,6 +227,58 @@ class DirectTools:
         started = rt.guard.stop_count
         result = self._speaker.say(text, lambda: rt.guard.stopped or rt.guard.stop_count != started)
         return STOPPED if result == "stopped" else result
+
+    def preload_voice(self) -> None:
+        """Load the speech-to-text model ahead of the first listen (first use downloads it)."""
+        if self._transcriber is None:
+            from .hearing import Transcriber
+
+            self._transcriber = Transcriber(self.cfg.voice_model, self.cfg.voice_language)
+        self._transcriber.load()
+
+    def listen(self, timeout_seconds: float = 30) -> str:
+        """Hear the user's next sentence on this PC and return it as text (voice inside the Claude app)."""
+        if not self.cfg.voice:
+            return "Listening is off. The user can turn it on by starting the server with `triple mcp --voice`."
+        if self._stopped():
+            return STOPPED
+        rt = self.rt
+        if self._stream_factory is None:
+            try:
+                from .hearing import _default_stream
+
+                import sounddevice  # noqa: F401
+            except ImportError:
+                return 'Listening needs the voice extra: pip install -e ".[voice]"'
+            self._stream_factory = _default_stream(16000)
+        from .live import capture_utterance
+
+        rt.overlay.set_state("listening")
+        rt.overlay.status("듣는 중 - 말씀하세요")
+        started = rt.guard.stop_count
+        timeout = min(max(float(timeout_seconds), 1.0), 120.0)
+        try:
+            audio = capture_utterance(self._stream_factory, timeout,
+                                      lambda: rt.guard.stopped or rt.guard.stop_count != started)
+        except Exception as exc:  # noqa: BLE001 - no microphone, no permission
+            rt.overlay.set_state("error")
+            return f"Error: could not open the microphone ({exc}). Ask the user to check it."
+        if audio == "stopped":
+            rt.guard.reset()
+            rt.overlay.set_state("stopped")
+            return STOPPED
+        if audio is None:
+            rt.overlay.set_state("done")
+            rt.overlay.status("조용해요")
+            return "(아무 말도 없었어요. 다시 listen을 부르거나, 대화를 끝내세요.)"
+        rt.overlay.set_state("transcribing")
+        rt.overlay.status("받아 적는 중")
+        if self._transcriber is None:
+            self.preload_voice()
+        text = self._transcriber.transcribe(audio).strip()
+        rt.overlay.set_state("done")
+        rt.overlay.status(f"“{text[:60]}”" if text else "못 알아들었어요")
+        return text or "(못 알아들었어요. 다시 말해 달라고 하세요.)"
 
     def open_shortcut(self, name: str) -> str:
         if self._stopped():

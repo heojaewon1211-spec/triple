@@ -67,6 +67,12 @@ plan. The repo ships a [`.mcp.json`](.mcp.json) that registers Triple as an MCP 
 1. Install as above, then open this folder in a new Claude Code session and approve the `triple` server.
 2. Ask, for example: *"트리플로 메모장 열어서 장보기 목록 써줘"*.
 
+**Voice inside Claude:** the server runs with `--voice`, so Claude can also listen and speak. Type or say
+(Win+H) *"트리플 음성 대화 시작"* once: Claude then answers aloud, calls `listen` for your next sentence
+(speech-to-text on this PC), acts, and listens again, until you say *"대화 끝"*. Esc twice stops it.
+Inside the Claude app it is one Claude taking turns; talking while it works (talker and worker at once)
+and always-on listening are what `triple voice` adds.
+
 Claude then uses Triple's tools (`screenshot`, `zoom`, `click`, `type_text`, `press_key`, `scroll`,
 `drag`, `annotate`, `confirm`, ...). Each action still goes through the safety gate, the Esc Esc stop,
 the takeover pause and the overlay. The server starts as a **dry run**; to let it really act, add
@@ -227,7 +233,8 @@ claude mcp add triple -- triple mcp
 ```
 
 Direct tools (Claude is the brain): `screenshot`, `zoom`, `click`, `move`, `drag`, `scroll`,
-`type_text`, `press_key`, `wait`, `annotate`, `confirm`, `show_status`, `speak`, `open_shortcut`. Task tools (Triple's own API
+`type_text`, `press_key`, `wait`, `annotate`, `highlight`, `arrow`, `confirm`, `show_status`, `speak`,
+`open_shortcut`, and with `--voice` also `listen`. Task tools (Triple's own API
 agent is the brain): `triple_run_task`, `triple_task_status`, `triple_stop`. Everything is a dry run
 unless the server was started with `--live` (or a task passes `live=true`).
 

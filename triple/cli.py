@@ -43,7 +43,8 @@ def _cfg_from_args(args) -> Config:
         monitor=args.monitor,
         live=True if args.live else None,
         overlay=False if args.no_overlay else None,
-        speak=True if getattr(args, "speak", False) else None,
+        speak=True if getattr(args, "speak", False) or getattr(args, "voice", False) else None,
+        voice=True if getattr(args, "voice", False) else None,
     )
     validate(cfg)
     return cfg
@@ -351,6 +352,8 @@ def main(argv: list[str] | None = None) -> int:
 
     p_mcp = sub.add_parser("mcp", help="serve Triple as an MCP server over stdio")
     common(p_mcp)
+    p_mcp.add_argument("--voice", action="store_true",
+                       help="voice inside the Claude app: the listen tool, and speak turned on")
     p_mcp.add_argument("--no-task-tools", action="store_true",
                        help="leave out triple_run_task and friends (Triple's own Claude API agent)")
     p_mcp.set_defaults(fn=cmd_mcp)

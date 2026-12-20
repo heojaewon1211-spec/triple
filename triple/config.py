@@ -40,6 +40,8 @@ class Config:
     hotkey: str = "<ctrl>+<shift>+<space>"
     overlay: bool = True
     speak: bool = False
+    # Voice inside the Claude app (triple mcp --voice): the listen tool, plus speak.
+    voice: bool = False
     # Longest text the agent may type in one action.
     max_type_chars: int = 1000
     extra_instructions: str = ""

@@ -155,3 +155,41 @@ class LiveListener:
         if stream is not None:
             stream.stop()
             stream.close()
+
+
+def capture_utterance(stream_factory, timeout: float, should_stop: Callable[[], bool],
+                      vad: EnergyVAD | None = None, max_wait: float = 60.0):
+    """Open the mic until one utterance ends. Returns its audio, None after `timeout` without speech,
+    or "stopped" when should_stop() turns true. Speech that started before the timeout is heard out."""
+    import threading
+    import time
+
+    vad = vad or EnergyVAD()
+    done = threading.Event()
+    result: dict = {}
+
+    def callback(indata, frames, time_info, status):
+        if done.is_set():
+            return
+        for event in vad.feed(bytes(indata)):
+            if event[0] == "end":
+                result["audio"] = event[1]
+                done.set()
+
+    stream = stream_factory(callback)
+    stream.start()
+    try:
+        start = time.monotonic()
+        while not done.is_set():
+            if should_stop():
+                return "stopped"
+            now = time.monotonic()
+            speaking = vad._speech is not None
+            if (now - start > timeout and not speaking) or now - start > max_wait:
+                return None
+            time.sleep(0.02)
+        return result["audio"]
+    finally:
+        done.set()
+        stream.stop()
+        stream.close()

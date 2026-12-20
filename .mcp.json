@@ -2,7 +2,12 @@
   "mcpServers": {
     "triple": {
       "command": ".venv/Scripts/python.exe",
-      "args": ["-m", "triple", "mcp"]
+      "args": [
+        "-m",
+        "triple",
+        "mcp",
+        "--voice"
+      ]
     }
   }
 }
