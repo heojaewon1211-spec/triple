@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import queue
+import re
 import subprocess
 import sys
+import threading
 import time
 from typing import Callable, Protocol
 
@@ -66,3 +69,83 @@ class WindowsSpeaker:
 
 def make_speaker() -> Speaker:
     return WindowsSpeaker() if sys.platform == "win32" else UnavailableSpeaker()
+
+
+_BOUNDARY = re.compile(r"[.!?。…]+(?=\s)|\n")
+
+
+class SentenceSplitter:
+    """Cuts streamed text into sentences so speech can start before the whole reply has arrived.
+
+    A mark ends a sentence only once whitespace follows it, so "3." + "14" stays one number.
+    """
+
+    def __init__(self) -> None:
+        self._buf = ""
+
+    def feed(self, text: str) -> list[str]:
+        self._buf += text
+        out = []
+        while (m := _BOUNDARY.search(self._buf)) is not None:
+            piece = self._buf[:m.start()] if m.group() == "\n" else self._buf[:m.end()]
+            self._buf = self._buf[m.end():]
+            if piece.strip():
+                out.append(piece.strip())
+        return out
+
+    def flush(self) -> list[str]:
+        piece, self._buf = self._buf.strip(), ""
+        return [piece] if piece else []
+
+
+class SpeechQueue:
+    """Speaks sentences one after another on its own thread. cut() silences it at once."""
+
+    def __init__(self, speaker: Speaker, should_stop: Callable[[], bool] = lambda: False) -> None:
+        self._speaker = speaker
+        self._outside_stop = should_stop
+        self._q: queue.Queue = queue.Queue()
+        self._gen = 0
+        self._pending = 0  # queued or being spoken
+        self._lock = threading.Lock()
+        self._closed = False
+        self._thread = threading.Thread(target=self._work, name="triple-speech", daemon=True)
+        self._thread.start()
+
+    def say(self, sentence: str) -> None:
+        with self._lock:
+            self._pending += 1
+            self._q.put((self._gen, sentence))
+
+    def cut(self) -> None:
+        with self._lock:
+            self._gen += 1
+            while True:
+                try:
+                    item = self._q.get_nowait()
+                except queue.Empty:
+                    break
+                if item is not None:
+                    self._pending -= 1
+
+    def idle(self) -> bool:
+        with self._lock:
+            return self._pending == 0
+
+    def close(self) -> None:
+        self._closed = True
+        self.cut()
+        self._q.put(None)  # wakes the worker; not counted as pending
+
+    def _work(self) -> None:
+        while True:
+            item = self._q.get()
+            if item is None or self._closed:
+                return
+            gen, sentence = item
+            try:
+                if gen == self._gen:
+                    self._speaker.say(sentence, lambda: gen != self._gen or self._outside_stop())
+            finally:
+                with self._lock:
+                    self._pending -= 1
