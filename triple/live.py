@@ -30,7 +30,7 @@ def _plain(text: str) -> str:
 def is_echo(text: str, recent: list[str]) -> bool:
     """True when `text` is Triple's own recent speech coming back through the microphone."""
     heard = _plain(text)
-    if not heard:
+    if len(heard) < 4:  # "네", "좋아": short answers are the user's, even if Triple just said "네?"
         return False
     for sentence in recent:
         said = _plain(sentence)
@@ -52,10 +52,12 @@ class EnergyVAD:
     """
 
     def __init__(self, rate: int = 16000, frame_ms: int = 30, start_ms: int = 150, end_ms: int = 700,
-                 pre_ms: int = 300, max_s: float = 30, calibrate_ms: int = 300,
+                 pre_ms: int = 300, max_s: float = 30, calibrate_ms: int = 300, echo_start_ms: int = 400,
                  echo: Callable[[], bool] = lambda: False) -> None:
         self.frame_bytes = rate * frame_ms // 1000 * 2
         self.start_frames = max(1, start_ms // frame_ms)
+        # While Triple speaks, a barge-in must also last longer: a clap, a key or an echo peak is not one.
+        self.echo_start_frames = max(self.start_frames, echo_start_ms // frame_ms)
         self.end_frames = max(1, end_ms // frame_ms)
         self.max_frames = int(max_s * 1000 // frame_ms)
         self.calibrate_frames = calibrate_ms // frame_ms
@@ -94,13 +96,16 @@ class EnergyVAD:
             self.floor += (level - self.floor) * 0.3
             self._pre.append(frame)
             return []
+        echo = self.echo()
         loud = level > self._threshold()
+        needed = self.echo_start_frames if echo else self.start_frames
         if self._speech is None:
-            # Follow the room: quickly down, slowly up.
-            self.floor += (level - self.floor) * (0.2 if level < self.floor else 0.02)
+            # Follow the room: quickly down, slowly up, but never toward a sound that may be speech starting.
+            if not loud:
+                self.floor += (level - self.floor) * (0.2 if level < self.floor else 0.02)
             self._pre.append(frame)
             self._loud = self._loud + 1 if loud else 0
-            if self._loud >= self.start_frames:
+            if self._loud >= needed:
                 self._speech, self._quiet = list(self._pre), 0
                 self._pre.clear()
                 return [("start",)]

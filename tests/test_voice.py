@@ -346,3 +346,68 @@ def test_push_to_talk_pauses_live_listening_and_resumes_it():
     assert not li.running
     loop.on_hotkey_up()
     assert li.running and session.sent == ["메모장 열어줘"]  # push-to-talk needs no wake word
+
+
+# Live mode review fixes ------------------------------------------------------------------
+def test_a_stopped_request_does_not_open_the_window():
+    loop, session, *_ = live_loop("트리플 메모장 열어줘", turns=[[TurnEnd(False, "stopped")]])
+    loop.on_live_utterance(b"\0" * 32000)
+    loop.transcriber.text = "아 뭐야 이거"
+    loop.on_live_utterance(b"\0" * 32000)
+    assert session.sent == ["메모장 열어줘"]
+
+
+def test_stop_word_closes_the_window():
+    loop, session, _, _, clock = live_loop("트리플 메모장", turns=[[TurnEnd(True, "")]])
+    loop.on_live_utterance(b"\0" * 32000)
+    loop.transcriber.text = "멈춰"
+    loop.on_live_utterance(b"\0" * 32000)
+    loop.transcriber.text = "혼잣말"
+    loop.on_live_utterance(b"\0" * 32000)
+    assert session.sent == ["메모장"]
+
+
+def test_uncalled_speech_during_a_running_request_is_ignored():
+    loop, session, _, _, clock = live_loop("드라마 대사")
+    loop.touch()
+    loop._turn_running = True
+    loop._last_request = ("메모장 열어줘", clock.t - 20)
+    loop.on_live_utterance(b"\0" * 32000)
+    assert session.sent == [] and session.interrupts == 0
+
+
+def test_a_request_split_by_a_pause_is_joined():
+    loop, session, _, _, clock = live_loop("안녕이라고 써줘")
+    loop.touch()
+    loop._turn_running = True  # "트리플, 메모장 열고" is still being handled
+    loop._last_request = ("메모장 열고", clock.t - 1)
+    loop.on_live_utterance(b"\0" * 32000)
+    assert session.interrupts == 1 and session.sent == ["메모장 열고 안녕이라고 써줘"]
+
+
+def test_stop_word_works_outside_the_window_while_working():
+    loop, session, _, pill, clock = live_loop("그만!")
+    loop._turn_running = True
+    clock.t += 100
+    loop.on_live_utterance(b"\0" * 32000)
+    assert session.interrupts >= 1 and pill.states[-1] == "stopped"
+
+
+def test_recent_speech_is_safe_to_read_while_a_reply_streams():
+    loop, *_ = live_loop("x")
+    errors, done = [], threading.Event()
+
+    def writer():
+        for i in range(20000):
+            loop._say(f"문장 {i}.")
+        done.set()
+
+    t = threading.Thread(target=writer)
+    t.start()
+    while not done.is_set():
+        try:
+            loop.recent_spoken()
+        except RuntimeError as exc:
+            errors.append(exc)
+    t.join()
+    assert errors == []

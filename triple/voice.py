@@ -18,6 +18,7 @@ from .live import is_echo, wake
 from .speech import SentenceSplitter
 
 ECHO_MEMORY_SECONDS = 30
+CONTINUE_SECONDS = 4  # an uncalled line this soon after a request is the rest of it ("…열고 [pause] 써줘")
 
 MIN_SECONDS = 0.3
 
@@ -69,6 +70,8 @@ class VoiceLoop:
         self._resume_live = False
         self._active_at = float("-inf")  # when Triple last spoke or finished: opens the follow-up window
         self._spoken: deque[tuple[float, str]] = deque(maxlen=50)
+        self._spoken_lock = threading.Lock()
+        self._last_request: tuple[str, float] = ("", float("-inf"))
 
     # hold to talk -------------------------------------------------------------------
     def on_hotkey_down(self) -> None:
@@ -125,6 +128,7 @@ class VoiceLoop:
 
     # one request --------------------------------------------------------------------
     def stop(self) -> None:
+        self._active_at = float("-inf")  # after a stop, nothing is a follow-up
         self.speech.cut()
         self.session.interrupt()
         self.overlay.set_state("stopped")
@@ -142,6 +146,7 @@ class VoiceLoop:
         if not self.guard.stopped:
             return
         self.guard.reset()
+        self._active_at = float("-inf")
         self.speech.cut()
         if self._turn_running:
             self.session.interrupt()
@@ -152,6 +157,7 @@ class VoiceLoop:
         if is_stop(text):
             self.stop()
             return
+        self._last_request = (text, self._clock())
         with self._lock:
             running = self._turn_running
         if running:  # speaking over a running request replaces it
@@ -190,7 +196,8 @@ class VoiceLoop:
                 for sentence in splitter.flush():
                     last = sentence
                     self._say(sentence)
-                self.touch()
+                if event.text != "stopped" or event.ok:
+                    self.touch()
                 if event.ok:
                     self.overlay.set_state("done")
                     self.overlay.status(last[:80] or "끝났어요")
@@ -203,7 +210,8 @@ class VoiceLoop:
 
     def _say(self, sentence: str) -> None:
         self.touch()
-        self._spoken.append((self._clock(), sentence))
+        with self._spoken_lock:
+            self._spoken.append((self._clock(), sentence))
         if self.cfg.voice_speak_replies and not self._listening:
             self.speech.say(sentence)
 
@@ -214,7 +222,8 @@ class VoiceLoop:
 
     def recent_spoken(self) -> list[str]:
         cutoff = self._clock() - ECHO_MEMORY_SECONDS
-        return [s for t, s in self._spoken if t >= cutoff]
+        with self._spoken_lock:
+            return [s for t, s in self._spoken if t >= cutoff]
 
     def _show_live_idle(self) -> None:
         if self.live:
@@ -256,10 +265,18 @@ class VoiceLoop:
         if not text or is_echo(text, self.recent_spoken()):
             self._show_live_idle()
             return
-        in_window = self._clock() - self._active_at <= self.cfg.live_window_seconds
         request = wake(text)
+        if is_stop(text) or (request and is_stop(request)):  # "멈춰" always counts, called or not
+            self.stop()
+            return
+        now = self._clock()
         if request is None:
-            if not in_window:  # not for Triple
+            if self._turn_running:
+                previous, at = self._last_request
+                if now - at <= CONTINUE_SECONDS:  # the rest of a request cut by a pause
+                    self.handle(f"{previous} {text}")
+                return  # otherwise background talk while Triple works: ignore it
+            if now - self._active_at > self.cfg.live_window_seconds:  # not for Triple
                 self._show_live_idle()
                 return
             request = text

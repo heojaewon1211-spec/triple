@@ -117,3 +117,13 @@ def test_listener_turns_the_stream_into_utterances():
     li.stop()
     assert not li.running and streams[0].closed
     li.stop()  # twice is fine
+
+
+def test_while_triple_speaks_a_short_loud_burst_does_not_barge_in():
+    talking = EnergyVAD(echo=lambda: True)
+    assert run(talking, (0.001, 600), (0.2, 300), (0.001, 900)) == []  # a clap, a key, an echo peak
+
+
+@pytest.mark.parametrize("heard,said", [("네", "네?"), ("좋아", "좋아요."), ("응", "응?")])
+def test_short_answers_are_not_mistaken_for_echo(heard, said):
+    assert not is_echo(heard, [said])
