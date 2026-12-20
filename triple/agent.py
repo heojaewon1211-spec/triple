@@ -85,6 +85,35 @@ def build_system_prompt(cfg: Config, teach: bool) -> str:
     return "\n".join(lines)
 
 
+class StoppedByUser(Exception):
+    pass
+
+
+def describe_api_error(exc: Exception) -> str | None:
+    """A readable message for Claude API failures, or None if `exc` is not one."""
+    try:
+        import anthropic
+    except ImportError:  # pragma: no cover
+        return None
+    if isinstance(exc, anthropic.AuthenticationError):
+        return "Claude API sign-in failed: run `ant auth login` or set ANTHROPIC_API_KEY."
+    if isinstance(exc, anthropic.PermissionDeniedError):
+        return f"Claude API refused access for this account or model ({exc.status_code})."
+    if isinstance(exc, anthropic.NotFoundError):
+        return "Claude API: model not found. Check `model` in your config."
+    if isinstance(exc, anthropic.RateLimitError):
+        return "Claude API rate limit reached. Wait a moment and try again."
+    if isinstance(exc, anthropic.BadRequestError):
+        return f"Claude API rejected the request: {getattr(exc, 'message', exc)}"
+    if isinstance(exc, anthropic.APIStatusError):
+        return f"Claude API error {exc.status_code}. Try again shortly."
+    if isinstance(exc, anthropic.APIConnectionError):
+        return "Could not reach the Claude API. Check your internet connection."
+    if isinstance(exc, TypeError) and "credentials" in str(exc).lower():
+        return "No Claude API credentials: run `ant auth login` or set ANTHROPIC_API_KEY."
+    return None
+
+
 class ScreenLike(Protocol):
     geometry: Any
 
@@ -130,6 +159,10 @@ class Agent:
             fallbacks="default",
         )
         with self.client.beta.messages.stream(**params) as stream:
+            # Watch for Esc Esc while the response streams in; leaving the block closes the stream.
+            for _event in stream:
+                if self.guard.stopped:
+                    raise StoppedByUser()
             return stream.get_final_message()
 
     # tool handling -----------------------------------------------------------------
@@ -228,7 +261,18 @@ class Agent:
             if self.guard.stopped:
                 result.status = "stopped"
                 break
-            response = self._request(messages)
+            try:
+                response = self._request(messages)
+            except StoppedByUser:
+                result.status = "stopped"
+                break
+            except Exception as exc:  # noqa: BLE001 - only API failures are handled here
+                message = describe_api_error(exc)
+                if message is None:
+                    raise
+                result.status = "error"
+                result.summary = message
+                break
             messages.append({"role": "assistant", "content": response.content})
 
             for block in response.content:

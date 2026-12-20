@@ -67,17 +67,36 @@ class Executor:
     """Maps toolset members to real input. `on_inject` lets the takeover guard ignore our own events."""
 
     def __init__(self, geometry: Geometry, on_inject: Callable[[], None] | None = None,
-                 type_delay: float = 0.008) -> None:
-        from pynput.keyboard import Controller as KController
-        from pynput.mouse import Controller as MController
+                 type_delay: float = 0.008, should_stop: Callable[[], bool] | None = None,
+                 mouse=None, keyboard=None) -> None:
+        if mouse is None or keyboard is None:
+            from pynput.keyboard import Controller as KController
+            from pynput.mouse import Controller as MController
 
+            mouse = mouse or MController()
+            keyboard = keyboard or KController()
         self.geo = geometry
-        self.mouse = MController()
-        self.kb = KController()
+        self.mouse = mouse
+        self.kb = keyboard
         self.on_inject = on_inject or (lambda: None)
+        self.should_stop = should_stop or (lambda: False)
         self.type_delay = type_delay
 
     # helpers -------------------------------------------------------------
+    def _check_stop(self) -> None:
+        if self.should_stop():
+            raise ActionError("stopped by the user")
+
+    def _sleep(self, seconds: float) -> None:
+        """Sleep in short slices so a stop request lands within ~50 ms."""
+        end = time.monotonic() + seconds
+        while True:
+            self._check_stop()
+            left = end - time.monotonic()
+            if left <= 0:
+                return
+            time.sleep(min(0.05, left))
+
     def _mark(self) -> None:
         self.on_inject()
 
@@ -168,6 +187,7 @@ class Executor:
                 ex, ey = end
                 steps = 12
                 for i in range(1, steps + 1):
+                    self._check_stop()
                     self._move([sx + (ex - sx) * i / steps, sy + (ey - sy) * i / steps])
             finally:
                 self._mark()
@@ -185,6 +205,7 @@ class Executor:
 
         def do():
             for _ in range(max(1, amount)):
+                self._check_stop()
                 self._mark()
                 self.mouse.scroll(dx, dy)
                 time.sleep(0.02)
@@ -194,6 +215,7 @@ class Executor:
     def do_type(self, p):
         text = str(p.get("text", ""))
         for ch in text:
+            self._check_stop()
             self._mark()
             if ch == "\n":
                 from pynput.keyboard import Key
@@ -208,6 +230,7 @@ class Executor:
         repeat = int(p.get("repeat", 1) or 1)
         repeat = min(max(repeat, 1), 100)
         for _ in range(repeat):
+            self._check_stop()
             for k in keys:
                 self._mark()
                 self.kb.press(k)
@@ -225,6 +248,7 @@ class Executor:
         try:
             end = time.monotonic() + duration
             while time.monotonic() < end:
+                self._check_stop()
                 self._mark()
                 time.sleep(0.05)
         finally:
@@ -233,7 +257,7 @@ class Executor:
                 self.kb.release(k)
 
     def do_wait(self, p):
-        time.sleep(min(max(float(p.get("duration", 1)), 0), 300))
+        self._sleep(min(max(float(p.get("duration", 1)), 0), 300))
 
     def do_cursor_position(self, p):
         x, y = self.mouse.position

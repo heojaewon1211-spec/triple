@@ -24,7 +24,7 @@ def build_runtime(cfg: Config, teach: bool = False):
     screen = Screen(long_edge=cfg.screenshot_long_edge)
     guard = Guard()
     guard.start()
-    executor = Executor(screen.geometry, on_inject=guard.mark_injected)
+    executor = Executor(screen.geometry, on_inject=guard.mark_injected, should_stop=lambda: guard.stopped)
     g = screen.geometry
     overlay = make_overlay(cfg.overlay, g.left, g.top, g.width, g.height)
     agent = Agent(cfg, anthropic.Anthropic(), screen, executor, overlay, guard, teach=teach)
@@ -134,10 +134,17 @@ def cmd_doctor(args) -> int:
 
     def creds():
         import os
+        import shutil
+        import subprocess
 
         if os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"):
             return "from environment"
-        return "not in environment (run `ant auth login` or set ANTHROPIC_API_KEY)"
+        ant = shutil.which("ant")
+        if ant:
+            out = subprocess.run([ant, "auth", "status"], capture_output=True, text=True, timeout=20).stdout
+            if "(active) *" in out:
+                return "signed in with `ant auth login`"
+        raise RuntimeError("none found: run `ant auth login` or set ANTHROPIC_API_KEY")
 
     check("Claude credentials", creds)
     return 0 if ok else 1

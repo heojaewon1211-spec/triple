@@ -137,6 +137,8 @@ class FakeClient:
     def __init__(self, responses):
         self.responses = list(responses)
         self.requests = []
+        self.events = ["message_start", "message_stop"]
+        self.on_event = lambda: None
         outer = self
 
         class _Stream:
@@ -148,6 +150,11 @@ class FakeClient:
 
             def __exit__(self, *a):
                 return False
+
+            def __iter__(self):
+                for event in outer.events:
+                    outer.on_event()
+                    yield event
 
             def get_final_message(self):
                 return self.resp
@@ -246,6 +253,127 @@ def test_teach_mode_refuses_actions():
 def test_refusal():
     agent, *_ = make_agent([resp("refusal")])
     assert agent.run("x").status == "refused"
+
+
+def test_stop_while_streaming():
+    agent, client, ex, _ = make_agent([
+        resp("tool_use", tool("left_click", {"coordinate": [1, 1]})),
+    ])
+    client.on_event = agent.guard.request_stop
+    res = agent.run("x")
+    assert res.status == "stopped" and ex.calls == []
+
+
+def test_api_error_is_reported_not_raised():
+    import anthropic
+
+    try:
+        import httpx2 as httpx  # anthropic SDK 1.x+
+    except ImportError:
+        import httpx
+
+    agent, client, _, _ = make_agent([])
+
+    def boom(**params):
+        req = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+        raise anthropic.RateLimitError("slow down", response=httpx.Response(429, request=req), body=None)
+
+    client.beta.messages.stream = boom
+    res = agent.run("x")
+    assert res.status == "error" and "rate limit" in res.summary
+
+
+def test_missing_credentials_message():
+    from triple.agent import describe_api_error
+
+    assert "ant auth login" in describe_api_error(TypeError("Could not resolve authentication method. Expected credentials"))
+    assert describe_api_error(KeyError("x")) is None
+
+
+# --- executor -----------------------------------------------------------------------
+class FakeMouse:
+    def __init__(self):
+        self.position = (0, 0)
+        self.events = []
+
+    def click(self, button, count):
+        self.events.append(("click", button.name, count, self.position))
+
+    def scroll(self, dx, dy):
+        self.events.append(("scroll", dx, dy))
+
+    def press(self, b):
+        self.events.append(("down", b.name))
+
+    def release(self, b):
+        self.events.append(("up", b.name))
+
+
+class FakeKeyboard:
+    def __init__(self):
+        self.events = []
+
+    def press(self, k):
+        self.events.append(("press", str(k)))
+
+    def release(self, k):
+        self.events.append(("release", str(k)))
+
+    def type(self, ch):
+        self.events.append(("type", ch))
+
+    def tap(self, k):
+        self.events.append(("tap", str(k)))
+
+
+def make_executor(stop=lambda: False):
+    from triple.actions import Executor
+
+    return Executor(Geometry(0, 0, 3840, 2160, 0.5), should_stop=stop, mouse=FakeMouse(), keyboard=FakeKeyboard(), type_delay=0)
+
+
+def test_click_scales_coordinates():
+    ex = make_executor()
+    ex.run("left_click", {"coordinate": [100, 50]})
+    assert ex.mouse.events[-1] == ("click", "left", 1, (200, 100))
+
+
+def test_key_combo_and_repeat():
+    ex = make_executor()
+    ex.run("key", {"text": "ctrl+s", "repeat": 2})
+    presses = [e for e in ex.kb.events if e[0] == "press"]
+    assert len(presses) == 4
+
+
+def test_wait_stops_quickly():
+    import time
+
+    from triple.actions import ActionError
+
+    flag = {"stop": False}
+    ex = make_executor(lambda: flag["stop"])
+    start = time.monotonic()
+    import threading
+
+    threading.Timer(0.1, lambda: flag.update(stop=True)).start()
+    with pytest.raises(ActionError):
+        ex.run("wait", {"duration": 30})
+    assert time.monotonic() - start < 1
+
+
+def test_type_stops_midway():
+    from triple.actions import ActionError
+
+    count = {"n": 0}
+
+    def stop():
+        count["n"] += 1
+        return count["n"] > 3
+
+    ex = make_executor(stop)
+    with pytest.raises(ActionError):
+        ex.run("type", {"text": "abcdefgh"})
+    assert len([e for e in ex.kb.events if e[0] == "type"]) == 3
 
 
 def test_max_steps():
