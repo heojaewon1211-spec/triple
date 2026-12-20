@@ -71,6 +71,7 @@ class VoiceLoop:
         self.listener = None  # LiveListener, when live mode is available
         self.instant: Callable[[str], str | None] | None = None  # quick commands that skip Claude
         self.screen_jpeg: Callable[[], bytes] | None = None  # the screen, sent along with each request
+        self.conductor = None  # duplex: talker + worker (triple.duplex.Conductor)
         self._resume_live = False
         self._active_at = float("-inf")  # when Triple last spoke or finished: opens the follow-up window
         self._spoken: deque[tuple[float, str]] = deque(maxlen=50)
@@ -135,6 +136,8 @@ class VoiceLoop:
         self._active_at = float("-inf")  # after a stop, nothing is a follow-up
         self.speech.cut()
         self.session.interrupt()
+        if self.conductor is not None:
+            self.conductor.stop_all()
         self.overlay.set_state("stopped")
         self.overlay.status("멈췄어요")
 
@@ -152,6 +155,8 @@ class VoiceLoop:
         self.guard.reset()
         self._active_at = float("-inf")
         self.speech.cut()
+        if self.conductor is not None:
+            self.conductor.stop_all()
         if self._turn_running:
             self.session.interrupt()
             self.overlay.set_state("stopped")
@@ -182,6 +187,10 @@ class VoiceLoop:
                     self.overlay.status(done)
                     return  # no touch(): a key press does not open a follow-up window
             self._last_request = (text, self._clock())
+            if self.conductor is not None:
+                self.conductor.hear(text)  # the talker answers now; the worker acts in the background
+                self.touch()
+                return
             self._turn(text, with_screen=called)
         finally:
             with self._lock:

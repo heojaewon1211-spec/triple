@@ -1,0 +1,192 @@
+"""Two agents at once: a quick talker answers while a worker acts."""
+import threading
+import time
+
+import pytest
+
+from triple.claude_session import TextDelta, ToolUse, TurnEnd
+from triple.duplex import Conductor, parse_control, spoken_part
+
+
+@pytest.mark.parametrize("text,control", [
+    ("네, 메모장 열게요.\n<<DO: 메모장 열고 안녕 입력>>", ("DO", "메모장 열고 안녕 입력")),
+    ("네, 파란 버튼으로 할게요.\n<<ADD: 빨간 버튼 말고 파란 버튼>>", ("ADD", "빨간 버튼 말고 파란 버튼")),
+    ("멈출게요.\n<<STOP>>", ("STOP", "")),
+    ("오늘은 일요일이에요.", (None, "")),
+])
+def test_parse_control(text, control):
+    assert parse_control(text) == control
+
+
+def test_control_lines_are_never_spoken():
+    assert spoken_part("네, 열게요. <<DO: 메모장>>") == "네, 열게요."
+    assert spoken_part("<<STOP>>") == ""
+
+
+class Session:
+    """Scripted talker or worker. `block` holds a worker turn until interrupted."""
+
+    def __init__(self, turns=(), block=False):
+        self.turns, self.block = list(turns), block
+        self.sent, self.images, self.interrupts = [], [], 0
+        self.release = threading.Event()
+        self.running = threading.Event()
+
+    def send(self, text, images=None):
+        self.sent.append(text)
+        self.images.append(images)
+        self.running.set()
+        if self.block:
+            self.release.wait(5)
+            self.running.clear()
+            yield TurnEnd(False, "stopped")
+            return
+        for ev in self.turns.pop(0) if self.turns else [TurnEnd(True, "")]:
+            yield ev
+        self.running.clear()
+
+    def interrupt(self):
+        self.interrupts += 1
+        self.release.set()
+
+
+class Speech:
+    def __init__(self):
+        self.said = []
+
+    def say(self, s):
+        self.said.append(s)
+
+    def cut(self):
+        pass
+
+
+class Pill:
+    def __init__(self):
+        self.states, self.texts = [], []
+
+    def set_state(self, s):
+        self.states.append(s)
+
+    def status(self, t):
+        self.texts.append(t)
+
+
+def talker_says(*texts):
+    return [[TextDelta(t), TurnEnd(True, t)] for t in texts]
+
+
+def conductor(talker, worker, screen=None):
+    speech, pill = Speech(), Pill()
+    c = Conductor(talker, worker, speech, pill, run_async=lambda fn: threading.Thread(target=fn, daemon=True).start(),
+                  screen_jpeg=screen)
+    return c, speech, pill
+
+
+def wait(pred, timeout=2):
+    end = time.monotonic() + timeout
+    while not pred() and time.monotonic() < end:
+        time.sleep(0.01)
+    return pred()
+
+
+def test_talker_answers_and_hands_the_task_to_the_worker():
+    talker = Session(talker_says("네, 메모장 열게요.\n<<DO: 메모장 열기>>"))
+    worker = Session([[ToolUse("mcp__triple__click"), TextDelta("메모장을 열었어요."), TurnEnd(True, "메모장을 열었어요.")]])
+    c, speech, pill = conductor(talker, worker, screen=lambda: b"jpg")
+    c.hear("메모장 열어줘")
+    assert wait(lambda: "메모장을 열었어요." in speech.said)
+    assert speech.said[0] == "네, 메모장 열게요."
+    assert worker.sent == ["메모장 열기"] and worker.images == [[b"jpg"]]
+    assert "<<" not in " ".join(speech.said)
+
+
+def test_chat_only_leaves_the_worker_alone():
+    talker = Session(talker_says("저는 트리플이에요."))
+    worker = Session()
+    c, speech, _ = conductor(talker, worker)
+    c.hear("넌 누구야")
+    assert speech.said == ["저는 트리플이에요."] and worker.sent == []
+
+
+def test_the_talker_answers_while_the_worker_is_busy():
+    talker = Session(talker_says("네, 엑셀 정리할게요.\n<<DO: 엑셀 정리>>", "지금 B열을 정리하는 중이에요."))
+    worker = Session(block=True)
+    c, speech, _ = conductor(talker, worker)
+    c.hear("엑셀 정리해줘")
+    assert wait(worker.running.is_set)
+    c.hear("지금 뭐 해?")
+    assert "지금 B열을 정리하는 중이에요." in speech.said
+    assert worker.interrupts == 0 and worker.running.is_set()  # the work goes on
+    assert "작업 중" in talker.sent[1]  # the talker knows what the worker is doing
+    worker.release.set()
+
+
+def test_a_correction_mid_task_reaches_the_worker():
+    talker = Session(talker_says("네, 메일함 정리할게요.\n<<DO: 메일함 정리>>",
+                                 "네, 광고 메일만 할게요.\n<<ADD: 광고 메일만>>"))
+    worker = Session(block=True)
+    c, speech, _ = conductor(talker, worker)
+    c.hear("메일함 정리해줘")
+    assert wait(worker.running.is_set)
+    worker.block = False
+    c.hear("광고 메일만 해")
+    assert wait(lambda: len(worker.sent) == 2)
+    assert worker.interrupts == 1 and "광고 메일만" in worker.sent[1]
+
+
+def test_stop_from_the_talker_stops_the_worker():
+    talker = Session(talker_says("네, 할게요.\n<<DO: 긴 작업>>", "멈출게요.\n<<STOP>>"))
+    worker = Session(block=True)
+    c, speech, pill = conductor(talker, worker)
+    c.hear("긴 작업 해줘")
+    assert wait(worker.running.is_set)
+    c.hear("그거 그만해")
+    assert wait(lambda: worker.interrupts == 1)
+
+
+def test_stop_all_interrupts_both():
+    talker, worker = Session(), Session()
+    c, *_ = conductor(talker, worker)
+    c.stop_all()
+    assert talker.interrupts == 1 and worker.interrupts == 1
+
+
+def test_a_failed_worker_is_reported():
+    talker = Session(talker_says("네.\n<<DO: 앱 열기>>"))
+    worker = Session([[TurnEnd(False, "Invalid API key · Please run /login")]])
+    c, speech, pill = conductor(talker, worker)
+    c.hear("앱 열어줘")
+    assert wait(lambda: "error" in pill.states)
+    assert any("문제" in s or "로그인" in s for s in speech.said)
+
+
+# wiring ---------------------------------------------------------------------------------
+def test_the_talker_runs_without_any_tools():
+    from triple.claude_session import claude_command
+
+    cmd = claude_command(None, None, "p", claude="claude", model="haiku")
+    assert "--mcp-config" not in cmd and "--allowedTools" not in cmd
+    assert "--strict-mcp-config" in cmd and cmd[cmd.index("--tools") + 1] == ""
+
+
+def test_voice_loop_hands_requests_to_the_conductor():
+    from triple.config import Config
+    from triple.guard import Guard
+    from triple.voice import VoiceLoop
+
+    heard, stopped = [], []
+    cond = type("C", (), {"hear": lambda self, t: heard.append(t), "stop_all": lambda self: stopped.append(1)})()
+    loop = VoiceLoop(Config(), Session(), None, None, Speech(), Pill(), Guard(), run_async=lambda fn: fn())
+    loop.conductor = cond
+    loop.handle("메모장 열어줘")
+    assert heard == ["메모장 열어줘"] and loop.session.sent == []
+    loop.stop()
+    assert stopped == [1]
+
+
+def test_duplex_is_on_by_default():
+    from triple.config import Config
+
+    cfg = Config()
+    assert cfg.voice_duplex is True and cfg.duplex_worker_model == "sonnet"

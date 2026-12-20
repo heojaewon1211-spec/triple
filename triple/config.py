@@ -58,6 +58,10 @@ class Config:
     live_window_seconds: float = 10.0
     # The Claude model the voice conversation runs on (a Claude Code alias): fast first.
     voice_claude_model: str = "haiku"
+    # Talk while it works: a fast talker (voice_claude_model, no tools) answers at once while a worker
+    # (duplex_worker_model, Triple's tools) acts in the background.
+    voice_duplex: bool = True
+    duplex_worker_model: str = "sonnet"
     # Send the screen with every voice request, so Claude can act without a screenshot round trip.
     voice_attach_screen: bool = True
     # Screenshots sent to Claude: "jpeg" (small, fast) or "png" (exact).

@@ -117,6 +117,8 @@ def cmd_voice(args) -> int:
     import tempfile
 
     cfg = _cfg_from_args(args)
+    if getattr(args, "single", False):
+        cfg = cfg.with_overrides(voice_duplex=False)
     try:
         import faster_whisper  # noqa: F401
         import sounddevice  # noqa: F401
@@ -152,12 +154,28 @@ def cmd_voice(args) -> int:
     extra = (["--config", str(Path(args.config).resolve())] if args.config else []) + ["--monitor", str(cfg.monitor)]
     extra += ["--no-overlay"] if not cfg.overlay else []
     mcp = write_mcp_config(os.path.join(work, "mcp.json"), live=cfg.live, speak=False, extra_args=extra)
-    prompt = os.path.join(work, "prompt.txt")
-    with open(prompt, "w", encoding="utf-8") as fh:
-        fh.write(VOICE_PROMPT + (f"\n{cfg.extra_instructions}\n" if cfg.extra_instructions else ""))
+    extra_text = f"\n{cfg.extra_instructions}\n" if cfg.extra_instructions else ""
+
+    def prompt_file(name: str, text: str) -> str:
+        path = os.path.join(work, name)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text + extra_text)
+        return path
+
+    from .duplex import TALKER_PROMPT, WORKER_PROMPT, Conductor
+
+    prompt = prompt_file("prompt.txt", WORKER_PROMPT if cfg.voice_duplex else VOICE_PROMPT)
+    worker_model = cfg.duplex_worker_model if cfg.voice_duplex else cfg.voice_claude_model
     # A private working folder: no project CLAUDE.md, hooks or settings, and no other conversation to resume.
     session = ClaudeSession(lambda resume_id: claude_command(mcp, resume_id, prompt, claude=claude,
-                                                             model=cfg.voice_claude_model), cwd=work)
+                                                             model=worker_model), cwd=work)
+    talker = None
+    if cfg.voice_duplex:  # a second, tool-free session that only talks
+        talk_prompt = prompt_file("talker.txt", TALKER_PROMPT)
+        talk_dir = os.path.join(work, "talker")
+        os.makedirs(talk_dir, exist_ok=True)
+        talker = ClaudeSession(lambda resume_id: claude_command(None, resume_id, talk_prompt, claude=claude,
+                                                                model=cfg.voice_claude_model), cwd=talk_dir)
 
     g = Screen(long_edge=cfg.screenshot_long_edge, monitor_index=cfg.monitor).geometry
     from .actions import MOUSE_SPEEDS
@@ -201,12 +219,20 @@ def cmd_voice(args) -> int:
             return buf.getvalue()
 
         loop.screen_jpeg = screen_jpeg
+    if talker is not None:
+        from types import SimpleNamespace
+
+        loop.conductor = Conductor(talker, session, SimpleNamespace(say=loop._say, cut=speech.cut), overlay,
+                                   screen_jpeg=loop.screen_jpeg, on_activity=loop.touch)
+        loop.session = talker
     loop.watch_stop()
     hotkey = HoldHotkey(cfg.hotkey, loop.on_hotkey_down, loop.on_hotkey_up)
     live_key = HoldHotkey(cfg.live_hotkey, lambda: loop.set_live(not loop.live), lambda: None)
     type_key = HoldHotkey(cfg.type_hotkey, loop.type_request, lambda: None)
 
     threading.Thread(target=session.warm, daemon=True).start()  # Claude and the MCP server start meanwhile
+    if talker is not None:
+        threading.Thread(target=talker.warm, daemon=True).start()
     overlay.set_state("thinking")
     overlay.status("음성 인식 모델을 불러오는 중 (처음 한 번은 내려받아요)")
     transcriber.load()
@@ -236,6 +262,8 @@ def cmd_voice(args) -> int:
         if loop.listener is not None:
             loop.listener.stop()
         session.close()
+        if talker is not None:
+            talker.close()
         speech.close()
         overlay.close()
         guard.close()
@@ -329,6 +357,8 @@ def main(argv: list[str] | None = None) -> int:
 
     p_voice = sub.add_parser("voice", help="hold the hotkey and talk; Claude acts on your Claude plan")
     common(p_voice)
+    p_voice.add_argument("--single", action="store_true",
+                         help="one Claude that talks and acts in turn, instead of a talker and a worker at once")
     p_voice.add_argument("--always", action="store_true",
                          help="start in live mode: always listening, answers when called '트리플'")
     p_voice.set_defaults(fn=cmd_voice)

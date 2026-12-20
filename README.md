@@ -34,6 +34,19 @@ say **"트리플, ..."**. It shows what it would do but clicks nothing. **`Tripl
 | "멈춰" or Esc twice | Stop everything |
 | Move the mouse or type | Triple pauses and lets you work |
 
+### Talk while it works
+
+`triple voice` runs two Claude agents at once, both on your plan: a fast **talker** (Haiku, no tools)
+that answers every sentence right away, and a **worker** (Sonnet, Triple's tools) that operates the screen in
+the background. So you can keep talking while it works:
+
+- "트리플, 지금 뭐 해?" gets an answer from what the worker is doing, and the work goes on.
+- "그거 말고 파란 버튼" changes the running task without starting over.
+- "그만해" stops the task; "멈춰" or Esc twice stops everything.
+
+`--single` (or `voice_duplex = false`) goes back to one Claude that talks and acts in turn.
+`voice_claude_model` and `duplex_worker_model` choose the two models.
+
 ## Install
 
 Requires Windows 10 2004 or later and Python 3.10+.
