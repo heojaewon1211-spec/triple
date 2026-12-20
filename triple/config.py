@@ -70,6 +70,8 @@ def load_config(path: Path | None = None) -> Config:
     if "allowed_apps" in values:
         values["allowed_apps"] = tuple(values["allowed_apps"])
     if "shortcuts" in values:
+        if not isinstance(values["shortcuts"], dict):
+            raise ValueError('shortcuts must be a table: [shortcuts] then lines like "name" = "https://..."')
         values["shortcuts"] = {str(k): str(v) for k, v in values["shortcuts"].items()}
     cfg = replace(cfg, **values)
     validate(cfg)
@@ -93,5 +95,5 @@ def validate(cfg: Config) -> None:
         raise ValueError("screenshot_long_edge must be between 640 and 2576")
     for name, url in cfg.shortcuts.items():
         parts = urlsplit(url)
-        if parts.scheme not in ("http", "https") or not parts.netloc:
+        if parts.scheme not in ("http", "https") or not parts.hostname:
             raise ValueError(f"shortcut {name!r} must be an http(s) address with a host, got {url!r}")

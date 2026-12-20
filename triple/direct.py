@@ -182,11 +182,11 @@ class DirectTools:
             return STOPPED
         if self._speaker is None:
             self._speaker = self._speaker_factory()
-        result = self._speaker.say(text, lambda: rt.guard.stopped)
-        if result == "stopped":
-            rt.guard.reset()
-            return STOPPED
-        return result
+        # Other tools may run in parallel and clear the stop flag first, so also watch the stop counter;
+        # and leave the flag set, so parallel calls see the stop too (the next action clears it).
+        started = rt.guard.stop_count
+        result = self._speaker.say(text, lambda: rt.guard.stopped or rt.guard.stop_count != started)
+        return STOPPED if result == "stopped" else result
 
     def open_shortcut(self, name: str) -> str:
         if self._stopped():

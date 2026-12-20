@@ -19,6 +19,7 @@ class Guard:
         self.inject_grace = inject_grace
         self.resume_after = resume_after
         self._stop = threading.Event()
+        self._stop_count = 0  # grows on every stop request, so a long call can tell even after a reset
         self._last_injected = 0.0
         self._last_user_input = 0.0
         self._last_esc = 0.0
@@ -31,7 +32,14 @@ class Guard:
             self._last_injected = time.monotonic()
 
     def request_stop(self) -> None:
+        with self._lock:
+            self._stop_count += 1
         self._stop.set()
+
+    @property
+    def stop_count(self) -> int:
+        with self._lock:
+            return self._stop_count
 
     def reset(self) -> None:
         self._stop.clear()

@@ -229,3 +229,55 @@ def test_open_shortcut_after_stop_reports_stopped():
     t.rt
     guard.request_stop()
     assert t.open_shortcut("깃허브") == STOPPED and opened == []
+
+
+# Final review fixes -----------------------------------------------------------------------
+@pytest.mark.parametrize("url", ["http://:80", "https://user@"])
+def test_urls_without_a_host_rejected(tmp_path, url):
+    p = tmp_path / "c.toml"
+    p.write_text(f'[shortcuts]\nx = "{url}"\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="shortcut"):
+        load_config(p)
+
+
+def test_shortcuts_must_be_a_table(tmp_path):
+    p = tmp_path / "c.toml"
+    p.write_text('shortcuts = "x"\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="shortcuts"):
+        load_config(p)
+
+
+class PollingSpeaker:
+    """Speaks until should_stop() is true, like WindowsSpeaker."""
+
+    def __init__(self, during=None):
+        self.during = during or (lambda: None)
+
+    def say(self, text, should_stop):
+        self.during()
+        deadline = time.monotonic() + 1
+        while time.monotonic() < deadline:
+            if should_stop():
+                return "stopped"
+            time.sleep(0.01)
+        return "spoken"
+
+
+def test_stop_seen_by_a_parallel_call_still_stops_speech():
+    holder = {}
+
+    def user_stops_and_typing_clears_it():
+        holder["guard"].request_stop()
+        holder["guard"].reset()  # a parallel type_text noticed the stop first and cleared it
+
+    t, _, _, _, guard = tools(speaker=PollingSpeaker(during=user_stops_and_typing_clears_it))
+    holder["guard"] = guard
+    assert t.speak("입력할게요") == STOPPED
+
+
+def test_speech_leaves_the_stop_for_parallel_calls():
+    holder = {}
+    t, _, _, _, guard = tools(speaker=PollingSpeaker(during=lambda: holder["guard"].request_stop()))
+    holder["guard"] = guard
+    assert t.speak("입력할게요") == STOPPED
+    assert guard.stopped  # a parallel wait/type_text must still see it
