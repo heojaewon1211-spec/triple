@@ -103,3 +103,52 @@ def test_voice_rate_setting(tmp_path):
     p.write_text("voice_rate = 12\n", encoding="utf-8")
     with pytest.raises(ValueError, match="voice_rate"):
         load_config(p)
+
+
+# drawing on the screen ---------------------------------------------------------------------
+def _tools():
+    from triple.direct import DirectTools, Runtime
+    from triple.guard import Guard
+    from triple.overlay import BaseOverlay
+
+    class Ov(BaseOverlay):
+        def __init__(self):
+            self.boxes, self.arrows = [], []
+
+        def box(self, x0, y0, x1, y1, text="", seconds=6.0):
+            self.boxes.append((x0, y0, x1, y1, text))
+
+        def arrow(self, x0, y0, x1, y1, text="", seconds=6.0):
+            self.arrows.append((x0, y0, x1, y1, text))
+
+    class Scr:
+        geometry = Geometry(100, 50, 2000, 1000, 0.5)  # screenshot pixels are half the screen's
+
+    ov = Ov()
+    return DirectTools(Config(), lambda c: Runtime(Scr(), None, ov, Guard())), ov
+
+
+def test_highlight_draws_a_box_in_screen_coordinates():
+    t, ov = _tools()
+    assert t.highlight(10, 20, 110, 70, "여기") == "shown"
+    assert ov.boxes == [(120, 90, 320, 190, "여기")]
+
+
+def test_arrow_points_from_one_place_to_another():
+    t, ov = _tools()
+    assert t.arrow(0, 0, 50, 50, "이 버튼") == "shown"
+    assert ov.arrows == [(100, 50, 200, 150, "이 버튼")]
+
+
+def test_drawing_tools_are_listed():
+    import asyncio
+
+    from triple.direct import Runtime
+    from triple.guard import Guard
+    from triple.mcp_server import create_server
+    from triple.overlay import BaseOverlay
+
+    server = create_server(Config(), runtime_factory=lambda c: None,
+                           direct_factory=lambda c: Runtime(None, None, BaseOverlay(), Guard()))
+    names = {t.name for t in asyncio.run(server.list_tools())}
+    assert {"highlight", "arrow"} <= names

@@ -153,6 +153,18 @@ class DirectTools:
         rt.overlay.annotate(*rt.screen.geometry.to_screen(x, y), text[:200])
         return "shown"
 
+    def highlight(self, x0: float, y0: float, x1: float, y1: float, text: str = "") -> str:
+        rt = self.rt
+        g = rt.screen.geometry
+        rt.overlay.box(*g.to_screen(min(x0, x1), min(y0, y1)), *g.to_screen(max(x0, x1), max(y0, y1)), text[:120])
+        return "shown"
+
+    def arrow(self, x0: float, y0: float, x1: float, y1: float, text: str = "") -> str:
+        rt = self.rt
+        g = rt.screen.geometry
+        rt.overlay.arrow(*g.to_screen(x0, y0), *g.to_screen(x1, y1), text[:120])
+        return "shown"
+
     def confirm(self, action: str) -> str:
         proceed = self.cfg.confirm_timeout_action == "proceed"
         if self.rt.overlay.confirm(action, self.cfg.confirm_seconds, proceed):

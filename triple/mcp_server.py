@@ -156,6 +156,16 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         return direct.annotate(x, y, text)
 
     @server.tool()
+    def highlight(x0: float, y0: float, x1: float, y1: float, text: str = "") -> str:
+        """Draw a box around a region on the user's screen (screenshot coordinates) with a short note."""
+        return direct.highlight(x0, y0, x1, y1, text)
+
+    @server.tool()
+    def arrow(x0: float, y0: float, x1: float, y1: float, text: str = "") -> str:
+        """Draw an arrow on the user's screen from (x0, y0) to (x1, y1), with an optional note at its tail."""
+        return direct.arrow(x0, y0, x1, y1, text)
+
+    @server.tool()
     def confirm(action: str) -> str:
         """Ask the user before a consequential action; returns approved or declined."""
         return direct.confirm(action)
