@@ -45,16 +45,17 @@ def build_default_runtime(cfg: Config) -> Runtime:
                         move_seconds=MOUSE_SPEEDS[cfg.mouse_speed])
     g = screen.geometry
     # stdin/stdout belong to MCP, so never fall back to console prompts here.
-    overlay = make_overlay(cfg.overlay, g.left, g.top, g.width, g.height, interactive=False)
+    overlay = make_overlay(cfg.overlay, g.left, g.top, g.width, g.height, interactive=False,
+                           flight_seconds=MOUSE_SPEEDS[cfg.mouse_speed])
     return Runtime(screen, executor, overlay, guard)
 
 
 class DirectTools:
     def __init__(self, cfg: Config, runtime_factory=build_default_runtime,
-                 speaker_factory=make_speaker, opener=webbrowser.open) -> None:
+                 speaker_factory=None, opener=webbrowser.open) -> None:
         self.cfg = cfg
         self._factory = runtime_factory
-        self._speaker_factory = speaker_factory
+        self._speaker_factory = speaker_factory or (lambda: make_speaker(cfg.voice_rate))
         self._speaker = None
         self._opener = opener
         self._rt: Runtime | None = None

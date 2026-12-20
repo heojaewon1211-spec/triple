@@ -95,3 +95,11 @@ def test_mouse_speed_setting(tmp_path):
     p.write_text('mouse_speed = "warp"\n', encoding="utf-8")
     with pytest.raises(ValueError, match="mouse_speed"):
         load_config(p)
+
+
+def test_voice_rate_setting(tmp_path):
+    assert Config().voice_rate == 1
+    p = tmp_path / "c.toml"
+    p.write_text("voice_rate = 12\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="voice_rate"):
+        load_config(p)

@@ -28,7 +28,8 @@ def build_runtime(cfg: Config, teach: bool = False, interactive: bool = True):
     executor = Executor(screen.geometry, on_inject=guard.mark_injected, should_stop=lambda: guard.stopped,
                         move_seconds=MOUSE_SPEEDS[cfg.mouse_speed])
     g = screen.geometry
-    overlay = make_overlay(cfg.overlay, g.left, g.top, g.width, g.height, interactive=interactive)
+    overlay = make_overlay(cfg.overlay, g.left, g.top, g.width, g.height, interactive=interactive,
+                           flight_seconds=MOUSE_SPEEDS[cfg.mouse_speed])
     agent = Agent(cfg, anthropic.Anthropic(), screen, executor, overlay, guard, teach=teach)
     return agent, guard, overlay
 
@@ -159,11 +160,17 @@ def cmd_voice(args) -> int:
                                                              model=cfg.voice_claude_model), cwd=work)
 
     g = Screen(long_edge=cfg.screenshot_long_edge, monitor_index=cfg.monitor).geometry
-    overlay = make_overlay(cfg.overlay, g.left, g.top, g.width, g.height, interactive=False, pill_at="bottom")
+    from .actions import MOUSE_SPEEDS as _SPEEDS
+
+    overlay = make_overlay(cfg.overlay, g.left, g.top, g.width, g.height, interactive=False, pill_at="bottom",
+                           flight_seconds=_SPEEDS[cfg.mouse_speed])
     overlay.set_mode(cfg.live)
     guard = Guard()
     guard.start()
-    speech = SpeechQueue(make_speaker())
+    speaker = make_speaker(cfg.voice_rate)
+    if hasattr(speaker, "warm"):
+        threading.Thread(target=speaker.warm, daemon=True).start()  # first word without start-up delay
+    speech = SpeechQueue(speaker)
     transcriber = Transcriber(cfg.voice_model, cfg.voice_language)
     loop = VoiceLoop(cfg, session, Recorder(), transcriber, speech, overlay, guard)
     # Live mode: the mic stays open; Triple's own speech raises the bar for barging in.

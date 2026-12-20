@@ -66,6 +66,11 @@ def mode_style(live: bool, state: str) -> tuple[str, str]:
     return _STATE_WORDS.get(state, "실행 중"), PALETTE["live"]
 
 
+def flight_frames(seconds: float) -> int:
+    """Animation frames (18 ms each) for the dots' flight, so they land together with the real mouse."""
+    return max(3, round(seconds / 0.018))
+
+
 def rounded_rect(x0: float, y0: float, x1: float, y1: float, r: float) -> list[float]:
     """Polygon points for a rounded rectangle (draw with smooth=True)."""
     r = max(0.0, min(r, (x1 - x0) / 2, (y1 - y0) / 2))
@@ -163,8 +168,10 @@ class BaseOverlay:
 
 
 class Overlay(BaseOverlay):
-    def __init__(self, left: int, top: int, width: int, height: int, pill_at: str = "top") -> None:
+    def __init__(self, left: int, top: int, width: int, height: int, pill_at: str = "top",
+                 flight_seconds: float = 0.12) -> None:
         self.box = (left, top, width, height)
+        self.flight_seconds = flight_seconds
         self.pill_at = pill_at  # "bottom" for the voice conversation, so it never covers the action pill
         self._q: queue.Queue[Callable] = queue.Queue()
         self._ready = threading.Event()
@@ -324,7 +331,8 @@ class Overlay(BaseOverlay):
         self._cursor_gen += 1
         gen = self._cursor_gen
         sx, sy = self._cursor_at or (tx - 60, ty - 60)
-        frames = [("fly", i / 8) for i in range(1, 9)] + [("close", i / 4) for i in range(1, 5)] \
+        n = flight_frames(self.flight_seconds)
+        frames = [("fly", i / n) for i in range(1, n + 1)] + [("close", i / 3) for i in range(1, 4)] \
             + [("ring", i / 9) for i in range(1, 10)]
 
         def step(k: int) -> None:
@@ -489,12 +497,12 @@ class Overlay(BaseOverlay):
 
 
 def make_overlay(enabled: bool, left: int, top: int, width: int, height: int,
-                 interactive: bool = True, pill_at: str = "top") -> BaseOverlay:
+                 interactive: bool = True, pill_at: str = "top", flight_seconds: float = 0.12) -> BaseOverlay:
     fallback = BaseOverlay()
     fallback.interactive = interactive
     if not enabled:
         return fallback
-    overlay = Overlay(left, top, width, height, pill_at=pill_at)
+    overlay = Overlay(left, top, width, height, pill_at=pill_at, flight_seconds=flight_seconds)
     try:
         overlay.start()
     except RuntimeError as exc:

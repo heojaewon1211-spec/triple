@@ -163,3 +163,39 @@ def test_instant_runner_goes_through_triples_tools():
     assert make_instant_runner(Direct("Blocked by Triple's safety gate"), (0, 0))("복사").endswith("하지 않았어요")
     from triple.direct import STOPPED
     assert make_instant_runner(Direct(STOPPED), (0, 0))("복사").endswith("하지 않았어요")
+
+
+# speech and mouse in step ----------------------------------------------------------------
+def test_warm_starts_the_voice_before_the_first_sentence():
+    sp, procs = speaker()
+    sp.warm()
+    assert len(procs) == 1
+    sp.say("안녕.", lambda: False)
+    assert len(procs) == 1
+
+
+def test_after_a_stop_the_next_voice_is_already_starting():
+    sp, procs = speaker(answer=False)
+    start = time.monotonic()
+    sp.say("길게.", lambda: time.monotonic() - start > 0.05)
+    deadline = time.monotonic() + 1
+    while len(procs) < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert len(procs) == 2 and not procs[1].killed  # warmed in the background, ready for the next sentence
+
+
+def test_speaking_rate_goes_into_the_voice_script():
+    procs = []
+    sp = PersistentSpeaker(popen=lambda a, **k: procs.append(SpeechProc(a)) or procs[-1], rate=3)
+    sp.say("빠르게.", lambda: False)
+    assert "$s.Rate = 3" in procs[0].args[-1]
+    with pytest.raises(ValueError):
+        PersistentSpeaker(rate=11)
+
+
+def test_cursor_flight_matches_the_mouse_speed():
+    from triple.overlay import flight_frames
+
+    assert flight_frames(0.0) == 3          # instant mouse: the dots still show where, briefly
+    assert flight_frames(0.12) <= 7          # fast: lands with the real mouse
+    assert flight_frames(0.7) > flight_frames(0.3) > flight_frames(0.12)
