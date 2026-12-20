@@ -1,0 +1,115 @@
+"""Screen capture and the mapping between screenshot pixels and real screen pixels."""
+
+from __future__ import annotations
+
+import base64
+import ctypes
+import io
+import sys
+from dataclasses import dataclass
+
+from PIL import Image
+
+
+def enable_dpi_awareness() -> None:
+    """Make Windows report physical pixels so clicks land where Claude sees them."""
+    if sys.platform != "win32":
+        return
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)  # per-monitor aware
+    except (AttributeError, OSError):
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except (AttributeError, OSError):
+            pass
+
+
+@dataclass(frozen=True)
+class Geometry:
+    """Primary monitor geometry and the scale applied to screenshots."""
+
+    left: int
+    top: int
+    width: int
+    height: int
+    scale: float  # screenshot pixels = screen pixels * scale
+
+    @property
+    def shot_size(self) -> tuple[int, int]:
+        return round(self.width * self.scale), round(self.height * self.scale)
+
+    def to_screen(self, x: float, y: float) -> tuple[int, int]:
+        """Screenshot coordinates -> absolute screen coordinates, clamped to the monitor."""
+        sx = self.left + round(x / self.scale)
+        sy = self.top + round(y / self.scale)
+        sx = min(max(sx, self.left), self.left + self.width - 1)
+        sy = min(max(sy, self.top), self.top + self.height - 1)
+        return sx, sy
+
+    def to_shot(self, sx: float, sy: float) -> tuple[int, int]:
+        """Absolute screen coordinates -> screenshot coordinates."""
+        return round((sx - self.left) * self.scale), round((sy - self.top) * self.scale)
+
+
+def compute_scale(width: int, height: int, long_edge: int) -> float:
+    longest = max(width, height)
+    return 1.0 if longest <= long_edge else long_edge / longest
+
+
+class Screen:
+    def __init__(self, long_edge: int = 1920, monitor_index: int = 1) -> None:
+        import mss
+
+        enable_dpi_awareness()
+        self._mss = mss.mss()
+        mon = self._mss.monitors[monitor_index]
+        self.monitor = mon
+        self.geometry = Geometry(
+            left=mon["left"],
+            top=mon["top"],
+            width=mon["width"],
+            height=mon["height"],
+            scale=compute_scale(mon["width"], mon["height"], long_edge),
+        )
+
+    def _grab(self, box: dict) -> Image.Image:
+        raw = self._mss.grab(box)
+        return Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+
+    def screenshot(self) -> Image.Image:
+        img = self._grab(self.monitor)
+        size = self.geometry.shot_size
+        if img.size != size:
+            img = img.resize(size, Image.LANCZOS)
+        return img
+
+    def zoom(self, region: list[float]) -> Image.Image:
+        """Capture a region (in screenshot coordinates) at full resolution."""
+        x0, y0, x1, y1 = region
+        if x1 < x0:
+            x0, x1 = x1, x0
+        if y1 < y0:
+            y0, y1 = y1, y0
+        sx0, sy0 = self.geometry.to_screen(x0, y0)
+        sx1, sy1 = self.geometry.to_screen(x1, y1)
+        box = {"left": sx0, "top": sy0, "width": max(1, sx1 - sx0), "height": max(1, sy1 - sy0)}
+        img = self._grab(box)
+        # Fit inside the usual screenshot size, keeping the aspect ratio.
+        max_w, max_h = self.geometry.shot_size
+        ratio = min(max_w / img.width, max_h / img.height)
+        if ratio < 1 or ratio > 1.01:
+            img = img.resize((max(1, round(img.width * ratio)), max(1, round(img.height * ratio))), Image.LANCZOS)
+        return img
+
+
+def encode_png(img: Image.Image) -> str:
+    buf = io.BytesIO()
+    img.save(buf, format="PNG", optimize=True)
+    return base64.standard_b64encode(buf.getvalue()).decode("ascii")
+
+
+def image_block(img: Image.Image) -> dict:
+    return {
+        "type": "image",
+        "source": {"type": "base64", "media_type": "image/png", "data": encode_png(img)},
+    }

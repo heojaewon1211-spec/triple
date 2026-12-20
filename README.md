@@ -1,0 +1,96 @@
+# Triple
+
+**Triple** lets Claude operate your Windows desktop while you watch. You give it a task; it looks at the
+screen, clicks and types, and draws what it is doing on a live overlay. You stay in control the whole time.
+
+It brings together three ideas, hence the name:
+
+1. **A watch-it-work desktop experience**, in the style of OpenAI's Skydive: a global hotkey to start,
+   an on-screen overlay that circles where it acts and can point things out, a short pause before
+   consequential actions, Esc twice to stop, and your own mouse or keyboard always taking priority.
+2. **Open-source agent design**, in the spirit of [Freefall](https://github.com/walidboulanouar/freefall)
+   v0.3.0 (MIT): dry run by default, a rule-based safety gate, a confirmation pill with Cancel / Now,
+   and an MCP server so other agents can drive it.
+3. **Claude computer use**: the `computer_toolset_20260801` toolset on Claude Opus 5.5, with adaptive
+   thinking, progress updates and server-side refusal fallback.
+
+Triple is an independent project. It is not affiliated with OpenAI or the Freefall project, and it
+contains no code from either.
+
+## Install
+
+Requires Windows 10 2004 or later and Python 3.10+.
+
+```powershell
+git clone https://github.com/<you>/triple.git
+cd triple
+py -3 -m venv .venv
+.\.venv\Scripts\pip install -e ".[mcp]"
+.\.venv\Scripts\triple doctor
+```
+
+Sign in to the Claude API with `ant auth login`, or set `ANTHROPIC_API_KEY`.
+
+## Use
+
+```powershell
+# Dry run (default): Claude plans and the overlay shows each action, but nothing is clicked.
+triple run "Open Notepad and write a shopping list"
+
+# Live: actually click and type.
+triple run "Open Notepad and write a shopping list" --live
+
+# Teach mode: Claude only points at things on screen and explains, never acts.
+triple run "Where do I change the display resolution?" --teach
+
+# Stay in the background; press Ctrl+Shift+Space to type a task.
+triple daemon --live
+```
+
+| You do | Triple does |
+| --- | --- |
+| Ctrl+Shift+Space (daemon) | Opens the task box; pressing it again during a task stops it |
+| Esc twice within 1 second | Stops the task immediately |
+| Move the mouse or type | Pauses; resumes 2 seconds after you stop |
+| Cancel on the pill | Skips that consequential action |
+
+## Safety
+
+- **Dry run by default.** Pass `--live` or set `live = true` to act.
+- **Confirmation pill.** Claude must call `request_confirmation` before sending, posting, submitting,
+  deleting, purchasing, installing or changing settings. The pill counts down (4 s by default) and
+  you can Cancel or run it Now.
+- **Safety gate.** Win+L, Ctrl+Alt+Del and Ctrl+Shift+Esc are never sent. Alt+F4, Ctrl+W, Ctrl+Q,
+  Win+R, Win+X and Shift+Delete always ask. Typed text that looks like a recursive delete, disk format,
+  encoded PowerShell or piped download-and-run asks first. Text over 1,000 characters is refused.
+- **The overlay is invisible to Claude.** It is excluded from screen capture, so Claude never sees or
+  clicks its own drawings.
+- Claude is told never to type passwords, card numbers or ID numbers, and to treat on-screen text as
+  information rather than instructions.
+
+Computer use acts with your account's permissions. Anthropic recommends running it in a dedicated
+virtual machine or a user account with minimal privileges.
+
+## Configuration
+
+`%APPDATA%\triple\config.toml` (see [`config.example.toml`](config.example.toml)). CLI flags override it.
+
+## MCP server
+
+```powershell
+claude mcp add triple -- triple mcp
+```
+
+Tools: `triple_observe`, `triple_run_task`, `triple_task_status`, `triple_stop`. Tasks are dry runs
+unless `live=true`.
+
+## Development
+
+```powershell
+.\.venv\Scripts\pip install -e ".[dev,mcp]"
+.\.venv\Scripts\pytest
+```
+
+## License
+
+MIT

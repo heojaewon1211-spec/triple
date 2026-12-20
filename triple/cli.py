@@ -1,0 +1,181 @@
+"""Command line: `triple run`, `triple daemon`, `triple mcp`, `triple doctor`."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import threading
+from pathlib import Path
+
+from . import __version__
+from .config import Config, default_config_path, load_config, validate
+
+
+def build_runtime(cfg: Config, teach: bool = False):
+    """Wire up screen, guard, executor, overlay and Claude client."""
+    import anthropic
+
+    from .actions import Executor
+    from .agent import Agent
+    from .guard import Guard
+    from .overlay import make_overlay
+    from .screen import Screen
+
+    screen = Screen(long_edge=cfg.screenshot_long_edge)
+    guard = Guard()
+    guard.start()
+    executor = Executor(screen.geometry, on_inject=guard.mark_injected)
+    g = screen.geometry
+    overlay = make_overlay(cfg.overlay, g.left, g.top, g.width, g.height)
+    agent = Agent(cfg, anthropic.Anthropic(), screen, executor, overlay, guard, teach=teach)
+    return agent, guard, overlay
+
+
+def _cfg_from_args(args) -> Config:
+    cfg = load_config(Path(args.config) if args.config else None)
+    cfg = cfg.with_overrides(
+        model=args.model,
+        effort=args.effort,
+        max_steps=args.max_steps,
+        live=True if args.live else None,
+        overlay=False if args.no_overlay else None,
+    )
+    validate(cfg)
+    return cfg
+
+
+def _print_result(res) -> int:
+    print(f"\n[{res.status}] {res.summary}")
+    print(f"steps: {res.steps}, actions: {len(res.actions)}")
+    return 0 if res.status == "done" else 1
+
+
+def cmd_run(args) -> int:
+    cfg = _cfg_from_args(args)
+    agent, guard, overlay = build_runtime(cfg, teach=args.teach)
+    try:
+        return _print_result(agent.run(args.task))
+    except KeyboardInterrupt:
+        print("\n[stopped]")
+        return 130
+    finally:
+        overlay.close()
+        guard.close()
+
+
+def cmd_daemon(args) -> int:
+    from pynput import keyboard
+
+    cfg = _cfg_from_args(args)
+    agent, guard, overlay = build_runtime(cfg, teach=args.teach)
+    busy = threading.Lock()
+
+    def launch():
+        if not busy.acquire(blocking=False):
+            guard.request_stop()  # the hotkey again stops the running task
+            return
+
+        def work():
+            try:
+                task = overlay.ask_task()
+                if task:
+                    _print_result(agent.run(task))
+            except Exception as exc:  # noqa: BLE001 - keep the daemon alive
+                overlay.status(f"error: {exc}")
+            finally:
+                busy.release()
+
+        threading.Thread(target=work, daemon=True).start()
+
+    mode = "live" if cfg.live else "dry run"
+    print(f"[triple] {mode}. Press {cfg.hotkey} to give a task, Esc twice to stop, Ctrl+C here to quit.")
+    with keyboard.GlobalHotKeys({cfg.hotkey: launch}) as hk:
+        try:
+            hk.join()
+        except KeyboardInterrupt:
+            pass
+    overlay.close()
+    guard.close()
+    return 0
+
+
+def cmd_mcp(args) -> int:
+    from .mcp_server import serve
+
+    serve(_cfg_from_args(args))
+    return 0
+
+
+def cmd_doctor(args) -> int:
+    ok = True
+
+    def check(label, fn):
+        nonlocal ok
+        try:
+            detail = fn()
+            print(f"  ok   {label}{': ' + detail if detail else ''}")
+        except Exception as exc:  # noqa: BLE001
+            ok = False
+            print(f"  FAIL {label}: {exc}")
+
+    print(f"triple {__version__}")
+    check("config", lambda: str(default_config_path()) if default_config_path().exists() else "defaults (no file)")
+
+    def screen():
+        from .screen import Screen
+
+        s = Screen()
+        w, h = s.geometry.shot_size
+        return f"{s.geometry.width}x{s.geometry.height} -> screenshots {w}x{h}"
+
+    check("screen capture", screen)
+    check("input (pynput)", lambda: __import__("pynput") and "")
+    check("overlay (tkinter)", lambda: __import__("tkinter") and "")
+
+    def creds():
+        import os
+
+        if os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"):
+            return "from environment"
+        return "not in environment (run `ant auth login` or set ANTHROPIC_API_KEY)"
+
+    check("Claude credentials", creds)
+    return 0 if ok else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="triple", description="Claude computer use for Windows.")
+    parser.add_argument("--version", action="version", version=f"triple {__version__}")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    def common(p):
+        p.add_argument("--config", help="path to config.toml")
+        p.add_argument("--model")
+        p.add_argument("--effort", choices=["low", "medium", "high", "xhigh", "max"])
+        p.add_argument("--max-steps", type=int)
+        p.add_argument("--live", action="store_true", help="actually click and type (default: dry run)")
+        p.add_argument("--teach", action="store_true", help="only point at things on screen; never act")
+        p.add_argument("--no-overlay", action="store_true")
+
+    p_run = sub.add_parser("run", help="run one task")
+    p_run.add_argument("task")
+    common(p_run)
+    p_run.set_defaults(fn=cmd_run)
+
+    p_daemon = sub.add_parser("daemon", help="wait for the hotkey and take tasks")
+    common(p_daemon)
+    p_daemon.set_defaults(fn=cmd_daemon)
+
+    p_mcp = sub.add_parser("mcp", help="serve Triple as an MCP server over stdio")
+    common(p_mcp)
+    p_mcp.set_defaults(fn=cmd_mcp)
+
+    p_doc = sub.add_parser("doctor", help="check this machine")
+    p_doc.set_defaults(fn=cmd_doctor)
+
+    args = parser.parse_args(argv)
+    return args.fn(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
