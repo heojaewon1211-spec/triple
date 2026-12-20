@@ -1,0 +1,137 @@
+"""Windows UI Automation for Triple: find elements by name, act without moving the pointer, and keep
+password fields and other apps out of the screenshots Claude sees.
+
+The Windows side uses the optional `uiautomation` package (pip install -e ".[windows]"). Everything else
+here is plain geometry, so it is tested anywhere with a fake backend.
+"""
+
+from __future__ import annotations
+
+import sys
+from dataclasses import dataclass, field
+from typing import Any
+
+from PIL import Image, ImageDraw
+
+Rect = tuple[int, int, int, int]  # left, top, right, bottom in screen pixels
+
+
+@dataclass
+class Element:
+    name: str
+    kind: str
+    rect: Rect
+    is_password: bool = False
+    handle: Any = field(default=None, repr=False, compare=False)
+
+    @property
+    def center(self) -> tuple[int, int]:
+        return (self.rect[0] + self.rect[2]) // 2, (self.rect[1] + self.rect[3]) // 2
+
+
+def _to_shot(geo, rect: Rect) -> Rect:
+    x0, y0 = geo.to_shot(rect[0], rect[1])
+    x1, y1 = geo.to_shot(rect[2], rect[3])
+    return x0, y0, x1, y1
+
+
+def mask_rects(img: Image.Image, rects: list[Rect], geo) -> Image.Image:
+    """Black out screen rectangles (password fields) in a screenshot."""
+    if not rects:
+        return img
+    out = img.copy()
+    draw = ImageDraw.Draw(out)
+    for rect in rects:
+        draw.rectangle(_to_shot(geo, rect), fill=(0, 0, 0))
+    return out
+
+
+def mask_outside(img: Image.Image, keep: list[Rect], geo) -> Image.Image:
+    """Keep only the given screen rectangles (the chosen app's windows); everything else goes black."""
+    out = Image.new(img.mode, img.size, (0, 0, 0))
+    for rect in keep:
+        box = _to_shot(geo, rect)
+        box = (max(0, box[0]), max(0, box[1]), min(img.width, box[2]), min(img.height, box[3]))
+        if box[2] > box[0] and box[3] > box[1]:
+            out.paste(img.crop(box), box[:2])
+    return out
+
+
+class WindowsUIA:
+    """The real backend, on Windows with the `uiautomation` package."""
+
+    def __init__(self, max_elements: int = 800, max_depth: int = 30) -> None:
+        import uiautomation as auto
+
+        self.auto = auto
+        self.max_elements, self.max_depth = max_elements, max_depth
+
+    def _element(self, control) -> Element | None:
+        try:
+            r = control.BoundingRectangle
+            rect = (r.left, r.top, r.right, r.bottom)
+            if rect[2] <= rect[0] or rect[3] <= rect[1]:
+                return None
+            is_password = bool(getattr(control, "IsPassword", False))
+            return Element(control.Name or "", control.ControlTypeName or "", rect, is_password, control)
+        except Exception:  # noqa: BLE001 - elements vanish while walking
+            return None
+
+    def elements_in_foreground(self) -> list[Element]:
+        root = self.auto.GetForegroundControl()
+        found: list[Element] = []
+        for control, _depth in self.auto.WalkControl(root, includeTop=True, maxDepth=self.max_depth):
+            el = self._element(control)
+            if el is not None:
+                found.append(el)
+            if len(found) >= self.max_elements:
+                break
+        return found
+
+    def element_at(self, x: int, y: int) -> Element | None:
+        return self._element(self.auto.ControlFromPoint(x, y))
+
+    def invoke(self, element: Element) -> bool:
+        c = element.handle
+        for pattern, action in (("GetInvokePattern", "Invoke"), ("GetTogglePattern", "Toggle"),
+                                ("GetSelectionItemPattern", "Select"),
+                                ("GetLegacyIAccessiblePattern", "DoDefaultAction")):
+            try:
+                p = getattr(c, pattern)()
+                if p is not None:
+                    getattr(p, action)()
+                    return True
+            except Exception:  # noqa: BLE001 - try the next pattern
+                continue
+        return False
+
+    def window_rects(self, app: str) -> list[Rect]:
+        import ctypes
+        from ctypes import wintypes
+
+        want = app.lower()
+        rects: list[Rect] = []
+        kernel32 = ctypes.windll.kernel32
+        for win in self.auto.GetRootControl().GetChildren():
+            try:
+                handle = kernel32.OpenProcess(0x1000, False, win.ProcessId)  # QUERY_LIMITED_INFORMATION
+                buf = ctypes.create_unicode_buffer(260)
+                size = wintypes.DWORD(260)
+                ok = kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size))
+                kernel32.CloseHandle(handle)
+                if ok and buf.value.lower().endswith(want):
+                    r = win.BoundingRectangle
+                    rects.append((r.left, r.top, r.right, r.bottom))
+            except Exception:  # noqa: BLE001
+                continue
+        return rects
+
+
+def make_uia():
+    """The Windows backend when it can be used, else None (accessibility features say so)."""
+    if sys.platform != "win32":
+        return None
+    try:
+        return WindowsUIA()
+    except Exception:  # noqa: BLE001 - the windows extra is not installed
+        return None

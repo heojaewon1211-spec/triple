@@ -235,7 +235,9 @@ def cmd_voice(args) -> int:
             buf = io.BytesIO()
             shot = Screen(long_edge=cfg.screenshot_long_edge, monitor_index=cfg.monitor)
             try:
-                shot.screenshot().convert("RGB").save(buf, format="JPEG", quality=cfg.jpeg_quality)
+                # The same masks as every other screenshot: private mode and password fields.
+                img = direct._private(shot.screenshot(), shot.geometry)
+                img.convert("RGB").save(buf, format="JPEG", quality=cfg.jpeg_quality)
             finally:
                 shot.close()
             return buf.getvalue()

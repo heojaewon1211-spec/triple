@@ -32,6 +32,16 @@ Then open this repository's folder in Claude Code (the `triple` MCP server in `.
 and run `/triple` if the pane is not open. `/triple-live` and `/triple-voice` do the same as the buttons.
 The pane runs `python -m triple bridge` from this folder's `.venv` for the microphone and the voice.
 
+### Modes, accessibility and privacy
+
+- **미리보기 (dry run)** shows, **실행 (drive)** moves the real mouse, **백그라운드 (background)** presses
+  buttons through Windows UI Automation so your own pointer stays put, **안내 (guide)** only points and explains.
+  Switch in the Triple pane; without it, `--live` means drive.
+- `find_element` and `press_element` (with the `windows` extra) find buttons, links and menu items by name in
+  the app in front: exact coordinates, or a press without the pointer.
+- Password fields are blacked out in every screenshot Claude gets (`mask_passwords`). `private_app =
+  "notepad.exe"` in the config shows Claude that app alone; the rest of the screen is black.
+
 ## Quick start (Windows)
 
 After installing (below), double-click **`Triple.cmd`**: Triple listens all the time and answers when you
@@ -107,7 +117,7 @@ settings), leaves out Triple's own API-agent tools, and refuses to start while y
 settings hold an `apiKeyHelper` or an API key in `env`.
 
 ```powershell
-.\.venv\Scripts\pip install -e ".[mcp,voice]"
+.\.venv\Scripts\pip install -e ".[mcp,voice,windows]"
 claude                                  # once: sign in with your Claude plan, then quit
 .\.venv\Scripts\triple voice           # dry run, always listening: Claude plans and shows, nothing is clicked
 .\.venv\Scripts\triple voice --live    # really acts

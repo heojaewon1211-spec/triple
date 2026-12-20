@@ -27,7 +27,7 @@ def tools(tmp_path, live=False):
 
 
 def test_modes():
-    assert MODES == ("dry", "drive", "guide")
+    assert MODES == ("dry", "drive", "guide", "background")
 
 
 def test_write_and_read(tmp_path):

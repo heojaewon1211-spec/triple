@@ -47,6 +47,7 @@ test('the pane offers live listening, a voice command and the three modes', asyn
   expect((await ui.find({ type: 'Button', key: 'once' }))?.text).toContain('음성 명령')
   expect((await ui.find({ type: 'Button', key: 'mode-dry' }))?.text).toContain('● 미리보기')
   expect((await ui.find({ type: 'Button', key: 'mode-guide' }))?.text).toContain('안내')
+  expect((await ui.find({ type: 'Button', key: 'mode-background' }))?.text).toContain('백그라운드')
   await ui.unmount()
 })
 

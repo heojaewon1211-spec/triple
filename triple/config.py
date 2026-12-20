@@ -84,6 +84,10 @@ class Config:
     jpeg_quality: int = 80
     # How the real mouse moves to a target: instant | fast | normal | slow (visible, like a person).
     mouse_speed: str = "fast"
+    # Black out password fields in every screenshot Claude gets (Windows UI Automation).
+    mask_passwords: bool = True
+    # Private mode: when set (e.g. "notepad.exe"), Claude sees only that app's windows; the rest is black.
+    private_app: str = ""
     # Windows voice speaking rate, -10 (slow) .. 10 (fast); a little above normal keeps up with the mouse.
     voice_rate: int = 1
 

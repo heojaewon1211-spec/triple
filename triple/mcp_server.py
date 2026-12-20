@@ -177,6 +177,17 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         return direct.annotate(x, y, text)
 
     @server.tool()
+    def find_element(text: str) -> str:
+        """Find elements of the app in front by their name (Windows accessibility), with exact screenshot
+        coordinates of their centres: more precise than guessing from the picture."""
+        return direct.find_element(text)
+
+    @server.tool()
+    def press_element(text: str) -> str:
+        """Press a named button, link, checkbox or menu item without moving the user's pointer."""
+        return direct.press_element(text)
+
+    @server.tool()
     def highlight(x0: float, y0: float, x1: float, y1: float, text: str = "") -> str:
         """Draw a box around a region on the user's screen (screenshot coordinates) with a short note."""
         return direct.highlight(x0, y0, x1, y1, text)

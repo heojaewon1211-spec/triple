@@ -28,7 +28,7 @@ const WORDS: Record<string, [string, string]> = {
   error: ['오류', C.error],
   off: ['대기', C.dry],
 }
-const MODES: [string, string][] = [['dry', '미리보기'], ['drive', '실행'], ['guide', '안내']]
+const MODES: [string, string][] = [['dry', '미리보기'], ['drive', '실행'], ['background', '백그라운드'], ['guide', '안내']]
 
 let token: Child | undefined // the held `triple bridge`
 let starting: Promise<Child | undefined> | undefined

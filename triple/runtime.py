@@ -1,8 +1,9 @@
 """The acting mode, switchable while Triple runs (from the Triple pane in the Claude app).
 
-A small JSON file next to the config: {"mode": "dry" | "drive" | "guide"}. Without it, the server's own
+A small JSON file next to the config: {"mode": "dry" | "drive" | "guide" | "background"}. Without it, the server's own
 --live flag decides. dry: actions are only drawn. drive: actions really run. guide: Triple never acts, it
-points (highlight, arrow, annotate) and explains, like a teacher at your shoulder.
+points (highlight, arrow, annotate) and explains, like a teacher at your shoulder. background: clicks go
+through Windows UI Automation, so the user's pointer stays where it is.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ from pathlib import Path
 
 from .config import default_config_path
 
-MODES = ("dry", "drive", "guide")
+MODES = ("dry", "drive", "guide", "background")
 
 
 def default_mode_path() -> Path:

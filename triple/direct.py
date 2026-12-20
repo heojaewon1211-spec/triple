@@ -15,6 +15,9 @@ from .config import Config
 from .safety import SafetyGate, Verdict
 from .speech import MAX_SPEAK_CHARS, make_speaker
 
+_POINTER_ACTIONS = {"left_click", "double_click", "triple_click", "right_click", "middle_click", "mouse_move",
+                    "left_click_drag", "scroll", "left_mouse_down", "left_mouse_up"}
+
 STOPPED = ("The user pressed Esc twice to stop. Stop now: do not take further actions, "
            "and ask the user what to do next.")
 
@@ -54,13 +57,14 @@ def build_default_runtime(cfg: Config) -> Runtime:
 class DirectTools:
     def __init__(self, cfg: Config, runtime_factory=build_default_runtime,
                  speaker_factory=None, opener=webbrowser.open, stream_factory=None, transcriber=None,
-                 mode_file=None) -> None:
+                 mode_file=None, uia="auto") -> None:
         self.cfg = cfg
         self._factory = runtime_factory
         self._speaker_factory = speaker_factory or (lambda: make_speaker(cfg.voice_rate))
         self._speaker = None
         self._opener = opener
         self._mode_file = mode_file
+        self._uia = uia
         self._stream_factory = stream_factory
         self._transcriber = transcriber
         self._rt: Runtime | None = None
@@ -83,11 +87,87 @@ class DirectTools:
             self._rt = None
 
     # observation ---------------------------------------------------------------
+    # accessibility -------------------------------------------------------------------
+    @property
+    def uia(self):
+        if self._uia == "auto":
+            from .uia import make_uia
+
+            self._uia = make_uia()
+        return self._uia
+
+    def _private(self, img, geo, region=None):
+        """Mask what Claude must not see: other apps in private mode, and password fields."""
+        from .uia import mask_outside, mask_rects
+
+        uia = self.uia
+        if self.cfg.private_app:
+            keep = []
+            if uia is not None:
+                try:
+                    keep = uia.window_rects(self.cfg.private_app)
+                except Exception:  # noqa: BLE001 - unsure what is on screen: show nothing
+                    keep = []
+            img = mask_outside(img, keep, geo)
+        if self.cfg.mask_passwords and uia is not None:
+            try:
+                rects = [e.rect for e in uia.elements_in_foreground() if e.is_password]
+            except Exception:  # noqa: BLE001
+                rects = []
+            img = mask_rects(img, rects, geo)
+        return img
+
     def screenshot(self):
-        return self.rt.screen.screenshot()
+        rt = self.rt
+        return self._private(rt.screen.screenshot(), rt.screen.geometry)
 
     def zoom(self, x0: float, y0: float, x1: float, y1: float):
-        return self.rt.screen.zoom([x0, y0, x1, y1])
+        rt = self.rt
+        img = rt.screen.zoom([x0, y0, x1, y1])
+        if not (self.cfg.private_app or (self.cfg.mask_passwords and self.uia is not None)):
+            return img
+        # Map the zoomed picture as its own little screen, so the same masks land in the right places.
+        from .screen import Geometry
+
+        g = rt.screen.geometry
+        sx0, sy0 = g.to_screen(min(x0, x1), min(y0, y1))
+        sx1, sy1 = g.to_screen(max(x0, x1), max(y0, y1))
+        width = max(1, sx1 - sx0)
+        return self._private(img, Geometry(sx0, sy0, width, max(1, sy1 - sy0), img.width / width))
+
+    def _matches(self, text: str):
+        want = text.strip().casefold()
+        return [e for e in self.uia.elements_in_foreground() if want and want in e.name.casefold()]
+
+    def find_element(self, text: str) -> str:
+        """Elements of the app in front whose name contains `text`, with their centre in screenshot pixels."""
+        if self.uia is None:
+            return "Accessibility is not available here (Windows with the windows extra only); use screenshot."
+        g = self.rt.screen.geometry
+        hits = self._matches(text)[:10]
+        if not hits:
+            return f"No element named like {text!r} in the window in front."
+        return "\n".join(f"{e.name} ({e.kind}) at {g.to_shot(*e.center)}" for e in hits)
+
+    def press_element(self, text: str) -> str:
+        """Press a named element through UI Automation: the pointer does not move."""
+        if self.uia is None:
+            return "Accessibility is not available here; click it instead."
+        if self._stopped():
+            return STOPPED
+        mode = self.mode()
+        if mode == "guide":
+            return "Guide mode: point at it with highlight or arrow instead of pressing it."
+        hits = self._matches(text)
+        if not hits:
+            return f"No element named like {text!r} in the window in front."
+        el, rt = hits[0], self.rt
+        rt.overlay.mark(*el.center, label="left_click" if mode != "dry" else "dry run: left_click")
+        if mode == "dry":
+            return f"Dry run: would press {el.name} ({el.kind}); nothing was pressed."
+        if self._wait_then_stopped(rt, rt.guard.stop_count):
+            return STOPPED
+        return f"pressed {el.name} ({el.kind})" if self.uia.invoke(el) else f"Error: {el.name} cannot be pressed"
 
     def mode(self) -> str:
         """dry, drive or guide: the Triple pane's choice if it made one, else the server's --live flag."""
@@ -96,7 +176,7 @@ class DirectTools:
         return read_mode(self._mode_file) or ("drive" if self.cfg.live else "dry")
 
     def is_live(self) -> bool:
-        return self.mode() == "drive"
+        return self.mode() in ("drive", "background")
 
     # actions ---------------------------------------------------------------------
     def _act(self, name: str, params: dict) -> str:
@@ -110,7 +190,7 @@ class DirectTools:
         if mode == "guide":
             return ("Guide mode: the user wants to be shown, not to have it done. Point with highlight, arrow or "
                     "annotate and explain the step; do not act.")
-        live = mode == "drive"
+        live = mode in ("drive", "background")
         rt.overlay.set_mode(live)
         rt.overlay.set_state("working")
         started = rt.guard.stop_count
@@ -132,6 +212,8 @@ class DirectTools:
                     "Continue planning the next steps.")
         if self._wait_then_stopped(rt, started):
             return STOPPED
+        if mode == "background" and name in _POINTER_ACTIONS:
+            return self._background(name, params)
         try:
             return rt.executor.run(name, params)
         except ActionError as exc:
@@ -139,6 +221,17 @@ class DirectTools:
                 rt.guard.reset()
                 return STOPPED
             return f"Error: {exc}"
+
+    def _background(self, name: str, params: dict) -> str:
+        """Background mode: a click becomes a UI Automation press; anything else that needs the pointer
+        is refused, so the user's own pointer never moves."""
+        if name in ("left_click", "double_click") and self.uia is not None:
+            el = self.uia.element_at(*self.rt.screen.geometry.to_screen(*params["coordinate"]))
+            if el is not None and self.uia.invoke(el):
+                return f"OK (background: pressed {el.name or el.kind})"
+            return "Error: nothing there can be pressed without the pointer; try press_element or 실행 (drive) mode."
+        return ("Background mode keeps the user's pointer where it is: use press_element or the keyboard, or "
+                "ask the user to switch to 실행 (drive).")
 
     def click(self, x: float, y: float, button: str = "left", clicks: int = 1, modifiers: str = "") -> str:
         name = _BUTTONS.get((button, clicks))
