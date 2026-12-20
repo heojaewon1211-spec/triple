@@ -1,0 +1,115 @@
+"""Live mode for `triple voice`: the mic stays open and Triple answers when it is called.
+
+Everything here runs on this PC. A small energy-based voice detector cuts the stream into utterances;
+Whisper turns them into text; the text decides whether Triple was addressed ("트리플, ...").
+"""
+
+from __future__ import annotations
+
+import array
+import math
+import re
+from collections import deque
+from difflib import SequenceMatcher
+from typing import Callable
+
+_WAKE = re.compile(r"^\s*(?:트리플|트리풀|트리블|triple)(?:아|야)?(?=$|[\s,.!?~])[\s,.!?~]*(.*)$",
+                   re.IGNORECASE | re.DOTALL)
+
+
+def wake(text: str) -> str | None:
+    """The request after the wake word, "" for a bare call, or None when Triple was not called."""
+    m = _WAKE.match(text)
+    return None if m is None else m.group(1).strip()
+
+
+def _plain(text: str) -> str:
+    return re.sub(r"[\s.,!?~。…'\"“”]+", "", text).lower()
+
+
+def is_echo(text: str, recent: list[str]) -> bool:
+    """True when `text` is Triple's own recent speech coming back through the microphone."""
+    heard = _plain(text)
+    if not heard:
+        return False
+    for sentence in recent:
+        said = _plain(sentence)
+        if not said:
+            continue
+        if (len(heard) >= 4 and heard in said) or (len(said) >= 4 and said in heard):
+            return True
+        if SequenceMatcher(None, heard, said).ratio() >= 0.75:
+            return True
+    return False
+
+
+class EnergyVAD:
+    """Cuts 16-bit mono PCM into utterances by loudness against a learned noise floor.
+
+    feed() returns ("start",) when speech begins and ("end", audio) when it ends. While `echo()` is true
+    (Triple is speaking) only a clearly louder voice starts an utterance, so Triple's own voice from the
+    speakers does not barge in on itself.
+    """
+
+    def __init__(self, rate: int = 16000, frame_ms: int = 30, start_ms: int = 150, end_ms: int = 700,
+                 pre_ms: int = 300, max_s: float = 30, calibrate_ms: int = 300,
+                 echo: Callable[[], bool] = lambda: False) -> None:
+        self.frame_bytes = rate * frame_ms // 1000 * 2
+        self.start_frames = max(1, start_ms // frame_ms)
+        self.end_frames = max(1, end_ms // frame_ms)
+        self.max_frames = int(max_s * 1000 // frame_ms)
+        self.calibrate_frames = calibrate_ms // frame_ms
+        self.echo = echo
+        self.floor = 0.005
+        self._pending = b""
+        self._pre: deque[bytes] = deque(maxlen=max(self.start_frames, pre_ms // frame_ms))
+        self._loud = 0
+        self._quiet = 0
+        self._speech: list[bytes] | None = None
+        self._seen = 0
+
+    def _threshold(self) -> float:
+        if self.echo():
+            return max(6 * self.floor, 0.08)
+        return max(3 * self.floor, 0.02)
+
+    @staticmethod
+    def _level(frame: bytes) -> float:
+        samples = array.array("h")
+        samples.frombytes(frame)
+        return math.sqrt(sum(s * s for s in samples) / len(samples)) / 32768 if samples else 0.0
+
+    def feed(self, pcm: bytes) -> list[tuple]:
+        self._pending += pcm
+        events: list[tuple] = []
+        while len(self._pending) >= self.frame_bytes:
+            frame, self._pending = self._pending[:self.frame_bytes], self._pending[self.frame_bytes:]
+            events += self._frame(frame)
+        return events
+
+    def _frame(self, frame: bytes) -> list[tuple]:
+        level = self._level(frame)
+        self._seen += 1
+        if self._seen <= self.calibrate_frames:  # learn the room before listening
+            self.floor += (level - self.floor) * 0.3
+            self._pre.append(frame)
+            return []
+        loud = level > self._threshold()
+        if self._speech is None:
+            # Follow the room: quickly down, slowly up.
+            self.floor += (level - self.floor) * (0.2 if level < self.floor else 0.02)
+            self._pre.append(frame)
+            self._loud = self._loud + 1 if loud else 0
+            if self._loud >= self.start_frames:
+                self._speech, self._quiet = list(self._pre), 0
+                self._pre.clear()
+                return [("start",)]
+            return []
+        # In speech: the floor still creeps up very slowly, so a new steady noise ends on its own.
+        self.floor += (level - self.floor) * 0.002
+        self._speech.append(frame)
+        self._quiet = 0 if loud else self._quiet + 1
+        if self._quiet >= self.end_frames or len(self._speech) >= self.max_frames:
+            audio, self._speech, self._loud = b"".join(self._speech), None, 0
+            return [("end", audio)]
+        return []

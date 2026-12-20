@@ -1,0 +1,85 @@
+import array
+
+import pytest
+
+from triple.live import EnergyVAD, is_echo, wake
+
+RATE = 16000
+
+
+def sound(level, ms):
+    """PCM whose RMS is `level` (0..1), alternating sign like a voice-ish square wave."""
+    n = RATE * ms // 1000
+    v = int(level * 32767)
+    return array.array("h", [v if i % 2 else -v for i in range(n)]).tobytes()
+
+
+def run(vad, *pieces):
+    events = []
+    for level, ms in pieces:
+        pcm = sound(level, ms)
+        for i in range(0, len(pcm), 960):  # 30 ms chunks, like the mic callback
+            events += vad.feed(pcm[i:i + 960])
+    return events
+
+
+def test_silence_gives_nothing():
+    assert run(EnergyVAD(), (0.0, 2000)) == []
+
+
+def test_a_spoken_phrase_is_one_utterance_with_pre_roll():
+    ev = run(EnergyVAD(), (0.001, 600), (0.2, 300), (0.001, 800))
+    kinds = [e[0] for e in ev]
+    assert kinds == ["start", "end"]
+    seconds = len(ev[1][1]) / 2 / RATE
+    assert 0.55 <= seconds <= 1.5  # 300 ms voice + 300 ms pre-roll + the trailing silence
+
+
+def test_a_short_blip_is_ignored():
+    assert run(EnergyVAD(), (0.001, 600), (0.3, 60), (0.001, 900)) == []
+
+
+def test_steady_noise_is_learned_not_heard():
+    ev = run(EnergyVAD(), (0.05, 3000))
+    starts = [e for e in ev if e[0] == "start"]
+    assert len(starts) <= 1
+    vad = EnergyVAD()
+    run(vad, (0.05, 4000))
+    assert run(vad, (0.05, 3000)) == []  # once learned, the same noise starts nothing
+
+
+def test_while_triple_speaks_only_a_clear_voice_barges_in():
+    talking = EnergyVAD(echo=lambda: True)
+    assert run(talking, (0.001, 600), (0.05, 400), (0.001, 900)) == []
+    assert [e[0] for e in run(talking, (0.2, 400), (0.001, 900))] == ["start", "end"]
+
+
+def test_very_long_speech_is_cut_at_the_cap():
+    ev = run(EnergyVAD(max_s=2), (0.001, 300), (0.2, 4000))
+    assert ev and ev[0][0] == "start" and any(e[0] == "end" for e in ev)
+    assert len([e for e in ev if e[0] == "end"][0][1]) / 2 / RATE <= 2.5
+
+
+@pytest.mark.parametrize("text,command", [
+    ("트리플, 메모장 열어줘", "메모장 열어줘"),
+    ("트리플아 메모장 열어줘", "메모장 열어줘"),
+    ("트리플야. 계산기", "계산기"),
+    ("트리풀 메모장 열어줘", "메모장 열어줘"),
+    ("트리블, 검색해줘", "검색해줘"),
+    ("Triple, open notepad", "open notepad"),
+    ("트리플", ""),
+    ("트리플!", ""),
+    ("메모장 열어줘", None),
+    ("트리플이 뭐야", None),
+    ("오늘 트리플 크라운 봤어", None),
+])
+def test_wake(text, command):
+    assert wake(text) == command
+
+
+def test_echo():
+    recent = ["메모장을 열게요.", "다 했어요."]
+    assert is_echo("메모장을 열게요", recent)
+    assert is_echo("메모장 을 열게 요!", recent)
+    assert not is_echo("계산기 열어줘", recent)
+    assert not is_echo("메모장 열어줘", [])
