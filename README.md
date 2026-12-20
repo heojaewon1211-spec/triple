@@ -42,10 +42,36 @@ Claude then uses Triple's tools (`screenshot`, `zoom`, `click`, `type_text`, `pr
 the takeover pause and the overlay. The server starts as a **dry run**; to let it really act, add
 `"--live"` to `args` in `.mcp.json` and restart the session.
 
-## Voice
+## Voice: `triple voice`
 
-Talk to Claude with Windows voice typing: press **Win+H** in the Claude app's input box and speak.
-Triple adds two tools for the other direction, both dry runs unless the server runs with `--live`, and
+Hold a key, say what you want, let go. Claude acts on the screen through Triple and answers out loud.
+It runs on **your Claude plan through Claude Code's own sign-in: no API key**. Triple removes
+`ANTHROPIC_API_KEY` and every other billing override from Claude Code's environment, so usage can only go
+to the plan you signed in with.
+
+```powershell
+.\.venv\Scripts\pip install -e ".[mcp,voice]"
+claude                                  # once: sign in with your Claude plan, then quit
+.\.venv\Scripts\triple voice           # dry run: Claude plans and shows, nothing is clicked
+.\.venv\Scripts\triple voice --live    # really acts
+```
+
+| You do | Triple does |
+| --- | --- |
+| Hold Ctrl+Shift+Space and talk | Listens (bottom pill: 듣는 중); speech-to-text runs on this PC (Whisper `small`, Korean) |
+| Let go | Sends what it heard to one long-running Claude Code session, which keeps the conversation |
+| Talk while it answers or works | The spoken reply stops at once; a new request replaces the running one |
+| Say "멈춰" / "그만", or press Esc twice | Stops the request and the speech |
+
+- The Claude Code session gets **only Triple's tools** (no shell, no file edits), and every action goes
+  through Triple's dry run, safety gate, confirmation card and Esc Esc stop.
+- The first start downloads the Whisper model (about 460 MB) once. `voice_model`, `voice_language` and
+  `voice_speak_replies` in the config change the model, the language and whether replies are spoken.
+- The bottom pill is the conversation; the top pill, the agent's cursor and the confirmation card show
+  what is being done on screen.
+
+Without `triple voice`, you can also talk to Claude with Windows voice typing: press **Win+H** in the
+Claude app's input box and speak. Triple adds two tools for the other direction, both dry runs unless the server runs with `--live`, and
 both cut off by Esc twice:
 
 - `speak(text)` reads a short update aloud (up to 200 characters) with Windows' built-in voice, Korean

@@ -163,8 +163,9 @@ class BaseOverlay:
 
 
 class Overlay(BaseOverlay):
-    def __init__(self, left: int, top: int, width: int, height: int) -> None:
+    def __init__(self, left: int, top: int, width: int, height: int, pill_at: str = "top") -> None:
         self.box = (left, top, width, height)
+        self.pill_at = pill_at  # "bottom" for the voice conversation, so it never covers the action pill
         self._q: queue.Queue[Callable] = queue.Queue()
         self._ready = threading.Event()
         self._thread: threading.Thread | None = None
@@ -287,7 +288,8 @@ class Overlay(BaseOverlay):
         for item in self._status_items:
             c.delete(item)
         word, color = mode_style(self.live, self.state)
-        mid, cy = self.box[2] // 2, 30
+        mid = self.box[2] // 2
+        cy = 30 if self.pill_at == "top" else self.box[3] - 90
         items = [c.create_text(0, cy, text=word, fill=color, font=_FONT_BOLD, anchor="w"),
                  c.create_text(0, cy, text=self._text, fill=PALETTE["paper"], font=_FONT, anchor="w"),
                  c.create_text(0, cy, text=_STOP_HINT, fill=PALETTE["muted"], font=_FONT_SMALL, anchor="w")]
@@ -487,12 +489,12 @@ class Overlay(BaseOverlay):
 
 
 def make_overlay(enabled: bool, left: int, top: int, width: int, height: int,
-                 interactive: bool = True) -> BaseOverlay:
+                 interactive: bool = True, pill_at: str = "top") -> BaseOverlay:
     fallback = BaseOverlay()
     fallback.interactive = interactive
     if not enabled:
         return fallback
-    overlay = Overlay(left, top, width, height)
+    overlay = Overlay(left, top, width, height, pill_at=pill_at)
     try:
         overlay.start()
     except RuntimeError as exc:

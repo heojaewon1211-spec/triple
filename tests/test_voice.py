@@ -11,3 +11,141 @@ def test_voice_config_from_toml(tmp_path):
     p.write_text('voice_model = "medium"\nvoice_language = "en"\nvoice_speak_replies = false\n', encoding="utf-8")
     cfg = load_config(p)
     assert (cfg.voice_model, cfg.voice_language, cfg.voice_speak_replies) == ("medium", "en", False)
+
+
+# Task 5: the loop ------------------------------------------------------------------------
+from triple.claude_session import TextDelta, ToolUse, TurnEnd  # noqa: E402
+from triple.guard import Guard  # noqa: E402
+from triple.overlay import BaseOverlay  # noqa: E402
+from triple.voice import VoiceLoop  # noqa: E402
+
+
+class FakeSession:
+    def __init__(self, *turns):
+        self.turns, self.sent, self.interrupts = list(turns), [], 0
+        self.during = None
+
+    def send(self, text):
+        self.sent.append(text)
+        for ev in self.turns.pop(0) if self.turns else [TurnEnd(True, "")]:
+            if self.during:
+                self.during()
+            yield ev
+
+    def interrupt(self):
+        self.interrupts += 1
+
+
+class FakeRecorder:
+    def __init__(self, seconds=1.0):
+        self.seconds, self.started = seconds, 0
+        self.level = 0.0
+
+    def start(self):
+        self.started += 1
+
+    def stop(self):
+        return b"\0\0" * int(16000 * self.seconds), self.seconds
+
+
+class FakeTranscriber:
+    def __init__(self, text):
+        self.text = text
+
+    def transcribe(self, audio):
+        return self.text
+
+
+class FakeSpeech:
+    def __init__(self):
+        self.said, self.cuts = [], 0
+
+    def say(self, s):
+        self.said.append(s)
+
+    def cut(self):
+        self.cuts += 1
+
+
+class Pill(BaseOverlay):
+    def __init__(self):
+        self.states, self.texts = [], []
+
+    def set_state(self, state):
+        super().set_state(state)
+        self.states.append(state)
+
+    def status(self, text):
+        self.texts.append(text)
+
+
+def make_loop(text="메모장 열어줘", turns=(), seconds=1.0, speak=True):
+    session, speech, pill, guard = FakeSession(*turns), FakeSpeech(), Pill(), Guard()
+    loop = VoiceLoop(Config(voice_speak_replies=speak), session, FakeRecorder(seconds), FakeTranscriber(text),
+                     speech, pill, guard, run_async=lambda fn: fn())
+    return loop, session, speech, pill, guard
+
+
+def test_hotkey_down_listens_and_cuts_speech():
+    loop, _, speech, pill, _ = make_loop()
+    loop.on_hotkey_down()
+    assert pill.states[-1] == "listening" and speech.cuts == 1 and loop.recorder.started == 1
+
+
+def test_too_short_recording_sends_nothing():
+    loop, session, *_ = make_loop(seconds=0.1)
+    loop.on_hotkey_down()
+    loop.on_hotkey_up()
+    assert session.sent == []
+
+
+def test_blank_transcript_sends_nothing():
+    loop, session, _, pill, _ = make_loop(text="  ")
+    loop.on_hotkey_down()
+    loop.on_hotkey_up()
+    assert session.sent == [] and any("다시" in t for t in pill.texts)
+
+
+def test_stop_word_interrupts_and_sends_nothing():
+    loop, session, speech, pill, _ = make_loop(text="멈춰!")
+    loop.on_hotkey_down()
+    loop.on_hotkey_up()
+    assert session.sent == [] and session.interrupts == 1 and speech.cuts >= 2 and pill.states[-1] == "stopped"
+
+
+def test_request_is_sent_and_reply_spoken_in_sentences():
+    turn = [TextDelta("메모장을 열"), TextDelta("게요. "), ToolUse("mcp__triple__click"), TextDelta("다 했어요."),
+            TurnEnd(True, "메모장을 열게요. 다 했어요.")]
+    loop, session, speech, pill, _ = make_loop(turns=[turn])
+    loop.on_hotkey_down()
+    loop.on_hotkey_up()
+    assert session.sent == ["메모장 열어줘"]
+    assert speech.said == ["메모장을 열게요.", "다 했어요."]
+    assert "transcribing" in pill.states and "thinking" in pill.states and pill.states[-1] == "done"
+    assert any("메모장 열어줘" in t for t in pill.texts)
+
+
+def test_replies_not_spoken_when_turned_off():
+    loop, _, speech, *_ = make_loop(turns=[[TextDelta("안녕하세요. "), TurnEnd(True, "")]], speak=False)
+    loop.handle("안녕")
+    assert speech.said == []
+
+
+def test_failed_turn_shows_and_says_the_error():
+    loop, _, speech, pill, _ = make_loop(turns=[[TurnEnd(False, "Invalid API key · Please run /login")]])
+    loop.handle("안녕")
+    assert pill.states[-1] == "error" and any("로그인" in s for s in speech.said)
+
+
+def test_esc_esc_during_a_turn_interrupts_claude():
+    loop, session, speech, pill, guard = make_loop(turns=[[TextDelta("하는 "), TextDelta("중. "), TurnEnd(True, "")]])
+    session.during = guard.request_stop
+    loop.handle("오래 걸리는 일")
+    assert session.interrupts >= 1 and pill.states[-1] == "stopped" and not guard.stopped
+
+
+def test_speaking_over_a_running_turn_replaces_it():
+    loop, session, *_ = make_loop()
+    loop._turn_running = True  # a previous turn is still going
+    loop.handle("다른 거 해줘")
+    assert session.interrupts == 1 and session.sent == ["다른 거 해줘"]

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 import threading
+import time
 from pathlib import Path
 
 from . import __version__
@@ -108,6 +109,75 @@ def cmd_mcp(args) -> int:
     return 0
 
 
+def cmd_voice(args) -> int:
+    import os
+    import shutil
+    import tempfile
+
+    cfg = _cfg_from_args(args)
+    try:
+        import faster_whisper  # noqa: F401
+        import sounddevice  # noqa: F401
+    except ImportError:
+        print('[triple] voice needs the voice extra: .\\.venv\\Scripts\\pip install -e ".[voice]"', file=sys.stderr)
+        return 2
+    claude = shutil.which("claude")
+    if not claude:
+        print("[triple] Claude Code is not installed or not on PATH. Install it, run `claude` once and sign in "
+              "with your Claude plan.", file=sys.stderr)
+        return 2
+
+    from .claude_session import ClaudeSession, claude_command, write_mcp_config
+    from .guard import Guard
+    from .hearing import HoldHotkey, Recorder, Transcriber
+    from .overlay import make_overlay
+    from .screen import Screen
+    from .speech import SpeechQueue, make_speaker
+    from .voice import VOICE_PROMPT, VoiceLoop
+
+    work = os.path.join(tempfile.gettempdir(), "triple-voice")
+    os.makedirs(work, exist_ok=True)
+    mcp = write_mcp_config(os.path.join(work, "mcp.json"), live=cfg.live, speak=False)
+    prompt = os.path.join(work, "prompt.txt")
+    with open(prompt, "w", encoding="utf-8") as fh:
+        fh.write(VOICE_PROMPT + (f"\n{cfg.extra_instructions}\n" if cfg.extra_instructions else ""))
+    session = ClaudeSession(lambda resume: claude_command(mcp, resume, prompt, claude=claude))
+
+    g = Screen(long_edge=cfg.screenshot_long_edge, monitor_index=cfg.monitor).geometry
+    overlay = make_overlay(cfg.overlay, g.left, g.top, g.width, g.height, interactive=False, pill_at="bottom")
+    overlay.set_mode(cfg.live)
+    guard = Guard()
+    guard.start()
+    speech = SpeechQueue(make_speaker())
+    transcriber = Transcriber(cfg.voice_model, cfg.voice_language)
+    loop = VoiceLoop(cfg, session, Recorder(), transcriber, speech, overlay, guard)
+    loop.watch_stop()
+    hotkey = HoldHotkey(cfg.hotkey, loop.on_hotkey_down, loop.on_hotkey_up)
+
+    overlay.set_state("thinking")
+    overlay.status("음성 인식 모델을 불러오는 중 (처음 한 번은 내려받아요)")
+    transcriber.load()
+    hotkey.start()
+    overlay.set_state("done")
+    keys = cfg.hotkey.replace("<", "").replace(">", "")
+    overlay.status(f"{keys} 를 누른 채로 말하세요")
+    mode = "live" if cfg.live else "dry run"
+    print(f"[triple] voice, {mode}, on your Claude plan (no API key). Hold {keys} and talk; "
+          "Esc twice stops; Ctrl+C here quits.")
+    try:
+        while True:
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        hotkey.close()
+        session.close()
+        speech.close()
+        overlay.close()
+        guard.close()
+    return 0
+
+
 def cmd_doctor(args) -> int:
     ok = True
 
@@ -190,6 +260,10 @@ def main(argv: list[str] | None = None) -> int:
     p_mcp = sub.add_parser("mcp", help="serve Triple as an MCP server over stdio")
     common(p_mcp)
     p_mcp.set_defaults(fn=cmd_mcp)
+
+    p_voice = sub.add_parser("voice", help="hold the hotkey and talk; Claude acts on your Claude plan")
+    common(p_voice)
+    p_voice.set_defaults(fn=cmd_voice)
 
     p_doc = sub.add_parser("doctor", help="check this machine")
     p_doc.set_defaults(fn=cmd_doctor)
