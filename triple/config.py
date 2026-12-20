@@ -52,8 +52,21 @@ class Config:
     voice_speak_replies: bool = True
     # Live mode (triple voice --always): toggle key, and how long after Triple spoke a follow-up
     # needs no "트리플".
-    live_hotkey: str = "<ctrl>+<shift>+l"
+    live_hotkey: str = "<ctrl>+<alt>+l"
+    # Opens a box to type a request instead of saying it.
+    type_hotkey: str = "<ctrl>+<alt>+t"
     live_window_seconds: float = 10.0
+    # The Claude model the voice conversation runs on (a Claude Code alias): fast first.
+    voice_claude_model: str = "haiku"
+    # Send the screen with every voice request, so Claude can act without a screenshot round trip.
+    voice_attach_screen: bool = True
+    # Screenshots sent to Claude: "jpeg" (small, fast) or "png" (exact).
+    screenshot_format: str = "jpeg"
+    jpeg_quality: int = 80
+    # How the real mouse moves to a target: instant | fast | normal | slow (visible, like a person).
+    mouse_speed: str = "fast"
+    # Windows voice speaking rate, -10 (slow) .. 10 (fast); a little above normal keeps up with the mouse.
+    voice_rate: int = 1
 
     def with_overrides(self, **kwargs) -> "Config":
         clean = {k: v for k, v in kwargs.items() if v is not None}
@@ -101,6 +114,14 @@ def validate(cfg: Config) -> None:
         raise ValueError("keep_tool_results must be >= 0")
     if not 640 <= cfg.screenshot_long_edge <= 2576:
         raise ValueError("screenshot_long_edge must be between 640 and 2576")
+    if cfg.screenshot_format not in ("jpeg", "png"):
+        raise ValueError('screenshot_format must be "jpeg" or "png"')
+    if not 30 <= cfg.jpeg_quality <= 95:
+        raise ValueError("jpeg_quality must be between 30 and 95")
+    if cfg.mouse_speed not in ("instant", "fast", "normal", "slow"):
+        raise ValueError('mouse_speed must be "instant", "fast", "normal" or "slow"')
+    if not -10 <= cfg.voice_rate <= 10:
+        raise ValueError("voice_rate must be between -10 and 10")
     for name, url in cfg.shortcuts.items():
         parts = urlsplit(url)
         if parts.scheme not in ("http", "https") or not parts.hostname:

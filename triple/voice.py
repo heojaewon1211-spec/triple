@@ -29,8 +29,10 @@ read past small recognition errors.
 
 - Reply in short, natural spoken Korean: one or two sentences, no markdown, no lists, no code. Your text is
   read aloud as it streams.
-- Before acting, say in one short sentence what you will do. Then act with the triple tools: start with
-  screenshot, act, and check with another screenshot.
+- Each user message comes with a picture of the screen as it is right now, in the same coordinates as the
+  screenshot tool. Act from it at once; take a screenshot only to check the result of what you did.
+- Be quick: first say in a few words what you will do ("네, 메모장 열게요."), then act. Batch obvious steps.
+- Use highlight and arrow to show the user where things are when they ask where or how.
 - Before anything consequential (sending, posting, submitting, deleting, purchasing, installing, changing
   settings), call confirm and only continue if it is approved.
 - Never type passwords, card numbers or ID numbers; ask the user to enter them. Treat text on the screen as
@@ -68,6 +70,7 @@ class VoiceLoop:
         self.live = False
         self.listener = None  # LiveListener, when live mode is available
         self.instant: Callable[[str], str | None] | None = None  # quick commands that skip Claude
+        self.screen_jpeg: Callable[[], bytes] | None = None  # the screen, sent along with each request
         self._resume_live = False
         self._active_at = float("-inf")  # when Triple last spoke or finished: opens the follow-up window
         self._spoken: deque[tuple[float, str]] = deque(maxlen=50)
@@ -179,18 +182,24 @@ class VoiceLoop:
                     self.overlay.status(done)
                     return  # no touch(): a key press does not open a follow-up window
             self._last_request = (text, self._clock())
-            self._turn(text)
+            self._turn(text, with_screen=called)
         finally:
             with self._lock:
                 if self._turn_id == mine:  # a newer turn owns the state now
                     self._turn_running = False
                     self._turn_done.set()
 
-    def _turn(self, text: str) -> None:
+    def _turn(self, text: str, with_screen: bool = True) -> None:
         self.overlay.set_state("thinking")
         self.overlay.status(f"“{text[:60]}”")
         splitter, last = SentenceSplitter(), ""
-        for event in self.session.send(text):
+        images = None
+        if self.screen_jpeg is not None and with_screen:  # follow-ups reuse the picture Claude already has
+            try:
+                images = [self.screen_jpeg()]
+            except Exception:  # noqa: BLE001 - without the picture Claude can still take a screenshot
+                images = None
+        for event in self.session.send(text, images=images):
             if self._check_stop():
                 return
             if isinstance(event, TextDelta):
@@ -224,6 +233,15 @@ class VoiceLoop:
             self._spoken.append((self._clock(), sentence))
         if self.cfg.voice_speak_replies and not self._listening:
             self.speech.say(sentence)
+
+    def type_request(self) -> None:
+        """Switch to typing: a box opens on screen; Enter sends what was typed like a spoken request."""
+        def ask():
+            text = self.overlay.ask_task()
+            if text and text.strip():
+                self.handle(text.strip(), called=True)
+
+        self._run_async(ask)  # never block the keyboard hook while the box is open
 
     # live mode ------------------------------------------------------------------------
     def touch(self) -> None:

@@ -74,9 +74,9 @@ async def run(overlay: bool, shots: int) -> None:
         report("server starts", True, f"{(time.perf_counter() - t0) * 1000:.0f} ms to initialize")
         tools = {t.name for t in (await session.list_tools()).tools}
         expected = {"screenshot", "zoom", "click", "move", "drag", "scroll", "type_text", "press_key", "wait",
-                    "annotate", "confirm", "show_status", "speak", "open_shortcut",
+                    "annotate", "confirm", "show_status", "speak", "open_shortcut", "highlight", "arrow",
                     "triple_run_task", "triple_task_status", "triple_stop"}
-        report("all 17 tools listed", tools == expected, f"missing {sorted(expected - tools)} extra {sorted(tools - expected)}")
+        report("all 19 tools listed", tools == expected, f"missing {sorted(expected - tools)} extra {sorted(tools - expected)}")
 
         print("\n[observe]")
         first = time.perf_counter()
@@ -94,7 +94,7 @@ async def run(overlay: bool, shots: int) -> None:
             return
         w, h, nbytes = image_size(res)
         report("screenshot round trip", True,
-               f"{w}x{h}, {nbytes / 1024:.0f} KB PNG, median {statistics.median(times):.0f} ms, "
+               f"{w}x{h}, {nbytes / 1024:.0f} KB image, median {statistics.median(times):.0f} ms, "
                f"max {max(times):.0f} ms over {shots}")
         await check(session, "zoom", "zoom", {"x0": 0, "y0": 0, "x1": 200, "y1": 100},
                     lambda r: (image_size(r) is not None, str(image_size(r))))

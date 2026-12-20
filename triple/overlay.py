@@ -66,6 +66,11 @@ def mode_style(live: bool, state: str) -> tuple[str, str]:
     return _STATE_WORDS.get(state, "실행 중"), PALETTE["live"]
 
 
+def flight_frames(seconds: float) -> int:
+    """Animation frames (18 ms each) for the dots' flight, so they land together with the real mouse."""
+    return max(3, round(seconds / 0.018))
+
+
 def rounded_rect(x0: float, y0: float, x1: float, y1: float, r: float) -> list[float]:
     """Polygon points for a rounded rectangle (draw with smooth=True)."""
     r = max(0.0, min(r, (x1 - x0) / 2, (y1 - y0) / 2))
@@ -141,6 +146,12 @@ class BaseOverlay:
     def annotate(self, x: int, y: int, text: str, seconds: float = 6.0) -> None:
         print(f"[triple] (at {x},{y}) {text}", file=sys.stderr, flush=True)
 
+    def box(self, x0: int, y0: int, x1: int, y1: int, text: str = "", seconds: float = 6.0) -> None:
+        print(f"[triple] (box {x0},{y0}-{x1},{y1}) {text}", file=sys.stderr, flush=True)
+
+    def arrow(self, x0: int, y0: int, x1: int, y1: int, text: str = "", seconds: float = 6.0) -> None:
+        print(f"[triple] (arrow {x0},{y0}->{x1},{y1}) {text}", file=sys.stderr, flush=True)
+
     def clear(self) -> None: ...
 
     def confirm(self, message: str, seconds: float, proceed_on_timeout: bool = False) -> bool:
@@ -163,8 +174,10 @@ class BaseOverlay:
 
 
 class Overlay(BaseOverlay):
-    def __init__(self, left: int, top: int, width: int, height: int, pill_at: str = "top") -> None:
-        self.box = (left, top, width, height)
+    def __init__(self, left: int, top: int, width: int, height: int, pill_at: str = "top",
+                 flight_seconds: float = 0.12) -> None:
+        self.area = (left, top, width, height)
+        self.flight_seconds = flight_seconds
         self.pill_at = pill_at  # "bottom" for the voice conversation, so it never covers the action pill
         self._q: queue.Queue[Callable] = queue.Queue()
         self._ready = threading.Event()
@@ -199,7 +212,7 @@ class Overlay(BaseOverlay):
         try:
             import tkinter as tk
 
-            left, top, width, height = self.box
+            left, top, width, height = self.area
             root = tk.Tk()
             root.overrideredirect(True)
             root.geometry(f"{width}x{height}+{left}+{top}")
@@ -240,7 +253,7 @@ class Overlay(BaseOverlay):
         self._root.after(30, self._pump)
 
     def _local(self, x: int, y: int) -> tuple[int, int]:
-        return x - self.box[0], y - self.box[1]
+        return x - self.area[0], y - self.area[1]
 
     # the mark ------------------------------------------------------------------
     def _dots(self, cx, cy, spread, angle, r, color, hollow, rim=True) -> list[int]:
@@ -288,8 +301,8 @@ class Overlay(BaseOverlay):
         for item in self._status_items:
             c.delete(item)
         word, color = mode_style(self.live, self.state)
-        mid = self.box[2] // 2
-        cy = 30 if self.pill_at == "top" else self.box[3] - 90
+        mid = self.area[2] // 2
+        cy = 30 if self.pill_at == "top" else self.area[3] - 90
         items = [c.create_text(0, cy, text=word, fill=color, font=_FONT_BOLD, anchor="w"),
                  c.create_text(0, cy, text=self._text, fill=PALETTE["paper"], font=_FONT, anchor="w"),
                  c.create_text(0, cy, text=_STOP_HINT, fill=PALETTE["muted"], font=_FONT_SMALL, anchor="w")]
@@ -324,7 +337,8 @@ class Overlay(BaseOverlay):
         self._cursor_gen += 1
         gen = self._cursor_gen
         sx, sy = self._cursor_at or (tx - 60, ty - 60)
-        frames = [("fly", i / 8) for i in range(1, 9)] + [("close", i / 4) for i in range(1, 5)] \
+        n = flight_frames(self.flight_seconds)
+        frames = [("fly", i / n) for i in range(1, n + 1)] + [("close", i / 3) for i in range(1, 4)] \
             + [("ring", i / 9) for i in range(1, 10)]
 
         def step(k: int) -> None:
@@ -383,6 +397,39 @@ class Overlay(BaseOverlay):
 
         self._post(draw)
 
+    def box(self, x0: int, y0: int, x1: int, y1: int, text: str = "", seconds: float = 6.0) -> None:
+        a, b = self._local(x0, y0)
+        c_, d = self._local(x1, y1)
+
+        def draw():
+            c = self._canvas
+            items = [c.create_polygon(rounded_rect(a - 4, b - 4, c_ + 4, d + 4, 8), smooth=True, fill="",
+                                      outline=PALETTE["ink"], width=5),
+                     c.create_polygon(rounded_rect(a - 4, b - 4, c_ + 4, d + 4, 8), smooth=True, fill="",
+                                      outline=PALETTE["live"], width=3)]
+            if text:
+                items += self._chip(a - 6, d + 6, text, PALETTE["paper"])
+            self._root.after(int(seconds * 1000), lambda: [c.delete(i) for i in items])
+
+        self._post(draw)
+
+    def arrow(self, x0: int, y0: int, x1: int, y1: int, text: str = "", seconds: float = 6.0) -> None:
+        a, b = self._local(x0, y0)
+        c_, d = self._local(x1, y1)
+
+        def draw():
+            c = self._canvas
+            shape = (18, 20, 8)
+            items = [c.create_line(a, b, c_, d, fill=PALETTE["ink"], width=8, arrow="last", arrowshape=(20, 22, 9),
+                                   capstyle="round"),
+                     c.create_line(a, b, c_, d, fill=PALETTE["live"], width=4, arrow="last", arrowshape=shape,
+                                   capstyle="round")]
+            if text:
+                items += self._chip(a - 10, b - 30, text, PALETTE["paper"])
+            self._root.after(int(seconds * 1000), lambda: [c.delete(i) for i in items])
+
+        self._post(draw)
+
     def clear(self) -> None:
         def wipe():
             self._canvas.delete("all")
@@ -397,7 +444,7 @@ class Overlay(BaseOverlay):
         win.overrideredirect(True)
         win.attributes("-topmost", True)
         win.configure(bg=PALETTE["ink"], highlightbackground=PALETTE["line"], highlightthickness=1)
-        left, top, box_w, _ = self.box
+        left, top, box_w, _ = self.area
         win.geometry(f"+{left + box_w // 2 - width // 2}+{top + y}")
         return win
 
@@ -464,7 +511,7 @@ class Overlay(BaseOverlay):
 
         def build():
             tk = self._tk
-            win = self._card(560, self.box[3] // 3)
+            win = self._card(560, self.area[3] // 3)
             tk.Label(win, text="무엇을 할까요?", fg=PALETTE["muted"], bg=PALETTE["ink"],
                      font=_FONT_SMALL, anchor="w").pack(fill="x", padx=14, pady=(10, 0))
             entry = tk.Entry(win, font=("Malgun Gothic", 14), bg=PALETTE["ink"], fg=PALETTE["paper"],
@@ -489,12 +536,12 @@ class Overlay(BaseOverlay):
 
 
 def make_overlay(enabled: bool, left: int, top: int, width: int, height: int,
-                 interactive: bool = True, pill_at: str = "top") -> BaseOverlay:
+                 interactive: bool = True, pill_at: str = "top", flight_seconds: float = 0.12) -> BaseOverlay:
     fallback = BaseOverlay()
     fallback.interactive = interactive
     if not enabled:
         return fallback
-    overlay = Overlay(left, top, width, height, pill_at=pill_at)
+    overlay = Overlay(left, top, width, height, pill_at=pill_at, flight_seconds=flight_seconds)
     try:
         overlay.start()
     except RuntimeError as exc:

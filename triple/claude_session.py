@@ -54,12 +54,15 @@ def plan_only_env(env: dict[str, str]) -> dict[str, str]:
 TASK_TOOLS = ("mcp__triple__triple_run_task", "mcp__triple__triple_task_status", "mcp__triple__triple_stop")
 
 
-def claude_command(mcp_config: str, resume_id: str | None, prompt_file: str, claude: str | None = None) -> list[str]:
+def claude_command(mcp_config: str, resume_id: str | None, prompt_file: str, claude: str | None = None,
+                   model: str | None = None) -> list[str]:
     exe = claude or shutil.which("claude") or "claude"
     cmd = [exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
            "--include-partial-messages", "--tools", "", "--strict-mcp-config", "--mcp-config", mcp_config,
            "--allowedTools", "mcp__triple", "--disallowedTools", ",".join(TASK_TOOLS),
            "--append-system-prompt-file", prompt_file]
+    if model:
+        cmd += ["--model", model]
     # Resume this session by id: --continue would pick the folder's latest conversation, maybe not ours.
     return cmd + (["--resume", resume_id] if resume_id else [])
 
@@ -176,15 +179,22 @@ class ClaudeSession:
             if self._proc is None or self._proc.poll() is not None:
                 self._start()
 
-    def send(self, text: str) -> Iterator[Event]:
-        """Send one user message and yield events until the turn ends, fails or is interrupted."""
+    def send(self, text: str, images: list[bytes] | None = None) -> Iterator[Event]:
+        """Send one user message (with optional JPEG screenshots) and yield events until the turn ends."""
+        content: str | list = text
+        if images:
+            import base64
+
+            content = [{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                                    "data": base64.b64encode(b).decode("ascii")}} for b in images]
+            content.append({"type": "text", "text": text})
         with self._lock:
             self._interrupted.clear()
             if self._proc is None or self._proc.poll() is not None:
                 self._start()
             proc, lines = self._proc, self._lines
             try:
-                proc.stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": text}},
+                proc.stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": content}},
                                             ensure_ascii=False) + "\n")
                 proc.stdin.flush()
             except (OSError, ValueError):

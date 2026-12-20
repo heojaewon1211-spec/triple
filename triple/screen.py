@@ -75,6 +75,12 @@ class Screen:
             scale=compute_scale(mon["width"], mon["height"], long_edge),
         )
 
+    def close(self) -> None:
+        """Release the capture handles (on Windows each Screen holds device contexts and a bitmap)."""
+        m, self._mss = getattr(self, "_mss", None), None
+        if m is not None:
+            m.close()
+
     def _grab(self, box: dict) -> Image.Image:
         raw = self._mss.grab(box)
         return Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")

@@ -127,3 +127,10 @@ def test_while_triple_speaks_a_short_loud_burst_does_not_barge_in():
 @pytest.mark.parametrize("heard,said", [("네", "네?"), ("좋아", "좋아요."), ("응", "응?")])
 def test_short_answers_are_not_mistaken_for_echo(heard, said):
     assert not is_echo(heard, [said])
+
+
+def test_the_end_of_a_sentence_is_heard_quickly():
+    vad = EnergyVAD()
+    assert vad.end_frames * 30 <= 550
+    ev = run(vad, (0.001, 600), (0.2, 300), (0.001, 600))
+    assert [e[0] for e in ev] == ["start", "end"]

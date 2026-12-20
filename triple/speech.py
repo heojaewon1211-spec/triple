@@ -71,7 +71,7 @@ class WindowsSpeaker:
 _PS_LOOP = (
     "[Console]::InputEncoding = [Text.Encoding]::UTF8; "
     "Add-Type -AssemblyName System.Speech; "
-    "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+    "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Rate = __RATE__; "
     "$v = $s.GetInstalledVoices() | Where-Object { $_.Enabled -and $_.VoiceInfo.Culture.Name -eq 'ko-KR' } "
     "| Select-Object -First 1; "
     "if ($v) { $s.SelectVoice($v.VoiceInfo.Name) }; "
@@ -87,17 +87,25 @@ class PersistentSpeaker:
     next sentence starts a fresh one.
     """
 
-    def __init__(self, popen=subprocess.Popen) -> None:
+    def __init__(self, popen=subprocess.Popen, rate: int = 1) -> None:
+        if not -10 <= int(rate) <= 10:
+            raise ValueError("speaking rate must be between -10 and 10")
         self._popen = popen
+        self._script = _PS_LOOP.replace("__RATE__", str(int(rate)))
         self._proc = None
         self._lines: queue.Queue | None = None
         self._lock = threading.Lock()
+
+    def warm(self) -> None:
+        """Start the voice now, so the first word of the next reply comes out at once."""
+        with self._lock:
+            self._ensure()
 
     def _ensure(self) -> None:
         if self._proc is not None and self._proc.poll() is None:
             return
         extra = {"creationflags": 0x08000000} if sys.platform == "win32" else {}  # CREATE_NO_WINDOW
-        proc = self._popen(["powershell", "-NoProfile", "-NonInteractive", "-Command", _PS_LOOP],
+        proc = self._popen(["powershell", "-NoProfile", "-NonInteractive", "-Command", self._script],
                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                            text=True, encoding="utf-8", errors="replace", **extra)
         lines: queue.Queue = queue.Queue()
@@ -135,6 +143,7 @@ class PersistentSpeaker:
             if should_stop():
                 proc.kill()
                 self._drop(proc)
+                threading.Thread(target=self.warm, daemon=True).start()  # ready for the next reply
                 return "stopped"
             try:
                 line = lines.get(timeout=0.05)
@@ -147,8 +156,8 @@ class PersistentSpeaker:
                 return "spoken"
 
 
-def make_speaker() -> Speaker:
-    return PersistentSpeaker() if sys.platform == "win32" else UnavailableSpeaker()
+def make_speaker(rate: int = 1) -> Speaker:
+    return PersistentSpeaker(rate=rate) if sys.platform == "win32" else UnavailableSpeaker()
 
 
 _BOUNDARY = re.compile(r"[.!?。…]+(?=\s)|\n")

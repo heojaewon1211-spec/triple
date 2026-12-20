@@ -16,7 +16,7 @@ def build_runtime(cfg: Config, teach: bool = False, interactive: bool = True):
     """Wire up screen, guard, executor, overlay and Claude client."""
     import anthropic
 
-    from .actions import Executor
+    from .actions import MOUSE_SPEEDS, Executor
     from .agent import Agent
     from .guard import Guard
     from .overlay import make_overlay
@@ -25,9 +25,11 @@ def build_runtime(cfg: Config, teach: bool = False, interactive: bool = True):
     screen = Screen(long_edge=cfg.screenshot_long_edge, monitor_index=cfg.monitor)
     guard = Guard()
     guard.start()
-    executor = Executor(screen.geometry, on_inject=guard.mark_injected, should_stop=lambda: guard.stopped)
+    executor = Executor(screen.geometry, on_inject=guard.mark_injected, should_stop=lambda: guard.stopped,
+                        move_seconds=MOUSE_SPEEDS[cfg.mouse_speed], should_yield=guard.user_active)
     g = screen.geometry
-    overlay = make_overlay(cfg.overlay, g.left, g.top, g.width, g.height, interactive=interactive)
+    overlay = make_overlay(cfg.overlay, g.left, g.top, g.width, g.height, interactive=interactive,
+                           flight_seconds=MOUSE_SPEEDS[cfg.mouse_speed])
     agent = Agent(cfg, anthropic.Anthropic(), screen, executor, overlay, guard, teach=teach)
     return agent, guard, overlay
 
@@ -154,14 +156,21 @@ def cmd_voice(args) -> int:
     with open(prompt, "w", encoding="utf-8") as fh:
         fh.write(VOICE_PROMPT + (f"\n{cfg.extra_instructions}\n" if cfg.extra_instructions else ""))
     # A private working folder: no project CLAUDE.md, hooks or settings, and no other conversation to resume.
-    session = ClaudeSession(lambda resume_id: claude_command(mcp, resume_id, prompt, claude=claude), cwd=work)
+    session = ClaudeSession(lambda resume_id: claude_command(mcp, resume_id, prompt, claude=claude,
+                                                             model=cfg.voice_claude_model), cwd=work)
 
     g = Screen(long_edge=cfg.screenshot_long_edge, monitor_index=cfg.monitor).geometry
-    overlay = make_overlay(cfg.overlay, g.left, g.top, g.width, g.height, interactive=False, pill_at="bottom")
+    from .actions import MOUSE_SPEEDS
+
+    overlay = make_overlay(cfg.overlay, g.left, g.top, g.width, g.height, interactive=False, pill_at="bottom",
+                           flight_seconds=MOUSE_SPEEDS[cfg.mouse_speed])
     overlay.set_mode(cfg.live)
     guard = Guard()
     guard.start()
-    speech = SpeechQueue(make_speaker())
+    speaker = make_speaker(cfg.voice_rate)
+    if hasattr(speaker, "warm"):
+        threading.Thread(target=speaker.warm, daemon=True).start()  # first word without start-up delay
+    speech = SpeechQueue(speaker)
     transcriber = Transcriber(cfg.voice_model, cfg.voice_language)
     loop = VoiceLoop(cfg, session, Recorder(), transcriber, speech, overlay, guard)
     # Live mode: the mic stays open; Triple's own speech raises the bar for barging in.
@@ -173,13 +182,29 @@ def cmd_voice(args) -> int:
     from .instant import make_instant_runner
 
     screen = Screen(long_edge=cfg.screenshot_long_edge, monitor_index=cfg.monitor)
-    executor = Executor(screen.geometry, on_inject=guard.mark_injected, should_stop=lambda: guard.stopped)
+    executor = Executor(screen.geometry, on_inject=guard.mark_injected, should_stop=lambda: guard.stopped,
+                        move_seconds=MOUSE_SPEEDS[cfg.mouse_speed], should_yield=guard.user_active)
     direct = DirectTools(cfg, lambda c: Runtime(screen, executor, overlay, guard))
     w, h = screen.geometry.shot_size
     loop.instant = make_instant_runner(direct, (w / 2, h / 2))
+    if cfg.voice_attach_screen:
+        import io
+
+        def screen_jpeg() -> bytes:
+            # A fresh capture object per call: requests run on worker threads.
+            buf = io.BytesIO()
+            shot = Screen(long_edge=cfg.screenshot_long_edge, monitor_index=cfg.monitor)
+            try:
+                shot.screenshot().convert("RGB").save(buf, format="JPEG", quality=cfg.jpeg_quality)
+            finally:
+                shot.close()
+            return buf.getvalue()
+
+        loop.screen_jpeg = screen_jpeg
     loop.watch_stop()
     hotkey = HoldHotkey(cfg.hotkey, loop.on_hotkey_down, loop.on_hotkey_up)
     live_key = HoldHotkey(cfg.live_hotkey, lambda: loop.set_live(not loop.live), lambda: None)
+    type_key = HoldHotkey(cfg.type_hotkey, loop.type_request, lambda: None)
 
     threading.Thread(target=session.warm, daemon=True).start()  # Claude and the MCP server start meanwhile
     overlay.set_state("thinking")
@@ -187,6 +212,7 @@ def cmd_voice(args) -> int:
     transcriber.load()
     hotkey.start()
     live_key.start()
+    type_key.start()
     keys = cfg.hotkey.replace("<", "").replace(">", "")
     live_keys = cfg.live_hotkey.replace("<", "").replace(">", "")
     if args.always:
@@ -196,7 +222,8 @@ def cmd_voice(args) -> int:
         overlay.status(f"{keys} 를 누른 채로 말하세요 ({live_keys}: 라이브)")
     mode = "live" if cfg.live else "dry run"
     print(f"[triple] voice, {mode}, on your Claude plan (no API key). Hold {keys} and talk, or press "
-          f"{live_keys} for hands-free live listening (say '트리플, ...'); Esc twice stops; Ctrl+C here quits.")
+          f"{live_keys} for hands-free live listening (say '트리플, ...'), "
+          f"{cfg.type_hotkey.replace('<', '').replace('>', '')} to type instead; Esc twice stops; Ctrl+C here quits.")
     try:
         while True:
             time.sleep(0.5)
@@ -205,6 +232,7 @@ def cmd_voice(args) -> int:
     finally:
         hotkey.close()
         live_key.close()
+        type_key.close()
         if loop.listener is not None:
             loop.listener.stop()
         session.close()

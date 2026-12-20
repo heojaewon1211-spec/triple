@@ -33,7 +33,7 @@ class Runtime:
 
 
 def build_default_runtime(cfg: Config) -> Runtime:
-    from .actions import Executor
+    from .actions import MOUSE_SPEEDS, Executor
     from .guard import Guard
     from .overlay import make_overlay
     from .screen import Screen
@@ -41,19 +41,21 @@ def build_default_runtime(cfg: Config) -> Runtime:
     screen = Screen(long_edge=cfg.screenshot_long_edge, monitor_index=cfg.monitor)
     guard = Guard()
     guard.start()
-    executor = Executor(screen.geometry, on_inject=guard.mark_injected, should_stop=lambda: guard.stopped)
+    executor = Executor(screen.geometry, on_inject=guard.mark_injected, should_stop=lambda: guard.stopped,
+                        move_seconds=MOUSE_SPEEDS[cfg.mouse_speed], should_yield=guard.user_active)
     g = screen.geometry
     # stdin/stdout belong to MCP, so never fall back to console prompts here.
-    overlay = make_overlay(cfg.overlay, g.left, g.top, g.width, g.height, interactive=False)
+    overlay = make_overlay(cfg.overlay, g.left, g.top, g.width, g.height, interactive=False,
+                           flight_seconds=MOUSE_SPEEDS[cfg.mouse_speed])
     return Runtime(screen, executor, overlay, guard)
 
 
 class DirectTools:
     def __init__(self, cfg: Config, runtime_factory=build_default_runtime,
-                 speaker_factory=make_speaker, opener=webbrowser.open) -> None:
+                 speaker_factory=None, opener=webbrowser.open) -> None:
         self.cfg = cfg
         self._factory = runtime_factory
-        self._speaker_factory = speaker_factory
+        self._speaker_factory = speaker_factory or (lambda: make_speaker(cfg.voice_rate))
         self._speaker = None
         self._opener = opener
         self._rt: Runtime | None = None
@@ -149,6 +151,18 @@ class DirectTools:
     def annotate(self, x: float, y: float, text: str) -> str:
         rt = self.rt
         rt.overlay.annotate(*rt.screen.geometry.to_screen(x, y), text[:200])
+        return "shown"
+
+    def highlight(self, x0: float, y0: float, x1: float, y1: float, text: str = "") -> str:
+        rt = self.rt
+        g = rt.screen.geometry
+        rt.overlay.box(*g.to_screen(min(x0, x1), min(y0, y1)), *g.to_screen(max(x0, x1), max(y0, y1)), text[:120])
+        return "shown"
+
+    def arrow(self, x0: float, y0: float, x1: float, y1: float, text: str = "") -> str:
+        rt = self.rt
+        g = rt.screen.geometry
+        rt.overlay.arrow(*g.to_screen(x0, y0), *g.to_screen(x1, y1), text[:120])
         return "shown"
 
     def confirm(self, action: str) -> str:
