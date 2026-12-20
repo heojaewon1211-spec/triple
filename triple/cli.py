@@ -292,6 +292,12 @@ def cmd_voice(args) -> int:
     return 0
 
 
+def cmd_bridge(args) -> int:
+    from .bridge import run
+
+    return run(_cfg_from_args(args))
+
+
 def cmd_doctor(args) -> int:
     ok = True
 
@@ -390,6 +396,10 @@ def main(argv: list[str] | None = None) -> int:
     p_voice.add_argument("--push-to-talk", action="store_true",
                          help="start without always-listening: hold the hotkey to talk (Ctrl+Alt+L turns it on)")
     p_voice.set_defaults(fn=cmd_voice)
+
+    p_bridge = sub.add_parser("bridge", help="ears and voice for the Triple pane in the Claude app (JSON lines)")
+    common(p_bridge)
+    p_bridge.set_defaults(fn=cmd_bridge)
 
     p_doc = sub.add_parser("doctor", help="check this machine")
     p_doc.set_defaults(fn=cmd_doctor)

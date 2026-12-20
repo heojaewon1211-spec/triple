@@ -1,0 +1,138 @@
+"""triple bridge: the Triple pane's ears and voice, as JSON lines."""
+import json
+
+from triple.bridge import Bridge
+from triple.config import Config
+
+
+class Clock:
+    def __init__(self):
+        self.t = 100.0
+
+    def __call__(self):
+        return self.t
+
+
+class Speech:
+    def __init__(self):
+        self.said, self.cuts, self.busy = [], 0, False
+
+    def say(self, s):
+        self.said.append(s)
+
+    def cut(self):
+        self.cuts += 1
+
+    def idle(self):
+        return not self.busy
+
+
+class Listener:
+    def __init__(self):
+        self.running = False
+
+    def start(self):
+        self.running = True
+
+    def stop(self):
+        self.running = False
+
+
+class Words:
+    def __init__(self, text=""):
+        self.text = text
+
+    def transcribe(self, audio):
+        return self.text
+
+
+def bridge(text="", **cfg):
+    out, speech, listener, clock = [], Speech(), Listener(), Clock()
+    b = Bridge(Config(**cfg), out.append, Words(text), speech, lambda on_start, on_utt: listener,
+               run_async=lambda fn: fn(), clock=clock, capture=lambda timeout: b"\0" * 32000)
+    return b, out, speech, listener, clock
+
+
+def heard(out):
+    return [e["text"] for e in out if e["event"] == "heard"]
+
+
+def test_live_on_and_off():
+    b, out, _, listener, _ = bridge()
+    b.command("live on")
+    assert listener.running and {"event": "state", "state": "live"} in out
+    b.command("live off")
+    assert not listener.running and out[-1] == {"event": "state", "state": "off"}
+
+
+def test_a_called_request_is_handed_to_claude():
+    b, out, *_ = bridge("트리플, 메모장 열어줘")
+    b.on_utterance(b"x")
+    assert heard(out) == ["메모장 열어줘"]
+
+
+def test_uncalled_speech_is_ignored_outside_the_window():
+    b, out, *_ = bridge("오늘 날씨 좋다")
+    b.on_utterance(b"x")
+    assert heard(out) == []
+
+
+def test_follow_up_inside_the_window():
+    b, out, _, _, clock = bridge("글자 크게 해줘")
+    b.command("touch")
+    clock.t += 5
+    b.on_utterance(b"x")
+    assert heard(out) == ["글자 크게 해줘"]
+
+
+def test_triples_own_words_are_not_heard_as_requests():
+    b, out, *_ = bridge("메모장을 열게요")
+    b.command("say 메모장을 열게요.")
+    b.on_utterance(b"x")
+    assert heard(out) == []
+
+
+def test_bare_call_answers():
+    b, out, speech, *_ = bridge("트리플")
+    b.on_utterance(b"x")
+    assert speech.said[-1] == "네?" and heard(out) == []
+
+
+def test_stop_word_always_stops():
+    b, out, speech, *_ = bridge("멈춰!")
+    b.on_utterance(b"x")
+    assert {"event": "stop"} in out and speech.cuts >= 1
+
+
+def test_speech_start_cuts_triples_voice():
+    b, out, speech, *_ = bridge()
+    b.on_start()
+    assert speech.cuts == 1 and out[-1] == {"event": "state", "state": "listening"}
+
+
+def test_say_and_cut():
+    b, _, speech, *_ = bridge()
+    b.command("say 안녕하세요.")
+    b.command("cut")
+    assert speech.said == ["안녕하세요."] and speech.cuts == 1
+
+
+def test_one_voice_command_from_the_popup_needs_no_wake_word():
+    b, out, *_ = bridge("계산기 열어줘")
+    b.command("once")
+    assert heard(out) == ["계산기 열어줘"]
+
+
+def test_unknown_commands_are_reported_not_fatal():
+    b, out, *_ = bridge()
+    b.command("dance")
+    assert out[-1]["event"] == "error"
+
+
+def test_lines_are_json():
+    lines = []
+    from triple.bridge import json_emitter
+
+    emit = json_emitter(lines.append)
+    emit({"event": "heard", "text": "안녕"})
+    assert json.loads(lines[0]) == {"event": "heard", "text": "안녕"}

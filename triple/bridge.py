@@ -1,0 +1,187 @@
+"""triple bridge: ears and voice for the Triple pane in the Claude app, over JSON lines.
+
+The pane starts `python -m triple bridge` and talks to it on stdin/stdout:
+
+    stdin (one command a line)      stdout (one JSON object a line)
+    live on | live off              {"event": "state", "state": "live" | "off" | "listening" | "transcribing"}
+    once                            {"event": "heard", "text": "..."}   a request for Claude
+    say <sentence>                  {"event": "stop"}                   the user said 멈춰 / 그만
+    cut                             {"event": "error", "message": "..."}
+    touch                           {"event": "ready"}
+    quit
+
+Everything stays on this PC: the microphone, speech-to-text and the voice. Only the text of a request that
+called Triple (or followed its reply within the window) is printed for the pane to send to Claude.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import threading
+import time
+from collections import deque
+from typing import Callable
+
+from .hearing import is_stop
+from .live import is_echo, wake
+
+ECHO_MEMORY_SECONDS = 30
+
+
+def json_emitter(write: Callable[[str], None]) -> Callable[[dict], None]:
+    lock = threading.Lock()
+
+    def emit(event: dict) -> None:
+        with lock:
+            write(json.dumps(event, ensure_ascii=False))
+
+    return emit
+
+
+def _spawn(fn: Callable[[], None]) -> None:
+    threading.Thread(target=fn, daemon=True).start()
+
+
+class Bridge:
+    def __init__(self, cfg, emit: Callable[[dict], None], transcriber, speech, listener_factory,
+                 run_async: Callable[[Callable[[], None]], None] = _spawn, clock: Callable[[], float] = time.monotonic,
+                 capture: Callable[[float], bytes | None] | None = None) -> None:
+        self.cfg = cfg
+        self.emit = emit
+        self.transcriber = transcriber
+        self.speech = speech
+        self.listener = listener_factory(self.on_start, self.on_utterance)
+        self._run_async = run_async
+        self._clock = clock
+        self._capture = capture
+        self._active_at = float("-inf")
+        self._spoken: deque[tuple[float, str]] = deque(maxlen=50)
+        self._lock = threading.Lock()
+
+    # commands from the pane -------------------------------------------------------------
+    def command(self, line: str) -> bool:
+        """Handle one stdin line; False means quit."""
+        cmd, _, arg = line.strip().partition(" ")
+        if cmd == "live":
+            self.set_live(arg.strip() == "on")
+        elif cmd == "say":
+            if arg.strip():
+                with self._lock:
+                    self._spoken.append((self._clock(), arg.strip()))
+                self.touch()
+                self.speech.say(arg.strip())
+        elif cmd == "cut":
+            self.speech.cut()
+        elif cmd == "touch":
+            self.touch()
+        elif cmd == "once":
+            self._run_async(self._once)
+        elif cmd == "quit":
+            return False
+        elif cmd:
+            self.emit({"event": "error", "message": f"unknown command: {cmd}"})
+        return True
+
+    def set_live(self, on: bool) -> None:
+        try:
+            self.listener.start() if on else self.listener.stop()
+        except Exception as exc:  # noqa: BLE001 - no microphone or no permission
+            self.emit({"event": "error", "message": f"microphone: {exc}"})
+            self.emit({"event": "state", "state": "off"})
+            return
+        self.emit({"event": "state", "state": "live" if on else "off"})
+
+    def touch(self) -> None:
+        self._active_at = self._clock()
+
+    def _recent(self) -> list[str]:
+        cutoff = self._clock() - ECHO_MEMORY_SECONDS
+        with self._lock:
+            return [s for t, s in self._spoken if t >= cutoff]
+
+    # hearing ----------------------------------------------------------------------------
+    def on_start(self) -> None:
+        self.speech.cut()  # the user talks over Triple: it stops talking
+        self.emit({"event": "state", "state": "listening"})
+
+    def on_utterance(self, audio: bytes) -> None:
+        self.emit({"event": "state", "state": "transcribing"})
+        self._run_async(lambda: self._decide(self._text(audio), called_already=False))
+
+    def _once(self) -> None:
+        """The pane's voice-command popup: one sentence, no wake word needed."""
+        self.speech.cut()
+        self.emit({"event": "state", "state": "listening"})
+        audio = self._capture(15.0) if self._capture else None
+        if not audio or audio == "stopped":
+            self.emit({"event": "state", "state": "idle"})
+            return
+        self.emit({"event": "state", "state": "transcribing"})
+        self._decide(self._text(audio), called_already=True)
+
+    def _text(self, audio: bytes) -> str:
+        try:
+            return self.transcriber.transcribe(audio).strip()
+        except Exception as exc:  # noqa: BLE001
+            self.emit({"event": "error", "message": f"speech-to-text: {exc}"})
+            return ""
+
+    def _back(self) -> None:
+        self.emit({"event": "state", "state": "live" if getattr(self.listener, "running", False) else "idle"})
+
+    def _decide(self, text: str, called_already: bool) -> None:
+        if not text or (not called_already and is_echo(text, self._recent())):
+            self._back()
+            return
+        request = text if called_already else wake(text)
+        if is_stop(text) or (request and is_stop(request)):
+            self.speech.cut()
+            self._active_at = float("-inf")
+            self.emit({"event": "stop"})
+            self._back()
+            return
+        if request is None:
+            if self._clock() - self._active_at > self.cfg.live_window_seconds:
+                self._back()
+                return
+            request = text
+        if request == "":
+            self.command("say 네?")
+            self._back()
+            return
+        self.emit({"event": "heard", "text": request})
+        self._back()
+
+
+def run(cfg) -> int:
+    """`triple bridge`: wire the real microphone, Whisper and voice, then read commands from stdin."""
+    emit = json_emitter(lambda line: (sys.stdout.write(line + "\n"), sys.stdout.flush()))
+    try:
+        from .hearing import Transcriber, _default_stream
+        from .live import EnergyVAD, LiveListener, capture_utterance
+        from .speech import SpeechQueue, make_speaker
+
+        speaker = make_speaker(cfg.voice_rate)
+        speech = SpeechQueue(speaker)
+        transcriber = Transcriber(cfg.voice_model, cfg.voice_language)
+        factory = _default_stream(16000)
+
+        def listener(on_start, on_utterance):
+            return LiveListener(EnergyVAD(end_ms=cfg.live_end_ms, echo=lambda: not speech.idle()),
+                                on_start, on_utterance, stream_factory=factory)
+
+        bridge = Bridge(cfg, emit, transcriber, speech, listener,
+                        capture=lambda timeout: capture_utterance(factory, timeout, lambda: False))
+        threading.Thread(target=transcriber.load, daemon=True).start()
+        if hasattr(speaker, "warm"):
+            threading.Thread(target=speaker.warm, daemon=True).start()
+    except Exception as exc:  # noqa: BLE001 - e.g. the voice extra is not installed
+        emit({"event": "error", "message": f"{type(exc).__name__}: {exc}"})
+        return 1
+    emit({"event": "ready"})
+    for line in sys.stdin:
+        if not bridge.command(line):
+            break
+    bridge.set_live(False)
+    return 0
