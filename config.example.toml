@@ -8,6 +8,7 @@ confirm_timeout_action = "cancel"   # or "proceed"
 keep_tool_results = 8               # 0 turns server-side clearing off
 context_trigger_tokens = 60000
 screenshot_long_edge = 1920
+monitor = 1                # 1 = primary display
 hotkey = "<ctrl>+<shift>+<space>"
 overlay = true
 max_type_chars = 1000

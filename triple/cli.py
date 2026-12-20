@@ -21,7 +21,7 @@ def build_runtime(cfg: Config, teach: bool = False):
     from .overlay import make_overlay
     from .screen import Screen
 
-    screen = Screen(long_edge=cfg.screenshot_long_edge)
+    screen = Screen(long_edge=cfg.screenshot_long_edge, monitor_index=cfg.monitor)
     guard = Guard()
     guard.start()
     executor = Executor(screen.geometry, on_inject=guard.mark_injected, should_stop=lambda: guard.stopped)
@@ -37,6 +37,7 @@ def _cfg_from_args(args) -> Config:
         model=args.model,
         effort=args.effort,
         max_steps=args.max_steps,
+        monitor=args.monitor,
         live=True if args.live else None,
         overlay=False if args.no_overlay else None,
     )
@@ -129,6 +130,16 @@ def cmd_doctor(args) -> int:
         return f"{s.geometry.width}x{s.geometry.height} -> screenshots {w}x{h}"
 
     check("screen capture", screen)
+
+    def monitors():
+        from .screen import list_monitors
+
+        mons = list_monitors()
+        return "; ".join(
+            f"{i}: {m['width']}x{m['height']} at ({m['left']},{m['top']})" for i, m in enumerate(mons, 1)
+        )
+
+    check("displays (--monitor N)", monitors)
     check("input (pynput)", lambda: __import__("pynput") and "")
     check("overlay (tkinter)", lambda: __import__("tkinter") and "")
 
@@ -160,6 +171,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--model")
         p.add_argument("--effort", choices=["low", "medium", "high", "xhigh", "max"])
         p.add_argument("--max-steps", type=int)
+        p.add_argument("--monitor", type=int, help="display to use: 1 = primary (see `triple doctor`)")
         p.add_argument("--live", action="store_true", help="actually click and type (default: dry run)")
         p.add_argument("--teach", action="store_true", help="only point at things on screen; never act")
         p.add_argument("--no-overlay", action="store_true")

@@ -62,16 +62,26 @@ class Guard:
             time.sleep(0.1)
 
     # input events --------------------------------------------------------------
-    def on_user_input(self, now: float | None = None) -> None:
+    def _ours(self, now: float, injected: bool | None) -> bool:
+        """Whether an event came from Triple itself.
+
+        `injected` is the OS flag pynput reports on Windows (True for synthetic input). When it is
+        unknown we fall back to the timing heuristic around `mark_injected()`.
+        """
+        if injected is not None:
+            return injected
+        return self._is_injected(now)
+
+    def on_user_input(self, now: float | None = None, injected: bool | None = None) -> None:
         now = time.monotonic() if now is None else now
-        if self._is_injected(now):
+        if self._ours(now, injected):
             return
         with self._lock:
             self._last_user_input = now
 
-    def on_escape(self, now: float | None = None) -> None:
+    def on_escape(self, now: float | None = None, injected: bool | None = None) -> None:
         now = time.monotonic() if now is None else now
-        if self._is_injected(now):
+        if self._ours(now, injected):
             return
         with self._lock:
             double = now - self._last_esc <= self.double_esc_window
@@ -83,19 +93,23 @@ class Guard:
     def start(self) -> None:
         from pynput import keyboard, mouse
 
-        def on_press(key):
+        # pynput >= 1.8 passes an extra `injected` argument on Windows; *rest accepts both forms.
+        def flag(rest) -> bool | None:
+            return bool(rest[0]) if rest else None
+
+        def on_press(key, *rest):
             if key == keyboard.Key.esc:
-                self.on_escape()
-            self.on_user_input()
+                self.on_escape(injected=flag(rest))
+            self.on_user_input(injected=flag(rest))
 
-        def on_move(x, y):
-            self.on_user_input()
+        def on_move(x, y, *rest):
+            self.on_user_input(injected=flag(rest))
 
-        def on_click(x, y, button, pressed):
-            self.on_user_input()
+        def on_click(x, y, button, pressed, *rest):
+            self.on_user_input(injected=flag(rest))
 
-        def on_scroll(x, y, dx, dy):
-            self.on_user_input()
+        def on_scroll(x, y, dx, dy, *rest):
+            self.on_user_input(injected=flag(rest))
 
         kl = keyboard.Listener(on_press=on_press)
         ml = mouse.Listener(on_move=on_move, on_click=on_click, on_scroll=on_scroll)

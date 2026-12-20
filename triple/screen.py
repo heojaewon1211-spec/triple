@@ -62,6 +62,9 @@ class Screen:
 
         enable_dpi_awareness()
         self._mss = mss.mss()
+        count = len(self._mss.monitors) - 1  # index 0 is the union of all displays
+        if not 1 <= monitor_index <= count:
+            raise ValueError(f"monitor {monitor_index} does not exist; this machine has {count} display(s)")
         mon = self._mss.monitors[monitor_index]
         self.monitor = mon
         self.geometry = Geometry(
@@ -100,6 +103,14 @@ class Screen:
         if ratio < 1 or ratio > 1.01:
             img = img.resize((max(1, round(img.width * ratio)), max(1, round(img.height * ratio))), Image.LANCZOS)
         return img
+
+
+def list_monitors() -> list[dict]:
+    import mss
+
+    enable_dpi_awareness()
+    with mss.mss() as m:
+        return [dict(mon) for mon in m.monitors[1:]]
 
 
 def encode_png(img: Image.Image) -> str:

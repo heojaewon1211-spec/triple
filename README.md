@@ -43,6 +43,9 @@ triple run "Open Notepad and write a shopping list" --live
 # Teach mode: Claude only points at things on screen and explains, never acts.
 triple run "Where do I change the display resolution?" --teach
 
+# Work on the second display (`triple doctor` lists them).
+triple run "Tidy the browser tabs" --monitor 2
+
 # Stay in the background; press Ctrl+Shift+Space to type a task.
 triple daemon --live
 ```

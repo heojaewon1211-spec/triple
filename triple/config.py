@@ -34,6 +34,8 @@ class Config:
     context_trigger_tokens: int = 60000
     # Long edge of screenshots sent to the model (1080p is a good balance).
     screenshot_long_edge: int = 1920
+    # Which display to see and control: 1 = primary, 2 = the next one, ... (see `triple doctor`).
+    monitor: int = 1
     hotkey: str = "<ctrl>+<shift>+<space>"
     overlay: bool = True
     speak: bool = False
@@ -78,6 +80,8 @@ def validate(cfg: Config) -> None:
         raise ValueError("confirm_seconds must be between 0 and 60")
     if cfg.confirm_timeout_action not in ("cancel", "proceed"):
         raise ValueError('confirm_timeout_action must be "cancel" or "proceed"')
+    if cfg.monitor < 1:
+        raise ValueError("monitor must be >= 1 (1 = primary display)")
     if cfg.keep_tool_results < 0:
         raise ValueError("keep_tool_results must be >= 0")
     if not 640 <= cfg.screenshot_long_edge <= 2576:

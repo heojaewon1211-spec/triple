@@ -86,7 +86,7 @@ def create_server(cfg: Config, runtime_factory=None):
         from .screen import Screen
 
         buf = io.BytesIO()
-        Screen(cfg.screenshot_long_edge).screenshot().save(buf, format="PNG")
+        Screen(cfg.screenshot_long_edge, cfg.monitor).screenshot().save(buf, format="PNG")
         return Image(data=buf.getvalue(), format="png")
 
     @server.tool()

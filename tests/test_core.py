@@ -92,6 +92,22 @@ def test_injected_input_is_ignored():
     assert not g.user_active()
 
 
+def test_os_injected_flag_wins_over_timing():
+    g = Guard()
+    g.on_user_input(injected=True)  # synthetic, long after any mark
+    assert not g.user_active()
+    g.mark_injected()
+    g.on_user_input(injected=False)  # real user input right after our own event
+    assert g.user_active()
+
+
+def test_injected_escapes_do_not_stop():
+    g = Guard()
+    g.on_escape(now=1.0, injected=True)
+    g.on_escape(now=1.2, injected=True)
+    assert not g.stopped
+
+
 # --- agent loop -------------------------------------------------------------------
 class FakeScreen:
     geometry = Geometry(0, 0, 1920, 1080, 1.0)
