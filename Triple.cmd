@@ -1,5 +1,5 @@
 @echo off
-rem Double-click: Triple listens (say ', ...'), shows what it would do, clicks nothing.
+rem Double-click: Triple listens (call it by name), shows what it would do, clicks nothing.
 chcp 65001 >nul
 cd /d "%~dp0"
 if not exist ".venv\Scripts\triple.exe" (
