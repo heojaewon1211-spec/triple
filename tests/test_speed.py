@@ -79,3 +79,55 @@ def test_fastest_reaches_every_command(tmp_path):
     finally:
         cli.cmd_mcp = old
     assert seen["cfg"].mouse_speed == "instant"
+
+
+# the result of an action comes back with it ------------------------------------------------
+def _server(live, **cfg):
+    import asyncio
+
+    from PIL import Image as PILImage
+
+    from triple.direct import Runtime
+    from triple.guard import Guard
+    from triple.mcp_server import create_server
+    from test_core import RecordingOverlay
+
+    class Scr:
+        from triple.screen import Geometry
+
+        geometry = Geometry(0, 0, 100, 100, 1.0)
+
+        def screenshot(self):
+            return PILImage.new("RGB", (100, 100), "white")
+
+    class Exec:
+        def run(self, name, params):
+            return "OK"
+
+    server = create_server(Config(live=live, action_settle_ms=0, **cfg), runtime_factory=lambda c: None,
+                           direct_factory=lambda c: Runtime(Scr(), Exec(), RecordingOverlay(), Guard()))
+
+    def call(tool, args):
+        res = asyncio.run(server.call_tool(tool, args))
+        blocks = res.content if hasattr(res, "content") else (res[0] if isinstance(res, tuple) else res)
+        return [getattr(b, "type", None) for b in blocks]
+
+    return call
+
+
+def test_live_actions_return_the_screen_after():
+    call = _server(live=True)
+    assert call("click", {"x": 1, "y": 1}) == ["text", "image"]
+    assert call("type_text", {"text": "안녕"}) == ["text", "image"]
+
+
+def test_dry_run_actions_do_not():
+    assert _server(live=False)("click", {"x": 1, "y": 1}) == ["text"]
+
+
+def test_it_can_be_turned_off():
+    assert _server(live=True, action_screenshots=False)("click", {"x": 1, "y": 1}) == ["text"]
+
+
+def test_blocked_actions_return_no_picture():
+    assert _server(live=True)("press_key", {"keys": "super+l"}) == ["text"]

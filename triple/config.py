@@ -75,6 +75,10 @@ class Config:
     voice_attach_screen: bool = True
     # Screenshots sent to Claude: "jpeg" (small, fast) or "png" (exact).
     screenshot_format: str = "jpeg"
+    # Return the screen with every real action (click, type, key, scroll, drag), so Claude sees the result
+    # without another screenshot call: one model turn less per step. Waits action_settle_ms first.
+    action_screenshots: bool = True
+    action_settle_ms: int = 300
     jpeg_quality: int = 80
     # How the real mouse moves to a target: instant | fast | normal | slow (visible, like a person).
     mouse_speed: str = "fast"
