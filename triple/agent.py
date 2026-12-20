@@ -216,7 +216,12 @@ class Agent:
             self.overlay.mark(*point, label=name if self.cfg.live else f"dry run: {name}")
         if not self.cfg.live:
             return [{"type": "text", "text": "Not executed (dry run)."}]
-        self.guard.wait_while_user_active(on_pause=lambda: self.overlay.status("Paused - you have control"))
+        def paused():
+            self.overlay.set_state("paused")
+            self.overlay.status("직접 조작 중 - 손을 떼면 2초 뒤 이어서 해요")
+
+        self.guard.wait_while_user_active(on_pause=paused)
+        self.overlay.set_state("working")
         if self.guard.stopped:
             raise ActionError("stopped by the user")
         return [{"type": "text", "text": self.executor.run(name, params)}]
@@ -264,8 +269,9 @@ class Agent:
     def run(self, task: str) -> RunResult:
         self.guard.reset()
         result = RunResult(status="error")
-        mode = "teach" if self.teach else ("live" if self.cfg.live else "dry run")
-        self.overlay.status(f"{mode}: {task[:60]}")
+        self.overlay.set_mode(self.cfg.live and not self.teach)
+        self.overlay.set_state("thinking")
+        self.overlay.status(task[:60])
         messages: list = [{
             "role": "user",
             "content": [{"type": "text", "text": task}, image_block(self.screen.screenshot())],
@@ -275,6 +281,7 @@ class Agent:
             if self.guard.stopped:
                 result.status = "stopped"
                 break
+            self.overlay.set_state("thinking")
             try:
                 response = self._request(messages)
             except StoppedByUser:
@@ -303,6 +310,7 @@ class Agent:
                 result.status = "done"
                 result.summary = " ".join(b.text for b in response.content if b.type == "text").strip()
                 break
+            self.overlay.set_state("working")
             messages.append({"role": "user", "content": self._run_batch(tool_blocks, result)})
         else:
             result.status = "max_steps"
@@ -310,5 +318,6 @@ class Agent:
         if self.guard.stopped and result.status != "done":
             result.status = "stopped"
             result.summary = result.summary or "Stopped by the user (Esc Esc)."
+        self.overlay.set_state({"done": "done", "stopped": "stopped"}.get(result.status, "error"))
         self.overlay.status(result.summary[:90] or result.status)
         return result

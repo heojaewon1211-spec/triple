@@ -1,10 +1,15 @@
-"""On-screen overlay: status banner, click markers, annotations and the confirmation pill.
+"""On-screen overlay: status pill, the agent's cursor, annotations and the confirmation pill.
 
 Tk runs in its own thread; other threads talk to it through a queue.
+
+Design: Triple's mark is three dots in a triangle. In the status pill it shows the state (still,
+turning while Claude thinks, hollow in a dry run). As the cursor it flies to where the next action
+lands, closes into a point and sends out one ring, so the user sees where and what before it happens.
 """
 
 from __future__ import annotations
 
+import math
 import queue
 import sys
 import threading
@@ -12,10 +17,66 @@ import time
 from typing import Callable
 
 _KEY_COLOR = "#ff00fe"  # painted pixels in this colour are see-through
-_ACCENT = "#d97757"
-_FONT = ("Segoe UI", 12)
+
+PALETTE = {
+    "ink": "#1B2230",     # pill and card background: blue graphite, readable over light and dark screens
+    "line": "#33405A",
+    "paper": "#F2F4F8",
+    "muted": "#9AA3B2",
+    "live": "#19C2B0",    # really acting
+    "dry": "#9A8CFF",     # dry run: only showing
+    "paused": "#FFB020",  # the user has control
+    "error": "#FF5A5F",
+    "done": "#7BE495",
+}
+_FONT = ("Malgun Gothic", 11)
+_FONT_BOLD = ("Malgun Gothic", 11, "bold")
+_FONT_SMALL = ("Malgun Gothic", 9)
+
+_ACTION_WORDS = {
+    "left_click": "클릭", "double_click": "더블클릭", "triple_click": "세 번 클릭",
+    "right_click": "오른쪽 클릭", "middle_click": "가운데 클릭", "mouse_move": "이동",
+    "left_click_drag": "드래그", "left_mouse_down": "누르기", "left_mouse_up": "떼기",
+    "scroll": "스크롤", "type": "입력", "key": "키 누르기", "hold_key": "키 누르고 있기",
+}
+_STATE_WORDS = {"thinking": "생각 중", "working": "실행 중", "paused": "일시정지",
+                "stopped": "중지됨", "done": "완료", "error": "오류"}
+_STOP_HINT = "Esc 두 번: 중지"
 
 
+# pure helpers (tested) -------------------------------------------------------------------
+def action_words(label: str) -> tuple[str, bool]:
+    """'dry run: left_click' -> ('클릭', True). Unknown names pass through."""
+    dry = label.startswith("dry run: ")
+    name = label[len("dry run: "):] if dry else label
+    return _ACTION_WORDS.get(name, name), dry
+
+
+def mode_style(live: bool, state: str) -> tuple[str, str]:
+    """The word and colour the status pill shows for a mode and state."""
+    if state in ("paused", "error", "done"):
+        return _STATE_WORDS[state], PALETTE[state]
+    if state == "stopped":
+        return _STATE_WORDS[state], PALETTE["muted"]
+    if not live:
+        return "미리보기", PALETTE["dry"]
+    return _STATE_WORDS.get(state, "실행 중"), PALETTE["live"]
+
+
+def rounded_rect(x0: float, y0: float, x1: float, y1: float, r: float) -> list[float]:
+    """Polygon points for a rounded rectangle (draw with smooth=True)."""
+    r = max(0.0, min(r, (x1 - x0) / 2, (y1 - y0) / 2))
+    return [x0 + r, y0, x1 - r, y0, x1, y0, x1, y0 + r, x1, y1 - r, x1, y1,
+            x1 - r, y1, x0 + r, y1, x0, y1, x0, y1 - r, x0, y0 + r, x0, y0]
+
+
+def triad(cx: float, cy: float, spread: float, angle: float) -> list[tuple[float, float]]:
+    """Centres of Triple's three dots: an equilateral triangle `spread` from the centre."""
+    return [(cx + spread * math.cos(angle + k * 2 * math.pi / 3 - math.pi / 2),
+             cy + spread * math.sin(angle + k * 2 * math.pi / 3 - math.pi / 2)) for k in range(3)]
+
+
+# Windows window styles ----------------------------------------------------------------------
 def _toplevel_hwnd(widget_id: int) -> int:
     import ctypes
 
@@ -57,14 +118,22 @@ class BaseOverlay:
     """
 
     interactive = True
+    live = False
+    state = "working"
 
     def start(self) -> None: ...
     def close(self) -> None: ...
 
+    def set_mode(self, live: bool) -> None:
+        self.live = live
+
+    def set_state(self, state: str) -> None:
+        self.state = state
+
     def status(self, text: str) -> None:
         print(f"[triple] {text}", file=sys.stderr, flush=True)
 
-    def mark(self, x: int, y: int, label: str = "", color: str = _ACCENT, seconds: float = 1.5) -> None: ...
+    def mark(self, x: int, y: int, label: str = "", color: str | None = None, seconds: float = 1.5) -> None: ...
 
     def annotate(self, x: int, y: int, text: str, seconds: float = 6.0) -> None:
         print(f"[triple] (at {x},{y}) {text}", file=sys.stderr, flush=True)
@@ -98,6 +167,11 @@ class Overlay(BaseOverlay):
         self._thread: threading.Thread | None = None
         self._root = None
         self._failed: Exception | None = None
+        self._text = ""
+        self._angle = 0.0
+        self._cursor_gen = 0
+        self._cursor_at: tuple[float, float] | None = None
+        self._cursor_items: list[int] = []
 
     # lifecycle ---------------------------------------------------------------
     def start(self) -> None:
@@ -135,7 +209,10 @@ class Overlay(BaseOverlay):
             _make_click_through(root.winfo_id())
             self._root, self._canvas, self._tk = root, canvas, tk
             self._status_items: list[int] = []
+            self._glyph_items: list[int] = []
+            self._glyph_at = (0.0, 0.0)
             root.after(30, self._pump)
+            root.after(60, self._spin)
         except Exception as exc:  # noqa: BLE001 - reported to the caller
             self._failed = exc
             self._ready.set()
@@ -161,72 +238,188 @@ class Overlay(BaseOverlay):
     def _local(self, x: int, y: int) -> tuple[int, int]:
         return x - self.box[0], y - self.box[1]
 
-    # drawing -------------------------------------------------------------------
+    # the mark ------------------------------------------------------------------
+    def _dots(self, cx, cy, spread, angle, r, color, hollow, rim=True) -> list[int]:
+        # A dark rim keeps the dots readable on light and dark screens; a dry run shows them hollow.
+        c = self._canvas
+        if hollow:
+            return [c.create_oval(x - r, y - r, x + r, y + r, fill=PALETTE["ink"], outline=color, width=2)
+                    for x, y in triad(cx, cy, spread, angle)]
+        return [c.create_oval(x - r, y - r, x + r, y + r, fill=color,
+                              outline=PALETTE["ink"] if rim else color, width=1.5 if rim else 1)
+                for x, y in triad(cx, cy, spread, angle)]
+
+    def _draw_glyph(self) -> None:
+        for item in self._glyph_items:
+            self._canvas.delete(item)
+        if not self._status_items:
+            self._glyph_items = []
+            return
+        _, color = mode_style(self.live, self.state)
+        x, y = self._glyph_at
+        self._glyph_items = self._dots(x, y, 7, self._angle, 3.6, color, hollow=not self.live, rim=False)
+
+    def _spin(self) -> None:
+        if self.state == "thinking" and self._status_items:
+            self._angle += 0.22
+            self._draw_glyph()
+        self._root.after(60, self._spin)
+
+    # status pill -----------------------------------------------------------------
+    def set_mode(self, live: bool) -> None:
+        super().set_mode(live)
+        self._post(self._draw_status)
+
+    def set_state(self, state: str) -> None:
+        super().set_state(state)
+        self._post(self._draw_status)
+
     def status(self, text: str) -> None:
         super().status(text)
+        self._text = text
+        self._post(self._draw_status)
 
-        def draw():
+    def _draw_status(self) -> None:
+        c = self._canvas
+        for item in self._status_items:
+            c.delete(item)
+        word, color = mode_style(self.live, self.state)
+        mid, cy = self.box[2] // 2, 30
+        items = [c.create_text(0, cy, text=word, fill=color, font=_FONT_BOLD, anchor="w"),
+                 c.create_text(0, cy, text=self._text, fill=PALETTE["paper"], font=_FONT, anchor="w"),
+                 c.create_text(0, cy, text=_STOP_HINT, fill=PALETTE["muted"], font=_FONT_SMALL, anchor="w")]
+        widths = [c.bbox(i)[2] - c.bbox(i)[0] for i in items]
+        gaps = [12, 28]
+        total = 38 + widths[0] + gaps[0] + widths[1] + gaps[1] + widths[2] + 18
+        x0 = mid - total // 2
+        x = x0 + 38
+        for item, w, gap in zip(items, widths, gaps + [0]):
+            c.coords(item, x, cy)
+            x += w + gap
+        pill = c.create_polygon(rounded_rect(x0, cy - 17, x0 + total, cy + 17, 17), smooth=True,
+                                fill=PALETTE["ink"], outline=color, width=1.5)
+        c.tag_lower(pill)
+        self._status_items = [pill, *items]
+        self._glyph_at = (x0 + 19, cy)
+        self._draw_glyph()
+
+    # the agent's cursor -------------------------------------------------------------
+    def mark(self, x: int, y: int, label: str = "", color: str | None = None, seconds: float = 1.5) -> None:
+        tx, ty = self._local(x, y)
+        word, dry = action_words(label)
+        color = color or (PALETTE["dry"] if dry else PALETTE["live"])
+        self._post(lambda: self._fly(tx, ty, word, color, dry))
+
+    def _clear_cursor(self) -> None:
+        for item in self._cursor_items:
+            self._canvas.delete(item)
+        self._cursor_items = []
+
+    def _fly(self, tx, ty, word, color, hollow) -> None:
+        self._cursor_gen += 1
+        gen = self._cursor_gen
+        sx, sy = self._cursor_at or (tx - 60, ty - 60)
+        frames = [("fly", i / 8) for i in range(1, 9)] + [("close", i / 4) for i in range(1, 5)] \
+            + [("ring", i / 9) for i in range(1, 10)]
+
+        def step(k: int) -> None:
+            if gen != self._cursor_gen or self._root is None:
+                return
+            self._clear_cursor()
             c = self._canvas
-            for item in self._status_items:
-                c.delete(item)
-            width = self.box[2]
-            label = c.create_text(width // 2, 22, text=f"Triple  ·  {text}", fill="white", font=_FONT)
-            x0, y0, x1, y1 = c.bbox(label)
-            bg = c.create_rectangle(x0 - 14, y0 - 6, x1 + 14, y1 + 6, fill="#1f1e1d", outline=_ACCENT, width=2)
-            c.tag_raise(label, bg)
-            self._status_items = [bg, label]
+            if k < len(frames):
+                phase, t = frames[k]
+                ease = 1 - (1 - t) ** 3
+                if phase == "fly":
+                    cx, cy = sx + (tx - sx) * ease, sy + (ty - sy) * ease
+                    self._cursor_items = self._dots(cx, cy, 16, ease * 2.1, 5, color, hollow)
+                elif phase == "close":
+                    self._cursor_items = self._dots(tx, ty, 16 - 11 * ease, 2.1, 5, color, hollow)
+                else:
+                    r = 8 + 30 * ease
+                    self._cursor_items = [
+                        c.create_oval(tx - r, ty - r, tx + r, ty + r, outline=color, width=max(1, round(3 - 2 * t))),
+                        *self._dots(tx, ty, 5, 2.1, 5, color, hollow)]
+                self._root.after(18, lambda: step(k + 1))
+                return
+            # Rest: a small mark and a label, until the next action or 3 s of quiet.
+            self._cursor_at = (tx, ty)
+            self._cursor_items = self._dots(tx, ty, 8, 2.1, 4.5, color, hollow)
+            self._cursor_items += self._chip(tx + 18, ty + 16, word, color)
+            self._root.after(3000, lambda: gen == self._cursor_gen and self._clear_cursor())
 
-        self._post(draw)
+        step(0)
 
-    def mark(self, x: int, y: int, label: str = "", color: str = _ACCENT, seconds: float = 1.5) -> None:
-        lx, ly = self._local(x, y)
+    def _chip(self, x, y, text, color) -> list[int]:
+        c = self._canvas
+        label = c.create_text(x + 10, y + 12, text=text, fill=color, font=_FONT_SMALL, anchor="w")
+        x0, y0, x1, y1 = c.bbox(label)
+        bg = c.create_polygon(rounded_rect(x0 - 9, y0 - 4, x1 + 9, y1 + 4, 9), smooth=True,
+                              fill=PALETTE["ink"], outline=PALETTE["line"])
+        c.tag_raise(label, bg)
+        return [bg, label]
 
-        def draw():
-            c = self._canvas
-            r = 18
-            items = [c.create_oval(lx - r, ly - r, lx + r, ly + r, outline=color, width=3)]
-            if label:
-                items.append(c.create_text(lx + r + 6, ly, text=label, anchor="w", fill=color, font=_FONT))
-            self._root.after(int(seconds * 1000), lambda: [c.delete(i) for i in items])
-
-        self._post(draw)
-
+    # pointing things out -------------------------------------------------------------
     def annotate(self, x: int, y: int, text: str, seconds: float = 6.0) -> None:
         lx, ly = self._local(x, y)
 
         def draw():
             c = self._canvas
-            r = 30
-            ring = c.create_oval(lx - r, ly - r, lx + r, ly + r, outline="#ffd400", width=4)
-            label = c.create_text(lx, ly + r + 16, text=text, fill="white", font=_FONT, width=360)
+            items = [c.create_oval(lx - 30, ly - 30, lx + 30, ly + 30, outline=PALETTE["ink"], width=4),
+                     c.create_oval(lx - 26, ly - 26, lx + 26, ly + 26, outline=PALETTE["live"], width=3)]
+            label = c.create_text(lx, ly + 58, text=text, fill=PALETTE["paper"], font=_FONT, width=340)
             x0, y0, x1, y1 = c.bbox(label)
-            bg = c.create_rectangle(x0 - 8, y0 - 4, x1 + 8, y1 + 4, fill="#1f1e1d", outline="#ffd400")
-            c.tag_raise(label, bg)
-            self._root.after(int(seconds * 1000), lambda: [c.delete(i) for i in (ring, bg, label)])
+            card = c.create_polygon(rounded_rect(x0 - 14, y0 - 9, x1 + 14, y1 + 9, 10), smooth=True,
+                                    fill=PALETTE["ink"], outline=PALETTE["live"])
+            tail = c.create_polygon(lx - 7, y0 - 8, lx + 7, y0 - 8, lx, y0 - 17, fill=PALETTE["live"])
+            c.tag_raise(label, card)
+            items += [card, tail, label]
+            self._root.after(int(seconds * 1000), lambda: [c.delete(i) for i in items])
 
         self._post(draw)
 
     def clear(self) -> None:
-        self._post(lambda: (self._canvas.delete("all"), self._status_items.clear()))
+        def wipe():
+            self._canvas.delete("all")
+            self._status_items, self._glyph_items, self._cursor_items = [], [], []
+
+        self._post(wipe)
 
     # dialogs -------------------------------------------------------------------
+    def _card(self, width: int, y: int):
+        tk = self._tk
+        win = tk.Toplevel(self._root)
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.configure(bg=PALETTE["ink"], highlightbackground=PALETTE["line"], highlightthickness=1)
+        left, top, box_w, _ = self.box
+        win.geometry(f"+{left + box_w // 2 - width // 2}+{top + y}")
+        return win
+
+    def _button(self, parent, text: str, bg: str, fg: str, command: Callable) -> None:
+        b = self._tk.Label(parent, text=text, bg=bg, fg=fg, font=_FONT_BOLD, padx=16, pady=6, cursor="hand2")
+        b.bind("<Button-1>", lambda e: command())
+        b.pack(side="left", padx=(8, 0))
+
     def confirm(self, message: str, seconds: float, proceed_on_timeout: bool = False) -> bool:
-        """Countdown pill with Cancel / Now. When the countdown ends it cancels, or proceeds if asked to."""
+        """Countdown card with 취소 / 지금 실행. When time runs out it cancels, or proceeds if asked to."""
         done = threading.Event()
         result = {"ok": False}
 
         def build():
             tk = self._tk
-            win = tk.Toplevel(self._root)
-            win.overrideredirect(True)
-            win.attributes("-topmost", True)
-            win.configure(bg="#1f1e1d", highlightbackground=_ACCENT, highlightthickness=2)
-            left, top, width, _ = self.box
-            win.geometry(f"+{left + width // 2 - 220}+{top + 60}")
-            text = tk.Label(win, text="", fg="white", bg="#1f1e1d", font=_FONT, wraplength=420, justify="left")
-            text.pack(padx=14, pady=(10, 6))
-            row = tk.Frame(win, bg="#1f1e1d")
-            row.pack(pady=(0, 10))
+            win = self._card(460, 64)
+            tk.Label(win, text="확인이 필요해요", fg=PALETTE["paused"], bg=PALETTE["ink"],
+                     font=_FONT_BOLD, anchor="w").pack(fill="x", padx=18, pady=(14, 2))
+            tk.Label(win, text=message, fg=PALETTE["paper"], bg=PALETTE["ink"], font=_FONT,
+                     wraplength=420, justify="left", anchor="w").pack(fill="x", padx=18)
+            bar = tk.Canvas(win, width=424, height=4, bg=PALETTE["line"], highlightthickness=0)
+            bar.pack(padx=18, pady=(12, 0))
+            fill = bar.create_rectangle(0, 0, 424, 4, fill=PALETTE["paused"], width=0)
+            row = tk.Frame(win, bg=PALETTE["ink"])
+            row.pack(fill="x", padx=18, pady=(10, 14))
+            note = tk.Label(row, text="", fg=PALETTE["muted"], bg=PALETTE["ink"], font=_FONT_SMALL)
+            note.pack(side="left")
             deadline = time.monotonic() + seconds
 
             def finish(ok: bool):
@@ -235,8 +428,10 @@ class Overlay(BaseOverlay):
                     done.set()
                     win.destroy()
 
-            tk.Button(row, text="Cancel", command=lambda: finish(False), width=10).pack(side="left", padx=6)
-            tk.Button(row, text="Now", command=lambda: finish(True), width=10).pack(side="left", padx=6)
+            self._button(row, "지금 실행", PALETTE["paused"], PALETTE["ink"], lambda: finish(True))
+            row.winfo_children()[-1].pack_configure(side="right")
+            self._button(row, "취소", PALETTE["line"], PALETTE["paper"], lambda: finish(False))
+            row.winfo_children()[-1].pack_configure(side="right")
 
             def tick():
                 if done.is_set():
@@ -245,9 +440,10 @@ class Overlay(BaseOverlay):
                 if left_s <= 0:
                     finish(proceed_on_timeout)
                     return
-                then = "Running" if proceed_on_timeout else "Cancelling"
-                text.config(text=f"About to {message}\n{then} in {left_s:0.1f}s")
-                win.after(100, tick)
+                bar.coords(fill, 0, 0, 424 * left_s / max(seconds, 0.001), 4)
+                then = "실행" if proceed_on_timeout else "취소"
+                note.config(text=f"{left_s:0.1f}초 뒤 {then}")
+                win.after(50, tick)
 
             win.update_idletasks()
             _exclude_from_capture(win.winfo_id())
@@ -263,14 +459,12 @@ class Overlay(BaseOverlay):
 
         def build():
             tk = self._tk
-            win = tk.Toplevel(self._root)
-            win.overrideredirect(True)
-            win.attributes("-topmost", True)
-            win.configure(bg="#1f1e1d", highlightbackground=_ACCENT, highlightthickness=2)
-            left, top, width, height = self.box
-            win.geometry(f"560x48+{left + width // 2 - 280}+{top + height // 3}")
-            entry = tk.Entry(win, font=("Segoe UI", 14), bg="#2b2a28", fg="white", insertbackground="white", relief="flat")
-            entry.pack(fill="both", expand=True, padx=8, pady=8)
+            win = self._card(560, self.box[3] // 3)
+            tk.Label(win, text="무엇을 할까요?", fg=PALETTE["muted"], bg=PALETTE["ink"],
+                     font=_FONT_SMALL, anchor="w").pack(fill="x", padx=14, pady=(10, 0))
+            entry = tk.Entry(win, font=("Malgun Gothic", 14), bg=PALETTE["ink"], fg=PALETTE["paper"],
+                             insertbackground=PALETTE["live"], relief="flat", width=46)
+            entry.pack(fill="x", padx=14, pady=(2, 12))
 
             def finish(value):
                 if not done.is_set():

@@ -64,8 +64,9 @@ class DirectTools:
     def rt(self) -> Runtime:
         if self._rt is None:
             self._rt = self._factory(self.cfg)
-            mode = "live" if self.cfg.live else "dry run"
-            self._rt.overlay.status(f"{mode} - Claude is connected")
+            self._rt.overlay.set_mode(self.cfg.live)
+            self._rt.overlay.set_state("working")
+            self._rt.overlay.status("Claude와 연결됨")
         return self._rt
 
     def close(self) -> None:
@@ -86,8 +87,10 @@ class DirectTools:
         rt = self.rt
         if rt.guard.stopped:
             rt.guard.reset()
-            rt.overlay.status("stopped by you")
+            rt.overlay.set_state("stopped")
+            rt.overlay.status("사용자가 멈췄어요")
             return STOPPED
+        rt.overlay.set_state("working")
         decision = self.gate.check(name, params)
         if decision.verdict is Verdict.BLOCK:
             return f"Blocked by Triple's safety gate: {decision.reason}. Do not try to work around it."
@@ -104,9 +107,10 @@ class DirectTools:
         if not self.cfg.live:
             return ("Dry run: shown on the user's screen but not executed, so the screen will not change. "
                     "Continue planning the next steps.")
-        rt.guard.wait_while_user_active(on_pause=lambda: rt.overlay.status("Paused - you have control"))
+        self._wait_for_user(rt)
         if rt.guard.stopped:
             rt.guard.reset()
+            rt.overlay.set_state("stopped")
             return STOPPED
         try:
             return rt.executor.run(name, params)
@@ -159,11 +163,22 @@ class DirectTools:
         self.rt.overlay.status(text[:90])
         return "shown"
 
+    def _wait_for_user(self, rt) -> None:
+        """Hold the action while the user is using the mouse or keyboard; show that on the pill."""
+        def paused():
+            rt.overlay.set_state("paused")
+            rt.overlay.status("직접 조작 중 - 손을 떼면 2초 뒤 이어서 해요")
+
+        rt.guard.wait_while_user_active(on_pause=paused)
+        if rt.overlay.state == "paused":
+            rt.overlay.set_state("working")
+
     def _stopped(self) -> bool:
         rt = self.rt
         if rt.guard.stopped:
             rt.guard.reset()
-            rt.overlay.status("stopped by you")
+            rt.overlay.set_state("stopped")
+            rt.overlay.status("사용자가 멈췄어요")
             return True
         return False
 
@@ -177,7 +192,7 @@ class DirectTools:
         rt.overlay.status(f"speak: {text}"[:90])
         if not self.cfg.live:
             return "Dry run: shown on the user's screen but not spoken."
-        rt.guard.wait_while_user_active(on_pause=lambda: rt.overlay.status("Paused - you have control"))
+        self._wait_for_user(rt)
         if self._stopped():
             return STOPPED
         if self._speaker is None:
@@ -205,7 +220,7 @@ class DirectTools:
         self.log.append("open_shortcut")
         if not self.cfg.live:
             return f"Dry run: would open {key} ({url}); nothing was opened."
-        rt.guard.wait_while_user_active(on_pause=lambda: rt.overlay.status("Paused - you have control"))
+        self._wait_for_user(rt)
         if self._stopped():
             return STOPPED
         self._opener(url)

@@ -15,8 +15,8 @@ Windows PC에서 레포 폴더를 열고 아래 순서대로 진행한다. 실�
 | A3 | `... live_check.py korean` | 한/영 상태를 영문으로 한 번, 한글로 한 번 돌려보기 |
 | A4 | `... live_check.py stop` | 안내가 나오면 Esc를 빠르게 두 번, 다음엔 2초 간격으로 천천히 두 번 |
 | A5 | `... live_check.py pause` | 안내가 나오면 마우스를 1초 정도 움직였다가 손 떼기 |
-| A6 | `... live_check.py confirm` | 화면 안내대로 Cancel, Now, 그리고 두 번은 아무것도 안 누르기 |
-| A7 | `... live_check.py gate` | 확인 창이 뜨면 Cancel |
+| A6 | `... live_check.py confirm` | 화면 안내대로 취소, 지금 실행, 그리고 두 번은 아무것도 안 누르기 |
+| A7 | `... live_check.py gate` | 확인 창이 뜨면 취소 |
 
 DPI 점검: 디스플레이 설정에서 배율을 125%, 150%로 바꾼 뒤 각각 로그아웃/재로그인하고 A1을 다시 돌린다.
 (배율 변경은 사용자가 직접 한다. Triple로 설정을 바꾸지 않는다.)

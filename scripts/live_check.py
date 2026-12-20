@@ -211,8 +211,8 @@ def check_confirm() -> None:
     ov = Overlay(geo.left, geo.top, geo.width, geo.height)
     ov.start()
     cases = [
-        ("Cancel 을 누르세요", False, False),
-        ("Now 를 누르세요", False, True),
+        ("취소 를 누르세요", False, False),
+        ("지금 실행 을 누르세요", False, True),
         ("아무것도 누르지 마세요 (시간 초과 = 취소)", False, False),
         ("아무것도 누르지 마세요 (시간 초과 = 진행 설정)", True, True),
     ]
@@ -247,11 +247,11 @@ def check_gate() -> None:
     for combo, expected in GATE_CASES:
         got = gate.check("key", {"text": combo}).verdict
         report(f"gate {combo!r}", got is expected, f"expected {expected.value}, got {got.value}")
-    print("[gate] 드라이런으로 alt+F4를 눌러봅니다: 확인 창이 떠야 하고, 키는 절대 보내지지 않습니다. Cancel 을 누르세요.")
+    print("[gate] 드라이런으로 alt+F4를 눌러봅니다: 확인 창이 떠야 하고, 키는 절대 보내지지 않습니다. 취소 를 누르세요.")
     tools = DirectTools(Config(live=False))
     try:
         answer = tools.press_key("alt+F4")
-        report("alt+F4 shows the confirmation pill, Cancel declines", "declined" in answer, answer[:80])
+        report("alt+F4 shows the confirmation pill, 취소 declines", "declined" in answer, answer[:80])
     finally:
         tools.close()
 
