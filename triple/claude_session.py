@@ -170,6 +170,12 @@ class ClaudeSession:
         self._stderr_thread = threading.Thread(target=pump, args=(proc.stderr, self._stderr.append), daemon=True)
         self._stderr_thread.start()
 
+    def warm(self) -> None:
+        """Start Claude Code (and with it Triple's MCP server) now, so the first request doesn't wait."""
+        with self._lock:
+            if self._proc is None or self._proc.poll() is not None:
+                self._start()
+
     def send(self, text: str) -> Iterator[Event]:
         """Send one user message and yield events until the turn ends, fails or is interrupted."""
         with self._lock:

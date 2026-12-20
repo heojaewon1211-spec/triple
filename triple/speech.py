@@ -67,8 +67,88 @@ class WindowsSpeaker:
             time.sleep(0.05)
 
 
+# One long-lived voice process: no start-up gap between sentences. Lines in, "@done" out per line.
+_PS_LOOP = (
+    "[Console]::InputEncoding = [Text.Encoding]::UTF8; "
+    "Add-Type -AssemblyName System.Speech; "
+    "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+    "$v = $s.GetInstalledVoices() | Where-Object { $_.Enabled -and $_.VoiceInfo.Culture.Name -eq 'ko-KR' } "
+    "| Select-Object -First 1; "
+    "if ($v) { $s.SelectVoice($v.VoiceInfo.Name) }; "
+    "while ($null -ne ($t = [Console]::In.ReadLine())) { if ($t.Trim()) { $s.Speak($t) }; "
+    "[Console]::Out.WriteLine('@done'); [Console]::Out.Flush() }"
+)
+
+
+class PersistentSpeaker:
+    """Windows System.Speech in one PowerShell process kept open, so sentences follow each other at once.
+
+    Each sentence goes in as one stdin line (never on a command line); a stop kills the process, and the
+    next sentence starts a fresh one.
+    """
+
+    def __init__(self, popen=subprocess.Popen) -> None:
+        self._popen = popen
+        self._proc = None
+        self._lines: queue.Queue | None = None
+        self._lock = threading.Lock()
+
+    def _ensure(self) -> None:
+        if self._proc is not None and self._proc.poll() is None:
+            return
+        extra = {"creationflags": 0x08000000} if sys.platform == "win32" else {}  # CREATE_NO_WINDOW
+        proc = self._popen(["powershell", "-NoProfile", "-NonInteractive", "-Command", _PS_LOOP],
+                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           text=True, encoding="utf-8", errors="replace", **extra)
+        lines: queue.Queue = queue.Queue()
+
+        def pump():
+            try:
+                for line in proc.stdout:
+                    lines.put(line.strip())
+            except (OSError, ValueError):
+                pass
+            lines.put(None)
+
+        threading.Thread(target=pump, daemon=True).start()
+        self._proc, self._lines = proc, lines
+
+    def _drop(self, proc) -> None:
+        with self._lock:
+            if self._proc is proc:
+                self._proc = None
+
+    def say(self, text: str, should_stop: Callable[[], bool]) -> str:
+        text = " ".join(text.split())[:MAX_SPEAK_CHARS]
+        if not text:
+            return "nothing to say: the text is empty"
+        with self._lock:
+            try:
+                self._ensure()
+                self._proc.stdin.write(text + "\n")
+                self._proc.stdin.flush()
+            except OSError as exc:
+                self._proc = None
+                return f"speech failed: {exc}"
+            proc, lines = self._proc, self._lines
+        while True:
+            if should_stop():
+                proc.kill()
+                self._drop(proc)
+                return "stopped"
+            try:
+                line = lines.get(timeout=0.05)
+            except queue.Empty:
+                continue
+            if line is None:
+                self._drop(proc)
+                return "speech failed (the voice process ended)"
+            if line == "@done":
+                return "spoken"
+
+
 def make_speaker() -> Speaker:
-    return WindowsSpeaker() if sys.platform == "win32" else UnavailableSpeaker()
+    return PersistentSpeaker() if sys.platform == "win32" else UnavailableSpeaker()
 
 
 _BOUNDARY = re.compile(r"[.!?。…]+(?=\s)|\n")

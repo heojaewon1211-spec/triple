@@ -67,6 +67,7 @@ class VoiceLoop:
         self._clock = clock
         self.live = False
         self.listener = None  # LiveListener, when live mode is available
+        self.instant: Callable[[str], str | None] | None = None  # quick commands that skip Claude
         self._resume_live = False
         self._active_at = float("-inf")  # when Triple last spoke or finished: opens the follow-up window
         self._spoken: deque[tuple[float, str]] = deque(maxlen=50)
@@ -157,6 +158,13 @@ class VoiceLoop:
         if is_stop(text):
             self.stop()
             return
+        if self.instant is not None and not self._turn_running:
+            done = self.instant(text)
+            if done is not None:
+                self.overlay.set_state("done")
+                self.overlay.status(done)
+                self.touch()
+                return
         self._last_request = (text, self._clock())
         with self._lock:
             running = self._turn_running

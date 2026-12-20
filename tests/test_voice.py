@@ -411,3 +411,28 @@ def test_recent_speech_is_safe_to_read_while_a_reply_streams():
             errors.append(exc)
     t.join()
     assert errors == []
+
+
+def test_instant_command_skips_claude():
+    loop, session, _, pill, _ = live_loop("트리플, 스크롤 내려줘")
+    done = []
+    loop.instant = lambda text: done.append(text) or "스크롤 내림"
+    loop.on_live_utterance(b"\0" * 32000)
+    assert done == ["스크롤 내려줘"] and session.sent == []
+    assert pill.texts[-1] == "스크롤 내림"
+
+
+def test_not_an_instant_command_goes_to_claude():
+    loop, session, *_ = live_loop("트리플, 메모장 열어줘")
+    loop.instant = lambda text: None
+    loop.on_live_utterance(b"\0" * 32000)
+    assert session.sent == ["메모장 열어줘"]
+
+
+def test_instant_commands_wait_while_claude_works():
+    loop, session, *_ = live_loop("트리플, 스크롤 내려")
+    done = []
+    loop.instant = lambda text: done.append(text) or "ok"
+    loop._turn_running = True
+    loop.on_live_utterance(b"\0" * 32000)
+    assert done == [] and session.sent == ["스크롤 내려"]

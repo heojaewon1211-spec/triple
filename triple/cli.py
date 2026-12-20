@@ -167,10 +167,21 @@ def cmd_voice(args) -> int:
     # Live mode: the mic stays open; Triple's own speech raises the bar for barging in.
     loop.listener = LiveListener(EnergyVAD(echo=lambda: not speech.idle()), loop.on_live_start,
                                  loop.on_live_utterance)
+    # Instant commands ("스크롤 내려") run here through Triple's own tools and safety gate.
+    from .actions import Executor
+    from .direct import DirectTools, Runtime
+    from .instant import make_instant_runner
+
+    screen = Screen(long_edge=cfg.screenshot_long_edge, monitor_index=cfg.monitor)
+    executor = Executor(screen.geometry, on_inject=guard.mark_injected, should_stop=lambda: guard.stopped)
+    direct = DirectTools(cfg, lambda c: Runtime(screen, executor, overlay, guard))
+    w, h = screen.geometry.shot_size
+    loop.instant = make_instant_runner(direct, (w / 2, h / 2))
     loop.watch_stop()
     hotkey = HoldHotkey(cfg.hotkey, loop.on_hotkey_down, loop.on_hotkey_up)
     live_key = HoldHotkey(cfg.live_hotkey, lambda: loop.set_live(not loop.live), lambda: None)
 
+    threading.Thread(target=session.warm, daemon=True).start()  # Claude and the MCP server start meanwhile
     overlay.set_state("thinking")
     overlay.status("음성 인식 모델을 불러오는 중 (처음 한 번은 내려받아요)")
     transcriber.load()
