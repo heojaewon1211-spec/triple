@@ -46,6 +46,10 @@ class Config:
     allowed_apps: tuple[str, ...] = field(default_factory=tuple)
     # Sites `open_shortcut` may open, by name: {"깃허브": "https://github.com"}. http/https only.
     shortcuts: dict[str, str] = field(default_factory=dict)
+    # triple voice: local speech-to-text model and language, and whether replies are read aloud.
+    voice_model: str = "small"
+    voice_language: str = "ko"
+    voice_speak_replies: bool = True
 
     def with_overrides(self, **kwargs) -> "Config":
         clean = {k: v for k, v in kwargs.items() if v is not None}

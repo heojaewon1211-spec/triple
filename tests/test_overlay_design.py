@@ -59,3 +59,9 @@ def test_triad_is_an_equilateral_triangle_around_the_center():
         assert math.isclose(math.hypot(x - 100, y - 100), 12, abs_tol=1e-6)
     d = [math.dist(pts[i], pts[(i + 1) % 3]) for i in range(3)]
     assert max(d) - min(d) < 1e-6
+
+
+@pytest.mark.parametrize("live", [True, False])
+def test_listening_and_transcribing_are_the_users_turn(live):
+    assert mode_style(live, "listening") == ("듣는 중", PALETTE["live"])
+    assert mode_style(live, "transcribing") == ("받아 적는 중", PALETTE["live"])

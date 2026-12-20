@@ -40,7 +40,8 @@ _ACTION_WORDS = {
     "scroll": "스크롤", "type": "입력", "key": "키 누르기", "hold_key": "키 누르고 있기",
 }
 _STATE_WORDS = {"thinking": "생각 중", "working": "실행 중", "paused": "일시정지",
-                "stopped": "중지됨", "done": "완료", "error": "오류"}
+                "stopped": "중지됨", "done": "완료", "error": "오류",
+                "listening": "듣는 중", "transcribing": "받아 적는 중"}
 _STOP_HINT = "Esc 두 번: 중지"
 
 
@@ -56,6 +57,8 @@ def mode_style(live: bool, state: str) -> tuple[str, str]:
     """The word and colour the status pill shows for a mode and state."""
     if state in ("paused", "error", "done"):
         return _STATE_WORDS[state], PALETTE[state]
+    if state in ("listening", "transcribing"):  # the user's turn: same look in a dry run
+        return _STATE_WORDS[state], PALETTE["live"]
     if state == "stopped":
         return _STATE_WORDS[state], PALETTE["muted"]
     if not live:
