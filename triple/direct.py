@@ -53,12 +53,14 @@ def build_default_runtime(cfg: Config) -> Runtime:
 
 class DirectTools:
     def __init__(self, cfg: Config, runtime_factory=build_default_runtime,
-                 speaker_factory=None, opener=webbrowser.open, stream_factory=None, transcriber=None) -> None:
+                 speaker_factory=None, opener=webbrowser.open, stream_factory=None, transcriber=None,
+                 mode_file=None) -> None:
         self.cfg = cfg
         self._factory = runtime_factory
         self._speaker_factory = speaker_factory or (lambda: make_speaker(cfg.voice_rate))
         self._speaker = None
         self._opener = opener
+        self._mode_file = mode_file
         self._stream_factory = stream_factory
         self._transcriber = transcriber
         self._rt: Runtime | None = None
@@ -87,6 +89,15 @@ class DirectTools:
     def zoom(self, x0: float, y0: float, x1: float, y1: float):
         return self.rt.screen.zoom([x0, y0, x1, y1])
 
+    def mode(self) -> str:
+        """dry, drive or guide: the Triple pane's choice if it made one, else the server's --live flag."""
+        from .runtime import read_mode
+
+        return read_mode(self._mode_file) or ("drive" if self.cfg.live else "dry")
+
+    def is_live(self) -> bool:
+        return self.mode() == "drive"
+
     # actions ---------------------------------------------------------------------
     def _act(self, name: str, params: dict) -> str:
         rt = self.rt
@@ -95,6 +106,12 @@ class DirectTools:
             rt.overlay.set_state("stopped")
             rt.overlay.status("사용자가 멈췄어요")
             return STOPPED
+        mode = self.mode()
+        if mode == "guide":
+            return ("Guide mode: the user wants to be shown, not to have it done. Point with highlight, arrow or "
+                    "annotate and explain the step; do not act.")
+        live = mode == "drive"
+        rt.overlay.set_mode(live)
         rt.overlay.set_state("working")
         started = rt.guard.stop_count
         decision = self.gate.check(name, params)
@@ -107,10 +124,10 @@ class DirectTools:
 
         coord = params.get("coordinate") or params.get("start_coordinate")
         if coord:
-            label = name if self.cfg.live else f"dry run: {name}"
+            label = name if live else f"dry run: {name}"
             rt.overlay.mark(*rt.screen.geometry.to_screen(*coord), label=label)
         self.log.append(name)
-        if not self.cfg.live:
+        if not live:
             return ("Dry run: shown on the user's screen but not executed, so the screen will not change. "
                     "Continue planning the next steps.")
         if self._wait_then_stopped(rt, started):
@@ -217,7 +234,7 @@ class DirectTools:
         rt = self.rt
         text = text.strip()[:MAX_SPEAK_CHARS]
         rt.overlay.status(f"speak: {text}"[:90])
-        if not self.cfg.live:
+        if not self.is_live():
             return "Dry run: shown on the user's screen but not spoken."
         if self._wait_then_stopped(rt, rt.guard.stop_count):
             return STOPPED
@@ -296,7 +313,7 @@ class DirectTools:
         rt = self.rt
         rt.overlay.status(f"open: {key}")
         self.log.append("open_shortcut")
-        if not self.cfg.live:
+        if not self.is_live():
             return f"Dry run: would open {key} ({url}); nothing was opened."
         if self._wait_then_stopped(rt, rt.guard.stop_count):
             return STOPPED

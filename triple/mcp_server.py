@@ -125,7 +125,7 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
 
     def with_screen(result: str):
         """The result, plus the screen a moment later when the action really ran (one turn less)."""
-        if not (cfg.live and cfg.action_screenshots) or result == STOPPED or result.startswith(
+        if not (direct.is_live() and cfg.action_screenshots) or result == STOPPED or result.startswith(
                 ("Blocked", "The user declined", "Error", "Dry run", "The user pressed")):
             return result
         time.sleep(cfg.action_settle_ms / 1000)
