@@ -72,6 +72,9 @@ class Config:
     voice_language: str = "ko"
     # Tell Whisper Triple's words (an example call, the site and app names) so it writes them right more often.
     voice_hint: bool = True
+    # A small Whisper model checks "트리플" while you speak; talk not meant for Triple skips the big model.
+    wake_gate: bool = True
+    wake_gate_model: str = "tiny"
     # Say when a newer Triple is out: one request to GitHub's latest-release API at most once a day.
     check_updates: bool = True
     voice_speak_replies: bool = True

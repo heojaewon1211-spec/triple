@@ -28,7 +28,7 @@ from pathlib import Path
 from triple.bridge import Bridge
 from triple.config import load_config
 from triple.hearing import make_transcriber
-from triple.live import Partials, make_live_listener
+from triple.live import Partials, make_live_listener, make_wake_gate
 from triple.runtime import write_mode
 from triple.speech import SpeechQueue
 
@@ -99,6 +99,7 @@ def main(argv: list[str] | None = None) -> int:
     def timed(audio: bytes) -> str:
         t = time.perf_counter()
         text = plain(audio)
+        big_runs.append(1)
         print(f"    words  {len(audio) / 2 / RATE:4.2f}s of speech -> {text!r}  ({time.perf_counter() - t:.2f}s)")
         return text
 
@@ -106,6 +107,9 @@ def main(argv: list[str] | None = None) -> int:
     mode_path = Path(tempfile.mkdtemp()) / "mode.json"
     write_mode(args.mode, mode_path)
     failures = 0
+    gate_holder: list = []
+    skipped: list = []
+    big_runs: list = []
     for index, path in enumerate(args.wavs):
         events: list[dict] = []
         said: list[str] = []
@@ -129,6 +133,18 @@ def main(argv: list[str] | None = None) -> int:
                         mode_path=mode_path, opener=opened.append)
         if cfg.live_partial_ms and cfg.shortcuts:
             bridge.listener.partials = Partials(transcriber.transcribe, bridge.on_partial_text)
+        if gate_holder:
+            gate = gate_holder[0]
+        else:
+            gate = make_wake_gate(cfg, lambda: False, lambda: None)
+            if gate is not None:
+                gate.ready.wait(300)
+                print(f"wake check: {cfg.wake_gate_model} model ready")
+            gate_holder.append(gate)
+        if gate is not None:
+            gate.counts_anyway = bridge.uncalled_counts_now
+            gate.on_ignored = lambda: (skipped.append(1), bridge._back())
+        bridge.listener.gate = gate
         current["pcm"] = read_wav(path, args.noise)
         print(f"\n{Path(path).name}")
         bridge.command("live on")
@@ -158,6 +174,7 @@ def main(argv: list[str] | None = None) -> int:
             ok = any(h.strip(" .") == want for h in heard)
             failures += not ok
             print(f"  {'PASS' if ok else 'FAIL'}  expected {want!r}")
+    print(f"\nbig model runs: {len(big_runs)}; utterances skipped by the wake check: {len(skipped)}")
     if args.expect:
         print(f"\n{len(args.expect[:len(args.wavs)]) - failures}/{len(args.expect[:len(args.wavs)])} expected requests heard")
     return 1 if failures else 0

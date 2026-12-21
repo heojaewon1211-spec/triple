@@ -224,6 +224,9 @@ def cmd_voice(args) -> int:
         from .live import Partials
 
         loop.listener.partials = Partials(transcriber.transcribe, loop.on_partial_text)
+    from .live import make_wake_gate
+
+    loop.listener.gate = make_wake_gate(cfg, loop.uncalled_counts_now, loop._show_live_idle)
     # Instant commands ("스크롤 내려") run here through Triple's own tools and safety gate.
     from .actions import Executor
     from .direct import DirectTools, Runtime
