@@ -182,7 +182,7 @@ class Bridge:
         if not text or (not called_already and is_echo(text, self._recent())):
             self._back()
             return
-        request = text if called_already else wake(text)
+        request = (wake(text) or text) if called_already else wake(text)  # the popup needs no name
         if is_stop(text) or (request and is_stop(request)):
             self.speech.cut()
             self._active_at = float("-inf")

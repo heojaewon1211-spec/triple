@@ -255,6 +255,7 @@ def cmd_voice(args) -> int:
 
         loop.conductor = Conductor(talker, session, SimpleNamespace(say=loop._say, cut=speech.cut), overlay,
                                    screen_jpeg=loop.screen_jpeg, on_activity=loop.touch)
+        loop.conductor.mark = loop.latency.mark
         loop.session = talker
     loop.watch_stop()
     hotkey = HoldHotkey(cfg.hotkey, loop.on_hotkey_down, loop.on_hotkey_up)

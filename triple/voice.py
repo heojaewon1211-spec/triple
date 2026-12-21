@@ -79,6 +79,9 @@ class VoiceLoop:
         self._spoken: deque[tuple[float, str]] = deque(maxlen=50)
         self._spoken_lock = threading.Lock()
         self._last_request: tuple[str, float] = ("", float("-inf"))
+        from .latency import Latency
+
+        self.latency = Latency()  # how long each step took, one console line per request
 
     # hold to talk -------------------------------------------------------------------
     def on_hotkey_down(self) -> None:
@@ -111,6 +114,7 @@ class VoiceLoop:
             return
         self.overlay.set_state("transcribing")
         self.overlay.status("받아 적는 중")
+        self.latency.start()
         self._run_async(lambda: self._after_recording(audio))
 
     def _resume_listener(self) -> None:
@@ -127,6 +131,7 @@ class VoiceLoop:
         except Exception as exc:  # noqa: BLE001 - shown to the user, the loop keeps running
             self._fail(f"음성 인식 오류: {exc}")
             return
+        self.latency.mark("words")
         if not text:
             self.overlay.set_state("stopped")
             self.overlay.status("못 알아들었어요 - 다시 말해 주세요")
@@ -191,6 +196,7 @@ class VoiceLoop:
                     return  # no touch(): a key press does not open a follow-up window
             self._last_request = (text, self._clock())
             if self.cfg.voice_ack:
+                self.latency.mark("ack")
                 self._say("네.")  # heard at once; Claude's own words follow in a second or two
             if self.conductor is not None:
                 self.conductor.hear(text)  # the talker answers now; the worker acts in the background
@@ -219,16 +225,21 @@ class VoiceLoop:
             if isinstance(event, TextDelta):
                 for sentence in splitter.feed(event.text):
                     last = sentence
+                    self.latency.mark("voice")
                     self._say(sentence)
             elif isinstance(event, ToolUse):
                 for sentence in splitter.flush():  # "I'll open Notepad." is said before it happens
                     last = sentence
+                    self.latency.mark("voice")
                     self._say(sentence)
+                self.latency.mark("act")
                 self.overlay.set_state("working")
             elif isinstance(event, TurnEnd):
                 for sentence in splitter.flush():
                     last = sentence
+                    self.latency.mark("voice")
                     self._say(sentence)
+                self.latency.mark("settled")
                 if event.text != "stopped" or event.ok:
                     self.touch()
                 if event.ok:
@@ -298,6 +309,7 @@ class VoiceLoop:
         self.overlay.status("듣는 중")
 
     def on_live_utterance(self, audio: bytes) -> None:
+        self.latency.start()
         self.overlay.set_state("transcribing")
         self.overlay.status("받아 적는 중")
         if not hasattr(self, "_transcribing"):
@@ -317,6 +329,7 @@ class VoiceLoop:
             except Exception as exc:  # noqa: BLE001
                 self._fail(f"음성 인식 오류: {exc}")
                 return
+        self.latency.mark("words")
         self._run_async(lambda: self._decide_live(text))
 
     def _decide_live(self, text: str) -> None:

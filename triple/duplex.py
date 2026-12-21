@@ -100,6 +100,7 @@ class Conductor:
         self._run_async = run_async
         self.screen_jpeg = screen_jpeg
         self._on_activity = on_activity
+        self.mark: Callable[[str], None] = lambda name: None  # latency steps (triple.latency)
         self._talk_lock = threading.Lock()  # one talker turn at a time
         self._lock = threading.Lock()       # worker bookkeeping
         self._idle = threading.Event()
@@ -141,6 +142,7 @@ class Conductor:
                     return
                 if "<<" in sentence:  # a trailing control line starts: nothing after it is for the user
                     muted = True
+                self.mark("voice")
                 self._say(sentence)
 
             def feed(piece: str) -> None:
@@ -177,9 +179,14 @@ class Conductor:
                     break
             if reply is None or acted:
                 return
-            self._control(*parse_control(reply))
+            kind, arg = parse_control(reply)
+            self._control(kind, arg)
+            if kind is None:
+                self.mark("settled")  # only talk: the request is answered
 
     def _control(self, kind: str | None, arg: str) -> None:
+        if kind in ("DO", "ADD") and arg:
+            self.mark("work")
         if kind == "DO" and arg:
             self._start(arg, fresh=True)
         elif kind == "ADD" and arg:
@@ -252,6 +259,7 @@ class Conductor:
         self.overlay.status(f"작업 중: {self.task[:60]}")
         for event in self.worker.send(message, images=images):
             if isinstance(event, ToolUse):
+                self.mark("act")
                 self.doing = event.name.rsplit("__", 1)[-1]
                 self.overlay.set_state("working")
             elif isinstance(event, TextDelta):
