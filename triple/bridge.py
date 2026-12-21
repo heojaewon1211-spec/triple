@@ -25,6 +25,7 @@ from typing import Callable
 
 from .hearing import is_stop
 from .live import is_echo, wake
+from .runtime import read_mode, request_stop
 
 ECHO_MEMORY_SECONDS = 30
 
@@ -80,11 +81,12 @@ class Bridge:
         if cmd == "live":
             self.set_live(arg.strip() == "on")
         elif cmd == "say":
-            if arg.strip():
+            sentence = " ".join(arg.split())
+            if sentence:
                 with self._lock:
-                    self._spoken.append((self._clock(), arg.strip()))
+                    self._spoken.append((self._clock(), sentence))
                 self.touch()
-                self.speech.say(arg.strip())
+                self.speech.say(sentence)
         elif cmd == "cut":
             self.speech.cut()
         elif cmd == "touch":
@@ -152,11 +154,18 @@ class Bridge:
         if is_stop(text) or (request and is_stop(request)):
             self.speech.cut()
             self._active_at = float("-inf")
+            try:
+                request_stop()  # the MCP server's actions stop too, as on Esc Esc
+            except OSError:
+                pass
             self.emit({"event": "stop"})
             self._back()
             return
         if request is None:
-            if self._clock() - self._active_at > self.cfg.live_window_seconds:
+            # Follow-ups without the wake word only while nothing really acts: in drive or background a
+            # video or a call in the room must never steer the desktop.
+            acting = read_mode() in ("drive", "background")
+            if acting or self._clock() - self._active_at > self.cfg.live_window_seconds:
                 self._back()
                 return
             request = text
@@ -170,6 +179,13 @@ class Bridge:
 
 def run(cfg) -> int:
     """`triple bridge`: wire the real microphone, Whisper and voice, then read commands from stdin."""
+    # UTF-8 both ways whatever the Windows code page, and only \n ends a command (a \r in a sentence
+    # Claude wrote must not become a command of its own).
+    for stream, kw in ((sys.stdin, {"newline": "\n"}), (sys.stdout, {})):
+        try:
+            stream.reconfigure(encoding="utf-8", **kw)
+        except (AttributeError, ValueError):
+            pass
     emit = json_emitter(lambda line: (sys.stdout.write(line + "\n"), sys.stdout.flush()))
     try:
         from .hearing import Transcriber, _default_stream

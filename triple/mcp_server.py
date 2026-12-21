@@ -183,6 +183,11 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         return direct.find_element(text)
 
     @server.tool()
+    def type_into(field: str, text: str) -> str:
+        """Fill a named text field (Windows accessibility) without touching the user's keyboard focus."""
+        return direct.type_into(field, text)
+
+    @server.tool()
     def press_element(text: str) -> str:
         """Press a named button, link, checkbox or menu item without moving the user's pointer."""
         return direct.press_element(text)
@@ -227,6 +232,10 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         @server.tool()
         def triple_run_task(task: str, live: bool = False) -> str:
             """Start a desktop task in the background. live=false (default) only shows the planned actions."""
+            mode = direct.mode()  # the Triple pane's mode limits this agent too
+            if mode == "guide":
+                return "Guide mode: the user wants to be shown, so no task runs; point and explain instead."
+            live = live and mode == "drive"
             task_id = runner.start(task, live)
             return f"started task {task_id} ({'live' if live else 'dry run'})"
 
@@ -248,6 +257,9 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
 
 
 def serve(cfg: Config, task_tools: bool = True) -> None:
+    from .runtime import reset_mode
+
+    reset_mode(cfg.live)  # yesterday's mode never carries over: this server's flag decides
     server = create_server(cfg, task_tools=task_tools)
     if cfg.voice:  # load Whisper meanwhile, so the first listen is quick
         def preload():

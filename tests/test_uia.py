@@ -24,6 +24,11 @@ class FakeUIA:
     def elements_in_foreground(self):
         return self.elements
 
+    elements_in_windows = elements_in_foreground
+
+    def foreground_app(self):
+        return ("C:/Windows/notepad.exe", self.app_rects[0]) if self.app_rects else None
+
     def element_at(self, x, y):
         return next((e for e in self.elements if e.rect[0] <= x <= e.rect[2] and e.rect[1] <= y <= e.rect[3]), None)
 
@@ -110,7 +115,8 @@ def test_background_mode_clicks_through_accessibility(tmp_path):
     write_mode("background", tmp_path / "runtime.json")
     assert "background" in t.click(60, 25) and uia.invoked == ["보내기"] and ex.calls == []
     assert "pointer" in t.drag(0, 0, 10, 10) and ex.calls == []
-    assert t.press_key("ctrl+s") == "OK"  # the keyboard does not move the pointer
+    # The keyboard would land in whatever app the user is using: background mode refuses it too.
+    assert "type_into" in t.press_key("ctrl+s") and ex.calls == []
 
 
 def test_without_accessibility_find_says_so(tmp_path):

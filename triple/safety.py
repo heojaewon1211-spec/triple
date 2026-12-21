@@ -86,11 +86,13 @@ class SafetyGate:
         self.max_type_chars = max_type_chars
 
     def check(self, name: str, params: dict) -> Decision:
-        if name in ("key", "hold_key"):
+        # Keys pressed on their own, or held as modifiers of a click, scroll or drag: a blocked combination
+        # inside a longer one (super+l+x, or a click with super+l) is still blocked.
+        if name in ("key", "hold_key") or (name != "type" and params.get("text")):
             combo = normalize_combo(str(params.get("text", "")))
-            if combo in _BLOCKED_COMBOS:
+            if any(blocked <= combo for blocked in _BLOCKED_COMBOS):
                 return Decision(Verdict.BLOCK, f"'{params.get('text')}' is never sent")
-            if combo in _CONFIRM_COMBOS:
+            if any(risky <= combo for risky in _CONFIRM_COMBOS):
                 return Decision(Verdict.CONFIRM, f"press {params.get('text')}")
         if name == "type":
             text = str(params.get("text", ""))

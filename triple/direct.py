@@ -89,9 +89,29 @@ class DirectTools:
         if self._rt is None:
             self._rt = self._factory(self.cfg)
             self._rt.overlay.set_mode(self.cfg.live)
+            self._watch_stop(self._rt)
             self._rt.overlay.set_state("working")
             self._rt.overlay.status("Claude와 연결됨")
         return self._rt
+
+    def _watch_stop(self, rt) -> None:
+        """A spoken 멈춰 (written by the voice bridge) stops actions the way Esc Esc does."""
+        import threading
+        import time as _time
+
+        from .runtime import stop_requested_after
+
+        since = _time.time()
+
+        def loop():
+            nonlocal since
+            while self._rt is rt:
+                if stop_requested_after(since, self._mode_file):
+                    since = _time.time()
+                    rt.guard.request_stop()
+                _time.sleep(0.1)
+
+        threading.Thread(target=loop, name="triple-stop-file", daemon=True).start()
 
     def close(self) -> None:
         if self._rt is not None:
@@ -110,23 +130,32 @@ class DirectTools:
         return self._uia
 
     def _private(self, img, geo, region=None):
-        """Mask what Claude must not see: other apps in private mode, and password fields."""
-        from .uia import mask_outside, mask_rects
+        """Mask what Claude must not see. Fails closed: when it cannot tell, Claude sees black.
+
+        Private mode: only the chosen app, and only while it is in front (so nothing on top of it leaks).
+        Passwords: every password field in the visible windows is blacked out.
+        """
+        from PIL import Image as PILImage
+
+        from .uia import mask_outside, mask_rects, same_app
 
         uia = self.uia
+        black = PILImage.new(img.mode, img.size, (0, 0, 0))
         if self.cfg.private_app:
-            keep = []
+            front = None
             if uia is not None:
                 try:
-                    keep = uia.window_rects(self.cfg.private_app)
-                except Exception:  # noqa: BLE001 - unsure what is on screen: show nothing
-                    keep = []
-            img = mask_outside(img, keep, geo)
+                    front = uia.foreground_app()
+                except Exception:  # noqa: BLE001
+                    front = None
+            if not front or not same_app(front[0], self.cfg.private_app):
+                return black
+            img = mask_outside(img, [front[1]], geo)
         if self.cfg.mask_passwords and uia is not None:
             try:
-                rects = [e.rect for e in uia.elements_in_foreground() if e.is_password]
-            except Exception:  # noqa: BLE001
-                rects = []
+                rects = [e.rect for e in uia.elements_in_windows() if e.is_password]
+            except Exception:  # noqa: BLE001 - cannot see where the passwords are: show nothing
+                return black
             img = mask_rects(img, rects, geo)
         return img
 
@@ -149,8 +178,29 @@ class DirectTools:
         return self._private(img, Geometry(sx0, sy0, width, max(1, sy1 - sy0), img.width / width))
 
     def _matches(self, text: str):
+        from .uia import inside
+
         want = text.strip().casefold()
-        return [e for e in self.uia.elements_in_foreground() if want and want in e.name.casefold()]
+        found = [e for e in self.uia.elements_in_foreground() if want and want in e.name.casefold()]
+        if self.cfg.private_app:  # private mode: nothing about other apps, not even names
+            front = self.uia.foreground_app()
+            found = [e for e in found if front and inside(e.center, front[1])]
+        return found
+
+    _PRESSABLE = {"Button", "MenuItem", "Hyperlink", "CheckBox", "RadioButton", "TabItem", "ListItem",
+                  "TreeItem", "SplitButton", "ComboBox", "MenuBar"}
+    _TYPABLE = {"Edit", "Document", "ComboBox"}
+
+    def _pick(self, text: str, kinds: set[str]):
+        """One clear target: an exact name among the right kinds, else a single partial match.
+        Several candidates: (None, their names), so Claude asks or narrows instead of guessing."""
+        hits = self._matches(text)
+        fitting = [e for e in hits if e.kind in kinds] or hits
+        exact = [e for e in fitting if e.name.strip().casefold() == text.strip().casefold()]
+        pool = exact or fitting
+        if len(pool) == 1:
+            return pool[0], []
+        return None, [f"{e.name} ({e.kind})" for e in pool[:8]]
 
     def find_element(self, text: str) -> str:
         """Elements of the app in front whose name contains `text`, with their centre in screenshot pixels."""
@@ -171,10 +221,12 @@ class DirectTools:
         mode = self.mode()
         if mode == "guide":
             return "Guide mode: point at it with highlight or arrow instead of pressing it."
-        hits = self._matches(text)
-        if not hits:
-            return f"No element named like {text!r} in the window in front."
-        el, rt = hits[0], self.rt
+        el, others = self._pick(text, self._PRESSABLE)
+        if el is None:
+            if not others:
+                return f"No element named like {text!r} in the window in front."
+            return "More than one matches; use the exact name: " + "; ".join(others)
+        rt = self.rt
         rt.overlay.mark(*el.center, label="left_click" if mode != "dry" else "dry run: left_click")
         if mode == "dry":
             return f"Dry run: would press {el.name} ({el.kind}); nothing was pressed."
@@ -182,11 +234,55 @@ class DirectTools:
             return STOPPED
         return f"pressed {el.name} ({el.kind})" if self.uia.invoke(el) else f"Error: {el.name} cannot be pressed"
 
-    def mode(self) -> str:
-        """dry, drive or guide: the Triple pane's choice if it made one, else the server's --live flag."""
-        from .runtime import read_mode
+    def type_into(self, field: str, text: str) -> str:
+        """Fill a named text field through UI Automation: the user's keyboard focus is not touched."""
+        if self.uia is None:
+            return "Accessibility is not available here; click the field and use type_text."
+        if self._stopped():
+            return STOPPED
+        decision = self.gate.check("type", {"text": text})
+        if decision.verdict is Verdict.BLOCK:
+            return f"Blocked by Triple's safety gate: {decision.reason}. Do not try to work around it."
+        mode = self.mode()
+        if mode == "guide":
+            return "Guide mode: point at the field instead of filling it."
+        el, others = self._pick(field, self._TYPABLE)
+        if el is None:
+            return ("More than one matches; use the exact name: " + "; ".join(others)) if others else \
+                f"No field named like {field!r} in the window in front."
+        if el.is_password:
+            return "That is a password field: ask the user to type it themselves."
+        rt = self.rt
+        if decision.verdict is Verdict.CONFIRM:
+            if not rt.overlay.confirm(decision.reason, self.cfg.confirm_seconds,
+                                      self.cfg.confirm_timeout_action == "proceed"):
+                return f"The user declined: {decision.reason}. Do not do this; ask the user instead."
+        rt.overlay.mark(*el.center, label="type" if mode != "dry" else "dry run: type")
+        if mode == "dry":
+            return f"Dry run: would type into {el.name}; nothing was typed."
+        if self._wait_then_stopped(rt, rt.guard.stop_count):
+            return STOPPED
+        return f"typed into {el.name}" if self.uia.set_value(el, text) else f"Error: {el.name} takes no text"
 
-        return read_mode(self._mode_file) or ("drive" if self.cfg.live else "dry")
+    def mode(self) -> str:
+        """dry, drive, guide or background: the Triple pane's choice, else the server's --live flag.
+
+        Raising it to drive or background (from a file anything could write) is confirmed on screen once."""
+        from .runtime import read_mode, write_mode
+
+        base = "drive" if self.cfg.live else "dry"
+        mode = read_mode(self._mode_file) or base
+        if mode in ("drive", "background") and mode != getattr(self, "_approved", base):
+            label = "실행" if mode == "drive" else "백그라운드"
+            ok = self.rt.overlay.confirm(f"{label} 모드로 바꿀까요? 실제로 클릭하고 입력해요", self.cfg.confirm_seconds,
+                                         False)
+            if not ok:
+                fallback = base if base != mode else "dry"
+                write_mode(fallback, self._mode_file)
+                self._approved = fallback
+                return fallback
+        self._approved = mode
+        return mode
 
     def is_live(self) -> bool:
         return self.mode() in ("drive", "background")
@@ -228,7 +324,7 @@ class DirectTools:
                     "Continue planning the next steps.")
         if self._wait_then_stopped(rt, started):
             return STOPPED
-        if mode == "background" and name in _POINTER_ACTIONS:
+        if mode == "background" and (name in _POINTER_ACTIONS or name in ("type", "key", "hold_key")):
             return self._background(name, params)
         try:
             return rt.executor.run(name, params)
@@ -246,7 +342,10 @@ class DirectTools:
             if el is not None and self.uia.invoke(el):
                 return f"OK (background: pressed {el.name or el.kind})"
             return "Error: nothing there can be pressed without the pointer; try press_element or 실행 (drive) mode."
-        return ("Background mode keeps the user's pointer where it is: use press_element or the keyboard, or "
+        if name in ("type", "key", "hold_key"):
+            return ("Background mode leaves the user's keyboard focus alone: use type_into(field, text) for text "
+                    "and press_element for buttons, or ask the user to switch to 실행 (drive).")
+        return ("Background mode keeps the user's pointer where it is: use press_element or type_into, or "
                 "ask the user to switch to 실행 (drive).")
 
     def click(self, x: float, y: float, button: str = "left", clicks: int = 1, modifiers: str = "") -> str:

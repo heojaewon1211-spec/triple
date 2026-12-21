@@ -29,6 +29,15 @@ class Element:
         return (self.rect[0] + self.rect[2]) // 2, (self.rect[1] + self.rect[3]) // 2
 
 
+def same_app(path: str, app: str) -> bool:
+    """'C:\\Windows\\notepad.exe' is notepad.exe; 'evilnotepad.exe' is not."""
+    return path.replace("\\", "/").rsplit("/", 1)[-1].lower() == app.lower()
+
+
+def inside(point: tuple[int, int], rect: Rect) -> bool:
+    return rect[0] <= point[0] <= rect[2] and rect[1] <= point[1] <= rect[3]
+
+
 def _to_shot(geo, rect: Rect) -> Rect:
     x0, y0 = geo.to_shot(rect[0], rect[1])
     x1, y1 = geo.to_shot(rect[2], rect[3])
@@ -88,6 +97,57 @@ class WindowsUIA:
                 break
         return found
 
+    def elements_in_windows(self, max_windows: int = 10, per_window: int = 300) -> list[Element]:
+        """Elements of every visible top-level window (password fields anywhere on screen)."""
+        found: list[Element] = []
+        for win in self.auto.GetRootControl().GetChildren()[:max_windows * 3]:
+            try:
+                if win.IsOffscreen:
+                    continue
+            except Exception:  # noqa: BLE001
+                continue
+            count = 0
+            for control, _depth in self.auto.WalkControl(win, includeTop=True, maxDepth=self.max_depth):
+                el = self._element(control)
+                if el is not None:
+                    found.append(el)
+                    count += 1
+                if count >= per_window:
+                    break
+            max_windows -= 1
+            if max_windows <= 0:
+                break
+        return found
+
+    def _process_path(self, pid: int) -> str:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED_INFORMATION
+        try:
+            buf = ctypes.create_unicode_buffer(260)
+            size = wintypes.DWORD(260)
+            return buf.value if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)) else ""
+        finally:
+            kernel32.CloseHandle(handle)
+
+    def foreground_app(self) -> tuple[str, Rect] | None:
+        win = self.auto.GetForegroundControl()
+        try:
+            top = win.GetTopLevelControl() or win
+            r = top.BoundingRectangle
+            return self._process_path(top.ProcessId), (r.left, r.top, r.right, r.bottom)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def set_value(self, element: Element, text: str) -> bool:
+        try:
+            element.handle.GetValuePattern().SetValue(text)
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
     def element_at(self, x: int, y: int) -> Element | None:
         return self._element(self.auto.ControlFromPoint(x, y))
 
@@ -106,20 +166,10 @@ class WindowsUIA:
         return False
 
     def window_rects(self, app: str) -> list[Rect]:
-        import ctypes
-        from ctypes import wintypes
-
-        want = app.lower()
         rects: list[Rect] = []
-        kernel32 = ctypes.windll.kernel32
         for win in self.auto.GetRootControl().GetChildren():
             try:
-                handle = kernel32.OpenProcess(0x1000, False, win.ProcessId)  # QUERY_LIMITED_INFORMATION
-                buf = ctypes.create_unicode_buffer(260)
-                size = wintypes.DWORD(260)
-                ok = kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size))
-                kernel32.CloseHandle(handle)
-                if ok and buf.value.lower().endswith(want):
+                if same_app(self._process_path(win.ProcessId), app):
                     r = win.BoundingRectangle
                     rects.append((r.left, r.top, r.right, r.bottom))
             except Exception:  # noqa: BLE001

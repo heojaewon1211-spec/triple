@@ -157,3 +157,23 @@ def test_the_companion_shows_what_the_bridge_hears():
     b.on_start()
     b.on_utterance(b"x")
     assert pill.states[:3] == ["live", "listening", "transcribing"]
+
+
+def test_in_drive_mode_only_the_wake_word_counts(tmp_path, monkeypatch):
+    import triple.bridge as br
+
+    monkeypatch.setattr(br, "read_mode", lambda *a: "drive")
+    b, out, _, _, clock = bridge("그거 지워")
+    b.command("touch")
+    b.on_utterance(b"x")
+    assert heard(out) == []
+
+
+def test_a_spoken_stop_also_stops_the_actions(monkeypatch):
+    import triple.bridge as br
+
+    stops = []
+    monkeypatch.setattr(br, "request_stop", lambda *a: stops.append(1))
+    b, out, *_ = bridge("멈춰")
+    b.on_utterance(b"x")
+    assert stops == [1]
