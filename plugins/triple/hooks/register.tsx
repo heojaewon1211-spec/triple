@@ -312,8 +312,19 @@ export const register: Register = on => {
   })
 
   on('command.run', { command: 'triple' }, async $ => {
-    await $.ui.open({ id: PANE, title: 'Triple' })
-    return { text: 'Triple pane opened.' }
+    // Say what really happened: a pane can be open but undrawn (no surface that seats panes, a narrow window).
+    const r = await $.ui.open({ id: PANE, title: 'Triple', placement: 'widget' }).catch(
+      (err: unknown) => ({ isPlaced: false as const, reason: String(err) }))
+    if (r.isPlaced) return { text: 'Triple pane opened.' }
+    const one = await findPython($)
+    return {
+      text: [
+        `Triple pane is open but not drawn here: ${'reason' in r ? r.reason : 'no surface places it'}.`,
+        'Panes show in the desktop app (Code tab) and in a wide terminal; try /triple again after widening the window.',
+        `Python: ${one ? one.argv.join(' ') : 'not chosen yet'}; live ${(await read($, live)) ? 'on' : 'off'}; mode ${await read($, mode)}.`,
+        'Meanwhile these work from the prompt: /triple-voice, /triple-live, /triple-fast, /triple-mode.',
+      ].join('\n'),
+    }
   })
   on('command.run', { command: 'triple-live' }, async $ => {
     const on2 = !(await read($, live))

@@ -22,13 +22,13 @@ async function settle() {
   for (let i = 0; i < 50; i++) await Promise.resolve()
 }
 
-function engine(on: any, script: string[], sent: string[], submitted: any[], python = true, opened: any[] = [], hold = false) {
+function engine(on: any, script: string[], sent: string[], submitted: any[], python = true, opened: any[] = [], hold = false, placed = true) {
   // The engine beneath the plugin: Triple's Python is found, the bridge is opened and says `script`.
   const lines = [...script]
   on('command.register', (_: any, e: any) => ({ value: { command: e.name } }))
   on('ui.open', (_: any, e: any) => {
     opened.push(e)
-    return { value: { isPlaced: true } }
+    return { value: placed ? { isPlaced: true } : { isPlaced: false, reason: 'no surface places panes' } }
   })
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('process.hookEnv', () => ({ value: { CLAUDE_PROJECT_DIR: 'C:\\triple' } }))
@@ -256,4 +256,12 @@ test('a site opened mid-sentence shows in the history', async ($, on) => {
   }
   expect(line?.text).toContain('이메일 열기')
   await ui.unmount()
+})
+
+test('/triple says so when the pane cannot be drawn', async ($, on) => {
+  engine(on, [], [], [], true, [], false, false)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const r: any = await $.command.run({ command: 'triple', args: '' } as any)
+  expect(r.text).toContain('not drawn here')
+  expect(r.text).toContain('/triple-voice')
 })
