@@ -216,7 +216,8 @@ class WindowsUIA:
             try:
                 if control.ControlTypeName not in ("ListControl", "TreeControl", "DataGridControl", "TableControl"):
                     continue
-                pattern = control.GetItemContainerPattern()
+                # GetPattern by id: the uiautomation release in use has no GetItemContainerPattern helper
+                pattern = control.GetPattern(auto.PatternId.ItemContainerPattern)
             except Exception:  # noqa: BLE001 - no such pattern on this control
                 continue
             if pattern is None:
@@ -224,11 +225,12 @@ class WindowsUIA:
             containers += 1
             item = self._find_item(pattern, name)
             if item:
-                for step in ("GetVirtualizedItemPattern", "GetScrollItemPattern"):
+                for pid, act in ((auto.PatternId.VirtualizedItemPattern, "Realize"),
+                                 (auto.PatternId.ScrollItemPattern, "ScrollIntoView")):
                     try:
-                        p = getattr(item, step)()
+                        p = item.GetPattern(pid)
                         if p is not None:
-                            p.Realize() if step == "GetVirtualizedItemPattern" else p.ScrollIntoView()
+                            getattr(p, act)()
                     except Exception:  # noqa: BLE001 - already realized, or not scrollable
                         pass
                 el = self._element(item)

@@ -398,7 +398,7 @@ async def drive_apps(shots: Path) -> None:
                         if control.ControlTypeName != "ListControl":
                             continue
                         try:
-                            pat = control.GetItemContainerPattern()
+                            pat = control.GetPattern(auto.PatternId.ItemContainerPattern)
                             raw = pat.pattern.FindItemByProperty(None, auto.PropertyId.NameProperty, "Users")
                             print(f"    list {control.Name!r}: ItemContainer found {bool(raw)}", flush=True)
                         except Exception as exc:  # noqa: BLE001
