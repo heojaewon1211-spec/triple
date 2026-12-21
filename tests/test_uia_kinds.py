@@ -45,3 +45,31 @@ def test_type_into_prefers_the_field_over_its_label():
     d.uia, d.cfg = UIA(), Config()
     el, others = d._pick("검색어", d._TYPABLE)
     assert el is not None and el.kind == "Edit" and others == []
+
+
+def test_an_item_further_down_a_long_list_is_found_there():
+    """Windows lists expose only the items shown (seen in File Explorer): when nothing on screen has the
+    name, Triple looks inside the lists of the window, as a person would scroll."""
+    from triple.config import Config
+    from triple.direct import DirectTools as Direct
+
+    asked = []
+
+    class UIA:
+        def elements_in_foreground(self, **kw):
+            return [element("Android", "ListItemControl")]
+
+        def find_in_lists(self, name):
+            asked.append(name)
+            return [element("Users", "ListItemControl")] if name == "Users" else []
+
+    class Plain(Direct):
+        uia = None
+        cfg = None
+
+    d = Plain.__new__(Plain)
+    d.uia, d.cfg = UIA(), Config()
+    el, others = d._pick("Users", d._PRESSABLE)
+    assert el is not None and el.name == "Users" and asked == ["Users"]
+    el, others = d._pick("Android", d._PRESSABLE)
+    assert el.name == "Android" and asked == ["Users"]  # found on screen: no list search

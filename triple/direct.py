@@ -231,6 +231,11 @@ class DirectTools:
         except TypeError:  # a backend without the wider search
             everything = self.uia.elements_in_foreground()
         found = [e for e in everything if want and want in e.name.casefold()]
+        if not found and want and hasattr(self.uia, "find_in_lists"):
+            try:  # further down a long list (only the items on screen are exposed): look inside the lists
+                found = self.uia.find_in_lists(text.strip())
+            except Exception:  # noqa: BLE001 - nothing more to find
+                found = []
         if self.cfg.private_app:  # private mode: nothing about other apps, not even names
             front = self.uia.foreground_app()
             found = [e for e in found if front and inside(e.center, front[1])]

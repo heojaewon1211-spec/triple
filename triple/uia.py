@@ -187,6 +187,44 @@ class WindowsUIA:
         return found
 
     @_com
+    def find_in_lists(self, name: str, max_lists: int = 20) -> list[Element]:
+        """An item by its exact name inside the lists, trees and grids of the window in front, even when it
+        is off screen (Windows lists expose only the items shown): found through the list itself, brought
+        into being and scrolled into view, as a person would scroll to it."""
+        auto = self.auto
+        root = auto.GetForegroundControl()
+        found: list[Element] = []
+        containers = 0
+        for control, _depth in auto.WalkControl(root, includeTop=True, maxDepth=self.max_depth):
+            try:
+                if control.ControlTypeName not in ("ListControl", "TreeControl", "DataGridControl", "TableControl"):
+                    continue
+                pattern = control.GetItemContainerPattern()
+            except Exception:  # noqa: BLE001 - no such pattern on this control
+                continue
+            if pattern is None:
+                continue
+            containers += 1
+            try:
+                item = pattern.FindItemByProperty(None, auto.PropertyId.NameProperty, name)
+            except Exception:  # noqa: BLE001
+                item = None
+            if item:
+                for step in ("GetVirtualizedItemPattern", "GetScrollItemPattern"):
+                    try:
+                        p = getattr(item, step)()
+                        if p is not None:
+                            p.Realize() if step == "GetVirtualizedItemPattern" else p.ScrollIntoView()
+                    except Exception:  # noqa: BLE001 - already realized, or not scrollable
+                        pass
+                el = self._element(item)
+                if el is not None:
+                    found.append(el)
+            if containers >= max_lists:
+                break
+        return found
+
+    @_com
     def elements_in_windows(self, max_windows: int = 10, per_window: int = 300) -> list[Element]:
         """Elements of every visible top-level window (password fields anywhere on screen)."""
         found: list[Element] = []
