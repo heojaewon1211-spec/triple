@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.1
+
+- **Wake check:** while you speak, a small Whisper model (tiny) checks whether Triple was called; talk not
+  meant for Triple skips the big model entirely. On long talk (TV, people in the room) the big model ran
+  3 times instead of 20; on 14 spoken calls the same 10 reached Claude as before. Short speech ("멈춰")
+  and follow-ups are never skipped. `wake_gate = false` turns it off.
+- **Natural voice (opt-in):** `voice_engine = "edge"` reads replies with Microsoft's neural Korean voice
+  (ko-KR-SunHiNeural; `voice_name` picks another). Each sentence is sent to Microsoft, so it is off unless
+  chosen; offline or on any error the Windows voice reads that sentence.
+
 ## 0.2.0
 
 - **Hears "트리플" better:** Whisper is told Triple's words (an example call, the site and app names, your
