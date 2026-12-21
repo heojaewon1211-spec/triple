@@ -337,3 +337,14 @@ test('the pane says when the speech model is downloaded the first time', async (
   expect(line?.text).toContain('460MB')
   await ui.unmount()
 })
+
+test('설정 opens the settings file through Triple', async ($, on) => {
+  runs.length = 0
+  engine(on, [], [], [], true, [], false)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'settings' })
+  await settle()
+  expect(runs.some(argv => argv.includes('triple') && argv[argv.length - 1] === 'config')).toBe(true)
+  await ui.unmount()
+})

@@ -351,6 +351,17 @@ def cmd_bench(args) -> int:
     return 0 if all(r["ok"] for r in rows) else 1
 
 
+def cmd_config(args) -> int:
+    from .config import open_config
+
+    if args.path:
+        print(default_config_path())
+        return 0
+    path = open_config()
+    print(f"[triple] settings: {path} (restart Triple after saving)")
+    return 0
+
+
 def cmd_doctor(args) -> int:
     if getattr(args, "json", False):
         import json
@@ -468,6 +479,10 @@ def main(argv: list[str] | None = None) -> int:
     p_bench.add_argument("--repeat", type=int, default=5)
     p_bench.add_argument("--json", action="store_true")
     p_bench.set_defaults(fn=cmd_bench)
+
+    p_cfg = sub.add_parser("config", help="open the settings file (made with every setting explained, all off)")
+    p_cfg.add_argument("--path", action="store_true", help="only print where the settings file is")
+    p_cfg.set_defaults(fn=cmd_config)
 
     p_doc = sub.add_parser("doctor", help="check this machine")
     p_doc.add_argument("--json", action="store_true", help="machine-readable readiness for the Triple pane")

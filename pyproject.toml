@@ -48,6 +48,9 @@ triple = "triple.cli:main"
 [tool.setuptools.packages.find]
 include = ["triple*"]
 
+[tool.setuptools.package-data]
+triple = ["config.example.toml"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]

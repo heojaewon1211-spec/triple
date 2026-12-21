@@ -54,6 +54,8 @@
                 Target="[INSTALLFOLDER]Triple-Fastest.cmd" WorkingDirectory="INSTALLFOLDER" Icon="triple.ico" />
       <Shortcut Id="ShortcutCheck" Name="Triple Check" Description="Is this PC ready for Triple?"
                 Target="[INSTALLFOLDER]Triple-Check.cmd" WorkingDirectory="INSTALLFOLDER" Icon="triple.ico" />
+      <Shortcut Id="ShortcutSettings" Name="Triple Settings" Description="Open Triple's settings in Notepad"
+                Target="[INSTALLFOLDER]Triple-Settings.cmd" WorkingDirectory="INSTALLFOLDER" Icon="triple.ico" />
       <Shortcut Id="ShortcutGuide" Name="Triple Getting Started" Description="Getting started (Korean)"
                 Target="[INSTALLFOLDER]Getting-Started-ko.txt" WorkingDirectory="INSTALLFOLDER" />
       <RemoveFolder Id="RemoveMenuDir" On="uninstall" />

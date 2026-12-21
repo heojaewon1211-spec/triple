@@ -202,3 +202,38 @@ def fastest(cfg: Config) -> Config:
                    duplex_worker_effort="low", mouse_speed="instant", voice_rate=max(cfg.voice_rate, 3),
                    type_delay_ms=min(cfg.type_delay_ms, 2.0), live_end_ms=min(cfg.live_end_ms, 420),
                    live_early_ms=min(cfg.live_early_ms, 220) if cfg.live_early_ms else 0)
+
+
+def settings_template() -> str:
+    """The commented settings file that ships with Triple (triple/config.example.toml)."""
+    return (Path(__file__).with_name("config.example.toml")).read_text(encoding="utf-8")
+
+
+def _commented(template: str) -> str:
+    """Every setting turned off with a leading #, explanations kept: a new file changes nothing."""
+    lines = []
+    for line in template.splitlines():
+        stripped = line.strip()
+        lines.append(line if not stripped or stripped.startswith("#") else f"# {line}")
+    return "\n".join(lines) + "\n"
+
+
+def _open_in_editor(path: Path) -> None:
+    if sys.platform == "win32":
+        import subprocess
+
+        subprocess.Popen(["notepad.exe", str(path)])
+    else:
+        import webbrowser
+
+        webbrowser.open(path.as_uri())
+
+
+def open_config(path: Path | None = None, opener=_open_in_editor) -> Path:
+    """`triple config`: make the settings file if there is none (every setting explained, all off), open it."""
+    path = Path(path) if path else default_config_path()
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(_commented(settings_template()), encoding="utf-8")
+    opener(path)
+    return path

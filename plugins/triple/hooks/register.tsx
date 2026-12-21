@@ -107,6 +107,21 @@ async function choosePython($: $T, which: 'venv' | 'system'): Promise<boolean> {
   return true
 }
 
+// 설정: Triple's settings file in Notepad, made the first time with every setting explained and off.
+async function openSettings($: $T) {
+  const one = await findPython($)
+  if (!one) {
+    await update($, note, () => '먼저 Triple이 쓸 Python을 고르세요 (/triple-python).')
+    return
+  }
+  try {
+    const r = await $.process.run(runPy(one, '-m', 'triple', 'config'), { cwd: one.cwd, timeoutMs: 20000 })
+    await update($, note, () => (r.exitCode === 0 ? '설정 파일을 열었어요. 저장한 뒤 라이브를 껐다 켜세요.' : '설정 파일을 열지 못했어요.'))
+  } catch {
+    await update($, note, () => '설정 파일을 열지 못했어요.')
+  }
+}
+
 async function readMode($: $T) {
   const one = await findPython($)
   if (!one) return
@@ -556,6 +571,7 @@ export const register: Register = on => {
               {m === id ? `● ${label}` : label}
             </Button>
           ))}
+          <Button key="settings" onPress={() => openSettings($)}>설정</Button>
         </Box>
 
         <Box flexDirection="column">
