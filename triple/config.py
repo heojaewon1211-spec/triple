@@ -128,6 +128,8 @@ class Config:
     # 0.2.2: after an action send only what changed when it is a small part of the screen, and no picture
     # when nothing changed (less for Claude to read: faster answers). false sends the whole screen each time.
     action_changed_only: bool = True
+    # A tray icon while `triple voice` runs (Windows): live listening, settings, check, quit.
+    tray: bool = True
     jpeg_quality: int = 80
     # How the real mouse moves to a target: instant | fast | normal | slow (visible, like a person).
     mouse_speed: str = "fast"

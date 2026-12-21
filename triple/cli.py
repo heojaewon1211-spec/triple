@@ -318,9 +318,30 @@ def cmd_voice(args) -> int:
     print(f"[triple] voice, {mode}, on your Claude plan (no API key). Hold {keys} and talk, or press "
           f"{live_keys} for hands-free live listening (say '트리플, ...'), "
           f"{cfg.type_hotkey.replace('<', '').replace('>', '')} to type instead; Esc twice stops; Ctrl+C here quits.")
+    leave = threading.Event()
+    tray = None
+    if cfg.tray and sys.platform == "win32":
+        from .config import open_config
+        from .tray import start_tray
+
+        def run_check() -> None:
+            import subprocess
+
+            subprocess.Popen(["cmd", "/k", sys.executable, "-m", "triple", "doctor"],
+                             creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+
+        from . import autostart
+
+        tray = start_tray(is_live=lambda: bool(loop.live), set_live=loop.set_live,
+                          open_settings=lambda: open_config(), run_check=run_check, quit=leave.set,
+                          starts_with_windows=autostart.is_on,
+                          set_starts_with_windows=lambda on: autostart.set_on(on, live=cfg.live))
+    shown_live = bool(loop.live)
     try:
-        while True:
-            time.sleep(0.5)
+        while not leave.wait(0.5):
+            if tray is not None and bool(loop.live) != shown_live:  # Ctrl+Alt+L or "트리플" changed it
+                shown_live = bool(loop.live)
+                tray.refresh(shown_live)
     except KeyboardInterrupt:
         pass
     finally:
@@ -328,6 +349,8 @@ def cmd_voice(args) -> int:
         # microphone open or Claude Code running.
         parts = [hotkey.close, recorder.close, live_key.close, type_key.close, session.close, speech.close,
                  overlay.close, guard.close]
+        if tray is not None:
+            parts.insert(0, tray.stop)
         if loop.listener is not None:
             parts.insert(4, loop.listener.stop)
         if talker is not None:
@@ -361,6 +384,19 @@ def cmd_bench(args) -> int:
         else:
             print(f"  {r['step']:<45} FAIL  {r['detail']}")
     return 0 if all(r["ok"] for r in rows) else 1
+
+
+def cmd_autostart(args) -> int:
+    if sys.platform != "win32":
+        print("[triple] starting with Windows is for Windows")
+        return 1
+    from . import autostart
+
+    if args.state in ("on", "off"):
+        autostart.set_on(args.state == "on", live=args.live)
+    print(f"[triple] starts with Windows: {'on' if autostart.is_on() else 'off'}"
+          + (f" ({autostart.command(live=args.live)})" if args.state == "on" else ""))
+    return 0
 
 
 def cmd_config(args) -> int:
@@ -515,6 +551,11 @@ def main(argv: list[str] | None = None) -> int:
     p_bench.add_argument("--repeat", type=int, default=5)
     p_bench.add_argument("--json", action="store_true")
     p_bench.set_defaults(fn=cmd_bench)
+
+    p_auto = sub.add_parser("autostart", help="start `triple voice` when you sign in to Windows (tray icon)")
+    p_auto.add_argument("state", nargs="?", choices=["on", "off", "status"], default="status")
+    p_auto.add_argument("--live", action="store_true", help="start acting (default: preview)")
+    p_auto.set_defaults(fn=cmd_autostart)
 
     p_cfg = sub.add_parser("config", help="open the settings file (made with every setting explained, all off)")
     p_cfg.add_argument("--path", action="store_true", help="only print where the settings file is")

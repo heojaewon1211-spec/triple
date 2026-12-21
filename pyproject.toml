@@ -38,7 +38,7 @@ design = ["python-pptx>=1.0"]
 voice = ["faster-whisper>=1.0", "sounddevice>=0.4", "numpy>=1.24"]
 # voice_engine = "edge": Microsoft's natural neural voice (online, opt-in)
 edge = ["edge-tts>=6.1"]
-windows = ["uiautomation>=2.0; sys_platform == 'win32'"]
+windows = ["uiautomation>=2.0; sys_platform == 'win32'", "pystray>=0.19; sys_platform == 'win32'"]
 
 [project.urls]
 Homepage = "https://github.com/heojaewon1211-spec/triple"

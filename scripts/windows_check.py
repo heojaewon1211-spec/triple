@@ -515,6 +515,24 @@ def check_bridge() -> None:
            ", ".join(f"{e.get('event')}:{e.get('state') or e.get('message', '')}"[:60] for e in events))
 
 
+@guarded("tray icon and start with Windows")
+def check_tray_and_autostart() -> None:
+    from triple import autostart
+    from triple.tray import start_tray
+
+    tray = start_tray(is_live=lambda: False, set_live=lambda on: None, open_settings=lambda: None,
+                      run_check=lambda: None, quit=lambda: None)
+    report("tray icon", tray is not None, "shown in the notification area" if tray else "no tray")
+    if tray is not None:
+        time.sleep(1)
+        tray.stop()
+    was = autostart.is_on()
+    autostart.set_on(True)
+    on = autostart.is_on()
+    autostart.set_on(was)
+    report("start with Windows (Run key on, then back)", on and autostart.is_on() == was, autostart.command())
+
+
 @guarded("CLI")
 def check_cli() -> None:
     for args in (["--version"], ["config", "--path"], ["doctor"]):
@@ -553,6 +571,7 @@ def main() -> int:
     check_mic()
     check_hotkeys()
     check_bridge()
+    check_tray_and_autostart()
     check_cli()
     failed = [r for r in RESULTS if not r[1] and r[2]]
     notes = [r for r in RESULTS if not r[1] and not r[2]]
