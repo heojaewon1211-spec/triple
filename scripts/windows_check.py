@@ -120,7 +120,7 @@ def bring_to_front(class_name: str) -> bool:
 def missing(res) -> bool:
     """A tool answer that means it did not find or do the thing."""
     t = text_of(res)
-    return t.startswith(("No ", "Error", "Blocked", "Dry run", "The user")) or "not found" in t
+    return t.startswith(("No ", "Error", "Blocked", "Dry run", "The user", "More than one")) or "not found" in t
 
 
 def text_of(res) -> str:
@@ -163,6 +163,9 @@ async def drive_notepad(shots: Path) -> None:
                    text_of(res)[:80])
             res = await call("press_key", {"keys": "Return"})
             report("press_key", kinds(res)[0] == "text" and "Error" not in text_of(res), text_of(res)[:80])
+            time.sleep(0.5)
+            typed = notepad_text()
+            report("Korean typed correctly (type_text)", "트리플 type_text 테스트" in typed, repr(typed[:50]))
 
             res = await call("type_into", {"field": "Text Editor", "text": "type_into 테스트"})
             report("type_into (UI Automation, no pointer)", not missing(res), text_of(res)[:100])
@@ -171,7 +174,6 @@ async def drive_notepad(shots: Path) -> None:
             text = notepad_text()
             report("Notepad really has the text", "type_text 테스트" in text or "type_into 테스트" in text,
                    repr(text[:80]))
-            report("Korean typed correctly", "트리플" in text, repr(text[:40]))
 
             res = await call("wait_for_change", {"timeout_seconds": 1})
             report("wait_for_change", "nothing changed" in text_of(res) or "settled" in text_of(res),

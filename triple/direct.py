@@ -189,7 +189,11 @@ class DirectTools:
         from .uia import inside
 
         want = text.strip().casefold()
-        found = [e for e in self.uia.elements_in_foreground() if want and want in e.name.casefold()]
+        try:
+            everything = self.uia.elements_in_foreground(max_elements=4000, budget_s=3.0)
+        except TypeError:  # a backend without the wider search
+            everything = self.uia.elements_in_foreground()
+        found = [e for e in everything if want and want in e.name.casefold()]
         if self.cfg.private_app:  # private mode: nothing about other apps, not even names
             front = self.uia.foreground_app()
             found = [e for e in found if front and inside(e.center, front[1])]

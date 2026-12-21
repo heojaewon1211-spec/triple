@@ -161,19 +161,28 @@ class WindowsUIA:
             if rect[2] <= rect[0] or rect[3] <= rect[1]:
                 return None
             is_password = bool(getattr(control, "IsPassword", False))
-            return Element(control.Name or "", control.ControlTypeName or "", rect, is_password, control)
+            kind = control.ControlTypeName or ""
+            if kind.endswith("Control") and len(kind) > 7:
+                kind = kind[:-7]  # "EditControl" -> "Edit": the names Triple's rules use
+            return Element(control.Name or "", kind, rect, is_password, control)
         except Exception:  # noqa: BLE001 - elements vanish while walking
             return None
 
     @_com
-    def elements_in_foreground(self) -> list[Element]:
+    def elements_in_foreground(self, max_elements: int | None = None, budget_s: float | None = None) -> list[Element]:
+        """Elements of the window in front. A search by name looks further (File Explorer's folder tree and
+        ribbon alone pass 800 before its file list), within a time budget."""
+        import time
+
+        limit = max_elements or self.max_elements
+        deadline = time.monotonic() + budget_s if budget_s else None
         root = self.auto.GetForegroundControl()
         found: list[Element] = []
         for control, _depth in self.auto.WalkControl(root, includeTop=True, maxDepth=self.max_depth):
             el = self._element(control)
             if el is not None:
                 found.append(el)
-            if len(found) >= self.max_elements:
+            if len(found) >= limit or (deadline is not None and time.monotonic() > deadline):
                 break
         return found
 
