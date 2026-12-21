@@ -145,8 +145,10 @@ async def run(overlay: bool, shots: int) -> None:
         await check(session, "show_status", "show_status", {"text": "테스트 중"}, "shown")
         await check(session, "confirm (no click)", "confirm", {"action": "테스트"}, "declined")
         await check(session, "speak is off by default", "speak", {"text": "안녕하세요"}, "--speak")
-        await check(session, "open_shortcut with none registered opens nothing", "open_shortcut",
-                    {"name": "깃허브"}, "no shortcuts")
+        await check(session, "open_shortcut of a built-in site is a dry run", "open_shortcut",
+                    {"name": "깃허브"}, "Dry run: would open")
+        await check(session, "open_shortcut of an unknown name opens nothing", "open_shortcut",
+                    {"name": "없는사이트"}, "No shortcut named")
 
         print("\n[task tools]")
         await check(session, "triple_stop with nothing running", "triple_stop", {}, "nothing is running")

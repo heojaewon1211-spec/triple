@@ -9,6 +9,18 @@ description = "Triple: a Windows desktop computer-use agent powered by Claude, w
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
+authors = [{ name = "Triple" }]
+keywords = ["claude", "computer-use", "mcp", "voice", "windows", "agent"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: Microsoft :: Windows",
+  "Environment :: Win32 (MS Windows)",
+  "Topic :: Desktop Environment",
+]
 dependencies = [
   "anthropic>=1.0",
   "mss>=9.0",
@@ -24,6 +36,10 @@ design = ["python-pptx>=1.0"]
 voice = ["faster-whisper>=1.0", "sounddevice>=0.4", "numpy>=1.24"]
 windows = ["uiautomation>=2.0; sys_platform == 'win32'"]
 
+[project.urls]
+Homepage = "https://github.com/heojaewon1211-spec/triple"
+Issues = "https://github.com/heojaewon1211-spec/triple/issues"
+
 [project.scripts]
 triple = "triple.cli:main"
 
@@ -32,3 +48,4 @@ include = ["triple*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]

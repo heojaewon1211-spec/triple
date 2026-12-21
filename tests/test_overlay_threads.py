@@ -36,7 +36,7 @@ ASK = textwrap.dedent("""
     first = threading.Thread(target=o.ask_task, daemon=True); first.start()
     time.sleep(0.3)
     start = time.monotonic(); second = o.ask_task()
-    print("second", second, round(time.monotonic() - start, 2))
+    print("second", second, round(time.monotonic() - start, 2), flush=True)  # os._exit skips the flush
     o.close(); import os; os._exit(0)
 """)
 

@@ -1,5 +1,7 @@
 # Triple
 
+[![CI](https://github.com/heojaewon1211-spec/triple/actions/workflows/ci.yml/badge.svg)](https://github.com/heojaewon1211-spec/triple/actions/workflows/ci.yml)
+
 **Triple** lets Claude operate your Windows desktop while you watch. You give it a task; it looks at the
 screen, clicks and types, and draws what it is doing on a live overlay. You stay in control the whole time.
 
@@ -59,7 +61,7 @@ The first time, press **이 폴더의 .venv** (or **설치된 Python**) in the p
 you pick one, and runs it isolated (`-I`). The pane then runs `python -m triple bridge` for the microphone
 and the voice. The MCP server starts in its own mode (`--live` or not) every session; switching to 실행 or
 백그라운드 in the pane is confirmed once on screen before the first action. Saying "멈춰" stops running
-actions as Esc twice does; in 실행 and 백그라운드 only requests that start with "트리플" reach Claude.
+actions as Esc twice does; in 실행 and 백그라운드 only requests that start with "트리플" reach Claude (and, after a bare "트리플" answered with "네?", the one sentence that answers it).
 
 Working inside this repository's own folder, its `.mcp.json` starts a second `triple` server from
 `.venv`. Keep one: turn one of them off with `/mcp`.
@@ -336,11 +338,40 @@ unless the server was started with `--live` (or a task passes `live=true`).
 .\.venv\Scripts\triple bench --claude  # also one short answer from Claude (uses your plan)
 ```
 
+## Check the voice with recordings
+
+`scripts/voice_check.py` plays WAV files through the same pipeline as live listening in the Triple pane
+(voice detection, early words, sites opened mid-sentence, local Whisper, wake word, stop words, follow-ups),
+without a microphone, Claude or clicks. Record a few sentences, convert them to 16 kHz mono and run:
+
+```powershell
+ffmpeg -i call.m4a -ac 1 -ar 16000 -sample_fmt s16 call.wav
+.\.venv\Scripts\python scripts\voice_check.py call.wav stop.wav --expect "메모장 열어줘"
+```
+
+It prints what Whisper wrote, what Claude would get, what Triple would say and which site it would open.
+`scripts/mcp_check.py` does the same for the MCP server (dry run, every tool).
+
 ## Development
 
 ```powershell
 .\.venv\Scripts\pip install -e ".[dev,mcp]"
 .\.venv\Scripts\pytest
+```
+
+The plugin's pane has its own tests: `claude plugin test plugins/triple`.
+CI (GitHub Actions) runs the tests on Windows (Python 3.10 to 3.12) and Linux, the MCP check, and builds
+the wheel on every push and pull request.
+
+## Release
+
+1. Set the new version in `pyproject.toml` (and `plugins/triple/.claude-plugin/plugin.json`).
+2. Merge to `main`, then tag and push: `git tag v0.2.0` and `git push origin v0.2.0`.
+3. The Release workflow checks the tag against the version, builds the wheel and sdist, and publishes a
+   GitHub release with them attached. Users can then install a fixed version:
+
+```powershell
+py -3.11 -m pip install "triple[mcp,voice,windows] @ git+https://github.com/heojaewon1211-spec/triple@v0.2.0"
 ```
 
 ## License

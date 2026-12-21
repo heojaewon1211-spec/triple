@@ -85,6 +85,7 @@ class Bridge:
         self.overlay = overlay  # Triple's companion beside the pointer, when there is a screen
         self.mode_path = mode_path  # the shared mode and stop file; None: touch no file
         self._active_at = float("-inf")
+        self._called_at = float("-inf")  # a bare "트리플" just now: its answer is for Triple, even while acting
         self._spoken: deque[tuple[float, str]] = deque(maxlen=50)
         self._lock = threading.Lock()
 
@@ -231,7 +232,7 @@ class Bridge:
         request = (wake(text) or text) if called_already else wake(text)  # the popup needs no name
         if is_stop(text) or (request and is_stop(request)):
             self.speech.cut()
-            self._active_at = float("-inf")
+            self._active_at = self._called_at = float("-inf")
             if self.mode_path is not None:
                 try:
                     request_stop(self.mode_path)  # the MCP server's actions stop too, as on Esc Esc
@@ -242,14 +243,20 @@ class Bridge:
             return
         if request is None:
             # Follow-ups without the wake word only while nothing really acts: in drive or background a
-            # video or a call in the room must never steer the desktop.
+            # video or a call in the room must never steer the desktop. The one exception is the answer to
+            # a bare "트리플" ("네?"): the user called Triple by name a moment ago, so that one sentence counts.
             acting = self.mode_path is not None and read_mode(self.mode_path) in ("drive", "background")
-            if acting or self._clock() - self._active_at > self.cfg.live_window_seconds:
+            answer = self._clock() - self._called_at <= self.cfg.live_window_seconds
+            self._called_at = float("-inf")
+            if not answer and (acting or self._clock() - self._active_at > self.cfg.live_window_seconds):
                 self._back()
                 return
             request = text
+        else:
+            self._called_at = float("-inf")
         if request == "":
             self.command("say 네?")
+            self._called_at = self._clock()
             self._back()
             return
         if self._preopened is not None:
@@ -304,8 +311,12 @@ def run(cfg) -> int:
             from .overlay import make_overlay
             from .screen import Screen
 
-            g = Screen(monitor_index=cfg.monitor).geometry
-            overlay = make_overlay(True, g.left, g.top, g.width, g.height, interactive=False, pill_at="bottom")
+            try:
+                g = Screen(monitor_index=cfg.monitor).geometry
+                overlay = make_overlay(True, g.left, g.top, g.width, g.height, interactive=False,
+                                       pill_at="bottom")
+            except Exception as exc:  # noqa: BLE001 - the companion is decoration: hearing goes on without it
+                print(f"[triple] no overlay: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
         bridge = Bridge(cfg, emit, transcriber, speech, listener,
                         capture=capture, overlay=overlay,
                         mode_path=default_mode_path())

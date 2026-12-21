@@ -5,5 +5,8 @@
   "types": "./types/index.d.ts",
   "author": {
     "name": "Triple"
-  }
+  },
+  "icon": "./.claude-plugin/icon.png",
+  "repository": "https://github.com/heojaewon1211-spec/triple",
+  "license": "MIT"
 }
