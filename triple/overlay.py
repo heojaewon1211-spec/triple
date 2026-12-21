@@ -19,20 +19,24 @@ from typing import Callable
 
 _KEY_COLOR = "#ff00fe"  # painted pixels in this colour are see-through
 
-PALETTE = {
-    "ink": "#1B2230",     # pill and card background: blue graphite, readable over light and dark screens
-    "line": "#33405A",
-    "paper": "#F2F4F8",
-    "muted": "#9AA3B2",
-    "live": "#19C2B0",    # really acting
-    "dry": "#9A8CFF",     # dry run: only showing
-    "paused": "#FFB020",  # the user has control
-    "error": "#FF5A5F",
-    "done": "#7BE495",
+PALETTE = {  # 0.1.1 design (docs/design/overlay-0.1.1.html)
+    "ink": "#141A24",     # pill and card background: deep blue graphite, readable over light and dark screens
+    "surface": "#1C2330",  # fields inside a card
+    "line": "#2C3545",
+    "paper": "#F4F6FA",
+    "muted": "#8C96A8",
+    "live": "#2BC4B4",    # really acting
+    "dry": "#A398FF",     # dry run: only showing
+    "listen": "#5DB6FF",  # the user's turn: listening and writing down
+    "paused": "#FFB547",  # the user has control, or a confirmation is asked
+    "error": "#FF6B6E",
+    "done": "#6FDDA0",
 }
 _FONT = ("Malgun Gothic", 11)
 _FONT_BOLD = ("Malgun Gothic", 11, "bold")
 _FONT_SMALL = ("Malgun Gothic", 9)
+_FONT_SMALL_BOLD = ("Malgun Gothic", 9, "bold")
+_FONT_LARGE = ("Malgun Gothic", 12)
 
 _ACTION_WORDS = {
     "left_click": "클릭", "double_click": "더블클릭", "triple_click": "세 번 클릭",
@@ -59,12 +63,26 @@ def mode_style(live: bool, state: str) -> tuple[str, str]:
     if state in ("paused", "error", "done"):
         return _STATE_WORDS[state], PALETTE[state]
     if state in ("listening", "transcribing", "live"):  # the user's turn: same look in a dry run
-        return _STATE_WORDS[state], PALETTE["live"]
+        return _STATE_WORDS[state], PALETTE["listen"]
     if state == "stopped":
         return _STATE_WORDS[state], PALETTE["muted"]
     if not live:
         return "미리보기", PALETTE["dry"]
     return _STATE_WORDS.get(state, "실행 중"), PALETTE["live"]
+
+
+def pill_layout(widths: list[int]) -> dict:
+    """Where the status pill's parts go, from the left edge: the mark, then each text with a thin divider
+    between them (0.1.1 design: 14 in, 12 between mark and word, 12 either side of a divider, 18 out)."""
+    glyph_x, x = 14 + 11, 14 + 22 + 12
+    text_x, divider_x = [], []
+    for i, w in enumerate(widths):
+        if i:
+            divider_x.append(x + 12)
+            x += 25
+        text_x.append(x)
+        x += w
+    return {"glyph_x": glyph_x, "text_x": text_x, "divider_x": divider_x, "width": x + 18}
 
 
 def flight_frames(seconds: float) -> int:
@@ -98,7 +116,7 @@ def companion_look(state: str, live: bool) -> tuple[str, str]:
     if state in ("paused", "error", "done"):
         return PALETTE[state], style
     if state in ("listening", "transcribing", "live"):
-        return PALETTE["live"], style
+        return PALETTE["listen"], style
     return (PALETTE["live"] if live else PALETTE["dry"]), style
 
 
@@ -410,22 +428,21 @@ class Overlay(BaseOverlay):
         word, color = mode_style(self.live, self.state)
         mid = self.area[2] // 2
         cy = 30 if self.pill_at == "top" else self.area[3] - 90
-        items = [c.create_text(0, cy, text=word, fill=color, font=_FONT_BOLD, anchor="w"),
-                 c.create_text(0, cy, text=self._text, fill=PALETTE["paper"], font=_FONT, anchor="w"),
-                 c.create_text(0, cy, text=_STOP_HINT, fill=PALETTE["muted"], font=_FONT_SMALL, anchor="w")]
+        texts = [(word, color, _FONT_BOLD), (self._text, PALETTE["paper"], _FONT),
+                 (_STOP_HINT, PALETTE["muted"], _FONT_SMALL)]
+        items = [c.create_text(0, cy, text=t, fill=f, font=font, anchor="w") for t, f, font in texts if t]
         widths = [c.bbox(i)[2] - c.bbox(i)[0] for i in items]
-        gaps = [12, 28]
-        total = 38 + widths[0] + gaps[0] + widths[1] + gaps[1] + widths[2] + 18
-        x0 = mid - total // 2
-        x = x0 + 38
-        for item, w, gap in zip(items, widths, gaps + [0]):
-            c.coords(item, x, cy)
-            x += w + gap
-        pill = c.create_polygon(rounded_rect(x0, cy - 17, x0 + total, cy + 17, 17), smooth=True,
+        layout = pill_layout(widths)
+        x0 = mid - layout["width"] // 2
+        for item, x in zip(items, layout["text_x"]):
+            c.coords(item, x0 + x, cy)
+        dividers = [c.create_line(x0 + x, cy - 8, x0 + x, cy + 8, fill=PALETTE["line"], width=1)
+                    for x in layout["divider_x"]]
+        pill = c.create_polygon(rounded_rect(x0, cy - 18, x0 + layout["width"], cy + 18, 18), smooth=True,
                                 fill=PALETTE["ink"], outline=color, width=1.5)
         c.tag_lower(pill)
-        self._status_items = [pill, *items]
-        self._glyph_at = (x0 + 19, cy)
+        self._status_items = [pill, *dividers, *items]
+        self._glyph_at = (x0 + layout["glyph_x"], cy)
         self._draw_glyph()
 
     # the agent's cursor -------------------------------------------------------------
@@ -484,7 +501,7 @@ class Overlay(BaseOverlay):
         c = self._canvas
         label = c.create_text(x + 10, y + 12, text=text, fill=color, font=_FONT_SMALL, anchor="w")
         x0, y0, x1, y1 = c.bbox(label)
-        bg = c.create_polygon(rounded_rect(x0 - 9, y0 - 4, x1 + 9, y1 + 4, 9), smooth=True,
+        bg = c.create_polygon(rounded_rect(x0 - 10, y0 - 5, x1 + 10, y1 + 5, 10), smooth=True,
                               fill=PALETTE["ink"], outline=PALETTE["line"])
         c.tag_raise(label, bg)
         self._keep_on_screen(c, [bg, label])
@@ -507,7 +524,7 @@ class Overlay(BaseOverlay):
                      c.create_oval(lx - 26, ly - 26, lx + 26, ly + 26, outline=PALETTE["live"], width=3)]
             label = c.create_text(lx, ly + 58, text=text, fill=PALETTE["paper"], font=_FONT, width=340)
             x0, y0, x1, y1 = c.bbox(label)
-            card = c.create_polygon(rounded_rect(x0 - 14, y0 - 9, x1 + 14, y1 + 9, 10), smooth=True,
+            card = c.create_polygon(rounded_rect(x0 - 14, y0 - 10, x1 + 14, y1 + 10, 12), smooth=True,
                                     fill=PALETTE["ink"], outline=PALETTE["live"])
             tail = c.create_polygon(lx - 7, y0 - 8, lx + 7, y0 - 8, lx, y0 - 17, fill=PALETTE["live"])
             c.tag_raise(label, card)
@@ -558,18 +575,20 @@ class Overlay(BaseOverlay):
         self._post(wipe)
 
     # dialogs -------------------------------------------------------------------
-    def _card(self, width: int, y: int):
+    def _card(self, width: int, y: int, accent: str | None = None):
         tk = self._tk
         win = tk.Toplevel(self._root)
         win.overrideredirect(True)
         win.attributes("-topmost", True)
         win.configure(bg=PALETTE["ink"], highlightbackground=PALETTE["line"], highlightthickness=1)
+        if accent:  # a strip in the card's colour across the top: what kind of card this is, at a glance
+            tk.Frame(win, bg=accent, height=4, width=width).pack(fill="x")
         left, top, box_w, _ = self.area
         win.geometry(f"+{left + box_w // 2 - width // 2}+{top + y}")
         return win
 
     def _button(self, parent, text: str, bg: str, fg: str, command: Callable) -> None:
-        b = self._tk.Label(parent, text=text, bg=bg, fg=fg, font=_FONT_BOLD, padx=16, pady=6, cursor="hand2")
+        b = self._tk.Label(parent, text=text, bg=bg, fg=fg, font=_FONT_BOLD, padx=18, pady=7, cursor="hand2")
         b.bind("<Button-1>", lambda e: command())
         b.pack(side="left", padx=(8, 0))
 
@@ -580,16 +599,16 @@ class Overlay(BaseOverlay):
 
         def build():
             tk = self._tk
-            win = self._card(460, 64)
+            win = self._card(460, 64, accent=PALETTE["paused"])
             tk.Label(win, text="확인이 필요해요", fg=PALETTE["paused"], bg=PALETTE["ink"],
-                     font=_FONT_BOLD, anchor="w").pack(fill="x", padx=18, pady=(14, 2))
-            tk.Label(win, text=message, fg=PALETTE["paper"], bg=PALETTE["ink"], font=_FONT,
-                     wraplength=420, justify="left", anchor="w").pack(fill="x", padx=18)
-            bar = tk.Canvas(win, width=424, height=4, bg=PALETTE["line"], highlightthickness=0)
-            bar.pack(padx=18, pady=(12, 0))
-            fill = bar.create_rectangle(0, 0, 424, 4, fill=PALETTE["paused"], width=0)
+                     font=_FONT_SMALL_BOLD, anchor="w").pack(fill="x", padx=20, pady=(14, 4))
+            tk.Label(win, text=message, fg=PALETTE["paper"], bg=PALETTE["ink"], font=_FONT_LARGE,
+                     wraplength=420, justify="left", anchor="w").pack(fill="x", padx=20)
+            bar = tk.Canvas(win, width=420, height=4, bg=PALETTE["line"], highlightthickness=0)
+            bar.pack(padx=20, pady=(14, 0))
+            fill = bar.create_rectangle(0, 0, 420, 4, fill=PALETTE["paused"], width=0)
             row = tk.Frame(win, bg=PALETTE["ink"])
-            row.pack(fill="x", padx=18, pady=(10, 14))
+            row.pack(fill="x", padx=20, pady=(12, 16))
             note = tk.Label(row, text="", fg=PALETTE["muted"], bg=PALETTE["ink"], font=_FONT_SMALL)
             note.pack(side="left")
             deadline = time.monotonic() + seconds
@@ -613,7 +632,7 @@ class Overlay(BaseOverlay):
                 if left_s <= 0:
                     finish(proceed_on_timeout)
                     return
-                bar.coords(fill, 0, 0, 424 * left_s / max(seconds, 0.001), 4)
+                bar.coords(fill, 0, 0, 420 * left_s / max(seconds, 0.001), 4)
                 then = "실행" if proceed_on_timeout else "취소"
                 note.config(text=f"{left_s:0.1f}초 뒤 {then}")
                 win.after(50, tick)
@@ -635,12 +654,16 @@ class Overlay(BaseOverlay):
 
         def build():
             tk = self._tk
-            win = self._card(560, self.area[3] // 3)
+            win = self._card(560, self.area[3] // 3, accent=PALETTE["live"])
             tk.Label(win, text="무엇을 할까요?", fg=PALETTE["muted"], bg=PALETTE["ink"],
-                     font=_FONT_SMALL, anchor="w").pack(fill="x", padx=14, pady=(10, 0))
-            entry = tk.Entry(win, font=("Malgun Gothic", 14), bg=PALETTE["ink"], fg=PALETTE["paper"],
-                             insertbackground=PALETTE["live"], relief="flat", width=46)
-            entry.pack(fill="x", padx=14, pady=(2, 12))
+                     font=_FONT_SMALL_BOLD, anchor="w").pack(fill="x", padx=20, pady=(14, 6))
+            entry = tk.Entry(win, font=("Malgun Gothic", 14), bg=PALETTE["surface"], fg=PALETTE["paper"],
+                             insertbackground=PALETTE["live"], relief="flat", width=46,
+                             highlightthickness=1, highlightbackground=PALETTE["line"],
+                             highlightcolor=PALETTE["live"])
+            entry.pack(fill="x", padx=20, ipady=8)
+            tk.Label(win, text="Enter 보내기 · Esc 닫기", fg=PALETTE["muted"], bg=PALETTE["ink"],
+                     font=_FONT_SMALL, anchor="w").pack(fill="x", padx=20, pady=(8, 16))
 
             def finish(value):
                 if not done.is_set():
