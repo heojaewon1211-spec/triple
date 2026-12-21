@@ -154,6 +154,9 @@ window. Talk while Triple speaks and it stops talking at once.
 - Triple ignores its own voice coming back through the speakers, and while it speaks only a clearly louder
   voice interrupts it. Headphones work best.
 - Holding Ctrl+Shift+Space still works and needs no "트리플"; live listening pauses meanwhile.
+- The microphone stays open while `triple voice` runs (Windows shows the microphone-in-use icon), so the
+  first syllable after the key is never lost. Outside a request, only the last 0.3 s is held in memory;
+  nothing is recorded or sent.
 - **Instant commands** skip Claude and run at once, through the same dry run and safety gate:
   스크롤 내려/올려, 뒤로 가, 앞으로 가, 새로고침, 새 탭, 다음 탭, 이전 탭, 복사, 붙여넣기, 전체 선택,
   되돌리기, 엔터. Anything longer ("스크롤 내려서 로그인 눌러줘") goes to Claude.

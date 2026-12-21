@@ -129,7 +129,11 @@ class Bridge:
             from .live import OneAtATime
 
             self._transcribing = OneAtATime(self._run_async)
-        self._transcribing.submit(lambda: self._decide(self._text(audio), called_already=False))
+        def transcribe():
+            text = self._text(audio)
+            self._run_async(lambda: self._decide(text, called_already=False))
+
+        self._transcribing.submit(transcribe)
 
     def _once(self) -> None:
         """The pane's voice-command popup: one sentence, no wake word needed."""

@@ -304,11 +304,16 @@ class VoiceLoop:
         self._transcribing.submit(lambda: self._after_live(audio))
 
     def _after_live(self, audio: bytes) -> None:
+        """Queued work is only the transcription; deciding and running the request happen on their own
+        thread, so a long request never holds back the next words (멈춰 above all)."""
         try:
             text = self.transcriber.transcribe(audio).strip()
         except Exception as exc:  # noqa: BLE001
             self._fail(f"음성 인식 오류: {exc}")
             return
+        self._run_async(lambda: self._decide_live(text))
+
+    def _decide_live(self, text: str) -> None:
         if not text or is_echo(text, self.recent_spoken()):
             self._show_live_idle()
             return

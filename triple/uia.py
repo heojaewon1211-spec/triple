@@ -10,6 +10,7 @@ from __future__ import annotations
 import functools
 import re
 import sys
+import threading
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -31,12 +32,15 @@ class Element:
         return (self.rect[0] + self.rect[2]) // 2, (self.rect[1] + self.rect[3]) // 2
 
 
-_PASSWORD_WORDS = re.compile(r"password|passcode|passwort|비밀번호|암호|PIN", re.IGNORECASE)
+_PASSWORD_WORDS = re.compile(
+    r"password|passcode|passwort|\bPIN\b|\bPW\b|\bCVC\b|\bCVV\b|비밀번호|패스워드|비번|보안카드|암호(?!화)|パスワード",
+    re.IGNORECASE)
 
 
 def looks_like_password(e: Element) -> bool:
     """A password field, or a text field labelled like one (some browsers do not report IsPassword)."""
-    return e.is_password or (e.kind in ("Edit", "Document") and bool(_PASSWORD_WORDS.search(e.name)))
+    # Labels count only on text fields: a browser's page (Document) is named after its title.
+    return e.is_password or (e.kind == "Edit" and bool(_PASSWORD_WORDS.search(e.name)))
 
 
 def same_app(path: str, app: str) -> bool:
@@ -123,15 +127,20 @@ class MaskedScreen:
         return privacy_mask(img, sub, self._cfg, self._uia)
 
 
+_COM = threading.local()
+
+
 def _com(fn):
-    """UI Automation is COM: each thread that calls it needs COM initialised (MCP tools run on worker threads)."""
+    """UI Automation is COM: each thread that calls it needs COM set up, and the elements it returns are
+    used later on the same thread, so COM is set up once per thread and left up for the thread's life."""
     @functools.wraps(fn)
     def wrapper(self, *args, **kwargs):
         init = getattr(self.auto, "UIAutomationInitializerInThread", None)
-        if init is None:
-            return fn(self, *args, **kwargs)
-        with init():
-            return fn(self, *args, **kwargs)
+        if init is not None and getattr(_COM, "holder", None) is None:
+            holder = init()
+            holder.__enter__()
+            _COM.holder = holder
+        return fn(self, *args, **kwargs)
     return wrapper
 
 

@@ -87,7 +87,7 @@ def triad(cx: float, cy: float, spread: float, angle: float) -> list[tuple[float
 
 def keep_inside(x: float, y: float, w: float, h: float, width: float, height: float) -> tuple[float, float]:
     """Move a box of size w x h at (x, y) back inside the screen area."""
-    return min(max(x, 0), width - w), min(max(y, 0), height - h)
+    return max(0, min(max(x, 0), width - w)), max(0, min(max(y, 0), height - h))
 
 
 def companion_look(state: str, live: bool) -> tuple[str, str]:
@@ -298,12 +298,23 @@ class Overlay(BaseOverlay):
         gc.collect()
 
     def _pump(self) -> None:
-        try:
-            while True:
-                self._q.get_nowait()()
-        except queue.Empty:
-            pass
-        self._root.after(30, self._pump)
+        while True:
+            try:
+                job = self._q.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                job()
+            except Exception as exc:  # noqa: BLE001 - one bad drawing must not stop every later one
+                print(f"[triple] overlay: {type(exc).__name__}: {exc}", file=sys.stderr)
+        if self._root is not None:
+            self._root.after(30, self._pump)
+
+    def _wait(self, done: threading.Event) -> None:
+        """Wait for a dialog, but not past the overlay's own life."""
+        while not done.wait(0.2):
+            if self._root is None or (self._thread is not None and not self._thread.is_alive()):
+                return
 
     def _local(self, x: int, y: int) -> tuple[int, int]:
         return x - self.area[0], y - self.area[1]
@@ -500,7 +511,7 @@ class Overlay(BaseOverlay):
                                     fill=PALETTE["ink"], outline=PALETTE["live"])
             tail = c.create_polygon(lx - 7, y0 - 8, lx + 7, y0 - 8, lx, y0 - 17, fill=PALETTE["live"])
             c.tag_raise(label, card)
-            self._keep_on_screen(c, [card, label])
+            self._keep_on_screen(c, [card, label, tail])
             items += [card, tail, label]
             self._root.after(int(seconds * 1000), lambda: [c.delete(i) for i in items])
 
@@ -612,7 +623,7 @@ class Overlay(BaseOverlay):
             tick()
 
         self._post(build)
-        done.wait()
+        self._wait(done)
         return result["ok"]
 
     def ask_task(self) -> str | None:
@@ -646,7 +657,10 @@ class Overlay(BaseOverlay):
             win.after(50, lambda: (win.focus_force(), entry.focus_set()))
 
         self._post(build)
-        done.wait()
+        try:
+            self._wait(done)
+        finally:
+            self._asking = False
         return result["task"]
 
 

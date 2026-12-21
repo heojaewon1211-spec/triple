@@ -228,7 +228,9 @@ class DirectTools:
         if el is None:
             return ("More than one matches; use the exact name: " + "; ".join(others)) if others else \
                 f"No field named like {field!r} in the window in front."
-        if el.is_password:
+        from .uia import looks_like_password
+
+        if looks_like_password(el):
             return "That is a password field: ask the user to type it themselves."
         rt = self.rt
         if decision.verdict is Verdict.CONFIRM:

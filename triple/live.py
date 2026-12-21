@@ -70,11 +70,14 @@ class OneAtATime:
         while fn is not None:
             try:
                 fn()
-            finally:
-                with self._lock:
-                    fn, self._pending = self._pending, None
-                    if fn is None:
-                        self._running = False
+            except Exception as exc:  # noqa: BLE001 - one failed job must not stop the ones after it
+                import sys
+
+                print(f"[triple] {type(exc).__name__}: {exc}", file=sys.stderr)
+            with self._lock:
+                fn, self._pending = self._pending, None
+                if fn is None:
+                    self._running = False
 
 
 class EnergyVAD:

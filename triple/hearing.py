@@ -140,6 +140,7 @@ class Recorder:
         self._collecting = False
         self._keep_open = keep_open
         self._lock = threading.Lock()
+        self._open_lock = threading.Lock()
         self.level = 0.0
 
     def _callback(self, indata, frames, time_info, status) -> None:
@@ -156,9 +157,11 @@ class Recorder:
                 del self._ring[: max(0, len(self._ring) - self._ring_max)]
 
     def open(self) -> None:
-        if self._stream is None:
-            self._stream = self._factory(self._callback)
-            self._stream.start()
+        with self._open_lock:  # a press while the stream is still opening must not open a second one
+            if self._stream is None:
+                stream = self._factory(self._callback)
+                stream.start()
+                self._stream = stream
 
     def start(self) -> None:
         with self._lock:
@@ -166,7 +169,12 @@ class Recorder:
             self._ring = bytearray()
             self._collecting = True
         self.level = 0.0
-        self.open()
+        try:
+            self.open()
+        except Exception:
+            with self._lock:
+                self._collecting, self._chunks = False, []
+            raise
 
     def stop(self) -> tuple[bytes, float]:
         with self._lock:
