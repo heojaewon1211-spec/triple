@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/heojaewon1211-spec/triple/actions/workflows/ci.yml/badge.svg)](https://github.com/heojaewon1211-spec/triple/actions/workflows/ci.yml)
 
+**처음이라면:** [트리플 처음 시작하기 (한국어)](docs/시작하기.md) · [최신 릴리스 받기](https://github.com/heojaewon1211-spec/triple/releases/latest)
+
 **Triple** lets Claude operate your Windows desktop while you watch. You give it a task; it looks at the
 screen, clicks and types, and draws what it is doing on a live overlay. You stay in control the whole time.
 
@@ -366,9 +368,10 @@ the wheel on every push and pull request.
 ## Release
 
 1. Set the new version in `pyproject.toml` (and `plugins/triple/.claude-plugin/plugin.json`).
-2. Merge to `main`, then tag and push: `git tag v0.2.0` and `git push origin v0.2.0`.
-3. The Release workflow checks the tag against the version, builds the wheel and sdist, and publishes a
-   GitHub release with them attached. Users can then install a fixed version:
+2. Merge to `main`. The Release workflow sees a version with no release yet, builds the wheel and sdist,
+   tags the merge commit `v<version>` and publishes a GitHub release with them attached, its notes starting
+   with [the getting-started guide](docs/시작하기.md). A version that already has a release is left alone.
+   (Pushing a `v*` tag by hand does the same.) Users can then install a fixed version:
 
 ```powershell
 py -3.11 -m pip install "triple[mcp,voice,windows] @ git+https://github.com/heojaewon1211-spec/triple@v0.2.0"
