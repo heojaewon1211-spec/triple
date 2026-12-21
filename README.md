@@ -114,6 +114,11 @@ the background. So you can keep talking while it works:
 - **Words during the pause:** transcription starts 260 ms into the pause after you speak (220 ms with
   `--fastest`), and a sentence that already sounds finished ("…열어줘", "…주세요", "…몇 시야?") ends right
   then instead of waiting out the whole pause (`live_early_ms`, 0 turns it off).
+- **Sites open the moment you name them** (`triple voice`): ten sites are built in (이메일, 지메일, 캘린더,
+  구글 드라이브, 구글, 네이버, 유튜브, 깃허브, 지도, 번역). Say "트리플, 이메일 …" and the site opens as soon
+  as the word is heard, while you are still talking (`live_partial_ms`, 0 turns it off). Only opening is
+  done early: sending, deleting or clicking waits for the whole sentence and the confirmation. Your own
+  `[shortcuts]` in `config.toml` add to the ten or replace one. Opening follows the mode (미리보기 only shows).
 - **The worker starts first:** the talker puts the task on its first line, so the worker sets off while
   the talker is still speaking.
 - **Measured on your PC:** after each request the console prints one line, for example

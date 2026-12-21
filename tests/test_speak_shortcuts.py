@@ -7,11 +7,17 @@ from triple.config import load_config
 def test_shortcuts_load(tmp_path):
     p = tmp_path / "c.toml"
     p.write_text('[shortcuts]\n"깃허브" = "https://github.com"\n', encoding="utf-8")
-    assert load_config(p).shortcuts == {"깃허브": "https://github.com"}
+    from triple.config import DEFAULT_SHORTCUTS
+
+    mine = load_config(p).shortcuts
+    assert mine["깃허브"] == "https://github.com" and set(mine) == set(DEFAULT_SHORTCUTS)  # adds to the built-ins
+    p.write_text('[shortcuts]\n"회사" = "https://example.com"\n', encoding="utf-8")
+    assert load_config(p).shortcuts["회사"] == "https://example.com" and "이메일" in load_config(p).shortcuts
 
 
-def test_shortcuts_default_empty(tmp_path):
-    assert load_config(tmp_path / "missing.toml").shortcuts == {}
+def test_ten_built_in_sites(tmp_path):
+    sites = load_config(tmp_path / "missing.toml").shortcuts
+    assert len(sites) == 10 and sites["이메일"].startswith("https://") and all(u.startswith("https://") for u in sites.values())
 
 
 @pytest.mark.parametrize("url", ["file:///C:/Windows", "javascript:alert(1)", "https://", "github.com"])

@@ -42,6 +42,59 @@ def match_instant(text: str) -> tuple[str, dict, str] | None:
     return None
 
 
+_OPEN_ENDINGS = ("열어줘요", "열어줘", "열어요", "열어", "켜줘", "켜", "가줘", "가", "이동해줘", "이동해", "보여줘", "보여")
+_PARTICLES = ("으로", "로", "을", "를", "좀")
+
+
+def _squash(text: str) -> str:
+    return re.sub(r"[\s.,!?~。…]+", "", text).casefold()
+
+
+def find_shortcut(text: str, shortcuts: dict) -> str | None:
+    """The registered site named in `text` ("이메일 열어줘", "깃 허브로 가줘"), else None.
+
+    Only opening: the name, with at most a particle and an opening verb, nothing else."""
+    plain = _squash(text)
+    for name in shortcuts:
+        key = _squash(name)
+        if not key or not plain.startswith(key):
+            continue
+        rest = plain[len(key):]
+        for particle in _PARTICLES:
+            if rest.startswith(particle):
+                rest = rest[len(particle):]
+                break
+        if rest == "" or rest in _OPEN_ENDINGS:
+            return name
+    return None
+
+
+def mentions_shortcut(text: str, shortcuts: dict) -> str | None:
+    """The registered site whose name appears anywhere in `text` (heard mid-sentence)."""
+    plain = _squash(text)
+    for name in shortcuts:
+        key = _squash(name)
+        if key and key in plain:
+            return name
+    return None
+
+
+def make_open_runner(direct):
+    """A callable that opens a registered site through DirectTools (its dry run, gate and stop apply)."""
+    def run(text: str, mentioned: bool = False) -> str | None:
+        shortcuts = direct.cfg.shortcuts
+        name = mentions_shortcut(text, shortcuts) if mentioned else find_shortcut(text, shortcuts)
+        if name is None:
+            return None
+        result = direct.open_shortcut(name)
+        if result.startswith("Dry run"):
+            return f"{name} 열기 (미리보기)"
+        if result == STOPPED or result.startswith(("Blocked", "The user declined", "Error", "No ")):
+            return f"{name}: 열지 않았어요"
+        return f"{name} 열었어요"
+    return run
+
+
 def make_instant_runner(direct, center: tuple[float, float]):
     """A callable for VoiceLoop.instant: runs a matched command through DirectTools, returns a short label."""
     def run(text: str) -> str | None:

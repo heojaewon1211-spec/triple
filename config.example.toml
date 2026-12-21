@@ -15,7 +15,8 @@ max_type_chars = 1000
 extra_instructions = ""
 speak = false              # true lets the MCP speak tool read updates aloud (or: triple mcp --speak)
 
-# Sites the MCP open_shortcut tool may open, by name. http/https only.
+# Sites the MCP open_shortcut tool may open, by name. http/https only. Ten are built in (이메일, 지메일,
+# 캘린더, 구글 드라이브, 구글, 네이버, 유튜브, 깃허브, 지도, 번역); lines here add to them or replace one.
 # [shortcuts]
 # "깃허브" = "https://github.com"
 # "유튜브" = "https://www.youtube.com"

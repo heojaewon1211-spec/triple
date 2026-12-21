@@ -220,6 +220,10 @@ def cmd_voice(args) -> int:
     # Live mode: the mic stays open; Triple's own speech raises the bar for barging in.
     loop.listener = make_live_listener(cfg, transcriber.transcribe, loop.on_live_start, loop.on_live_utterance,
                                        echo=lambda: not speech.idle())
+    if cfg.live_partial_ms and cfg.shortcuts:
+        from .live import Partials
+
+        loop.listener.partials = Partials(transcriber.transcribe, loop.on_partial_text)
     # Instant commands ("스크롤 내려") run here through Triple's own tools and safety gate.
     from .actions import Executor
     from .direct import DirectTools, Runtime
@@ -234,6 +238,9 @@ def cmd_voice(args) -> int:
     direct = DirectTools(cfg, lambda c: Runtime(screen, executor, overlay, guard), mode_file=default_mode_path())
     w, h = screen.geometry.shot_size
     loop.instant = make_instant_runner(direct, (w / 2, h / 2))
+    from .instant import make_open_runner
+
+    loop.preopen = make_open_runner(direct)
     if cfg.voice_attach_screen:
         import io
 
