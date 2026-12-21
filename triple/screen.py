@@ -51,6 +51,13 @@ class Geometry:
         return round((sx - self.left) * self.scale), round((sy - self.top) * self.scale)
 
 
+def open_mss():
+    """mss's screen grabber: mss.MSS on new releases (mss.mss is deprecated there and will go), mss.mss before."""
+    import mss
+
+    return mss.MSS() if hasattr(mss, "MSS") else mss.mss()
+
+
 def compute_scale(width: int, height: int, long_edge: int) -> float:
     longest = max(width, height)
     return 1.0 if longest <= long_edge else long_edge / longest
@@ -58,10 +65,8 @@ def compute_scale(width: int, height: int, long_edge: int) -> float:
 
 class Screen:
     def __init__(self, long_edge: int = 1920, monitor_index: int = 1) -> None:
-        import mss
-
         enable_dpi_awareness()
-        self._mss = mss.mss()
+        self._mss = open_mss()
         count = len(self._mss.monitors) - 1  # index 0 is the union of all displays
         if not 1 <= monitor_index <= count:
             raise ValueError(f"monitor {monitor_index} does not exist; this machine has {count} display(s)")
@@ -112,10 +117,8 @@ class Screen:
 
 
 def list_monitors() -> list[dict]:
-    import mss
-
     enable_dpi_awareness()
-    with mss.mss() as m:
+    with open_mss() as m:
         return [dict(mon) for mon in m.monitors[1:]]
 
 
