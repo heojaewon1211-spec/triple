@@ -265,3 +265,16 @@ test('/triple says so when the pane cannot be drawn', async ($, on) => {
   expect(r.text).toContain('not drawn here')
   expect(r.text).toContain('/triple-voice')
 })
+
+test('/triple-voice does not claim to listen without Python, and /triple-python chooses one', async ($, on) => {
+  const sent: string[] = []
+  engine(on, [], sent, [], false, [], true) // the bridge stays open, as a real one does
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const none: any = await $.command.run({ command: 'triple-voice', args: '' } as any)
+  expect(none.text).toContain('/triple-python')
+  expect(sent).toEqual([])
+  const set: any = await $.command.run({ command: 'triple-python', args: '' } as any)
+  expect(set.text).toContain('installed Python')
+  const ok: any = await $.command.run({ command: 'triple-voice', args: '' } as any)
+  expect(ok.text).toContain('listening')
+})
