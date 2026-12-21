@@ -124,14 +124,23 @@ def _default_stream(rate: int):
 
 
 class Recorder:
-    """Records the microphone while the hotkey is held. `level` (0..1) follows the voice for the overlay."""
+    """Records the microphone while the hotkey is held. `level` (0..1) follows the voice for the overlay.
 
-    def __init__(self, rate: int = 16000, stream_factory=None) -> None:
+    With keep_open the stream stays open between presses and the last `pre_ms` before the key are kept, so
+    the first syllable is never lost to the time it takes to open a microphone.
+    """
+
+    def __init__(self, rate: int = 16000, stream_factory=None, keep_open: bool = False, pre_ms: int = 300) -> None:
         self.rate = rate
         self._factory = stream_factory or _default_stream(rate)
         self._stream = None
         self._chunks: list[bytes] = []
+        self._ring = bytearray()
+        self._ring_max = rate * 2 * pre_ms // 1000
+        self._collecting = False
+        self._keep_open = keep_open
         self._lock = threading.Lock()
+        self._open_lock = threading.Lock()
         self.level = 0.0
 
     def _callback(self, indata, frames, time_info, status) -> None:
@@ -141,24 +150,46 @@ class Recorder:
         if samples:
             self.level = min(1.0, math.sqrt(sum(s * s for s in samples) / len(samples)) / 32768)
         with self._lock:
-            self._chunks.append(data)
+            if self._collecting:
+                self._chunks.append(data)
+            elif self._keep_open:
+                self._ring += data
+                del self._ring[: max(0, len(self._ring) - self._ring_max)]
+
+    def open(self) -> None:
+        with self._open_lock:  # a press while the stream is still opening must not open a second one
+            if self._stream is None:
+                stream = self._factory(self._callback)
+                stream.start()
+                self._stream = stream
 
     def start(self) -> None:
         with self._lock:
-            self._chunks = []
+            self._chunks = [bytes(self._ring)] if self._keep_open else []
+            self._ring = bytearray()
+            self._collecting = True
         self.level = 0.0
-        self._stream = self._factory(self._callback)
-        self._stream.start()
+        try:
+            self.open()
+        except Exception:
+            with self._lock:
+                self._collecting, self._chunks = False, []
+            raise
 
     def stop(self) -> tuple[bytes, float]:
+        with self._lock:
+            self._collecting = False
+            audio, self._chunks = b"".join(self._chunks), []
+        if not self._keep_open:
+            self.close()
+        self.level = 0.0
+        return audio, len(audio) / 2 / self.rate
+
+    def close(self) -> None:
         stream, self._stream = self._stream, None
         if stream is not None:
             stream.stop()
             stream.close()
-        with self._lock:
-            audio, self._chunks = b"".join(self._chunks), []
-        self.level = 0.0
-        return audio, len(audio) / 2 / self.rate
 
 
 def _pcm_to_float(audio: bytes):
@@ -167,18 +198,53 @@ def _pcm_to_float(audio: bytes):
     return numpy.frombuffer(audio, dtype=numpy.int16).astype(numpy.float32) / 32768.0
 
 
-def _whisper(name: str):
+def whisper_device(cuda_devices: int) -> tuple[str, str]:
+    """The GPU when there is one (several times faster), else int8 on the CPU."""
+    return ("cuda", "float16") if cuda_devices > 0 else ("cpu", "int8")
+
+
+# Phrases Whisper invents on noise or silence (subtitle credits of its training videos).
+HALLUCINATIONS = ("시청해 주셔서 감사합니다", "시청해주셔서 감사합니다", "구독과 좋아요", "구독 좋아요",
+                  "다음 영상에서 만나요", "자막 제공", "자막 by", "thank you for watching", "thanks for watching")
+
+
+def _cpu_whisper(name: str):
     from faster_whisper import WhisperModel
 
     return WhisperModel(name, device="cpu", compute_type="int8")
 
 
+def _whisper(name: str):
+    from faster_whisper import WhisperModel
+
+    try:
+        import ctranslate2
+
+        cuda = ctranslate2.get_cuda_device_count()
+    except Exception:  # noqa: BLE001 - no CUDA build or driver
+        cuda = 0
+    device, compute = whisper_device(cuda)
+    if device == "cpu":
+        return _cpu_whisper(name)
+    try:
+        model = WhisperModel(name, device=device, compute_type=compute)
+        import numpy
+
+        # CUDA libraries load lazily: run once now so a missing cuBLAS/cuDNN shows up here, not later.
+        list(model.transcribe(numpy.zeros(8000, dtype=numpy.float32), beam_size=1)[0])
+        return model
+    except Exception:  # noqa: BLE001 - no usable CUDA: the CPU it is
+        return _cpu_whisper(name)
+
+
 class Transcriber:
     """Local Whisper (faster-whisper). The model loads on first use; `small` is about 460 MB once."""
 
-    def __init__(self, model: str = "small", language: str = "ko", factory=_whisper, to_audio=_pcm_to_float) -> None:
+    def __init__(self, model: str = "small", language: str = "ko", factory=_whisper, to_audio=_pcm_to_float,
+                 cpu_factory=_cpu_whisper) -> None:
         self.model_name, self.language = model, language
-        self._factory, self._to_audio = factory, to_audio
+        self._factory, self._to_audio, self._cpu_factory = factory, to_audio, cpu_factory
+        self._on_cpu = False
         self._model = None
         self._lock = threading.Lock()
 
@@ -189,6 +255,32 @@ class Transcriber:
 
     def transcribe(self, audio: bytes) -> str:
         self.load()
-        segments, _info = self._model.transcribe(self._to_audio(audio), language=self.language,
-                                                 beam_size=1, vad_filter=True)
-        return " ".join(seg.text.strip() for seg in segments if seg.text.strip())
+        try:
+            segments = self._run(audio)
+        except Exception:  # noqa: BLE001 - e.g. a CUDA library that fails only now
+            if self._on_cpu:
+                raise
+            with self._lock:
+                self._model, self._on_cpu = self._cpu_factory(self.model_name), True
+            segments = self._run(audio)
+        text = " ".join(seg.text.strip() for seg in segments if self._real(seg))
+        plain = text.replace(" ", "").lower()
+        if any(h.replace(" ", "").lower() in plain for h in HALLUCINATIONS) and len(plain) < 40:
+            return ""
+        return text
+
+    def _run(self, audio: bytes) -> list:
+        # beam 1 and no timestamps or carried-over context: one short utterance, as fast as possible.
+        # Whisper's own VAD stays on: it turns coughs, typing and music into nothing, not invented words.
+        segments, _info = self._model.transcribe(self._to_audio(audio), language=self.language, beam_size=1,
+                                                 vad_filter=True, without_timestamps=True,
+                                                 condition_on_previous_text=False)
+        return list(segments)
+
+    @staticmethod
+    def _real(seg) -> bool:
+        if not seg.text.strip():
+            return False
+        no_speech = getattr(seg, "no_speech_prob", 0.0) or 0.0
+        logprob = getattr(seg, "avg_logprob", 0.0) or 0.0
+        return not (no_speech > 0.6 and logprob < -1.0)

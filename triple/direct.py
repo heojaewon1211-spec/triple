@@ -15,6 +15,22 @@ from .config import Config
 from .safety import SafetyGate, Verdict
 from .speech import MAX_SPEAK_CHARS, make_speaker
 
+_POINTER_ACTIONS = {"left_click", "double_click", "triple_click", "right_click", "middle_click", "mouse_move",
+                    "left_click_drag", "scroll", "left_mouse_down", "left_mouse_up"}
+
+def _check_params(name: str, params: dict) -> str | None:
+    from .actions import ActionError, check_keys
+
+    try:
+        if name in ("key", "hold_key") or (params.get("text") and name.endswith("click")):
+            check_keys(str(params.get("text", "")))
+        if name == "scroll" and params.get("scroll_direction", "down") not in ("up", "down", "left", "right"):
+            return f"bad scroll_direction: {params.get('scroll_direction')!r}"
+    except ActionError as exc:
+        return str(exc)
+    return None
+
+
 STOPPED = ("The user pressed Esc twice to stop. Stop now: do not take further actions, "
            "and ask the user what to do next.")
 
@@ -42,7 +58,8 @@ def build_default_runtime(cfg: Config) -> Runtime:
     guard = Guard()
     guard.start()
     executor = Executor(screen.geometry, on_inject=guard.mark_injected, should_stop=lambda: guard.stopped,
-                        move_seconds=MOUSE_SPEEDS[cfg.mouse_speed], should_yield=guard.user_active)
+                        move_seconds=MOUSE_SPEEDS[cfg.mouse_speed], should_yield=guard.user_active,
+                        type_delay=cfg.type_delay_ms / 1000)
     g = screen.geometry
     # stdin/stdout belong to MCP, so never fall back to console prompts here.
     overlay = make_overlay(cfg.overlay, g.left, g.top, g.width, g.height, interactive=False,
@@ -52,12 +69,17 @@ def build_default_runtime(cfg: Config) -> Runtime:
 
 class DirectTools:
     def __init__(self, cfg: Config, runtime_factory=build_default_runtime,
-                 speaker_factory=None, opener=webbrowser.open) -> None:
+                 speaker_factory=None, opener=webbrowser.open, stream_factory=None, transcriber=None,
+                 mode_file=None, uia="auto") -> None:
         self.cfg = cfg
         self._factory = runtime_factory
         self._speaker_factory = speaker_factory or (lambda: make_speaker(cfg.voice_rate))
         self._speaker = None
         self._opener = opener
+        self._mode_file = mode_file
+        self._uia = uia
+        self._stream_factory = stream_factory
+        self._transcriber = transcriber
         self._rt: Runtime | None = None
         self.gate = SafetyGate(cfg.max_type_chars)
         self.log: list[str] = []
@@ -67,9 +89,31 @@ class DirectTools:
         if self._rt is None:
             self._rt = self._factory(self.cfg)
             self._rt.overlay.set_mode(self.cfg.live)
+            self._watch_stop(self._rt)
             self._rt.overlay.set_state("working")
             self._rt.overlay.status("Claude와 연결됨")
         return self._rt
+
+    def _watch_stop(self, rt) -> None:
+        """A spoken 멈춰 (written by the voice bridge) stops actions the way Esc Esc does."""
+        import threading
+        import time as _time
+
+        from .runtime import stop_requested_after
+
+        if self._mode_file is None:
+            return
+        since = _time.time()
+
+        def loop():
+            nonlocal since
+            while self._rt is rt:
+                if stop_requested_after(since, self._mode_file):
+                    since = _time.time()
+                    rt.guard.request_stop()
+                _time.sleep(0.1)
+
+        threading.Thread(target=loop, name="triple-stop-file", daemon=True).start()
 
     def close(self) -> None:
         if self._rt is not None:
@@ -78,11 +122,151 @@ class DirectTools:
             self._rt = None
 
     # observation ---------------------------------------------------------------
+    # accessibility -------------------------------------------------------------------
+    @property
+    def uia(self):
+        if self._uia == "auto":
+            from .uia import make_uia
+
+            self._uia = make_uia()
+        return self._uia
+
+    def _private(self, img, geo, region=None):
+        """Mask what Claude must not see (see triple.uia.privacy_mask)."""
+        from .uia import privacy_mask
+
+        return privacy_mask(img, geo, self.cfg, self.uia)
+
     def screenshot(self):
-        return self.rt.screen.screenshot()
+        rt = self.rt
+        return self._private(rt.screen.screenshot(), rt.screen.geometry)
 
     def zoom(self, x0: float, y0: float, x1: float, y1: float):
-        return self.rt.screen.zoom([x0, y0, x1, y1])
+        rt = self.rt
+        img = rt.screen.zoom([x0, y0, x1, y1])
+        if not (self.cfg.private_app or (self.cfg.mask_passwords and self.uia is not None)):
+            return img
+        # Map the zoomed picture as its own little screen, so the same masks land in the right places.
+        from .screen import Geometry
+
+        g = rt.screen.geometry
+        sx0, sy0 = g.to_screen(min(x0, x1), min(y0, y1))
+        sx1, sy1 = g.to_screen(max(x0, x1), max(y0, y1))
+        width = max(1, sx1 - sx0)
+        return self._private(img, Geometry(sx0, sy0, width, max(1, sy1 - sy0), img.width / width))
+
+    def _matches(self, text: str):
+        from .uia import inside
+
+        want = text.strip().casefold()
+        found = [e for e in self.uia.elements_in_foreground() if want and want in e.name.casefold()]
+        if self.cfg.private_app:  # private mode: nothing about other apps, not even names
+            front = self.uia.foreground_app()
+            found = [e for e in found if front and inside(e.center, front[1])]
+        return found
+
+    _PRESSABLE = {"Button", "MenuItem", "Hyperlink", "CheckBox", "RadioButton", "TabItem", "ListItem",
+                  "TreeItem", "SplitButton", "ComboBox", "MenuBar"}
+    _TYPABLE = {"Edit", "Document", "ComboBox"}
+
+    def _pick(self, text: str, kinds: set[str]):
+        """One clear target: an exact name among the right kinds, else a single partial match.
+        Several candidates: (None, their names), so Claude asks or narrows instead of guessing."""
+        hits = self._matches(text)
+        fitting = [e for e in hits if e.kind in kinds] or hits
+        exact = [e for e in fitting if e.name.strip().casefold() == text.strip().casefold()]
+        pool = exact or fitting
+        if len(pool) == 1:
+            return pool[0], []
+        return None, [f"{e.name} ({e.kind})" for e in pool[:8]]
+
+    def find_element(self, text: str) -> str:
+        """Elements of the app in front whose name contains `text`, with their centre in screenshot pixels."""
+        if self.uia is None:
+            return "Accessibility is not available here (Windows with the windows extra only); use screenshot."
+        g = self.rt.screen.geometry
+        hits = self._matches(text)[:10]
+        if not hits:
+            return f"No element named like {text!r} in the window in front."
+        return "\n".join(f"{e.name} ({e.kind}) at {g.to_shot(*e.center)}" for e in hits)
+
+    def press_element(self, text: str) -> str:
+        """Press a named element through UI Automation: the pointer does not move."""
+        if self.uia is None:
+            return "Accessibility is not available here; click it instead."
+        if self._stopped():
+            return STOPPED
+        mode = self.mode()
+        if mode == "guide":
+            return "Guide mode: point at it with highlight or arrow instead of pressing it."
+        el, others = self._pick(text, self._PRESSABLE)
+        if el is None:
+            if not others:
+                return f"No element named like {text!r} in the window in front."
+            return "More than one matches; use the exact name: " + "; ".join(others)
+        rt = self.rt
+        rt.overlay.mark(*el.center, label="left_click" if mode != "dry" else "dry run: left_click")
+        if mode == "dry":
+            return f"Dry run: would press {el.name} ({el.kind}); nothing was pressed."
+        if self._wait_then_stopped(rt, rt.guard.stop_count):
+            return STOPPED
+        return f"pressed {el.name} ({el.kind})" if self.uia.invoke(el) else f"Error: {el.name} cannot be pressed"
+
+    def type_into(self, field: str, text: str) -> str:
+        """Fill a named text field through UI Automation: the user's keyboard focus is not touched."""
+        if self.uia is None:
+            return "Accessibility is not available here; click the field and use type_text."
+        if self._stopped():
+            return STOPPED
+        decision = self.gate.check("type", {"text": text})
+        if decision.verdict is Verdict.BLOCK:
+            return f"Blocked by Triple's safety gate: {decision.reason}. Do not try to work around it."
+        mode = self.mode()
+        if mode == "guide":
+            return "Guide mode: point at the field instead of filling it."
+        el, others = self._pick(field, self._TYPABLE)
+        if el is None:
+            return ("More than one matches; use the exact name: " + "; ".join(others)) if others else \
+                f"No field named like {field!r} in the window in front."
+        from .uia import looks_like_password
+
+        if looks_like_password(el):
+            return "That is a password field: ask the user to type it themselves."
+        rt = self.rt
+        if decision.verdict is Verdict.CONFIRM:
+            if not rt.overlay.confirm(decision.reason, self.cfg.confirm_seconds,
+                                      self.cfg.confirm_timeout_action == "proceed"):
+                return f"The user declined: {decision.reason}. Do not do this; ask the user instead."
+        rt.overlay.mark(*el.center, label="type" if mode != "dry" else "dry run: type")
+        if mode == "dry":
+            return f"Dry run: would type into {el.name}; nothing was typed."
+        if self._wait_then_stopped(rt, rt.guard.stop_count):
+            return STOPPED
+        return f"typed into {el.name}" if self.uia.set_value(el, text) else f"Error: {el.name} takes no text"
+
+    def mode(self) -> str:
+        """dry, drive, guide or background: the Triple pane's choice, else the server's --live flag.
+
+        Raising it to drive or background (from a file anything could write) is confirmed on screen once."""
+        from .runtime import read_mode, write_mode
+
+        base = "drive" if self.cfg.live else "dry"
+        # Only a server that owns the shared mode file reads it (triple mcp, triple voice); else the flag decides.
+        mode = (read_mode(self._mode_file) if self._mode_file is not None else None) or base
+        if mode in ("drive", "background") and mode != getattr(self, "_approved", base):
+            label = "실행" if mode == "drive" else "백그라운드"
+            ok = self.rt.overlay.confirm(f"{label} 모드로 바꿀까요? 실제로 클릭하고 입력해요", self.cfg.confirm_seconds,
+                                         False)
+            if not ok:
+                fallback = base if base != mode else "dry"
+                write_mode(fallback, self._mode_file)
+                self._approved = fallback
+                return fallback
+        self._approved = mode
+        return mode
+
+    def is_live(self) -> bool:
+        return self.mode() in ("drive", "background")
 
     # actions ---------------------------------------------------------------------
     def _act(self, name: str, params: dict) -> str:
@@ -92,6 +276,15 @@ class DirectTools:
             rt.overlay.set_state("stopped")
             rt.overlay.status("사용자가 멈췄어요")
             return STOPPED
+        problem = _check_params(name, params)
+        if problem:  # the same answer a live run would give, also in a dry run
+            return f"Error: {problem}"
+        mode = self.mode()
+        if mode == "guide":
+            return ("Guide mode: the user wants to be shown, not to have it done. Point with highlight, arrow or "
+                    "annotate and explain the step; do not act.")
+        live = mode in ("drive", "background")
+        rt.overlay.set_mode(live)
         rt.overlay.set_state("working")
         started = rt.guard.stop_count
         decision = self.gate.check(name, params)
@@ -104,14 +297,16 @@ class DirectTools:
 
         coord = params.get("coordinate") or params.get("start_coordinate")
         if coord:
-            label = name if self.cfg.live else f"dry run: {name}"
+            label = name if live else f"dry run: {name}"
             rt.overlay.mark(*rt.screen.geometry.to_screen(*coord), label=label)
         self.log.append(name)
-        if not self.cfg.live:
+        if not live:
             return ("Dry run: shown on the user's screen but not executed, so the screen will not change. "
                     "Continue planning the next steps.")
         if self._wait_then_stopped(rt, started):
             return STOPPED
+        if mode == "background" and (name in _POINTER_ACTIONS or name in ("type", "key", "hold_key")):
+            return self._background(name, params)
         try:
             return rt.executor.run(name, params)
         except ActionError as exc:
@@ -119,6 +314,20 @@ class DirectTools:
                 rt.guard.reset()
                 return STOPPED
             return f"Error: {exc}"
+
+    def _background(self, name: str, params: dict) -> str:
+        """Background mode: a click becomes a UI Automation press; anything else that needs the pointer
+        is refused, so the user's own pointer never moves."""
+        if name in ("left_click", "double_click") and self.uia is not None:
+            el = self.uia.element_at(*self.rt.screen.geometry.to_screen(*params["coordinate"]))
+            if el is not None and self.uia.invoke(el):
+                return f"OK (background: pressed {el.name or el.kind})"
+            return "Error: nothing there can be pressed without the pointer; try press_element or 실행 (drive) mode."
+        if name in ("type", "key", "hold_key"):
+            return ("Background mode leaves the user's keyboard focus alone: use type_into(field, text) for text "
+                    "and press_element for buttons, or ask the user to switch to 실행 (drive).")
+        return ("Background mode keeps the user's pointer where it is: use press_element or type_into, or "
+                "ask the user to switch to 실행 (drive).")
 
     def click(self, x: float, y: float, button: str = "left", clicks: int = 1, modifiers: str = "") -> str:
         name = _BUTTONS.get((button, clicks))
@@ -214,7 +423,7 @@ class DirectTools:
         rt = self.rt
         text = text.strip()[:MAX_SPEAK_CHARS]
         rt.overlay.status(f"speak: {text}"[:90])
-        if not self.cfg.live:
+        if not self.is_live():
             return "Dry run: shown on the user's screen but not spoken."
         if self._wait_then_stopped(rt, rt.guard.stop_count):
             return STOPPED
@@ -225,6 +434,58 @@ class DirectTools:
         started = rt.guard.stop_count
         result = self._speaker.say(text, lambda: rt.guard.stopped or rt.guard.stop_count != started)
         return STOPPED if result == "stopped" else result
+
+    def preload_voice(self) -> None:
+        """Load the speech-to-text model ahead of the first listen (first use downloads it)."""
+        if self._transcriber is None:
+            from .hearing import Transcriber
+
+            self._transcriber = Transcriber(self.cfg.voice_model, self.cfg.voice_language)
+        self._transcriber.load()
+
+    def listen(self, timeout_seconds: float = 30) -> str:
+        """Hear the user's next sentence on this PC and return it as text (voice inside the Claude app)."""
+        if not self.cfg.voice:
+            return "Listening is off. The user can turn it on by starting the server with `triple mcp --voice`."
+        if self._stopped():
+            return STOPPED
+        rt = self.rt
+        if self._stream_factory is None:
+            try:
+                from .hearing import _default_stream
+
+                import sounddevice  # noqa: F401
+            except ImportError:
+                return 'Listening needs the voice extra: pip install -e ".[voice]"'
+            self._stream_factory = _default_stream(16000)
+        from .live import capture_utterance
+
+        rt.overlay.set_state("listening")
+        rt.overlay.status("듣는 중 - 말씀하세요")
+        started = rt.guard.stop_count
+        timeout = min(max(float(timeout_seconds), 1.0), 120.0)
+        try:
+            audio = capture_utterance(self._stream_factory, timeout,
+                                      lambda: rt.guard.stopped or rt.guard.stop_count != started)
+        except Exception as exc:  # noqa: BLE001 - no microphone, no permission
+            rt.overlay.set_state("error")
+            return f"Error: could not open the microphone ({exc}). Ask the user to check it."
+        if audio == "stopped":
+            rt.guard.reset()
+            rt.overlay.set_state("stopped")
+            return STOPPED
+        if audio is None:
+            rt.overlay.set_state("done")
+            rt.overlay.status("조용해요")
+            return "(아무 말도 없었어요. 다시 listen을 부르거나, 대화를 끝내세요.)"
+        rt.overlay.set_state("transcribing")
+        rt.overlay.status("받아 적는 중")
+        if self._transcriber is None:
+            self.preload_voice()
+        text = self._transcriber.transcribe(audio).strip()
+        rt.overlay.set_state("done")
+        rt.overlay.status(f"“{text[:60]}”" if text else "못 알아들었어요")
+        return text or "(못 알아들었어요. 다시 말해 달라고 하세요.)"
 
     def open_shortcut(self, name: str) -> str:
         if self._stopped():
@@ -241,7 +502,7 @@ class DirectTools:
         rt = self.rt
         rt.overlay.status(f"open: {key}")
         self.log.append("open_shortcut")
-        if not self.cfg.live:
+        if not self.is_live():
             return f"Dry run: would open {key} ({url}); nothing was opened."
         if self._wait_then_stopped(rt, rt.guard.stop_count):
             return STOPPED

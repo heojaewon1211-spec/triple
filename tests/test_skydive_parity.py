@@ -162,7 +162,7 @@ from triple.actions import ActionError  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent
 
 
-@pytest.mark.parametrize("name", ["Triple.cmd", "Triple-Live.cmd"])
+@pytest.mark.parametrize("name", ["Triple.cmd", "Triple-Live.cmd", "Triple-Fastest.cmd"])
 def test_launcher_block_has_no_bare_parentheses(name):
     lines = (ROOT / name).read_text(encoding="ascii").splitlines()
     start = next(i for i, l in enumerate(lines) if l.startswith("if not exist"))

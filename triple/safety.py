@@ -48,12 +48,16 @@ _KEY_ALIASES = {
     "del": "delete",
     "esc": "escape",
     "return": "enter",
+    "option": "alt",
+    "alt_gr": "alt",
+    "altgr": "alt",
 }
 
 # Text that looks like a destructive or obfuscated shell command.
 _DANGEROUS_TEXT = [
     (re.compile(r"\brm\s+-[a-z]*r[a-z]*f|\brm\s+-[a-z]*f[a-z]*r", re.I), "recursive force delete"),
-    (re.compile(r"\b(format|diskpart)\b\s+[a-z]:?", re.I), "disk formatting"),
+    (re.compile(r"\bformat\s+[a-z]:", re.I), "disk formatting"),
+    (re.compile(r"\bdiskpart\b", re.I), "disk formatting"),
     (re.compile(r"\bremove-item\b.*-recurse", re.I), "recursive delete"),
     (re.compile(r"\b(rd|rmdir)\s+/s", re.I), "recursive delete"),
     (re.compile(r"\bdel\s+/[a-z]*[sq]", re.I), "bulk delete"),
@@ -64,9 +68,17 @@ _DANGEROUS_TEXT = [
 ]
 
 
+def _key(part: str) -> str:
+    """One key the way the gate compares it: Super_L, super_r and win are all 'super'."""
+    part = part.strip().lower()
+    for side in ("_l", "_r"):
+        if part.endswith(side) and len(part) > 2:
+            part = part[: -len(side)]
+    return _KEY_ALIASES.get(part, part)
+
+
 def normalize_combo(text: str) -> frozenset[str]:
-    parts = [p.strip().lower() for p in text.split("+") if p.strip()]
-    return frozenset(_KEY_ALIASES.get(p, p) for p in parts)
+    return frozenset(_key(p) for p in text.split("+") if p.strip())
 
 
 class SafetyGate:
@@ -74,11 +86,13 @@ class SafetyGate:
         self.max_type_chars = max_type_chars
 
     def check(self, name: str, params: dict) -> Decision:
-        if name in ("key", "hold_key"):
+        # Keys pressed on their own, or held as modifiers of a click, scroll or drag: a blocked combination
+        # inside a longer one (super+l+x, or a click with super+l) is still blocked.
+        if name in ("key", "hold_key") or (name != "type" and params.get("text")):
             combo = normalize_combo(str(params.get("text", "")))
-            if combo in _BLOCKED_COMBOS:
+            if any(blocked <= combo for blocked in _BLOCKED_COMBOS):
                 return Decision(Verdict.BLOCK, f"'{params.get('text')}' is never sent")
-            if combo in _CONFIRM_COMBOS:
+            if any(risky <= combo for risky in _CONFIRM_COMBOS):
                 return Decision(Verdict.CONFIRM, f"press {params.get('text')}")
         if name == "type":
             text = str(params.get("text", ""))

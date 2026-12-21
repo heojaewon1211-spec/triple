@@ -43,6 +43,43 @@ def is_echo(text: str, recent: list[str]) -> bool:
     return False
 
 
+class OneAtATime:
+    """Runs one job at a time; while one runs, only the newest waiting job is kept (older ones are dropped).
+
+    For transcription: when speech keeps coming faster than Whisper, the newest utterance is the one that
+    matters, and a backlog would delay a real request behind room noise.
+    """
+
+    def __init__(self, run_async: Callable[[Callable[[], None]], None]) -> None:
+        import threading
+
+        self._run_async = run_async
+        self._lock = threading.Lock()
+        self._running = False
+        self._pending: Callable[[], None] | None = None
+
+    def submit(self, fn: Callable[[], None]) -> None:
+        with self._lock:
+            if self._running:
+                self._pending = fn
+                return
+            self._running = True
+        self._run_async(lambda: self._drain(fn))
+
+    def _drain(self, fn: Callable[[], None]) -> None:
+        while fn is not None:
+            try:
+                fn()
+            except Exception as exc:  # noqa: BLE001 - one failed job must not stop the ones after it
+                import sys
+
+                print(f"[triple] {type(exc).__name__}: {exc}", file=sys.stderr)
+            with self._lock:
+                fn, self._pending = self._pending, None
+                if fn is None:
+                    self._running = False
+
+
 class EnergyVAD:
     """Cuts 16-bit mono PCM into utterances by loudness against a learned noise floor.
 
@@ -63,6 +100,7 @@ class EnergyVAD:
         self.calibrate_frames = calibrate_ms // frame_ms
         self.echo = echo
         self.floor = 0.005
+        self.level = 0.0
         self._pending = b""
         self._pre: deque[bytes] = deque(maxlen=max(self.start_frames, pre_ms // frame_ms))
         self._loud = 0
@@ -91,6 +129,7 @@ class EnergyVAD:
 
     def _frame(self, frame: bytes) -> list[tuple]:
         level = self._level(frame)
+        self.level = level  # read by the overlay's listening rings
         self._seen += 1
         if self._seen <= self.calibrate_frames:  # learn the room before listening
             self.floor += (level - self.floor) * 0.3
@@ -155,3 +194,41 @@ class LiveListener:
         if stream is not None:
             stream.stop()
             stream.close()
+
+
+def capture_utterance(stream_factory, timeout: float, should_stop: Callable[[], bool],
+                      vad: EnergyVAD | None = None, max_wait: float = 60.0):
+    """Open the mic until one utterance ends. Returns its audio, None after `timeout` without speech,
+    or "stopped" when should_stop() turns true. Speech that started before the timeout is heard out."""
+    import threading
+    import time
+
+    vad = vad or EnergyVAD()
+    done = threading.Event()
+    result: dict = {}
+
+    def callback(indata, frames, time_info, status):
+        if done.is_set():
+            return
+        for event in vad.feed(bytes(indata)):
+            if event[0] == "end":
+                result["audio"] = event[1]
+                done.set()
+
+    stream = stream_factory(callback)
+    stream.start()
+    try:
+        start = time.monotonic()
+        while not done.is_set():
+            if should_stop():
+                return "stopped"
+            now = time.monotonic()
+            speaking = vad._speech is not None
+            if (now - start > timeout and not speaking) or now - start > max_wait:
+                return None
+            time.sleep(0.02)
+        return result["audio"]
+    finally:
+        done.set()
+        stream.stop()
+        stream.close()

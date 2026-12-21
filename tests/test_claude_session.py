@@ -23,7 +23,7 @@ def test_command_limits_tools_to_triple():
     assert cmd[cmd.index("--allowedTools") + 1] == "mcp__triple"
     assert cmd[cmd.index("--input-format") + 1] == "stream-json"
     assert cmd[cmd.index("--output-format") + 1] == "stream-json"
-    assert cmd[cmd.index("--append-system-prompt-file") + 1] == "C:/t/prompt.txt"
+    assert cmd[cmd.index("--system-prompt-file") + 1] == "C:/t/prompt.txt"
     assert "--continue" not in cmd
     assert "--continue" not in claude_command("m", "id", prompt_file="p", claude="claude")
 

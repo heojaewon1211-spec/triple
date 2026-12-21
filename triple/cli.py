@@ -26,11 +26,16 @@ def build_runtime(cfg: Config, teach: bool = False, interactive: bool = True):
     guard = Guard()
     guard.start()
     executor = Executor(screen.geometry, on_inject=guard.mark_injected, should_stop=lambda: guard.stopped,
-                        move_seconds=MOUSE_SPEEDS[cfg.mouse_speed], should_yield=guard.user_active)
+                        move_seconds=MOUSE_SPEEDS[cfg.mouse_speed], should_yield=guard.user_active,
+                        type_delay=cfg.type_delay_ms / 1000)
     g = screen.geometry
     overlay = make_overlay(cfg.overlay, g.left, g.top, g.width, g.height, interactive=interactive,
                            flight_seconds=MOUSE_SPEEDS[cfg.mouse_speed])
-    agent = Agent(cfg, anthropic.Anthropic(), screen, executor, overlay, guard, teach=teach)
+    from .uia import MaskedScreen, make_uia
+
+    # The API agent sees the same masked pictures as Claude in the app: passwords and private mode.
+    agent = Agent(cfg, anthropic.Anthropic(), MaskedScreen(screen, cfg, make_uia()), executor, overlay, guard,
+                  teach=teach)
     return agent, guard, overlay
 
 
@@ -43,8 +48,13 @@ def _cfg_from_args(args) -> Config:
         monitor=args.monitor,
         live=True if args.live else None,
         overlay=False if args.no_overlay else None,
-        speak=True if getattr(args, "speak", False) else None,
+        speak=True if getattr(args, "speak", False) or getattr(args, "voice", False) else None,
+        voice=True if getattr(args, "voice", False) else None,
     )
+    if getattr(args, "fastest", False):
+        from .config import fastest
+
+        cfg = fastest(cfg)
     validate(cfg)
     return cfg
 
@@ -111,12 +121,23 @@ def cmd_mcp(args) -> int:
     return 0
 
 
+def _voice_cfg(args) -> Config:
+    cfg = _cfg_from_args(args)
+    if getattr(args, "single", False):
+        cfg = cfg.with_overrides(voice_duplex=False)
+    if getattr(args, "push_to_talk", False):
+        cfg = cfg.with_overrides(voice_always=False)
+    elif getattr(args, "always", False):
+        cfg = cfg.with_overrides(voice_always=True)
+    return cfg
+
+
 def cmd_voice(args) -> int:
     import os
     import shutil
     import tempfile
 
-    cfg = _cfg_from_args(args)
+    cfg = _voice_cfg(args)
     try:
         import faster_whisper  # noqa: F401
         import sounddevice  # noqa: F401
@@ -151,13 +172,35 @@ def cmd_voice(args) -> int:
     # The MCP server gets the same config file and display as this process.
     extra = (["--config", str(Path(args.config).resolve())] if args.config else []) + ["--monitor", str(cfg.monitor)]
     extra += ["--no-overlay"] if not cfg.overlay else []
+    extra += ["--fastest"] if getattr(args, "fastest", False) else []
     mcp = write_mcp_config(os.path.join(work, "mcp.json"), live=cfg.live, speak=False, extra_args=extra)
-    prompt = os.path.join(work, "prompt.txt")
-    with open(prompt, "w", encoding="utf-8") as fh:
-        fh.write(VOICE_PROMPT + (f"\n{cfg.extra_instructions}\n" if cfg.extra_instructions else ""))
+    extra_text = f"\n{cfg.extra_instructions}\n" if cfg.extra_instructions else ""
+
+    def prompt_file(name: str, text: str) -> str:
+        path = os.path.join(work, name)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text + extra_text)
+        return path
+
+    from .duplex import TALKER_PROMPT, WORKER_PROMPT, Conductor
+
+    from .duplex import worker_prompt
+
+    prompt = prompt_file("prompt.txt", worker_prompt(cfg.live) if cfg.voice_duplex
+                         else VOICE_PROMPT + ("\nMode: LIVE." if cfg.live else "\nMode: DRY RUN: nothing really runs."))
+    worker_model = cfg.duplex_worker_model if cfg.voice_duplex else cfg.voice_claude_model
+    worker_effort = cfg.duplex_worker_effort if cfg.voice_duplex else cfg.voice_effort
     # A private working folder: no project CLAUDE.md, hooks or settings, and no other conversation to resume.
     session = ClaudeSession(lambda resume_id: claude_command(mcp, resume_id, prompt, claude=claude,
-                                                             model=cfg.voice_claude_model), cwd=work)
+                                                             model=worker_model, effort=worker_effort), cwd=work)
+    talker = None
+    if cfg.voice_duplex:  # a second, tool-free session that only talks
+        talk_prompt = prompt_file("talker.txt", TALKER_PROMPT)
+        talk_dir = os.path.join(work, "talker")
+        os.makedirs(talk_dir, exist_ok=True)
+        talker = ClaudeSession(lambda resume_id: claude_command(None, resume_id, talk_prompt, claude=claude,
+                                                                model=cfg.voice_claude_model,
+                                                                effort=cfg.voice_effort), cwd=talk_dir)
 
     g = Screen(long_edge=cfg.screenshot_long_edge, monitor_index=cfg.monitor).geometry
     from .actions import MOUSE_SPEEDS
@@ -172,9 +215,10 @@ def cmd_voice(args) -> int:
         threading.Thread(target=speaker.warm, daemon=True).start()  # first word without start-up delay
     speech = SpeechQueue(speaker)
     transcriber = Transcriber(cfg.voice_model, cfg.voice_language)
-    loop = VoiceLoop(cfg, session, Recorder(), transcriber, speech, overlay, guard)
+    recorder = Recorder(keep_open=True)  # open between presses: the first syllable is never cut
+    loop = VoiceLoop(cfg, session, recorder, transcriber, speech, overlay, guard)
     # Live mode: the mic stays open; Triple's own speech raises the bar for barging in.
-    loop.listener = LiveListener(EnergyVAD(echo=lambda: not speech.idle()), loop.on_live_start,
+    loop.listener = LiveListener(EnergyVAD(end_ms=cfg.live_end_ms, echo=lambda: not speech.idle()), loop.on_live_start,
                                  loop.on_live_utterance)
     # Instant commands ("스크롤 내려") run here through Triple's own tools and safety gate.
     from .actions import Executor
@@ -183,8 +227,11 @@ def cmd_voice(args) -> int:
 
     screen = Screen(long_edge=cfg.screenshot_long_edge, monitor_index=cfg.monitor)
     executor = Executor(screen.geometry, on_inject=guard.mark_injected, should_stop=lambda: guard.stopped,
-                        move_seconds=MOUSE_SPEEDS[cfg.mouse_speed], should_yield=guard.user_active)
-    direct = DirectTools(cfg, lambda c: Runtime(screen, executor, overlay, guard))
+                        move_seconds=MOUSE_SPEEDS[cfg.mouse_speed], should_yield=guard.user_active,
+                        type_delay=cfg.type_delay_ms / 1000)
+    from .runtime import default_mode_path
+
+    direct = DirectTools(cfg, lambda c: Runtime(screen, executor, overlay, guard), mode_file=default_mode_path())
     w, h = screen.geometry.shot_size
     loop.instant = make_instant_runner(direct, (w / 2, h / 2))
     if cfg.voice_attach_screen:
@@ -195,18 +242,36 @@ def cmd_voice(args) -> int:
             buf = io.BytesIO()
             shot = Screen(long_edge=cfg.screenshot_long_edge, monitor_index=cfg.monitor)
             try:
-                shot.screenshot().convert("RGB").save(buf, format="JPEG", quality=cfg.jpeg_quality)
+                # The same masks as every other screenshot: private mode and password fields.
+                img = direct._private(shot.screenshot(), shot.geometry)
+                img.convert("RGB").save(buf, format="JPEG", quality=cfg.jpeg_quality)
             finally:
                 shot.close()
             return buf.getvalue()
 
         loop.screen_jpeg = screen_jpeg
+    if talker is not None:
+        from types import SimpleNamespace
+
+        loop.conductor = Conductor(talker, session, SimpleNamespace(say=loop._say, cut=speech.cut), overlay,
+                                   screen_jpeg=loop.screen_jpeg, on_activity=loop.touch)
+        loop.session = talker
     loop.watch_stop()
     hotkey = HoldHotkey(cfg.hotkey, loop.on_hotkey_down, loop.on_hotkey_up)
     live_key = HoldHotkey(cfg.live_hotkey, lambda: loop.set_live(not loop.live), lambda: None)
     type_key = HoldHotkey(cfg.type_hotkey, loop.type_request, lambda: None)
 
     threading.Thread(target=session.warm, daemon=True).start()  # Claude and the MCP server start meanwhile
+
+    def open_mic():
+        try:
+            recorder.open()
+        except Exception as exc:  # noqa: BLE001 - reported again when the key is pressed
+            print(f"[triple] microphone: {exc}", file=sys.stderr)
+
+    threading.Thread(target=open_mic, daemon=True).start()
+    if talker is not None:
+        threading.Thread(target=talker.warm, daemon=True).start()
     overlay.set_state("thinking")
     overlay.status("음성 인식 모델을 불러오는 중 (처음 한 번은 내려받아요)")
     transcriber.load()
@@ -215,7 +280,7 @@ def cmd_voice(args) -> int:
     type_key.start()
     keys = cfg.hotkey.replace("<", "").replace(">", "")
     live_keys = cfg.live_hotkey.replace("<", "").replace(">", "")
-    if args.always:
+    if cfg.voice_always:
         loop.set_live(True)
     else:
         overlay.set_state("done")
@@ -230,19 +295,54 @@ def cmd_voice(args) -> int:
     except KeyboardInterrupt:
         pass
     finally:
-        hotkey.close()
-        live_key.close()
-        type_key.close()
+        # Each part is closed on its own: one that fails (a display already gone) must not leave the
+        # microphone open or Claude Code running.
+        parts = [hotkey.close, recorder.close, live_key.close, type_key.close, session.close, speech.close,
+                 overlay.close, guard.close]
         if loop.listener is not None:
-            loop.listener.stop()
-        session.close()
-        speech.close()
-        overlay.close()
-        guard.close()
+            parts.insert(4, loop.listener.stop)
+        if talker is not None:
+            parts.insert(5, talker.close)
+        for close in parts:
+            try:
+                close()
+            except Exception:  # noqa: BLE001
+                pass
     return 0
 
 
+def cmd_bridge(args) -> int:
+    from .bridge import run
+
+    return run(_cfg_from_args(args))
+
+
+def cmd_bench(args) -> int:
+    import json
+
+    from .readiness import bench, default_bench
+
+    rows = bench(default_bench(_cfg_from_args(args), with_claude=args.claude), repeat=args.repeat)
+    if args.json:
+        print(json.dumps(rows, ensure_ascii=False))
+        return 0
+    for r in rows:
+        if r["ok"]:
+            print(f"  {r['step']:<45} median {r['median_ms']:>8.1f} ms   max {r['max_ms']:>8.1f} ms")
+        else:
+            print(f"  {r['step']:<45} FAIL  {r['detail']}")
+    return 0 if all(r["ok"] for r in rows) else 1
+
+
 def cmd_doctor(args) -> int:
+    if getattr(args, "json", False):
+        import json
+
+        from . import readiness as rd
+
+        cfg = load_config(Path(args.config) if getattr(args, "config", None) else None)
+        print(json.dumps(rd.readiness(rd.default_checks(cfg)), ensure_ascii=False))
+        return 0
     ok = True
 
     def check(label, fn):
@@ -310,6 +410,8 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--live", action="store_true", help="actually click and type (default: dry run)")
         p.add_argument("--teach", action="store_true", help="only point at things on screen; never act")
         p.add_argument("--no-overlay", action="store_true")
+        p.add_argument("--fastest", action="store_true",
+                       help="fastest preset: Haiku with low effort, instant mouse, quick typing and speech")
         p.add_argument("--speak", action="store_true", help="let the speak tool read updates aloud")
 
     p_run = sub.add_parser("run", help="run one task")
@@ -323,17 +425,36 @@ def main(argv: list[str] | None = None) -> int:
 
     p_mcp = sub.add_parser("mcp", help="serve Triple as an MCP server over stdio")
     common(p_mcp)
+    p_mcp.add_argument("--voice", action="store_true",
+                       help="voice inside the Claude app: the listen tool, and speak turned on")
     p_mcp.add_argument("--no-task-tools", action="store_true",
                        help="leave out triple_run_task and friends (Triple's own Claude API agent)")
     p_mcp.set_defaults(fn=cmd_mcp)
 
     p_voice = sub.add_parser("voice", help="hold the hotkey and talk; Claude acts on your Claude plan")
     common(p_voice)
+    p_voice.add_argument("--single", action="store_true",
+                         help="one Claude that talks and acts in turn, instead of a talker and a worker at once")
     p_voice.add_argument("--always", action="store_true",
-                         help="start in live mode: always listening, answers when called '트리플'")
+                         help="always listening, answers when called '트리플' (the default)")
+    p_voice.add_argument("--push-to-talk", action="store_true",
+                         help="start without always-listening: hold the hotkey to talk (Ctrl+Alt+L turns it on)")
     p_voice.set_defaults(fn=cmd_voice)
 
+    p_bridge = sub.add_parser("bridge", help="ears and voice for the Triple pane in the Claude app (JSON lines)")
+    common(p_bridge)
+    p_bridge.set_defaults(fn=cmd_bridge)
+
+    p_bench = sub.add_parser("bench", help="time screenshots, voice detection, Whisper (and Claude) on this PC")
+    common(p_bench)
+    p_bench.add_argument("--claude", action="store_true", help="also time one short answer from Claude (your plan)")
+    p_bench.add_argument("--repeat", type=int, default=5)
+    p_bench.add_argument("--json", action="store_true")
+    p_bench.set_defaults(fn=cmd_bench)
+
     p_doc = sub.add_parser("doctor", help="check this machine")
+    p_doc.add_argument("--json", action="store_true", help="machine-readable readiness for the Triple pane")
+    p_doc.add_argument("--config", help="path to config.toml")
     p_doc.set_defaults(fn=cmd_doctor)
 
     args = parser.parse_args(argv)

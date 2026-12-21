@@ -17,10 +17,50 @@ It brings together three ideas, hence the name:
 Triple is an independent project. It is not affiliated with OpenAI or the Freefall project, and it
 contains no code from either.
 
+What you get: voice in and out (`triple voice`, or inside the Claude app), a Triple pane beside the chat,
+four modes (미리보기 dry run, 실행 drive, 백그라운드 background, 안내 guide), and all of it on your own Claude
+plan, with no API key.
+
+## The Triple pane inside Claude
+
+Triple also lives inside the Claude app (Claude Code in the desktop app's Code tab, or the terminal), as a
+pane beside the chat: turn live listening on or off, say one voice command, have replies read aloud, and
+switch between 미리보기 (dry run), 실행 (drive) and 안내 (guide: it points and explains, never acts).
+What you say goes into the chat as your own words; while Claude works, it joins the running turn.
+
+```text
+/plugin install triple --marketplace heojaewon1211-spec/triple
+```
+
+Then open this repository's folder in Claude Code (the `triple` MCP server in `.mcp.json` does the acting)
+and run `/triple` if the pane is not open. `/triple-live` and `/triple-voice` do the same as the buttons.
+The first time, press **이 폴더의 .venv** (or **설치된 Python**) in the pane: it runs no Python before
+you pick one, and runs it isolated (`-I`). The pane then runs `python -m triple bridge` for the microphone
+and the voice. The MCP server starts in its own mode (`--live` or not) every session; switching to 실행 or
+백그라운드 in the pane is confirmed once on screen before the first action. Saying "멈춰" stops running
+actions as Esc twice does; in 실행 and 백그라운드 only requests that start with "트리플" reach Claude.
+
+### Modes, accessibility and privacy
+
+- **미리보기 (dry run)** shows, **실행 (drive)** moves the real mouse, **백그라운드 (background)** presses
+  buttons through Windows UI Automation so your own pointer stays put, **안내 (guide)** only points and explains.
+  Switch in the Triple pane; without it, `--live` means drive.
+- `find_element`, `press_element` and `type_into` (with the `windows` extra) find buttons, links, menu items
+  and text fields by name in the app in front: exact coordinates, or a press or text without touching your
+  pointer or keyboard focus. An unclear name lists the candidates instead of guessing; password fields are
+  never filled.
+- Password fields in every visible window are blacked out in each screenshot Claude gets (`mask_passwords`);
+  when Triple cannot tell where they are, Claude gets a black picture. `private_app = "notepad.exe"` shows
+  Claude that app alone, and only while it is in front.
+
 ## Quick start (Windows)
 
 After installing (below), double-click **`Triple.cmd`**: Triple listens all the time and answers when you
 say **"트리플, ..."**. It shows what it would do but clicks nothing. **`Triple-Live.cmd`** really acts.
+
+**`Triple-Fastest.cmd`** acts too, on the fastest settings: both agents on Claude Haiku thinking little, the
+mouse jumps instead of gliding, quicker typing and speech, the end of a sentence heard after 420 ms
+(`--fastest` on any command).
 
 | Say or press | What happens |
 | --- | --- |
@@ -34,15 +74,28 @@ say **"트리플, ..."**. It shows what it would do but clicks nothing. **`Tripl
 | "멈춰" or Esc twice | Stop everything |
 | Move the mouse or type | Triple pauses and lets you work |
 
+### Talk while it works
+
+`triple voice` runs two Claude agents at once, both on your plan: a fast **talker** (Haiku, no tools)
+that answers every sentence right away, and a **worker** (Sonnet, Triple's tools) that operates the screen in
+the background. So you can keep talking while it works:
+
+- "트리플, 지금 뭐 해?" gets an answer from what the worker is doing, and the work goes on.
+- "그거 말고 파란 버튼" changes the running task without starting over.
+- "그만해" stops the task; "멈춰" or Esc twice stops everything.
+
+`--single` (or `voice_duplex = false`) goes back to one Claude that talks and acts in turn.
+`voice_claude_model` and `duplex_worker_model` choose the two models.
+
 ## Install
 
 Requires Windows 10 2004 or later and Python 3.10+.
 
 ```powershell
-git clone https://github.com/<you>/triple.git
+git clone https://github.com/heojaewon1211-spec/triple.git
 cd triple
 py -3 -m venv .venv
-.\.venv\Scripts\pip install -e ".[mcp]"
+.\.venv\Scripts\pip install -e ".[mcp,voice,windows]"
 .\.venv\Scripts\triple doctor
 ```
 
@@ -54,10 +107,17 @@ plan. The repo ships a [`.mcp.json`](.mcp.json) that registers Triple as an MCP 
 1. Install as above, then open this folder in a new Claude Code session and approve the `triple` server.
 2. Ask, for example: *"트리플로 메모장 열어서 장보기 목록 써줘"*.
 
+**Voice inside Claude:** the server runs with `--voice`, so Claude can also listen and speak. Type or say
+(Win+H) *"트리플 음성 대화 시작"* once: Claude then answers aloud, calls `listen` for your next sentence
+(speech-to-text on this PC), acts, and listens again, until you say *"대화 끝"*. Esc twice stops it.
+Inside the Claude app it is one Claude taking turns; talking while it works (talker and worker at once)
+and always-on listening are what `triple voice` adds.
+
 Claude then uses Triple's tools (`screenshot`, `zoom`, `click`, `type_text`, `press_key`, `scroll`,
 `drag`, `annotate`, `confirm`, ...). Each action still goes through the safety gate, the Esc Esc stop,
-the takeover pause and the overlay. The server starts as a **dry run**; to let it really act, add
-`"--live"` to `args` in `.mcp.json` and restart the session.
+the takeover pause and the overlay. The server starts as a **dry run** every session; to let it really
+act, pick 실행 in the Triple pane (confirmed once on screen), or add `"--live"` to `args` in `.mcp.json` and
+restart the session.
 
 ## Voice: `triple voice`
 
@@ -69,9 +129,9 @@ settings), leaves out Triple's own API-agent tools, and refuses to start while y
 settings hold an `apiKeyHelper` or an API key in `env`.
 
 ```powershell
-.\.venv\Scripts\pip install -e ".[mcp,voice]"
+.\.venv\Scripts\pip install -e ".[mcp,voice,windows]"
 claude                                  # once: sign in with your Claude plan, then quit
-.\.venv\Scripts\triple voice           # dry run: Claude plans and shows, nothing is clicked
+.\.venv\Scripts\triple voice           # dry run, always listening: Claude plans and shows, nothing is clicked
 .\.venv\Scripts\triple voice --live    # really acts
 ```
 
@@ -84,7 +144,7 @@ claude                                  # once: sign in with your Claude plan, t
 
 ### Live mode: no key to hold
 
-`triple voice --always`, or **Ctrl+Alt+L** while it runs, keeps the microphone open. Triple answers only
+`triple voice` keeps the microphone open from the start (`--push-to-talk` starts without it; **Ctrl+Alt+L** toggles it). Triple answers only
 when it is called: start with **"트리플"** ("트리플, 메모장 열어줘", "트리플아 ..."). For 10 seconds after
 Triple speaks or finishes, a follow-up needs no "트리플". Saying just "트리플" gets "네?" and opens that
 window. Talk while Triple speaks and it stops talking at once.
@@ -94,6 +154,9 @@ window. Talk while Triple speaks and it stops talking at once.
 - Triple ignores its own voice coming back through the speakers, and while it speaks only a clearly louder
   voice interrupts it. Headphones work best.
 - Holding Ctrl+Shift+Space still works and needs no "트리플"; live listening pauses meanwhile.
+- The microphone stays open while `triple voice` runs (Windows shows the microphone-in-use icon), so the
+  first syllable after the key is never lost. Outside a request, only the last 0.3 s is held in memory;
+  nothing is recorded or sent.
 - **Instant commands** skip Claude and run at once, through the same dry run and safety gate:
   스크롤 내려/올려, 뒤로 가, 앞으로 가, 새로고침, 새 탭, 다음 탭, 이전 탭, 복사, 붙여넣기, 전체 선택,
   되돌리기, 엔터. Anything longer ("스크롤 내려서 로그인 눌러줘") goes to Claude.
@@ -214,9 +277,18 @@ claude mcp add triple -- triple mcp
 ```
 
 Direct tools (Claude is the brain): `screenshot`, `zoom`, `click`, `move`, `drag`, `scroll`,
-`type_text`, `press_key`, `wait`, `annotate`, `confirm`, `show_status`, `speak`, `open_shortcut`. Task tools (Triple's own API
+`type_text`, `press_key`, `wait`, `annotate`, `highlight`, `arrow`, `confirm`, `show_status`, `speak`,
+`open_shortcut`, and with `--voice` also `listen`. Task tools (Triple's own API
 agent is the brain): `triple_run_task`, `triple_task_status`, `triple_stop`. Everything is a dry run
 unless the server was started with `--live` (or a task passes `live=true`).
+
+## Is this PC ready, and how fast is it?
+
+```powershell
+.\.venv\Scripts\triple doctor --json   # what is missing, with the fix (the Triple pane shows the first one)
+.\.venv\Scripts\triple bench           # screenshot + JPEG, voice detection, Whisper on this PC
+.\.venv\Scripts\triple bench --claude  # also one short answer from Claude (uses your plan)
+```
 
 ## Development
 

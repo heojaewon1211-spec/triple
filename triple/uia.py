@@ -1,0 +1,273 @@
+"""Windows UI Automation for Triple: find elements by name, act without moving the pointer, and keep
+password fields and other apps out of the screenshots Claude sees.
+
+The Windows side uses the optional `uiautomation` package (pip install -e ".[windows]"). Everything else
+here is plain geometry, so it is tested anywhere with a fake backend.
+"""
+
+from __future__ import annotations
+
+import functools
+import re
+import sys
+import threading
+from dataclasses import dataclass, field
+from typing import Any
+
+from PIL import Image, ImageDraw
+
+Rect = tuple[int, int, int, int]  # left, top, right, bottom in screen pixels
+
+
+@dataclass
+class Element:
+    name: str
+    kind: str
+    rect: Rect
+    is_password: bool = False
+    handle: Any = field(default=None, repr=False, compare=False)
+
+    @property
+    def center(self) -> tuple[int, int]:
+        return (self.rect[0] + self.rect[2]) // 2, (self.rect[1] + self.rect[3]) // 2
+
+
+_PASSWORD_WORDS = re.compile(
+    r"password|passcode|passwort|\bPIN\b|\bPW\b|\bCVC\b|\bCVV\b|비밀번호|패스워드|비번|보안카드|암호(?!화)|パスワード",
+    re.IGNORECASE)
+
+
+def looks_like_password(e: Element) -> bool:
+    """A password field, or a text field labelled like one (some browsers do not report IsPassword)."""
+    # Labels count only on text fields: a browser's page (Document) is named after its title.
+    return e.is_password or (e.kind == "Edit" and bool(_PASSWORD_WORDS.search(e.name)))
+
+
+def same_app(path: str, app: str) -> bool:
+    """'C:\\Windows\\notepad.exe' is notepad.exe; 'evilnotepad.exe' is not."""
+    return path.replace("\\", "/").rsplit("/", 1)[-1].lower() == app.lower()
+
+
+def inside(point: tuple[int, int], rect: Rect) -> bool:
+    return rect[0] <= point[0] <= rect[2] and rect[1] <= point[1] <= rect[3]
+
+
+def _to_shot(geo, rect: Rect) -> Rect:
+    x0, y0 = geo.to_shot(rect[0], rect[1])
+    x1, y1 = geo.to_shot(rect[2], rect[3])
+    return x0, y0, x1, y1
+
+
+def mask_rects(img: Image.Image, rects: list[Rect], geo) -> Image.Image:
+    """Black out screen rectangles (password fields) in a screenshot."""
+    if not rects:
+        return img
+    out = img.copy()
+    draw = ImageDraw.Draw(out)
+    for rect in rects:
+        draw.rectangle(_to_shot(geo, rect), fill=(0, 0, 0))
+    return out
+
+
+def mask_outside(img: Image.Image, keep: list[Rect], geo) -> Image.Image:
+    """Keep only the given screen rectangles (the chosen app's windows); everything else goes black."""
+    out = Image.new(img.mode, img.size, (0, 0, 0))
+    for rect in keep:
+        box = _to_shot(geo, rect)
+        box = (max(0, box[0]), max(0, box[1]), min(img.width, box[2]), min(img.height, box[3]))
+        if box[2] > box[0] and box[3] > box[1]:
+            out.paste(img.crop(box), box[:2])
+    return out
+
+
+def privacy_mask(img: Image.Image, geo, cfg, uia) -> Image.Image:
+    """What Claude may see of a screenshot. Fails closed: when it cannot tell, Claude sees black.
+
+    Private mode (cfg.private_app): only that app, and only while it is in front, so nothing on top of it
+    leaks. Passwords (cfg.mask_passwords): every password field in the visible windows is blacked out.
+    """
+    black = Image.new(img.mode, img.size, (0, 0, 0))
+    if cfg.private_app:
+        front = None
+        if uia is not None:
+            try:
+                front = uia.foreground_app()
+            except Exception:  # noqa: BLE001
+                front = None
+        if not front or not same_app(front[0], cfg.private_app):
+            return black
+        img = mask_outside(img, [front[1]], geo)
+    if cfg.mask_passwords and uia is not None:
+        try:
+            rects = [e.rect for e in uia.elements_in_windows() if looks_like_password(e)]
+        except Exception:  # noqa: BLE001 - cannot see where the passwords are: show nothing
+            return black
+        img = mask_rects(img, rects, geo)
+    return img
+
+
+class MaskedScreen:
+    """A Screen whose pictures go through privacy_mask: for Triple's own API agent."""
+
+    def __init__(self, screen, cfg, uia) -> None:
+        self._screen, self._cfg, self._uia = screen, cfg, uia
+        self.geometry = screen.geometry
+
+    def screenshot(self) -> Image.Image:
+        return privacy_mask(self._screen.screenshot(), self.geometry, self._cfg, self._uia)
+
+    def zoom(self, region) -> Image.Image:
+        img = self._screen.zoom(region)
+        g = self.geometry
+        x0, y0, x1, y1 = region
+        sx0, sy0 = g.to_screen(min(x0, x1), min(y0, y1))
+        sx1, sy1 = g.to_screen(max(x0, x1), max(y0, y1))
+        width = max(1, sx1 - sx0)
+        sub = type(g)(sx0, sy0, width, max(1, sy1 - sy0), img.width / width)
+        return privacy_mask(img, sub, self._cfg, self._uia)
+
+
+_COM = threading.local()
+
+
+def _com(fn):
+    """UI Automation is COM: each thread that calls it needs COM set up, and the elements it returns are
+    used later on the same thread, so COM is set up once per thread and left up for the thread's life."""
+    @functools.wraps(fn)
+    def wrapper(self, *args, **kwargs):
+        init = getattr(self.auto, "UIAutomationInitializerInThread", None)
+        if init is not None and getattr(_COM, "holder", None) is None:
+            holder = init()
+            holder.__enter__()
+            _COM.holder = holder
+        return fn(self, *args, **kwargs)
+    return wrapper
+
+
+class WindowsUIA:
+    """The real backend, on Windows with the `uiautomation` package."""
+
+    def __init__(self, max_elements: int = 800, max_depth: int = 30, auto=None) -> None:
+        if auto is None:
+            import uiautomation as auto
+
+        self.auto = auto
+        self.max_elements, self.max_depth = max_elements, max_depth
+
+    def _element(self, control) -> Element | None:
+        try:
+            r = control.BoundingRectangle
+            rect = (r.left, r.top, r.right, r.bottom)
+            if rect[2] <= rect[0] or rect[3] <= rect[1]:
+                return None
+            is_password = bool(getattr(control, "IsPassword", False))
+            return Element(control.Name or "", control.ControlTypeName or "", rect, is_password, control)
+        except Exception:  # noqa: BLE001 - elements vanish while walking
+            return None
+
+    @_com
+    def elements_in_foreground(self) -> list[Element]:
+        root = self.auto.GetForegroundControl()
+        found: list[Element] = []
+        for control, _depth in self.auto.WalkControl(root, includeTop=True, maxDepth=self.max_depth):
+            el = self._element(control)
+            if el is not None:
+                found.append(el)
+            if len(found) >= self.max_elements:
+                break
+        return found
+
+    @_com
+    def elements_in_windows(self, max_windows: int = 10, per_window: int = 300) -> list[Element]:
+        """Elements of every visible top-level window (password fields anywhere on screen)."""
+        found: list[Element] = []
+        for win in self.auto.GetRootControl().GetChildren()[:max_windows * 3]:
+            try:
+                if win.IsOffscreen:
+                    continue
+            except Exception:  # noqa: BLE001
+                continue
+            count = 0
+            for control, _depth in self.auto.WalkControl(win, includeTop=True, maxDepth=self.max_depth):
+                el = self._element(control)
+                if el is not None:
+                    found.append(el)
+                    count += 1
+                if count >= per_window:
+                    break
+            max_windows -= 1
+            if max_windows <= 0:
+                break
+        return found
+
+    def _process_path(self, pid: int) -> str:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED_INFORMATION
+        try:
+            buf = ctypes.create_unicode_buffer(260)
+            size = wintypes.DWORD(260)
+            return buf.value if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)) else ""
+        finally:
+            kernel32.CloseHandle(handle)
+
+    @_com
+    def foreground_app(self) -> tuple[str, Rect] | None:
+        win = self.auto.GetForegroundControl()
+        try:
+            top = win.GetTopLevelControl() or win
+            r = top.BoundingRectangle
+            return self._process_path(top.ProcessId), (r.left, r.top, r.right, r.bottom)
+        except Exception:  # noqa: BLE001
+            return None
+
+    @_com
+    def set_value(self, element: Element, text: str) -> bool:
+        try:
+            element.handle.GetValuePattern().SetValue(text)
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
+    @_com
+    def element_at(self, x: int, y: int) -> Element | None:
+        return self._element(self.auto.ControlFromPoint(x, y))
+
+    @_com
+    def invoke(self, element: Element) -> bool:
+        c = element.handle
+        for pattern, action in (("GetInvokePattern", "Invoke"), ("GetTogglePattern", "Toggle"),
+                                ("GetSelectionItemPattern", "Select"),
+                                ("GetLegacyIAccessiblePattern", "DoDefaultAction")):
+            try:
+                p = getattr(c, pattern)()
+                if p is not None:
+                    getattr(p, action)()
+                    return True
+            except Exception:  # noqa: BLE001 - try the next pattern
+                continue
+        return False
+
+    @_com
+    def window_rects(self, app: str) -> list[Rect]:
+        rects: list[Rect] = []
+        for win in self.auto.GetRootControl().GetChildren():
+            try:
+                if same_app(self._process_path(win.ProcessId), app):
+                    r = win.BoundingRectangle
+                    rects.append((r.left, r.top, r.right, r.bottom))
+            except Exception:  # noqa: BLE001
+                continue
+        return rects
+
+
+def make_uia():
+    """The Windows backend when it can be used, else None (accessibility features say so)."""
+    if sys.platform != "win32":
+        return None
+    try:
+        return WindowsUIA()
+    except Exception:  # noqa: BLE001 - the windows extra is not installed
+        return None

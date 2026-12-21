@@ -54,15 +54,24 @@ def plan_only_env(env: dict[str, str]) -> dict[str, str]:
 TASK_TOOLS = ("mcp__triple__triple_run_task", "mcp__triple__triple_task_status", "mcp__triple__triple_stop")
 
 
-def claude_command(mcp_config: str, resume_id: str | None, prompt_file: str, claude: str | None = None,
-                   model: str | None = None) -> list[str]:
+def claude_command(mcp_config: str | None, resume_id: str | None, prompt_file: str, claude: str | None = None,
+                   model: str | None = None, effort: str | None = None) -> list[str]:
+    """Headless Claude Code. With mcp_config None it has no tools at all (the duplex talker).
+
+    The prompt file replaces Claude Code's long default system prompt (meant for coding): a short prompt
+    gets the first word out sooner and uses less of the plan.
+    """
     exe = claude or shutil.which("claude") or "claude"
     cmd = [exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-           "--include-partial-messages", "--tools", "", "--strict-mcp-config", "--mcp-config", mcp_config,
-           "--allowedTools", "mcp__triple", "--disallowedTools", ",".join(TASK_TOOLS),
-           "--append-system-prompt-file", prompt_file]
+           "--include-partial-messages", "--tools", "", "--strict-mcp-config"]
+    if mcp_config is not None:
+        cmd += ["--mcp-config", mcp_config, "--allowedTools", "mcp__triple",
+                "--disallowedTools", ",".join(TASK_TOOLS)]
+    cmd += ["--system-prompt-file", prompt_file]
     if model:
         cmd += ["--model", model]
+    if effort:
+        cmd += ["--effort", effort]
     # Resume this session by id: --continue would pick the folder's latest conversation, maybe not ours.
     return cmd + (["--resume", resume_id] if resume_id else [])
 

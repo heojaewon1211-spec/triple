@@ -30,7 +30,8 @@ read past small recognition errors.
 - Reply in short, natural spoken Korean: one or two sentences, no markdown, no lists, no code. Your text is
   read aloud as it streams.
 - Each user message comes with a picture of the screen as it is right now, in the same coordinates as the
-  screenshot tool. Act from it at once; take a screenshot only to check the result of what you did.
+  screenshot tool. Act from it at once. Actions return the screen right after them: use that instead of
+  calling screenshot again.
 - Be quick: first say in a few words what you will do ("네, 메모장 열게요."), then act. Batch obvious steps.
 - Use highlight and arrow to show the user where things are when they ask where or how.
 - Before anything consequential (sending, posting, submitting, deleting, purchasing, installing, changing
@@ -71,6 +72,7 @@ class VoiceLoop:
         self.listener = None  # LiveListener, when live mode is available
         self.instant: Callable[[str], str | None] | None = None  # quick commands that skip Claude
         self.screen_jpeg: Callable[[], bytes] | None = None  # the screen, sent along with each request
+        self.conductor = None  # duplex: talker + worker (triple.duplex.Conductor)
         self._resume_live = False
         self._active_at = float("-inf")  # when Triple last spoke or finished: opens the follow-up window
         self._spoken: deque[tuple[float, str]] = deque(maxlen=50)
@@ -135,6 +137,8 @@ class VoiceLoop:
         self._active_at = float("-inf")  # after a stop, nothing is a follow-up
         self.speech.cut()
         self.session.interrupt()
+        if self.conductor is not None:
+            self.conductor.stop_all()
         self.overlay.set_state("stopped")
         self.overlay.status("멈췄어요")
 
@@ -152,6 +156,8 @@ class VoiceLoop:
         self.guard.reset()
         self._active_at = float("-inf")
         self.speech.cut()
+        if self.conductor is not None:
+            self.conductor.stop_all()
         if self._turn_running:
             self.session.interrupt()
             self.overlay.set_state("stopped")
@@ -168,7 +174,8 @@ class VoiceLoop:
         if running:  # speaking over a running request replaces it
             self.session.interrupt()
             self._turn_done.wait(3)
-        use_instant = self.instant is not None and called and not running
+        worker_busy = self.conductor is not None and self.conductor.busy
+        use_instant = self.instant is not None and called and not running and not worker_busy
         with self._lock:
             self._turn_id += 1
             mine = self._turn_id
@@ -182,6 +189,10 @@ class VoiceLoop:
                     self.overlay.status(done)
                     return  # no touch(): a key press does not open a follow-up window
             self._last_request = (text, self._clock())
+            if self.conductor is not None:
+                self.conductor.hear(text)  # the talker answers now; the worker acts in the background
+                self.touch()
+                return
             self._turn(text, with_screen=called)
         finally:
             with self._lock:
@@ -236,6 +247,10 @@ class VoiceLoop:
 
     def type_request(self) -> None:
         """Switch to typing: a box opens on screen; Enter sends what was typed like a spoken request."""
+        if not getattr(self.overlay, "can_ask", True):
+            self._say("글자 입력 상자는 오버레이가 켜져 있어야 열려요.")
+            return
+
         def ask():
             text = self.overlay.ask_task()
             if text and text.strip():
@@ -282,14 +297,23 @@ class VoiceLoop:
     def on_live_utterance(self, audio: bytes) -> None:
         self.overlay.set_state("transcribing")
         self.overlay.status("받아 적는 중")
-        self._run_async(lambda: self._after_live(audio))
+        if not hasattr(self, "_transcribing"):
+            from .live import OneAtATime
+
+            self._transcribing = OneAtATime(self._run_async)
+        self._transcribing.submit(lambda: self._after_live(audio))
 
     def _after_live(self, audio: bytes) -> None:
+        """Queued work is only the transcription; deciding and running the request happen on their own
+        thread, so a long request never holds back the next words (멈춰 above all)."""
         try:
             text = self.transcriber.transcribe(audio).strip()
         except Exception as exc:  # noqa: BLE001
             self._fail(f"음성 인식 오류: {exc}")
             return
+        self._run_async(lambda: self._decide_live(text))
+
+    def _decide_live(self, text: str) -> None:
         if not text or is_echo(text, self.recent_spoken()):
             self._show_live_idle()
             return
@@ -299,7 +323,7 @@ class VoiceLoop:
             return
         now = self._clock()
         if request is None:
-            if self._turn_running:
+            if self._turn_running or (self.conductor is not None and self.conductor.busy):
                 previous, at = self._last_request
                 if now - at <= CONTINUE_SECONDS:  # the rest of a request cut by a pause
                     self.handle(f"{previous} {text}", called=False)
@@ -325,6 +349,8 @@ class VoiceLoop:
             message = ("Claude Code 로그인이 필요해요. 터미널에서 claude 를 실행해 로그인해 주세요." if needs_login
                        else "문제가 생겼어요. 화면 아래 메시지를 확인해 주세요.")
         self.overlay.status(f"{message} ({detail[:80]})")
+        with self._spoken_lock:  # so the mic hearing it back is not taken for a request
+            self._spoken.append((self._clock(), message))
         self.speech.say(message)
 
     def watch_stop(self) -> None:
