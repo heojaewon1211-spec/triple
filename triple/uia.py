@@ -186,6 +186,23 @@ class WindowsUIA:
                 break
         return found
 
+    def _find_item(self, pattern, name: str):
+        """ItemContainer's FindItemByProperty from the start of the list. The uiautomation wrapper wants a
+        start element; the COM call takes NULL for "from the beginning", so call that directly."""
+        auto = self.auto
+        raw = getattr(pattern, "pattern", None)
+        if raw is not None:
+            try:
+                ele = raw.FindItemByProperty(None, auto.PropertyId.NameProperty, name)
+                if ele:
+                    return auto.Control.CreateControlFromElement(ele)
+            except Exception:  # noqa: BLE001 - try the wrapper
+                pass
+        try:
+            return pattern.FindItemByProperty(None, auto.PropertyId.NameProperty, name)
+        except Exception:  # noqa: BLE001
+            return None
+
     @_com
     def find_in_lists(self, name: str, max_lists: int = 20) -> list[Element]:
         """An item by its exact name inside the lists, trees and grids of the window in front, even when it
@@ -205,10 +222,7 @@ class WindowsUIA:
             if pattern is None:
                 continue
             containers += 1
-            try:
-                item = pattern.FindItemByProperty(None, auto.PropertyId.NameProperty, name)
-            except Exception:  # noqa: BLE001
-                item = None
+            item = self._find_item(pattern, name)
             if item:
                 for step in ("GetVirtualizedItemPattern", "GetScrollItemPattern"):
                     try:

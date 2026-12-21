@@ -394,6 +394,16 @@ async def drive_apps(shots: Path) -> None:
                     items = [f"{e.name}({e.kind})" for e in els if e.kind in ("ListItem", "DataItem", "TreeItem")]
                     print(f"    front: {front.ClassName!r} {front.Name!r}; walked {len(els)} in {took:.1f}s; "
                           f"items: {items[:15]}", flush=True)
+                    for control, _d in auto.WalkControl(front, includeTop=True, maxDepth=30):
+                        if control.ControlTypeName != "ListControl":
+                            continue
+                        try:
+                            pat = control.GetItemContainerPattern()
+                            raw = pat.pattern.FindItemByProperty(None, auto.PropertyId.NameProperty, "Users")
+                            print(f"    list {control.Name!r}: ItemContainer found {bool(raw)}", flush=True)
+                        except Exception as exc:  # noqa: BLE001
+                            print(f"    list {control.Name!r}: {type(exc).__name__}: {exc}", flush=True)
+                    print(f"    find_in_lists: {WindowsUIA().find_in_lists('Users')}", flush=True)
                 report("Explorer: find a folder in the list", "Users" in text_of(res) and not missing(res),
                        text_of(res)[:80])
                 m = re.search(r"\((\d+(?:\.\d+)?),\s*(\d+(?:\.\d+)?)\)", text_of(res))
