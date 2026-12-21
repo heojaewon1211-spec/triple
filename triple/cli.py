@@ -289,6 +289,15 @@ def cmd_voice(args) -> int:
         print(f"[triple] {message}", file=sys.stderr, flush=True)
 
     load_with_notice(transcriber, tell)
+
+    def tell_update() -> None:
+        from .updates import update_notice
+
+        notice = update_notice(cfg)
+        if notice:
+            print(f"[triple] {notice}", file=sys.stderr, flush=True)
+
+    threading.Thread(target=tell_update, daemon=True).start()
     from .live import tune_partials
 
     tune_partials(loop.listener, transcriber, cfg)
@@ -384,6 +393,12 @@ def cmd_doctor(args) -> int:
 
     print(f"triple {__version__}")
     check("config", lambda: str(default_config_path()) if default_config_path().exists() else "defaults (no file)")
+
+    def update():
+        from .updates import update_notice
+
+        return update_notice(load_config(None)) or f"{__version__} is the latest"
+    check("version", update)
 
     def screen():
         from .screen import Screen

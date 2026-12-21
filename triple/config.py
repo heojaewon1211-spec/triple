@@ -72,6 +72,8 @@ class Config:
     voice_language: str = "ko"
     # Tell Whisper Triple's words (an example call, the site and app names) so it writes them right more often.
     voice_hint: bool = True
+    # Say when a newer Triple is out: one request to GitHub's latest-release API at most once a day.
+    check_updates: bool = True
     voice_speak_replies: bool = True
     # Say a short "네." the moment a request is understood, before Claude's first words arrive.
     voice_ack: bool = True

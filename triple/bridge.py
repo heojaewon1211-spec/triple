@@ -347,6 +347,11 @@ def run(cfg) -> int:
                 emit({"event": "error", "message": f"speech model: {exc}"})
                 return
             tune_partials(bridge.listener, transcriber, cfg)
+            from .updates import update_notice
+
+            notice = update_notice(cfg)  # after the model: a newer Triple is worth a line in the pane
+            if notice:
+                emit({"event": "note", "message": notice})
 
         threading.Thread(target=load, daemon=True).start()
         if hasattr(speaker, "warm"):
