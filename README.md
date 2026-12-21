@@ -32,13 +32,30 @@ What you say goes into the chat as your own words; while Claude works, it joins 
 /plugin install triple --marketplace heojaewon1211-spec/triple
 ```
 
-Then open this repository's folder in Claude Code (the `triple` MCP server in `.mcp.json` does the acting)
-and run `/triple` if the pane is not open. `/triple-live` and `/triple-voice` do the same as the buttons.
+The plugin brings Triple's MCP server with it (`py -3 -I -m triple mcp --voice`), so Triple works in any
+folder once Triple is installed for the Windows Python launcher:
+
+```powershell
+py -3 -m pip install "triple[mcp,voice,windows] @ git+https://github.com/heojaewon1211-spec/triple"
+```
+
+Buttons, without typing anything:
+
+- **Beside the prompt** (Code tab of the desktop app, or the terminal's fullscreen layout): 🎤 opens a small
+  popup that listens for one request, shows what it heard, sends it to the chat and closes (Esc closes it
+  too); ●/○ turns live listening on or off; ∴ opens the Triple pane.
+- **Above the prompt**, while live listening is on: a band says what Triple is doing, with **끄기**.
+- **The Triple pane**: live on/off, 음성 명령, 답 읽기, and the modes.
+- Commands: `/triple` (pane), `/triple-voice` (popup), `/triple-live`, `/triple-mode` (asks which mode).
+
 The first time, press **이 폴더의 .venv** (or **설치된 Python**) in the pane: it runs no Python before
 you pick one, and runs it isolated (`-I`). The pane then runs `python -m triple bridge` for the microphone
 and the voice. The MCP server starts in its own mode (`--live` or not) every session; switching to 실행 or
 백그라운드 in the pane is confirmed once on screen before the first action. Saying "멈춰" stops running
 actions as Esc twice does; in 실행 and 백그라운드 only requests that start with "트리플" reach Claude.
+
+Working inside this repository's own folder, its `.mcp.json` starts a second `triple` server from
+`.venv`. Keep one: turn one of them off with `/mcp`.
 
 ### Modes, accessibility and privacy
 

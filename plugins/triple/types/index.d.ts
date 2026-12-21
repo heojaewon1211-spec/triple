@@ -9,6 +9,8 @@ declare module 'claude-code' {
       state: string
       note: string
       ready: string
+      heard: string
+      popup: boolean
       history: Shaped<Entry[]>
     }
   }

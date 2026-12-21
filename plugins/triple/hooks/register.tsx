@@ -7,12 +7,15 @@ import type { Child, EngineInterface, Register } from 'claude-code'
 import type { Entry } from '../types'
 
 const PANE = 'triple'
+const VOICE = 'triple-voice' // the voice popup: one request, then it closes
 const live = atom({ plugin: 'triple', key: 'live' } as const, false)
 const speak = atom({ plugin: 'triple', key: 'speak' } as const, true)
 const mode = atom({ plugin: 'triple', key: 'mode' } as const, 'dry')
 const state = atom({ plugin: 'triple', key: 'state' } as const, 'idle')
 const note = atom({ plugin: 'triple', key: 'note' } as const, '')
 const ready = atom({ plugin: 'triple', key: 'ready' } as const, '')
+const heard = atom({ plugin: 'triple', key: 'heard' } as const, '')
+const popup = atom({ plugin: 'triple', key: 'popup' } as const, false)
 const history = atom({ plugin: 'triple', key: 'history' } as const, [] as Entry[], { shape: 'history-1' })
 
 // Triple's palette (see triple/overlay.py): blue graphite, teal acting, violet dry run, amber, red, mint.
@@ -158,6 +161,10 @@ async function onBridge($: $T, line: string) {
     await update($, state, () => (ev.state === 'off' ? 'idle' : ev.state))
   } else if (ev.event === 'heard' && typeof ev.text === 'string') {
     await addHistory($, { kind: 'heard', text: ev.text })
+    if (await read($, popup)) {
+      await update($, heard, () => ev.text)
+      closePopupSoon($)
+    }
     await update($, state, () => 'thinking')
     // The user's own spoken words. While Claude works, they join the running turn at its next step.
     void $.prompt.submit({ text: ev.text, asUser: true, wait: false })
@@ -169,6 +176,42 @@ async function onBridge($: $T, line: string) {
     await update($, note, () => String(ev.message ?? ''))
     if (String(ev.message ?? '').includes('microphone')) await update($, live, () => false)
   }
+}
+
+// The 🎙 button: a small popup listens for one sentence, shows it, sends it to the chat as the user's own
+// words, and closes. Escape closes it at any time.
+async function voiceCommand($: $T) {
+  await update($, heard, () => '')
+  await update($, popup, () => true)
+  await update($, state, () => 'listening')
+  void $.ui.open({ id: VOICE, title: 'Triple 말하기', focus: true, closeOnEscape: true, placement: 'widget', rows: 6 })
+    .catch(() => undefined)
+  await send($, 'once')
+}
+
+function closePopupSoon($: $T) {
+  const close = () => {
+    void update($, popup, () => false).catch(() => undefined)
+    void $.ui.close({ id: VOICE }).catch(() => undefined)
+  }
+  try {
+    $.clock.after(1500, close) // long enough to read what was heard
+  } catch {
+    close()
+  }
+}
+
+async function askMode($: $T) {
+  const labels = MODES.map(x => x[1])
+  const picked = await $.ui.ask('Triple이 어떻게 움직일까요?', { header: '모드', options: labels }).catch(() => undefined)
+  const one = MODES.find(x => x[1] === picked)
+  if (one) await setMode($, one[0])
+}
+
+function toolName(tool: string): string | undefined {
+  // mcp__triple__click (the repo's .mcp.json) or mcp__plugin_triple_triple__click (the plugin's own server).
+  const m = /^mcp__(?:plugin_triple_)?triple__(.+)$/.exec(tool)
+  return m ? m[1] : undefined
 }
 
 async function setLive($: $T, on: boolean) {
@@ -227,6 +270,7 @@ export const register: Register = on => {
     await $.command.register({ name: 'triple', description: 'Open the Triple pane (voice, live listening, mode)' })
     await $.command.register({ name: 'triple-live', description: 'Turn Triple live listening on or off' })
     await $.command.register({ name: 'triple-voice', description: 'Say one request to Triple now' })
+    await $.command.register({ name: 'triple-mode', description: 'Choose how Triple acts: preview, drive, background, guide' })
     void $.ui.open({ id: PANE, title: 'Triple' })
     // Background work outlives this hook only on a timer; the pane's first drawing also starts it.
     try {
@@ -247,8 +291,71 @@ export const register: Register = on => {
     return { text: on2 ? 'Triple live listening is on: say "트리플, ...".' : 'Triple live listening is off.' }
   })
   on('command.run', { command: 'triple-voice' }, async $ => {
-    await send($, 'once')
+    await voiceCommand($)
     return { text: 'Triple is listening for one request.' }
+  })
+  on('command.run', { command: 'triple-mode' }, async $ => {
+    await askMode($)
+    const m = await read($, mode)
+    return { text: `Triple mode: ${MODES.find(x => x[0] === m)?.[1] ?? m}` }
+  })
+
+  // Beside the prompt: 🎤 one voice request (popup), ●/○ live listening, ∴ the Triple pane (hooks/beside.tsx).
+  on('ui.render', { component: 'BesidePrompt' }, async ($, e, next) => {
+    if ((e.props.maxColumns ?? 0) < 9) return next(e)
+    const els = $.ui.resolve(e)
+    if (!('Client' in els)) return next(e) // only the terminal and the desktop draw this cell
+    const { Client } = els
+    const isLive = await read($, live)
+    return <Client key="triple-beside" module="./beside.tsx" props={{ live: isLive }} />
+  })
+  on('ui.message', async ($, e, next) => {
+    if (e.element !== 'triple-beside') return next(e)
+    const press = (e.data as any)?.press
+    if (press === 'voice') await voiceCommand($)
+    else if (press === 'live') await setLive($, !(await read($, live)))
+    else if (press === 'pane') void $.ui.open({ id: PANE, title: 'Triple' }).catch(() => undefined)
+    return {}
+  })
+
+  // Above the prompt while live listening is on: one band that says so, with the way to stop it.
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    if (e.props.hasSurvey || !(await read($, live))) return next(e)
+    const { Box, Text, Button } = $.ui.resolve(e)
+    const st = await read($, state)
+    const [word, color] = WORDS[st] ?? ['라이브', C.live]
+    return (
+      <Box gap="sm">
+        <Text color={C.live} bold>● Triple</Text>
+        <Text color={color}>{word}</Text>
+        <Button key="band-off" onPress={() => setLive($, false)}>끄기</Button>
+      </Box>
+    )
+  })
+
+  // The voice popup.
+  on('ui.render', { component: 'Pane', requestId: VOICE }, async ($, e) => {
+    const { Box, Text, Button } = $.ui.resolve(e)
+    const st = await read($, state)
+    const said = await read($, heard)
+    const n = await read($, note)
+    const [word, color] = said ? ['보냈어요', C.done] : (WORDS[st] ?? ['듣는 중', C.live])
+    return (
+      <Box flexDirection="column" gap="sm">
+        <Box gap="sm">
+          <Text color={C.live} bold>∴</Text>
+          <Text color={color}>{word}</Text>
+        </Box>
+        {said !== ''
+          ? <Text color={C.live}>▶ {said}</Text>
+          : <Text dimColor>지금 말하세요. 예: "메모장 열어줘"</Text>}
+        {n !== '' && st === 'error' && <Text color={C.error}>{n}</Text>}
+        <Box gap="sm">
+          <Button key="voice-again" onPress={() => voiceCommand($)}>다시 듣기</Button>
+          <Button key="voice-close" onPress={() => { void update($, popup, () => false); void $.ui.close({ id: VOICE }) }}>닫기</Button>
+        </Box>
+      </Box>
+    )
   })
 
   on('turn.start', async ($, e, next) => {
@@ -260,10 +367,11 @@ export const register: Register = on => {
   })
 
   on('tool.call', async ($, e, next) => {
-    if (e.tool.startsWith('mcp__triple__')) {
+    const name = toolName(e.tool)
+    if (name) {
       // Only the pane's display: a failure here must never hold up the tool call.
       void update($, state, () => 'working').catch(() => undefined)
-      void update($, note, () => e.tool.slice('mcp__triple__'.length)).catch(() => undefined)
+      void update($, note, () => name).catch(() => undefined)
     }
     return next(e)
   })
@@ -330,7 +438,7 @@ export const register: Register = on => {
           <Button key="live" onPress={() => setLive($, !isLive)}>
             {isLive ? '라이브 끄기' : '라이브 켜기'}
           </Button>
-          <Button key="once" onPress={() => send($, 'once')}>음성 명령</Button>
+          <Button key="once" onPress={() => voiceCommand($)}>음성 명령</Button>
           <Button key="speak" onPress={() => update($, speak, v => !v)}>
             {isSpeaking ? '답 읽기 끄기' : '답 읽기 켜기'}
           </Button>
