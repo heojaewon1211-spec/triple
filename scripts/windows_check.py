@@ -382,6 +382,18 @@ async def drive_apps(shots: Path) -> None:
             time.sleep(4)
             if bring_to_front("CabinetWClass"):
                 res = await call("find_element", {"text": "Users"})
+                if missing(res):  # say why: which window is in front, how far the search got
+                    import uiautomation as auto
+
+                    from triple.uia import WindowsUIA
+
+                    front = auto.GetForegroundControl()
+                    t0 = time.perf_counter()
+                    els = WindowsUIA().elements_in_foreground(max_elements=4000, budget_s=3.0)
+                    took = time.perf_counter() - t0
+                    items = [f"{e.name}({e.kind})" for e in els if e.kind in ("ListItem", "DataItem", "TreeItem")]
+                    print(f"    front: {front.ClassName!r} {front.Name!r}; walked {len(els)} in {took:.1f}s; "
+                          f"items: {items[:15]}", flush=True)
                 report("Explorer: find a folder in the list", "Users" in text_of(res) and not missing(res),
                        text_of(res)[:80])
                 m = re.search(r"\((\d+(?:\.\d+)?),\s*(\d+(?:\.\d+)?)\)", text_of(res))
