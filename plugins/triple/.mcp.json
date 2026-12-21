@@ -1,8 +1,8 @@
 {
   "mcpServers": {
     "triple": {
-      "command": "py",
-      "args": ["-3", "-I", "${CLAUDE_PLUGIN_ROOT}/mcp_launch.py", "mcp", "--voice"]
+      "command": "cmd",
+      "args": ["/d", "/c", "${CLAUDE_PLUGIN_ROOT}\\mcp_launch.cmd", "mcp", "--voice"]
     }
   }
 }

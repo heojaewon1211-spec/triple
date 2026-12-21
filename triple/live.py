@@ -14,13 +14,17 @@ from collections import deque
 from difflib import SequenceMatcher
 from typing import Callable
 
-_WAKE = re.compile(r"^\s*(?:(?:트리플|트리풀|트리블|트리펄|테리플|triple)(?:아|야)?|트리프라)(?=$|[\s,.!?~])[\s,.!?~]*(.*)$",
-                   re.IGNORECASE | re.DOTALL)
+_NAME = r"(?:(?:트리플|트리풀|트리블|트리펄|테리플|triple)(?:아|야)?|트리프라)"
+_WAKE = re.compile(r"^\s*" + _NAME + r"(?=$|[\s,.!?~])[\s,.!?~]*(.*)$", re.IGNORECASE | re.DOTALL)
+# Whisper sometimes glues the name to the next word ("트리플스크롤 내려"). That counts too, unless the next
+# syllable is a particle: "트리플이 뭐야", "트리플을 설치해줘" talk about Triple, they do not call it.
+_GLUED = re.compile(r"^\s*(?:트리플|트리풀|트리블|트리펄|테리플)(?![이은는을를가의도에와과랑하야아로만])([가-힣].*)$",
+                    re.DOTALL)
 
 
 def wake(text: str) -> str | None:
     """The request after the wake word, "" for a bare call, or None when Triple was not called."""
-    m = _WAKE.match(text)
+    m = _WAKE.match(text) or _GLUED.match(text)
     return None if m is None else m.group(1).strip()
 
 

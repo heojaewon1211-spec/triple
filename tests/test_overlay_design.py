@@ -63,12 +63,19 @@ def test_triad_is_an_equilateral_triangle_around_the_center():
 
 @pytest.mark.parametrize("live", [True, False])
 def test_listening_and_transcribing_are_the_users_turn(live):
-    assert mode_style(live, "listening") == ("듣는 중", PALETTE["live"])
-    assert mode_style(live, "transcribing") == ("받아 적는 중", PALETTE["live"])
+    assert mode_style(live, "listening") == ("듣는 중", PALETTE["listen"])
+    assert mode_style(live, "transcribing") == ("받아 적는 중", PALETTE["listen"])
 
 
 def test_live_state():
-    assert mode_style(False, "live") == ("라이브", PALETTE["live"])
+    assert mode_style(False, "live") == ("라이브", PALETTE["listen"])
+
+
+def test_hearing_and_acting_have_different_colours():
+    """0.1.1: listening to the user is sky blue, acting on the screen stays teal."""
+    assert PALETTE["listen"] != PALETTE["live"]
+    assert companion_look("listening", live=True)[0] == PALETTE["listen"]
+    assert companion_look("working", live=True)[0] == PALETTE["live"]
 
 
 # the companion -------------------------------------------------------------------------------
@@ -107,3 +114,14 @@ def test_labels_stay_on_screen():
     assert keep_inside(-30, 10, 100, 40, 1920, 1080) == (0, 10)
     assert keep_inside(1900, 1070, 100, 40, 1920, 1080) == (1820, 1040)
     assert keep_inside(500, 500, 100, 40, 1920, 1080) == (500, 500)
+
+
+def test_the_pill_puts_a_divider_between_its_parts():
+    from triple.overlay import pill_layout
+
+    layout = pill_layout([40, 120, 70])
+    assert len(layout["divider_x"]) == 2
+    a, b, c = layout["text_x"]
+    assert a + 40 < layout["divider_x"][0] < b and b + 120 < layout["divider_x"][1] < c
+    assert layout["width"] == c + 70 + 18 and layout["glyph_x"] < a
+    assert pill_layout([40])["divider_x"] == []  # no status text yet: just the word

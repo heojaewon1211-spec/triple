@@ -70,7 +70,15 @@ def test_very_long_speech_is_cut_at_the_cap():
     ("테리플, 스크롤 내려", "스크롤 내려"),
     ("트리펄 메모장 열어줘", "메모장 열어줘"),
     ("테리플이 뭐야", None),
-    ("트리프라 이메일 확인해줘", "이메일 확인해줘"),  # "트리플아" as it is pronounced
+    ("트리프라 이메일 확인해줘", "이메일 확인해줘"),
+    ("트리플스크롤 내려", "스크롤 내려"),  # Whisper sometimes glues the name to the next word
+    ("트리플메모장 열어줘", "메모장 열어줘"),
+    ("트리플이 뭐야", None),
+    ("트리플을 설치해줘", None),
+    ("트리플은 좋아", None),
+    ("트리플도 돼?", None),
+    ("트리플하고 놀자", None),
+    ("트리플s", None),  # "트리플아" as it is pronounced
     ("Triple, open notepad", "open notepad"),
     ("트리플", ""),
     ("트리플!", ""),

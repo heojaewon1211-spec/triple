@@ -1,0 +1,71 @@
+<!--
+  Triple's Windows installer (WiX v5). build-msi.ps1 fills $(StageDir) with a private Python 3.11 that has
+  Triple and its voice, MCP and Windows extras installed, plus the launchers; this file installs them to
+  Program Files\Triple, adds Start menu shortcuts, puts `triple` on PATH and sets TRIPLE_PYTHON so the
+  Claude app's Triple plugin finds this Python.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Triple"
+           Manufacturer="Triple"
+           Version="$(Version)"
+           UpgradeCode="6F1C2A54-3B7E-4E5D-9A0C-7D2B8E41F3A6"
+           Scope="perMachine"
+           Compressed="yes">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Triple is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="triple.ico" SourceFile="$(StageDir)\triple.ico" />
+    <Property Id="ARPPRODUCTICON" Value="triple.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/heojaewon1211-spec/triple" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/heojaewon1211-spec/triple/blob/main/docs/%EC%8B%9C%EC%9E%91%ED%95%98%EA%B8%B0.md" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Triple">
+        <Directory Id="PYTHONDIR" Name="python" />
+        <Directory Id="BINDIR" Name="bin" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="MENUDIR" Name="Triple" />
+    </StandardDirectory>
+
+    <ComponentGroup Id="PythonFiles" Directory="PYTHONDIR">
+      <Files Include="$(StageDir)\python\**" />
+    </ComponentGroup>
+    <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
+      <Files Include="$(StageDir)\app\**" />
+    </ComponentGroup>
+    <ComponentGroup Id="BinFiles" Directory="BINDIR">
+      <Files Include="$(StageDir)\bin\**" />
+    </ComponentGroup>
+
+    <Component Id="Environment" Directory="INSTALLFOLDER">
+      <RegistryValue Root="HKLM" Key="Software\Triple" Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+      <Environment Id="TriplePython" Name="TRIPLE_PYTHON" Value="[PYTHONDIR]python.exe" Action="set" Part="all" System="yes" Permanent="no" />
+      <Environment Id="TriplePath" Name="PATH" Value="[BINDIR]" Action="set" Part="last" System="yes" Permanent="no" />
+    </Component>
+
+    <Component Id="Shortcuts" Directory="MENUDIR">
+      <Shortcut Id="ShortcutPreview" Name="Triple (Preview)" Description="Listens; shows what it would do, clicks nothing"
+                Target="[INSTALLFOLDER]Triple.cmd" WorkingDirectory="INSTALLFOLDER" Icon="triple.ico" />
+      <Shortcut Id="ShortcutLive" Name="Triple Live" Description="Listens and really clicks and types"
+                Target="[INSTALLFOLDER]Triple-Live.cmd" WorkingDirectory="INSTALLFOLDER" Icon="triple.ico" />
+      <Shortcut Id="ShortcutFastest" Name="Triple Fastest" Description="Acts on the fastest settings"
+                Target="[INSTALLFOLDER]Triple-Fastest.cmd" WorkingDirectory="INSTALLFOLDER" Icon="triple.ico" />
+      <Shortcut Id="ShortcutCheck" Name="Triple Check" Description="Is this PC ready for Triple?"
+                Target="[INSTALLFOLDER]Triple-Check.cmd" WorkingDirectory="INSTALLFOLDER" Icon="triple.ico" />
+      <Shortcut Id="ShortcutGuide" Name="Triple Getting Started" Description="Getting started (Korean)"
+                Target="[INSTALLFOLDER]Getting-Started-ko.txt" WorkingDirectory="INSTALLFOLDER" />
+      <RemoveFolder Id="RemoveMenuDir" On="uninstall" />
+      <RegistryValue Root="HKLM" Key="Software\Triple" Name="Shortcuts" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <Feature Id="Main" Title="Triple" Level="1">
+      <ComponentGroupRef Id="PythonFiles" />
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentGroupRef Id="BinFiles" />
+      <ComponentRef Id="Environment" />
+      <ComponentRef Id="Shortcuts" />
+    </Feature>
+  </Package>
+</Wix>
