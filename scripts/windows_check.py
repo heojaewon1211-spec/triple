@@ -99,6 +99,30 @@ def notepad_text() -> str:
     raise RuntimeError("Notepad's text control was not found")
 
 
+def bring_to_front(class_name: str) -> bool:
+    """Put a window in front, as a person's click would (Windows keeps new windows of other processes back)."""
+    import uiautomation as auto
+
+    win = auto.WindowControl(searchDepth=1, ClassName=class_name)
+    if not win.Exists(10):
+        return False
+    try:
+        win.SetActive()
+        win.SetFocus()
+    except Exception:  # noqa: BLE001 - try the click below anyway
+        pass
+    rect = win.BoundingRectangle
+    auto.Click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+    time.sleep(0.5)
+    return True
+
+
+def missing(res) -> bool:
+    """A tool answer that means it did not find or do the thing."""
+    t = text_of(res)
+    return t.startswith(("No ", "Error", "Blocked", "Dry run", "The user")) or "not found" in t
+
+
 def text_of(res) -> str:
     return " ".join(getattr(c, "text", "") or "" for c in res.content)
 
@@ -113,6 +137,7 @@ async def drive_notepad(shots: Path) -> None:
 
     proc = subprocess.Popen(["notepad.exe"])
     time.sleep(2.5)
+    report("Notepad in front", bring_to_front("Notepad"))
     params = StdioServerParameters(command=sys.executable, args=["-m", "triple", "mcp", "--live"],
                                    env={**os.environ, "PYTHONIOENCODING": "utf-8"})
     try:
@@ -140,7 +165,7 @@ async def drive_notepad(shots: Path) -> None:
             report("press_key", kinds(res)[0] == "text" and "Error" not in text_of(res), text_of(res)[:80])
 
             res = await call("type_into", {"field": "Text Editor", "text": "type_into 테스트"})
-            report("type_into (UI Automation, no pointer)", "Error" not in text_of(res), text_of(res)[:100])
+            report("type_into (UI Automation, no pointer)", not missing(res), text_of(res)[:100])
 
             time.sleep(0.5)
             text = notepad_text()
@@ -154,7 +179,7 @@ async def drive_notepad(shots: Path) -> None:
             res = await call("scroll", {"x": 300, "y": 300, "direction": "down", "amount": 2})
             report("scroll", "Error" not in text_of(res), text_of(res)[:60])
             res = await call("press_element", {"text": "File"})
-            report("press_element (menu)", "Error" not in text_of(res), text_of(res)[:100], required=False)
+            report("press_element (menu)", not missing(res), text_of(res)[:100], required=False)
             await call("press_key", {"keys": "Escape"})
             res = await call("press_key", {"keys": "super+l"})
             report("safety gate blocks Win+L", text_of(res).startswith("Blocked"), text_of(res)[:60])
@@ -172,6 +197,90 @@ async def drive_notepad(shots: Path) -> None:
 @guarded("MCP server, live, on Notepad")
 def check_mcp(shots: Path) -> None:
     asyncio.run(drive_notepad(shots))
+
+
+# a website in a real browser -------------------------------------------------------------------------
+PAGE = """<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>트리플 웹 점검</title></head>
+<body style="font:20px sans-serif;padding:40px">
+<h1>트리플 웹 점검</h1>
+<label for="q">검색어</label> <input id="q" aria-label="검색어" style="font-size:20px">
+<button id="go" onclick="document.title='받음: '+document.getElementById('q').value;
+document.getElementById('out').textContent='받음: '+document.getElementById('q').value">보내기</button>
+<p id="out"></p><a href="#done" onclick="document.title='링크 눌림'">다음 페이지</a>
+</body></html>"""
+
+
+def browser_title() -> str:
+    import uiautomation as auto
+
+    for cls in ("Chrome_WidgetWin_1",):
+        win = auto.WindowControl(searchDepth=1, ClassName=cls)
+        if win.Exists(3):
+            return win.Name
+    return ""
+
+
+def find_browser() -> str | None:
+    for path in (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                 r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+                 r"C:\Program Files\Google\Chrome\Application\chrome.exe"):
+        if Path(path).exists():
+            return path
+    return None
+
+
+async def drive_website(shots: Path) -> None:
+    from mcp import ClientSession
+    from mcp.client.stdio import StdioServerParameters, stdio_client
+
+    browser = find_browser()
+    if not browser:
+        report("a browser to test with", False, "neither Edge nor Chrome found")
+        return
+    page = shots / "page.html"
+    page.write_text(PAGE, encoding="utf-8")
+    profile = shots / "browser-profile"
+    proc = subprocess.Popen([browser, "--no-first-run", "--no-default-browser-check", "--new-window",
+                             "--force-renderer-accessibility", f"--user-data-dir={profile}", page.resolve().as_uri()])
+    time.sleep(6)
+    report("browser in front", bring_to_front("Chrome_WidgetWin_1"))
+    params = StdioServerParameters(command=sys.executable, args=["-m", "triple", "mcp", "--live"],
+                                   env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    try:
+        async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+            await session.initialize()
+            report("browser opened the page", "트리플 웹 점검" in browser_title(), browser_title()[:60])
+            res = await session.call_tool("find_element", {"text": "보내기"})
+            report("web: find_element finds a button", "보내기" in text_of(res) and "(" in text_of(res),
+                   text_of(res)[:100])
+            res = await session.call_tool("type_into", {"field": "검색어", "text": "트리플"})
+            report("web: type_into a text field (Korean)", not missing(res), text_of(res)[:100])
+            res = await session.call_tool("press_element", {"text": "보내기"})
+            report("web: press_element presses a button", not missing(res), text_of(res)[:100])
+            await session.call_tool("wait_for_change", {"timeout_seconds": 3})
+            title = browser_title()
+            report("web: the page really reacted", "받음: 트리플" in title, title[:60])
+            # The same by pointer, as Claude does on a site without good names: screenshot coordinates.
+            found = await session.call_tool("find_element", {"text": "다음 페이지"})
+            m = re.search(r"\((\d+(?:\.\d+)?),\s*(\d+(?:\.\d+)?)\)", text_of(found))
+            if m:
+                res = await session.call_tool("click", {"x": float(m.group(1)), "y": float(m.group(2))})
+                time.sleep(1)
+                report("web: click on a link by coordinates", "링크 눌림" in browser_title(), browser_title()[:60])
+            else:
+                report("web: click on a link by coordinates", False, text_of(found)[:100])
+            res = await session.call_tool("screenshot", {})
+            if kinds(res) == ["image"]:
+                import base64
+
+                (shots / "4-website-after.png").write_bytes(base64.b64decode(res.content[0].data))
+    finally:
+        proc.kill()
+
+
+@guarded("a website in a real browser")
+def check_website(shots: Path) -> None:
+    asyncio.run(drive_website(shots))
 
 
 # voice, hotkeys, bridge, CLI -----------------------------------------------------------------------
@@ -246,6 +355,8 @@ def main() -> int:
     check_overlay(shots)
     print("\n[Claude's tools, live, on Notepad]")
     check_mcp(shots)
+    print("\n[a website in a real browser]")
+    check_website(shots)
     print("\n[voice, keys, pane, CLI]")
     check_voice()
     check_mic()
