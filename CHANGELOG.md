@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.2
+
+- **Any Python 3.10 or newer:** `Setup-Venv.cmd` uses the Python you already have (3.11 first, then 3.12 to
+  3.14, then 3.10) and installs 3.11 with winget only when there is none; a `.venv` made with a Python older
+  than 3.10 is made again. The launchers and the pane no longer ask for a particular version.
+- Tested on Python 3.10, 3.11, 3.12, 3.13 and 3.14 (Windows CI, and real speech recognition and the MCP
+  server on 3.10 and 3.14); CI also runs `Setup-Venv.cmd` on Windows.
+
 ## 0.1.1
 
 - **Windows installer (MSI):** `Triple-0.1.1-x64.msi` on the release page brings its own Python 3.11 with

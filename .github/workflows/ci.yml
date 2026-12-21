@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.10", "3.11", "3.12"]
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -32,11 +32,15 @@ jobs:
 
   test-linux:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.14"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python }}
       - name: Install
         run: |
           sudo apt-get update
@@ -46,6 +50,29 @@ jobs:
         run: xvfb-run -a python -m pytest -q
       - name: MCP server end-to-end (dry run)
         run: xvfb-run -a python scripts/mcp_check.py
+
+  setup-venv:
+    # Setup-Venv.cmd as a person runs it: it must pick a Python 3.10 or newer that is already there.
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Run Setup-Venv.cmd
+        shell: cmd
+        run: call Setup-Venv.cmd < nul
+      - name: The .venv runs Triple on Python 3.10 or newer
+        shell: pwsh
+        run: |
+          & .venv\Scripts\python.exe -c "import sys; assert sys.version_info >= (3, 10), sys.version; print(sys.version)"
+          if ($LASTEXITCODE) { throw "the .venv Python is older than 3.10" }
+          & .venv\Scripts\python.exe -c "import triple, faster_whisper, mcp, uiautomation; print('triple', triple.__version__)"
+          if ($LASTEXITCODE) { throw "Triple is not installed in .venv" }
 
   build:
     runs-on: ubuntu-latest
