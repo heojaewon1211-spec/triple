@@ -32,8 +32,10 @@ What you say goes into the chat as your own words; while Claude works, it joins 
 /plugin install triple --marketplace heojaewon1211-spec/triple
 ```
 
-The plugin brings Triple's MCP server with it (`py -3 -I -m triple mcp --voice`), so Triple works in any
-folder once Triple is installed for the Windows Python launcher:
+The plugin brings Triple's MCP server with it. `py -3` runs [`mcp_launch.py`](plugins/triple/mcp_launch.py),
+which starts `triple mcp --voice` on the first Python that has Triple: `TRIPLE_PYTHON`, then `.venv` in the
+project folder, then `.venv` in this repository, then `py -3` itself. So a `.venv` made with
+`Setup-Venv.cmd` is found without anything else, or install Triple for the Windows Python launcher:
 
 ```powershell
 py -3 -m pip install "triple[mcp,voice,windows] @ git+https://github.com/heojaewon1211-spec/triple"
