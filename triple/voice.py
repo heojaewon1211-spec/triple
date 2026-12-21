@@ -247,6 +247,10 @@ class VoiceLoop:
 
     def type_request(self) -> None:
         """Switch to typing: a box opens on screen; Enter sends what was typed like a spoken request."""
+        if not getattr(self.overlay, "can_ask", True):
+            self._say("글자 입력 상자는 오버레이가 켜져 있어야 열려요.")
+            return
+
         def ask():
             text = self.overlay.ask_task()
             if text and text.strip():

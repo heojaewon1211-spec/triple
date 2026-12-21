@@ -99,3 +99,11 @@ def test_trail_shrinks_behind_the_dots():
     assert [p[:2] for p in pts] == [(10, 0), (20, 0), (30, 0)]
     radii = [p[2] for p in pts]
     assert radii == sorted(radii)
+
+
+def test_labels_stay_on_screen():
+    from triple.overlay import keep_inside
+
+    assert keep_inside(-30, 10, 100, 40, 1920, 1080) == (0, 10)
+    assert keep_inside(1900, 1070, 100, 40, 1920, 1080) == (1820, 1040)
+    assert keep_inside(500, 500, 100, 40, 1920, 1080) == (500, 500)

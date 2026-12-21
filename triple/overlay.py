@@ -9,6 +9,7 @@ lands, closes into a point and sends out one ring, so the user sees where and wh
 
 from __future__ import annotations
 
+import gc
 import math
 import queue
 import sys
@@ -82,6 +83,11 @@ def triad(cx: float, cy: float, spread: float, angle: float) -> list[tuple[float
     """Centres of Triple's three dots: an equilateral triangle `spread` from the centre."""
     return [(cx + spread * math.cos(angle + k * 2 * math.pi / 3 - math.pi / 2),
              cy + spread * math.sin(angle + k * 2 * math.pi / 3 - math.pi / 2)) for k in range(3)]
+
+
+def keep_inside(x: float, y: float, w: float, h: float, width: float, height: float) -> tuple[float, float]:
+    """Move a box of size w x h at (x, y) back inside the screen area."""
+    return min(max(x, 0), width - w), min(max(y, 0), height - h)
 
 
 def companion_look(state: str, live: bool) -> tuple[str, str]:
@@ -159,6 +165,11 @@ class BaseOverlay:
     live = False
     state = "working"
 
+    @property
+    def can_ask(self) -> bool:
+        """Whether ask_task can show a typing box (or read the console)."""
+        return self.interactive
+
     def start(self) -> None: ...
     def close(self) -> None: ...
 
@@ -206,6 +217,8 @@ class BaseOverlay:
 
 
 class Overlay(BaseOverlay):
+    can_ask = True
+
     def __init__(self, left: int, top: int, width: int, height: int, pill_at: str = "top",
                  flight_seconds: float = 0.12) -> None:
         self.area = (left, top, width, height)
@@ -222,6 +235,7 @@ class Overlay(BaseOverlay):
         self._cursor_at: tuple[float, float] | None = None
         self._cursor_items: list[int] = []
         self._companion_items: list[int] = []
+        self._asking = False
         self._level = 0.0
         self._state_at = time.monotonic()
 
@@ -276,9 +290,12 @@ class Overlay(BaseOverlay):
             root.destroy()
         except Exception:  # noqa: BLE001
             pass
-        # Drop Tk references in this thread so the interpreter is freed where it was created.
-        self._root = self._canvas = None
-        del root
+        # Drop Tk references in this thread so the interpreter is freed where it was created. Widgets caught
+        # in reference cycles (callbacks that close over them) are collected here too: if another thread's
+        # garbage collection freed them, Tcl would abort the whole process ("deleted by the wrong thread").
+        self._root = self._canvas = self._tk = None
+        del root, canvas
+        gc.collect()
 
     def _pump(self) -> None:
         try:
@@ -459,7 +476,15 @@ class Overlay(BaseOverlay):
         bg = c.create_polygon(rounded_rect(x0 - 9, y0 - 4, x1 + 9, y1 + 4, 9), smooth=True,
                               fill=PALETTE["ink"], outline=PALETTE["line"])
         c.tag_raise(label, bg)
+        self._keep_on_screen(c, [bg, label])
         return [bg, label]
+
+    def _keep_on_screen(self, c, items) -> None:
+        x0, y0, x1, y1 = c.bbox(*items)
+        nx, ny = keep_inside(x0, y0, x1 - x0, y1 - y0, self.area[2], self.area[3])
+        if (nx, ny) != (x0, y0):
+            for item in items:
+                c.move(item, nx - x0, ny - y0)
 
     # pointing things out -------------------------------------------------------------
     def annotate(self, x: int, y: int, text: str, seconds: float = 6.0) -> None:
@@ -475,6 +500,7 @@ class Overlay(BaseOverlay):
                                     fill=PALETTE["ink"], outline=PALETTE["live"])
             tail = c.create_polygon(lx - 7, y0 - 8, lx + 7, y0 - 8, lx, y0 - 17, fill=PALETTE["live"])
             c.tag_raise(label, card)
+            self._keep_on_screen(c, [card, label])
             items += [card, tail, label]
             self._root.after(int(seconds * 1000), lambda: [c.delete(i) for i in items])
 
@@ -562,6 +588,7 @@ class Overlay(BaseOverlay):
                     result["ok"] = ok
                     done.set()
                     win.destroy()
+                    self._root.after_idle(gc.collect)  # free the dialog's widget cycles in this thread
 
             self._button(row, "지금 실행", PALETTE["paused"], PALETTE["ink"], lambda: finish(True))
             row.winfo_children()[-1].pack_configure(side="right")
@@ -589,6 +616,9 @@ class Overlay(BaseOverlay):
         return result["ok"]
 
     def ask_task(self) -> str | None:
+        if self._asking:  # one typing box at a time
+            return None
+        self._asking = True
         done = threading.Event()
         result: dict[str, str | None] = {"task": None}
 
@@ -606,6 +636,8 @@ class Overlay(BaseOverlay):
                     result["task"] = value
                     done.set()
                     win.destroy()
+                    self._asking = False
+                    self._root.after_idle(gc.collect)
 
             entry.bind("<Return>", lambda e: finish(entry.get().strip() or None))
             entry.bind("<Escape>", lambda e: finish(None))

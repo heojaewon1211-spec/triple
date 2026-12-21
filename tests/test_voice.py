@@ -534,3 +534,11 @@ def test_background_talk_is_ignored_while_the_worker_acts():
     loop._last_request = ("메일 정리", clock.t - 20)
     loop.on_live_utterance(b"\0" * 32000)
     assert loop.conductor.heard == []
+
+
+def test_typing_without_an_overlay_says_why():
+    loop, session, speech, pill, _ = make_loop()
+    pill.ask_task = lambda: None
+    pill.interactive = False
+    loop.type_request()
+    assert session.sent == [] and any("오버레이" in s for s in speech.said)
