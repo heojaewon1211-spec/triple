@@ -300,7 +300,32 @@ def cmd_bridge(args) -> int:
     return run(_cfg_from_args(args))
 
 
+def cmd_bench(args) -> int:
+    import json
+
+    from .readiness import bench, default_bench
+
+    rows = bench(default_bench(_cfg_from_args(args), with_claude=args.claude), repeat=args.repeat)
+    if args.json:
+        print(json.dumps(rows, ensure_ascii=False))
+        return 0
+    for r in rows:
+        if r["ok"]:
+            print(f"  {r['step']:<45} median {r['median_ms']:>8.1f} ms   max {r['max_ms']:>8.1f} ms")
+        else:
+            print(f"  {r['step']:<45} FAIL  {r['detail']}")
+    return 0 if all(r["ok"] for r in rows) else 1
+
+
 def cmd_doctor(args) -> int:
+    if getattr(args, "json", False):
+        import json
+
+        from . import readiness as rd
+
+        cfg = load_config(Path(args.config) if getattr(args, "config", None) else None)
+        print(json.dumps(rd.readiness(rd.default_checks(cfg)), ensure_ascii=False))
+        return 0
     ok = True
 
     def check(label, fn):
@@ -403,7 +428,16 @@ def main(argv: list[str] | None = None) -> int:
     common(p_bridge)
     p_bridge.set_defaults(fn=cmd_bridge)
 
+    p_bench = sub.add_parser("bench", help="time screenshots, voice detection, Whisper (and Claude) on this PC")
+    common(p_bench)
+    p_bench.add_argument("--claude", action="store_true", help="also time one short answer from Claude (your plan)")
+    p_bench.add_argument("--repeat", type=int, default=5)
+    p_bench.add_argument("--json", action="store_true")
+    p_bench.set_defaults(fn=cmd_bench)
+
     p_doc = sub.add_parser("doctor", help="check this machine")
+    p_doc.add_argument("--json", action="store_true", help="machine-readable readiness for the Triple pane")
+    p_doc.add_argument("--config", help="path to config.toml")
     p_doc.set_defaults(fn=cmd_doctor)
 
     args = parser.parse_args(argv)

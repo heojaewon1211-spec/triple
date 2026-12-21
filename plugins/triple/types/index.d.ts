@@ -8,6 +8,7 @@ declare module 'claude-code' {
       mode: string
       state: string
       note: string
+      ready: string
       history: Shaped<Entry[]>
     }
   }

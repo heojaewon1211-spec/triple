@@ -12,6 +12,7 @@ const speak = atom({ plugin: 'triple', key: 'speak' } as const, true)
 const mode = atom({ plugin: 'triple', key: 'mode' } as const, 'dry')
 const state = atom({ plugin: 'triple', key: 'state' } as const, 'idle')
 const note = atom({ plugin: 'triple', key: 'note' } as const, '')
+const ready = atom({ plugin: 'triple', key: 'ready' } as const, '')
 const history = atom({ plugin: 'triple', key: 'history' } as const, [] as Entry[], { shape: 'history-1' })
 
 // Triple's palette (see triple/overlay.py): blue graphite, teal acting, violet dry run, amber, red, mint.
@@ -33,6 +34,7 @@ const MODES: [string, string][] = [['dry', '미리보기'], ['drive', '실행'],
 let token: Child | undefined // the held `triple bridge`
 let starting: Promise<Child | undefined> | undefined
 let running: string | undefined // the main loop's turn, for 멈춰
+let checking = false // the readiness check has been started
 
 type $T = EngineInterface
 
@@ -155,6 +157,27 @@ async function setMode($: $T, m: string) {
   await addHistory($, { kind: 'note', text: `모드: ${MODES.find(x => x[0] === m)?.[1] ?? m}` })
 }
 
+async function checkReadiness($: $T) {
+  // `triple doctor --json`: what this PC still needs, shown at the top of the pane with the fix.
+  if (checking) return
+  checking = true
+  const py = await findPython($)
+  if (!py) {
+    await update($, ready, () => '준비 안 됨 · Triple이 설치된 Python이 없어요 → 레포 폴더에서 .venv 만들고 pip install -e ".[mcp,voice,windows]"')
+    return
+  }
+  try {
+    const r = await $.process.run([...py.argv, '-m', 'triple', 'doctor', '--json'], { cwd: py.cwd, timeoutMs: 60000 })
+    const report = JSON.parse(r.stdout)
+    const missing = (report.checks ?? []).filter((c: any) => !c.ok && !c.optional)
+    const head = `준비 ${report.passed}/${report.total}`
+    await update($, ready, () =>
+      missing.length === 0 ? `${head} · 준비 완료` : `${head} · ${missing[0].label}: ${missing[0].fix}`)
+  } catch {
+    await update($, ready, () => '')
+  }
+}
+
 function sentences(text: string): string[] {
   return text.replace(/```[\s\S]*?```/g, ' ').replace(/[#*_`>|]/g, ' ').split(/(?<=[.!?。])\s+|\n+/)
     .map(s => s.trim()).filter(Boolean)
@@ -167,6 +190,12 @@ export const register: Register = on => {
     await $.command.register({ name: 'triple-live', description: 'Turn Triple live listening on or off' })
     await $.command.register({ name: 'triple-voice', description: 'Say one request to Triple now' })
     void $.ui.open({ id: PANE, title: 'Triple' })
+    // Background work outlives this hook only on a timer; the pane's first drawing also starts it.
+    try {
+      $.clock.after(0, () => void checkReadiness($))
+    } catch {
+      // no clock here: the pane starts the check when it is drawn
+    }
     return started
   })
 
@@ -234,6 +263,8 @@ export const register: Register = on => {
     const st = await read($, state)
     const n = await read($, note)
     const list = await read($, history)
+    const readyLine = await read($, ready)
+    if (!checking) void checkReadiness($)
     const [word, color] = WORDS[st] ?? ['대기', C.dry]
     const room = Math.max(3, (e.viewport?.rows ?? 24) - 14)
 
@@ -244,6 +275,10 @@ export const register: Register = on => {
           <Text color={color}>{word}</Text>
           {n !== '' && <Text dimColor>{n}</Text>}
         </Box>
+
+        {readyLine !== '' && (
+          <Text color={readyLine.includes('준비 완료') ? C.done : C.paused}>{readyLine}</Text>
+        )}
 
         <Box gap="sm">
           <Button key="live" onPress={() => setLive($, !isLive)}>

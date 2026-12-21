@@ -267,6 +267,14 @@ Direct tools (Claude is the brain): `screenshot`, `zoom`, `click`, `move`, `drag
 agent is the brain): `triple_run_task`, `triple_task_status`, `triple_stop`. Everything is a dry run
 unless the server was started with `--live` (or a task passes `live=true`).
 
+## Is this PC ready, and how fast is it?
+
+```powershell
+.\.venv\Scripts\triple doctor --json   # what is missing, with the fix (the Triple pane shows the first one)
+.\.venv\Scripts\triple bench           # screenshot + JPEG, voice detection, Whisper on this PC
+.\.venv\Scripts\triple bench --claude  # also one short answer from Claude (uses your plan)
+```
+
 ## Development
 
 ```powershell
