@@ -71,6 +71,7 @@ class Bridge:
                  capture: Callable[[float], bytes | None] | None = None, overlay=None,
                  mode_path=None) -> None:
         self.cfg = cfg
+        self._base_cfg = cfg  # the ⚡ switch turns the fastest preset on over this and back
         self._raw_emit = emit
         self.emit = self._emit
         self.transcriber = transcriber
@@ -98,6 +99,8 @@ class Bridge:
                     self._spoken.append((self._clock(), sentence))
                 self.touch()
                 self.speech.say(sentence)
+        elif cmd == "fast":
+            self.set_fast(arg.strip() == "on")
         elif cmd == "cut":
             self.speech.cut()
         elif cmd == "touch":
@@ -109,6 +112,21 @@ class Bridge:
         elif cmd:
             self.emit({"event": "error", "message": f"unknown command: {cmd}"})
         return True
+
+    def set_fast(self, on: bool) -> None:
+        """The ⚡ switch: hear the end of a sentence sooner and talk faster, or go back."""
+        from .config import fastest
+
+        self.cfg = fastest(self._base_cfg) if on else self._base_cfg
+        vad = getattr(self.listener, "vad", None)
+        if vad is not None and hasattr(vad, "set_timing"):
+            vad.set_timing(self.cfg.live_end_ms, self.cfg.live_early_ms or None)
+        set_rate = getattr(self.speech, "set_rate", None)
+        if set_rate is not None:
+            try:
+                set_rate(self.cfg.voice_rate)
+            except Exception as exc:  # noqa: BLE001 - the voice keeps its old rate
+                self.emit({"event": "error", "message": f"voice rate: {exc}"})
 
     def set_live(self, on: bool) -> None:
         try:
@@ -236,7 +254,8 @@ def run(cfg) -> int:
 
         def capture(timeout):
             # The popup's one sentence: transcribed during the closing pause, ended early once finished.
-            vad = EnergyVAD(end_ms=cfg.live_end_ms, early_ms=cfg.live_early_ms or None)
+            now = bridge.cfg  # follows the ⚡ switch
+            vad = EnergyVAD(end_ms=now.live_end_ms, early_ms=now.live_early_ms or None)
             early = EarlyEnd(transcriber.transcribe, vad) if vad.early_frames else None
             audio = capture_utterance(factory, timeout, lambda: False, vad=vad, early=early)
             if isinstance(audio, bytes) and early is not None:

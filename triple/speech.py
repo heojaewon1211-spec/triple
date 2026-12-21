@@ -92,6 +92,7 @@ class PersistentSpeaker:
             raise ValueError("speaking rate must be between -10 and 10")
         self._popen = popen
         self._script = _PS_LOOP.replace("__RATE__", str(int(rate)))
+        self._stale = False
         self._proc = None
         self._lines: queue.Queue | None = None
         self._lock = threading.Lock()
@@ -101,7 +102,22 @@ class PersistentSpeaker:
         with self._lock:
             self._ensure()
 
+    def set_rate(self, rate: int) -> None:
+        """A new speaking rate, from the next sentence on (the voice process restarts once)."""
+        if not -10 <= int(rate) <= 10:
+            raise ValueError("speaking rate must be between -10 and 10")
+        with self._lock:
+            self._script = _PS_LOOP.replace("__RATE__", str(int(rate)))
+            self._stale = True
+
     def _ensure(self) -> None:
+        if self._stale and self._proc is not None:
+            try:
+                self._proc.kill()
+            except OSError:
+                pass
+            self._proc = None
+        self._stale = False
         if self._proc is not None and self._proc.poll() is None:
             return
         extra = {"creationflags": 0x08000000} if sys.platform == "win32" else {}  # CREATE_NO_WINDOW
@@ -220,6 +236,11 @@ class SpeechQueue:
     def idle(self) -> bool:
         with self._lock:
             return self._pending == 0
+
+    def set_rate(self, rate: int) -> None:
+        set_rate = getattr(self._speaker, "set_rate", None)
+        if set_rate is not None:
+            set_rate(rate)
 
     def close(self) -> None:
         self._closed = True

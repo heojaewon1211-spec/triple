@@ -60,6 +60,17 @@ def write_mode(mode: str, path: str | Path | None = None) -> None:
     _save(data, path)
 
 
+def read_fast(path: str | Path | None = None) -> bool:
+    """The ⚡ switch of the Triple pane: the fastest preset for the mouse and typing."""
+    return _load(path).get("fast") is True
+
+
+def write_fast(on: bool, path: str | Path | None = None) -> None:
+    data = _load(path)
+    data["fast"] = bool(on)
+    _save(data, path)
+
+
 def reset_mode(live: bool, path: str | Path | None = None) -> None:
     """At server start: the server's own flag decides, not a file left from an earlier session."""
     write_mode("drive" if live else "dry", path)
