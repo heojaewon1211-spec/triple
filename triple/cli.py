@@ -160,7 +160,7 @@ def cmd_voice(args) -> int:
             print(f"  - {risk}", file=sys.stderr)
         return 2
     from .guard import Guard
-    from .hearing import HoldHotkey, Recorder, Transcriber
+    from .hearing import HoldHotkey, Recorder, make_transcriber
     from .live import make_live_listener
     from .overlay import make_overlay
     from .screen import Screen
@@ -214,7 +214,7 @@ def cmd_voice(args) -> int:
     if hasattr(speaker, "warm"):
         threading.Thread(target=speaker.warm, daemon=True).start()  # first word without start-up delay
     speech = SpeechQueue(speaker)
-    transcriber = Transcriber(cfg.voice_model, cfg.voice_language)
+    transcriber = make_transcriber(cfg)
     recorder = Recorder(keep_open=True)  # open between presses: the first syllable is never cut
     loop = VoiceLoop(cfg, session, recorder, transcriber, speech, overlay, guard)
     # Live mode: the mic stays open; Triple's own speech raises the bar for barging in.
@@ -281,8 +281,23 @@ def cmd_voice(args) -> int:
     if talker is not None:
         threading.Thread(target=talker.warm, daemon=True).start()
     overlay.set_state("thinking")
-    overlay.status("음성 인식 모델을 불러오는 중 (처음 한 번은 내려받아요)")
-    transcriber.load()
+    overlay.status("음성 인식 모델을 불러오는 중")
+    from .hearing import load_with_notice
+
+    def tell(message: str) -> None:
+        overlay.status(message)
+        print(f"[triple] {message}", file=sys.stderr, flush=True)
+
+    load_with_notice(transcriber, tell)
+
+    def tell_update() -> None:
+        from .updates import update_notice
+
+        notice = update_notice(cfg)
+        if notice:
+            print(f"[triple] {notice}", file=sys.stderr, flush=True)
+
+    threading.Thread(target=tell_update, daemon=True).start()
     from .live import tune_partials
 
     tune_partials(loop.listener, transcriber, cfg)
@@ -345,6 +360,17 @@ def cmd_bench(args) -> int:
     return 0 if all(r["ok"] for r in rows) else 1
 
 
+def cmd_config(args) -> int:
+    from .config import open_config
+
+    if args.path:
+        print(default_config_path())
+        return 0
+    path = open_config()
+    print(f"[triple] settings: {path} (restart Triple after saving)")
+    return 0
+
+
 def cmd_doctor(args) -> int:
     if getattr(args, "json", False):
         import json
@@ -367,6 +393,12 @@ def cmd_doctor(args) -> int:
 
     print(f"triple {__version__}")
     check("config", lambda: str(default_config_path()) if default_config_path().exists() else "defaults (no file)")
+
+    def update():
+        from .updates import update_notice
+
+        return update_notice(load_config(None)) or f"{__version__} is the latest"
+    check("version", update)
 
     def screen():
         from .screen import Screen
@@ -401,9 +433,27 @@ def cmd_doctor(args) -> int:
             out = subprocess.run([ant, "auth", "status"], capture_output=True, text=True, timeout=20).stdout
             if "(active) *" in out:
                 return "signed in with `ant auth login`"
-        raise RuntimeError("none found: run `ant auth login` or set ANTHROPIC_API_KEY")
+        return None
 
-    check("Claude credentials", creds)
+    def claude_code():
+        import shutil
+
+        path = shutil.which("claude")
+        if not path:
+            raise RuntimeError("not found: install Claude Code, run `claude` once and sign in with your Claude plan")
+        return path
+
+    # Voice, the Claude app and the MCP server run on your Claude plan through Claude Code.
+    check("Claude Code (voice, Claude app)", claude_code)
+    # Only `triple run` and `triple daemon` use the Claude API: a missing key is a note, not a failure.
+    try:
+        how = creds()
+    except Exception:  # noqa: BLE001 - `ant` misbehaving is no reason to fail the doctor
+        how = None
+    if how:
+        print(f"  ok   Claude API key: {how}")
+    else:
+        print("  --   Claude API key: not set (only `triple run` and `triple daemon` need one: `ant auth login`)")
     return 0 if ok else 1
 
 
@@ -462,6 +512,10 @@ def main(argv: list[str] | None = None) -> int:
     p_bench.add_argument("--repeat", type=int, default=5)
     p_bench.add_argument("--json", action="store_true")
     p_bench.set_defaults(fn=cmd_bench)
+
+    p_cfg = sub.add_parser("config", help="open the settings file (made with every setting explained, all off)")
+    p_cfg.add_argument("--path", action="store_true", help="only print where the settings file is")
+    p_cfg.set_defaults(fn=cmd_config)
 
     p_doc = sub.add_parser("doctor", help="check this machine")
     p_doc.add_argument("--json", action="store_true", help="machine-readable readiness for the Triple pane")

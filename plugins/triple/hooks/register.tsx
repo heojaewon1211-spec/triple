@@ -107,6 +107,21 @@ async function choosePython($: $T, which: 'venv' | 'system'): Promise<boolean> {
   return true
 }
 
+// 설정: Triple's settings file in Notepad, made the first time with every setting explained and off.
+async function openSettings($: $T) {
+  const one = await findPython($)
+  if (!one) {
+    await update($, note, () => '먼저 Triple이 쓸 Python을 고르세요 (/triple-python).')
+    return
+  }
+  try {
+    const r = await $.process.run(runPy(one, '-m', 'triple', 'config'), { cwd: one.cwd, timeoutMs: 20000 })
+    await update($, note, () => (r.exitCode === 0 ? '설정 파일을 열었어요. 저장한 뒤 라이브를 껐다 켜세요.' : '설정 파일을 열지 못했어요.'))
+  } catch {
+    await update($, note, () => '설정 파일을 열지 못했어요.')
+  }
+}
+
 async function readMode($: $T) {
   const one = await findPython($)
   if (!one) return
@@ -204,6 +219,9 @@ async function onBridge($: $T, line: string) {
     await addHistory($, { kind: 'note', text: '멈춤' })
     await update($, state, () => 'stopped')
     if (running) void $.turn.abort({ turnId: running }).catch(() => undefined)
+  } else if (ev.event === 'note' && typeof ev.message === 'string') {
+    // Progress worth seeing, such as the speech model's first download, and when it is ready.
+    await update($, note, () => ev.message)
   } else if (ev.event === 'error') {
     await update($, note, () => String(ev.message ?? ''))
     if (String(ev.message ?? '').includes('microphone')) await update($, live, () => false)
@@ -553,6 +571,7 @@ export const register: Register = on => {
               {m === id ? `● ${label}` : label}
             </Button>
           ))}
+          <Button key="settings" onPress={() => openSettings($)}>설정</Button>
         </Box>
 
         <Box flexDirection="column">

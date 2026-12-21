@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.0
+
+- **Hears "트리플" better:** Whisper is told Triple's words (an example call, the site and app names, your
+  `[shortcuts]`). On 14 spoken commands through live listening, 10 reached Claude instead of 7; request
+  errors fell from 58% to 27%; noise, silence and talk not meant for Triple still gave no call.
+  `voice_hint = false` turns it off.
+- **First run says what it is doing:** while the speech model downloads (about 460 MB, once), the pane
+  and `triple voice` say so, and again when it is ready.
+- **Settings without hunting for a file:** `triple config` (Start menu: **Triple Settings**, pane: **설정**)
+  makes the settings file with every setting explained and opens it in Notepad.
+- **Update notice:** when a newer Triple is out, the pane, `triple voice` and `triple doctor` say so (one
+  request to GitHub a day at most; `check_updates = false` turns it off).
+- **`triple doctor`:** checks Claude Code, which voice and the Claude app use; a missing API key (only for
+  `triple run`) is a note, no longer a FAIL at the end of every setup.
+- **Future-proof screenshots:** uses `mss.MSS` where it exists (the old name is deprecated and will be
+  removed); the tests pass with deprecation warnings as errors on Python 3.13 and 3.14.
+
 ## 0.1.2
 
 - **Any Python 3.10 or newer:** `Setup-Venv.cmd` uses the Python you already have (3.11 first, then 3.12 to

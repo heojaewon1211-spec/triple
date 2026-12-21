@@ -241,8 +241,9 @@ class Transcriber:
     """Local Whisper (faster-whisper). The model loads on first use; `small` is about 460 MB once."""
 
     def __init__(self, model: str = "small", language: str = "ko", factory=_whisper, to_audio=_pcm_to_float,
-                 cpu_factory=_cpu_whisper) -> None:
+                 cpu_factory=_cpu_whisper, prompt: str | None = None) -> None:
         self.model_name, self.language = model, language
+        self.prompt = prompt  # Triple's words, so Whisper writes "트리플" and app names right more often
         self._factory, self._to_audio, self._cpu_factory = factory, to_audio, cpu_factory
         self._on_cpu = False
         self._model = None
@@ -286,7 +287,7 @@ class Transcriber:
         # Whisper's own VAD stays on: it turns coughs, typing and music into nothing, not invented words.
         segments, _info = self._model.transcribe(self._to_audio(audio), language=self.language, beam_size=1,
                                                  vad_filter=True, without_timestamps=True,
-                                                 condition_on_previous_text=False)
+                                                 condition_on_previous_text=False, initial_prompt=self.prompt)
         return list(segments)
 
     @staticmethod
@@ -296,3 +297,53 @@ class Transcriber:
         no_speech = getattr(seg, "no_speech_prob", 0.0) or 0.0
         logprob = getattr(seg, "avg_logprob", 0.0) or 0.0
         return not (no_speech > 0.6 and logprob < -1.0)
+
+
+# The words Triple hears most. Measured on spoken Korean commands (scripts/voice_check.py, 0.2.0): with this
+# prompt "트리플" was recognised in 12 of 14 requests instead of 9, request errors fell from 58% to 27%, and
+# noise, silence and talk not meant for Triple still gave no call (Whisper's own voice filter stays on).
+_VOCABULARY = ("메모장", "계산기", "탐색기", "설정", "크롬", "엣지", "카카오톡", "스크롤", "새 탭", "복사",
+               "붙여넣기", "되돌리기", "새로고침")
+
+
+def voice_prompt(cfg) -> str | None:
+    """Whisper's initial prompt: an example call and the names Triple knows, your [shortcuts] included."""
+    if not getattr(cfg, "voice_hint", True) or not str(cfg.voice_language).lower().startswith("ko"):
+        return None
+    names = list(dict.fromkeys([*getattr(cfg, "shortcuts", {}), *_VOCABULARY]))
+    return "트리플, 메모장 열어줘. " + ", ".join(names) + "."
+
+
+def make_transcriber(cfg) -> "Transcriber":
+    """The Transcriber as configured: model, language and Triple's words."""
+    return Transcriber(cfg.voice_model, cfg.voice_language, prompt=voice_prompt(cfg))
+
+
+_MODEL_MB = {"tiny": 75, "base": 145, "small": 460, "medium": 1500, "large-v3": 3100, "turbo": 1600}
+
+
+def model_cached(name: str) -> bool:
+    """Is this Whisper model already on this PC (no download needed)?"""
+    try:
+        from faster_whisper.utils import download_model
+
+        download_model(name, local_files_only=True)
+        return True
+    except Exception:  # noqa: BLE001 - not cached, or faster-whisper missing: loading will tell
+        return False
+
+
+def load_with_notice(transcriber, notify: Callable[[str], None], cached: Callable[[], bool] | None = None) -> None:
+    """Load the model; the first time, say that it is being downloaded (it takes a minute or two)."""
+    name = getattr(transcriber, "model_name", "small")
+    first = not (cached or (lambda: model_cached(name)))()
+    if first:
+        size = _MODEL_MB.get(name)
+        notify(f"음성 모델을 처음 받는 중이에요 ({f'약 {size}MB, ' if size else ''}처음 한 번만, 1~2분)…")
+    try:
+        transcriber.load()
+    except Exception as exc:
+        notify(f"음성 모델을 받지 못했어요: {exc}")
+        raise
+    if first:
+        notify("음성 모델 준비됐어요.")

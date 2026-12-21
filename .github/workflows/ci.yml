@@ -111,9 +111,10 @@ jobs:
           & $py -I -m triple --version; if ($LASTEXITCODE) { throw "python -m triple" }
           & $py -I -c "import faster_whisper, sounddevice, mcp, tkinter, uiautomation; print('extras ok')"; if ($LASTEXITCODE) { throw "extras" }
           & "C:\Program Files\Triple\bin\triple.cmd" --version; if ($LASTEXITCODE) { throw "bin\triple.cmd" }
+          & "C:\Program Files\Triple\bin\triple.cmd" config --path; if ($LASTEXITCODE) { throw "triple config" }
           $env:TRIPLE_PYTHON = $py
           cmd /d /c plugins\triple\mcp_launch.cmd --version; if ($LASTEXITCODE) { throw "the plugin's launcher" }
-          foreach ($f in "Triple.cmd", "Triple-Live.cmd", "Triple-Fastest.cmd", "Triple-Check.cmd", "Getting-Started-ko.txt") {
+          foreach ($f in "Triple.cmd", "Triple-Live.cmd", "Triple-Fastest.cmd", "Triple-Check.cmd", "Triple-Settings.cmd", "Getting-Started-ko.txt") {
             if (-not (Test-Path "C:\Program Files\Triple\$f")) { throw "missing $f" }
           }
           if (-not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Triple\Triple (Preview).lnk")) { throw "no Start menu shortcut" }

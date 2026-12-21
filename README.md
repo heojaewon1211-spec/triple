@@ -325,7 +325,7 @@ virtual machine or a user account with minimal privileges.
 
 ## Configuration
 
-`%APPDATA%\triple\config.toml` (see [`config.example.toml`](config.example.toml)). CLI flags override it.
+`%APPDATA%\triple\config.toml` (`triple config` creates it with every setting explained and opens it; template: [`triple/config.example.toml`](triple/config.example.toml)). CLI flags override it.
 
 ## MCP server
 
