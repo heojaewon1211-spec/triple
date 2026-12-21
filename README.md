@@ -17,6 +17,10 @@ It brings together three ideas, hence the name:
 Triple is an independent project. It is not affiliated with OpenAI or the Freefall project, and it
 contains no code from either.
 
+What you get: voice in and out (`triple voice`, or inside the Claude app), a Triple pane beside the chat,
+four modes (미리보기 dry run, 실행 drive, 백그라운드 background, 안내 guide), and all of it on your own Claude
+plan, with no API key.
+
 ## The Triple pane inside Claude
 
 Triple also lives inside the Claude app (Claude Code in the desktop app's Code tab, or the terminal), as a
@@ -88,10 +92,10 @@ the background. So you can keep talking while it works:
 Requires Windows 10 2004 or later and Python 3.10+.
 
 ```powershell
-git clone https://github.com/<you>/triple.git
+git clone https://github.com/heojaewon1211-spec/triple.git
 cd triple
 py -3 -m venv .venv
-.\.venv\Scripts\pip install -e ".[mcp]"
+.\.venv\Scripts\pip install -e ".[mcp,voice,windows]"
 .\.venv\Scripts\triple doctor
 ```
 
@@ -111,8 +115,9 @@ and always-on listening are what `triple voice` adds.
 
 Claude then uses Triple's tools (`screenshot`, `zoom`, `click`, `type_text`, `press_key`, `scroll`,
 `drag`, `annotate`, `confirm`, ...). Each action still goes through the safety gate, the Esc Esc stop,
-the takeover pause and the overlay. The server starts as a **dry run**; to let it really act, add
-`"--live"` to `args` in `.mcp.json` and restart the session.
+the takeover pause and the overlay. The server starts as a **dry run** every session; to let it really
+act, pick 실행 in the Triple pane (confirmed once on screen), or add `"--live"` to `args` in `.mcp.json` and
+restart the session.
 
 ## Voice: `triple voice`
 
