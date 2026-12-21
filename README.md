@@ -132,12 +132,13 @@ the background. So you can keep talking while it works:
 
 ## Install
 
-Requires Windows 10 2004 or later and Python 3.10+.
+Requires Windows 10 2004 or later and Python 3.10+ (3.11 recommended; `.python-version` pins it).
+Or double-click `Setup-Venv.cmd`, which makes `.venv` with Python 3.11 (installing 3.11 with winget if it is missing) and installs everything below.
 
 ```powershell
 git clone https://github.com/heojaewon1211-spec/triple.git
 cd triple
-py -3 -m venv .venv
+py -3.11 -m venv .venv
 .\.venv\Scripts\pip install -e ".[mcp,voice,windows]"
 .\.venv\Scripts\triple doctor
 ```
