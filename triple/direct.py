@@ -151,6 +151,43 @@ class DirectTools:
         except Exception:  # noqa: BLE001 - no way to watch the screen: the fixed pause, as before
             time.sleep(cfg.action_settle_ms / 1000)
 
+    _STEP_SETTLES = {"click", "press_key", "press_element", "drag", "scroll"}  # the screen answers these
+    _STOP_ANSWERS = ("Blocked", "Error", "The user declined", "No ", "More than one", "Guide mode")
+
+    def do_steps(self, steps: list) -> str:
+        """Several actions in one call ("click the box, type, press Enter"): one model turn instead of one
+        per action. Each step goes through the same safety gate and Esc Esc as on its own; the first step
+        that is blocked, fails or is stopped ends the run. Between steps that change the screen, Triple
+        waits until it settles, as a person would."""
+        if not isinstance(steps, list) or not steps:
+            return "Error: steps must be a non-empty list of actions"
+        if len(steps) > 20:
+            return "Error: at most 20 steps in one call"
+        actions = {"click": self.click, "move": self.move, "drag": self.drag, "scroll": self.scroll,
+                   "type_text": self.type_text, "press_key": self.press_key, "wait": self.wait,
+                   "wait_for_change": lambda timeout_seconds=10: self.wait_for_change(timeout_seconds),
+                   "press_element": self.press_element, "type_into": self.type_into}
+        lines = []
+        for i, step in enumerate(steps, 1):
+            step = dict(step) if isinstance(step, dict) else {}
+            name = step.pop("action", None)
+            fn = actions.get(name)
+            if fn is None:
+                lines.append(f"{i}. {name}: Error: unknown action (use one of {', '.join(actions)})")
+                break
+            try:
+                result = fn(**step)
+            except TypeError as exc:
+                result = f"Error: {exc}"
+            lines.append(f"{i}. {name}: {result}")
+            if result == STOPPED or str(result).startswith(self._STOP_ANSWERS):
+                if i < len(steps):
+                    lines.append(f"steps {i + 1}-{len(steps)} were not done")
+                break
+            if i < len(steps) and name in self._STEP_SETTLES and self.is_live():
+                self.settle()
+        return "\n".join(lines)
+
     def wait_for_change(self, timeout: float) -> str:
         """Wait until the screen changes, then settles: for a download, a reply, a page that loads."""
         from .screen import wait_for_change

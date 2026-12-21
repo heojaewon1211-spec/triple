@@ -166,6 +166,13 @@ async def drive_notepad(shots: Path) -> None:
             time.sleep(0.5)
             typed = notepad_text()
             report("Korean typed correctly (type_text)", "트리플 type_text 테스트" in typed, repr(typed[:50]))
+            res = await call("do_steps", {"steps": [{"action": "type_text", "text": "do_steps 한 번에 "},
+                                                    {"action": "press_key", "keys": "Return"},
+                                                    {"action": "type_text", "text": "두 줄째"}]})
+            time.sleep(0.5)
+            typed = notepad_text()
+            report("do_steps: several actions in one call", "do_steps 한 번에" in typed and "두 줄째" in typed
+                   and "3. type_text" in text_of(res), repr(typed[-40:]))
 
             res = await call("type_into", {"field": "Text Editor", "text": "type_into 테스트"})
             report("type_into (UI Automation, no pointer)", not missing(res), text_of(res)[:100])
