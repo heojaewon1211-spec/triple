@@ -46,7 +46,9 @@ Buttons, without typing anything:
   too); ●/○ turns live listening on or off; ⚡ turns the fastest preset on or off; ∴ opens the Triple pane.
 - **Above the prompt**, while live listening is on: a band says what Triple is doing, with **끄기**.
 - **The Triple pane**: live on/off, 음성 명령, 답 읽기, ⚡ 가장 빠르게, and the modes.
-- Commands: `/triple` (pane), `/triple-voice` (popup), `/triple-live`, `/triple-fast`, `/triple-mode`.
+- Commands: `/triple` (pane), `/triple-python` (choose the Python without the pane), `/triple-voice` (popup),
+  `/triple-live`, `/triple-fast`, `/triple-mode`. `/triple` says when the pane cannot be drawn (e.g. no desktop
+  window is attached) and the commands still work from the prompt.
 - **⚡ 가장 빠르게** (remembered across sessions): Claude's replies in that chat go to Haiku thinking little
   (subagents keep their model), the end of a sentence is heard after 420 ms, the voice talks faster, and
   Triple's mouse jumps and types quickly from the next action on. Press it again to go back.

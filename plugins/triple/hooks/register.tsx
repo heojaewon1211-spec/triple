@@ -62,7 +62,7 @@ function runPy(one: Py, ...args: string[]): string[] {
   return [...one.argv, '-I', ...args]
 }
 
-async function choosePython($: $T, which: 'venv' | 'system') {
+async function choosePython($: $T, which: 'venv' | 'system'): Promise<boolean> {
   const env = await $.process.hookEnv()
   const root = env.CLAUDE_PROJECT_DIR ?? ''
   const one: Py = which === 'venv' ? { argv: [`${root}\\.venv\\Scripts\\python.exe`], cwd: root } : { argv: ['py', '-3'] }
@@ -73,7 +73,7 @@ async function choosePython($: $T, which: 'venv' | 'system') {
     await update($, note, () => (which === 'venv'
       ? '이 폴더의 .venv에 Triple이 없어요. pip install -e ".[mcp,voice,windows]" 후 다시 누르세요.'
       : '설치된 Python에 Triple이 없어요.'))
-    return
+    return false
   }
   py = one
   await $.store.set('python', JSON.stringify(one))
@@ -81,6 +81,7 @@ async function choosePython($: $T, which: 'venv' | 'system') {
   checking = false
   await checkReadiness($)
   await readMode($)
+  return true
 }
 
 async function readMode($: $T) {
@@ -188,13 +189,18 @@ async function onBridge($: $T, line: string) {
 
 // The 🎙 button: a small popup listens for one sentence, shows it, sends it to the chat as the user's own
 // words, and closes. Escape closes it at any time.
-async function voiceCommand($: $T) {
+async function voiceCommand($: $T): Promise<boolean> {
+  if (!(await findPython($))) {
+    await update($, note, () => '먼저 Triple이 쓸 Python을 고르세요 (/triple-python).')
+    return false
+  }
   await update($, heard, () => '')
   await update($, popup, () => true)
   await update($, state, () => 'listening')
   void $.ui.open({ id: VOICE, title: 'Triple 말하기', focus: true, closeOnEscape: true, placement: 'widget', rows: 6 })
     .catch(() => undefined)
   await send($, 'once')
+  return true
 }
 
 function closePopupSoon($: $T) {
@@ -295,6 +301,7 @@ export const register: Register = on => {
     await $.command.register({ name: 'triple-live', description: 'Turn Triple live listening on or off' })
     await $.command.register({ name: 'triple-voice', description: 'Say one request to Triple now' })
     await $.command.register({ name: 'triple-mode', description: 'Choose how Triple acts: preview, drive, background, guide' })
+    await $.command.register({ name: 'triple-python', description: 'Choose the Python Triple runs on: system (default) or venv' })
     await $.command.register({ name: 'triple-fast', description: 'Turn the fastest preset on or off (Haiku, quick ears, instant mouse)' })
     try {
       if ((await $.store.get('fast')) === '1') await update($, fast, () => true) // remembered across sessions
@@ -332,8 +339,20 @@ export const register: Register = on => {
     return { text: on2 ? 'Triple live listening is on: say "트리플, ...".' : 'Triple live listening is off.' }
   })
   on('command.run', { command: 'triple-voice' }, async $ => {
-    await voiceCommand($)
+    if (!(await voiceCommand($))) {
+      return { text: 'Triple has no Python yet: run /triple-python (or /triple-python venv for this folder\'s .venv) first.' }
+    }
     return { text: 'Triple is listening for one request.' }
+  })
+  // Choosing Python without the pane (it cannot always be drawn): /triple-python [system|venv]
+  on('command.run', { command: 'triple-python' }, async ($, e) => {
+    const which = e.args.trim().toLowerCase() === 'venv' ? 'venv' : 'system'
+    const ok = await choosePython($, which)
+    return {
+      text: ok
+        ? `Triple will use ${which === 'venv' ? "this folder's .venv" : 'the installed Python (py -3)'}.`
+        : `${await read($, note)} Install Triple there first (pip install -e ".[mcp,voice,windows]"), then run /triple-python again.`,
+    }
   })
   on('command.run', { command: 'triple-fast' }, async $ => {
     const on2 = !(await read($, fast))
