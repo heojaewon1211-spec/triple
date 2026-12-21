@@ -9,6 +9,21 @@
 - **Natural voice (opt-in):** `voice_engine = "edge"` reads replies with Microsoft's neural Korean voice
   (ko-KR-SunHiNeural; `voice_name` picks another). Each sentence is sent to Microsoft, so it is off unless
   chosen; offline or on any error the Windows voice reads that sentence.
+  Sentences are fetched ahead while the one before plays, and it works from the MCP server too.
+- **Like a live view of the screen:** after an action Triple watches the screen until it stops changing
+  (a loading page is waited for, a still screen is read in about 0.2 s) instead of a fixed pause, and the
+  new `wait_for_change` returns the moment something has changed and settled.
+- **`do_steps`:** several actions in one call ("click the box, type, press Enter"): one model turn instead
+  of several, every step through the same safety gate and Esc Esc.
+- **Found on a real Windows desktop** (new CI job `windows-e2e`: Claude's tools in live mode on Notepad,
+  a web page in Edge, Paint and File Explorer, read back through UI Automation):
+  - the overlay took the keyboard focus from the user's app, so typing went into the overlay and
+    find/press/type by name searched the overlay; it no longer takes the focus;
+  - control kinds were compared as "Edit"/"Button" while Windows says "EditControl"/"ButtonControl", so a
+    field was not preferred over its label (web forms) and a field labelled like a password was not
+    blacked out in screenshots; fixed;
+  - an item further down a long list (File Explorer) was "not found"; Triple now finds it inside the list
+    and scrolls it into view.
 
 ## 0.2.0
 
