@@ -43,10 +43,13 @@ Buttons, without typing anything:
 
 - **Beside the prompt** (Code tab of the desktop app, or the terminal's fullscreen layout): 🎤 opens a small
   popup that listens for one request, shows what it heard, sends it to the chat and closes (Esc closes it
-  too); ●/○ turns live listening on or off; ∴ opens the Triple pane.
+  too); ●/○ turns live listening on or off; ⚡ turns the fastest preset on or off; ∴ opens the Triple pane.
 - **Above the prompt**, while live listening is on: a band says what Triple is doing, with **끄기**.
-- **The Triple pane**: live on/off, 음성 명령, 답 읽기, and the modes.
-- Commands: `/triple` (pane), `/triple-voice` (popup), `/triple-live`, `/triple-mode` (asks which mode).
+- **The Triple pane**: live on/off, 음성 명령, 답 읽기, ⚡ 가장 빠르게, and the modes.
+- Commands: `/triple` (pane), `/triple-voice` (popup), `/triple-live`, `/triple-fast`, `/triple-mode`.
+- **⚡ 가장 빠르게** (remembered across sessions): Claude's replies in that chat go to Haiku thinking little
+  (subagents keep their model), the end of a sentence is heard after 420 ms, the voice talks faster, and
+  Triple's mouse jumps and types quickly from the next action on. Press it again to go back.
 
 The first time, press **이 폴더의 .venv** (or **설치된 Python**) in the pane: it runs no Python before
 you pick one, and runs it isolated (`-I`). The pane then runs `python -m triple bridge` for the microphone

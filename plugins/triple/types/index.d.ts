@@ -11,6 +11,7 @@ declare module 'claude-code' {
       ready: string
       heard: string
       popup: boolean
+      fast: boolean
       history: Shaped<Entry[]>
     }
   }

@@ -265,6 +265,23 @@ class DirectTools:
         self._approved = mode
         return mode
 
+    def _apply_speed(self, rt) -> None:
+        """The Triple pane's ⚡ switch: the fastest preset's mouse and typing, read before each action."""
+        if self._mode_file is None:
+            return
+        from .actions import MOUSE_SPEEDS
+        from .config import fastest
+        from .runtime import read_fast
+
+        cfg = fastest(self.cfg) if read_fast(self._mode_file) else self.cfg
+        move = MOUSE_SPEEDS[cfg.mouse_speed]
+        if hasattr(rt.executor, "move_seconds"):
+            rt.executor.move_seconds = move
+        if hasattr(rt.executor, "type_delay"):
+            rt.executor.type_delay = cfg.type_delay_ms / 1000
+        if hasattr(rt.overlay, "flight_seconds"):
+            rt.overlay.flight_seconds = move
+
     def is_live(self) -> bool:
         return self.mode() in ("drive", "background")
 
@@ -307,6 +324,7 @@ class DirectTools:
             return STOPPED
         if mode == "background" and (name in _POINTER_ACTIONS or name in ("type", "key", "hold_key")):
             return self._background(name, params)
+        self._apply_speed(rt)
         try:
             return rt.executor.run(name, params)
         except ActionError as exc:

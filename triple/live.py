@@ -97,6 +97,7 @@ class EnergyVAD:
                  pre_ms: int = 300, max_s: float = 30, calibrate_ms: int = 300, echo_start_ms: int = 400,
                  echo: Callable[[], bool] = lambda: False, early_ms: int | None = None) -> None:
         self.frame_bytes = rate * frame_ms // 1000 * 2
+        self.frame_ms = frame_ms
         self.start_frames = max(1, start_ms // frame_ms)
         # While Triple speaks, a barge-in must also last longer: a clap, a key or an echo peak is not one.
         self.echo_start_frames = max(self.start_frames, echo_start_ms // frame_ms)
@@ -118,6 +119,12 @@ class EnergyVAD:
         self._quiet = 0
         self._speech: list[bytes] | None = None
         self._seen = 0
+
+    def set_timing(self, end_ms: int, early_ms: int | None) -> None:
+        """Change the end-of-speech pause (and the early words) while listening: the ⚡ switch."""
+        self.end_frames = max(1, end_ms // self.frame_ms)
+        early = max(1, early_ms // self.frame_ms) if early_ms else 0
+        self.early_frames = early if early < self.end_frames else 0
 
     def request_end(self, seq: int) -> None:
         """End the utterance now, if the pause `seq` is still going on (safe from any thread)."""
