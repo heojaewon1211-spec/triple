@@ -399,6 +399,18 @@ def cmd_autostart(args) -> int:
     return 0
 
 
+def cmd_report(args) -> int:
+    from .config import _open_in_editor
+    from .report import write_report
+
+    print("[triple] making the report (the check and a speed test take a minute)...", file=sys.stderr)
+    path = write_report(bench=not args.no_bench)
+    print(f"[triple] report: {path}")
+    if not args.no_open:
+        _open_in_editor(path)
+    return 0
+
+
 def cmd_config(args) -> int:
     from .config import open_config
 
@@ -557,6 +569,11 @@ def main(argv: list[str] | None = None) -> int:
     p_auto.add_argument("--live", action="store_true", help="start acting (default: preview)")
     p_auto.set_defaults(fn=cmd_autostart)
 
+    p_rep = sub.add_parser("report", help="one file with the check, speeds, settings and log, to share when asking for help")
+    p_rep.add_argument("--no-open", action="store_true", help="do not open it in Notepad")
+    p_rep.add_argument("--no-bench", action="store_true", help="leave out the speed test (it loads the speech model)")
+    p_rep.set_defaults(fn=cmd_report)
+
     p_cfg = sub.add_parser("config", help="open the settings file (made with every setting explained, all off)")
     p_cfg.add_argument("--path", action="store_true", help="only print where the settings file is")
     p_cfg.set_defaults(fn=cmd_config)
@@ -567,6 +584,11 @@ def main(argv: list[str] | None = None) -> int:
     p_doc.set_defaults(fn=cmd_doctor)
 
     args = parser.parse_args(argv)
+    name = getattr(args.fn, "__name__", "")
+    if name in ("cmd_voice", "cmd_mcp", "cmd_bridge", "cmd_daemon", "cmd_run"):
+        from .logs import start_log
+
+        start_log(name[4:])  # what it says on the console also goes to the log file
     return args.fn(args)
 
 

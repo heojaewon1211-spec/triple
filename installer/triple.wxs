@@ -46,12 +46,20 @@
     </Component>
 
     <Component Id="Shortcuts" Directory="MENUDIR">
+      <!-- 0.2.3: no console window; the tray icon (and the log, triple report) take its place. -->
       <Shortcut Id="ShortcutPreview" Name="Triple (Preview)" Description="Listens; shows what it would do, clicks nothing"
-                Target="[INSTALLFOLDER]Triple.cmd" WorkingDirectory="INSTALLFOLDER" Icon="triple.ico" />
+                Target="[PYTHONDIR]pythonw.exe" Arguments="-I -m triple voice --always"
+                WorkingDirectory="INSTALLFOLDER" Icon="triple.ico" />
       <Shortcut Id="ShortcutLive" Name="Triple Live" Description="Listens and really clicks and types"
-                Target="[INSTALLFOLDER]Triple-Live.cmd" WorkingDirectory="INSTALLFOLDER" Icon="triple.ico" />
+                Target="[PYTHONDIR]pythonw.exe" Arguments="-I -m triple voice --always --live"
+                WorkingDirectory="INSTALLFOLDER" Icon="triple.ico" />
       <Shortcut Id="ShortcutFastest" Name="Triple Fastest" Description="Acts on the fastest settings"
-                Target="[INSTALLFOLDER]Triple-Fastest.cmd" WorkingDirectory="INSTALLFOLDER" Icon="triple.ico" />
+                Target="[PYTHONDIR]pythonw.exe" Arguments="-I -m triple voice --always --live --fastest"
+                WorkingDirectory="INSTALLFOLDER" Icon="triple.ico" />
+      <Shortcut Id="ShortcutConsole" Name="Triple (console)" Description="Preview, with its messages in a console window"
+                Target="[INSTALLFOLDER]Triple.cmd" WorkingDirectory="INSTALLFOLDER" Icon="triple.ico" />
+      <Shortcut Id="ShortcutReport" Name="Triple Report" Description="A file with the check, speeds and log, to share when asking for help"
+                Target="[INSTALLFOLDER]Triple-Report.cmd" WorkingDirectory="INSTALLFOLDER" Icon="triple.ico" />
       <Shortcut Id="ShortcutCheck" Name="Triple Check" Description="Is this PC ready for Triple?"
                 Target="[INSTALLFOLDER]Triple-Check.cmd" WorkingDirectory="INSTALLFOLDER" Icon="triple.ico" />
       <Shortcut Id="ShortcutSettings" Name="Triple Settings" Description="Open Triple's settings in Notepad"

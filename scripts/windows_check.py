@@ -540,7 +540,12 @@ def check_tray_and_autostart() -> None:
 
 @guarded("CLI")
 def check_cli() -> None:
-    for args in (["--version"], ["config", "--path"], ["doctor"]):
+    from triple.logs import log_path
+
+    log = log_path()
+    text = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
+    report("log file (the MCP server wrote to it)", "started (mcp)" in text, str(log))
+    for args in (["--version"], ["config", "--path"], ["doctor"], ["report", "--no-open", "--no-bench"]):
         r = subprocess.run([sys.executable, "-m", "triple", *args], capture_output=True, text=True,
                            encoding="utf-8", timeout=120)
         out = (r.stdout + r.stderr).strip().splitlines()

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.3
+
+- **A log file:** what Triple says on its console also goes to `%LOCALAPPDATA%\triple\triple.log`, with
+  times (voice, the MCP server, the pane's bridge, run, daemon). It is what tells what happened when
+  Triple runs with no console.
+- **`triple report`** (Start menu: **Triple Report**): one file with the version, Windows and Python, the
+  check, a speed test, the settings and the end of the log, opened in Notepad. Nothing is sent anywhere;
+  share it when asking for help.
+- **No console window:** the Start menu's Triple (Preview), Triple Live and Triple Fastest start with only
+  the tray icon; **Triple (console)** keeps the window for those who want its messages.
+
 ## 0.2.2
 
 - **Every password field masked:** Windows itself finds them (UI Automation FindAll on every visible
