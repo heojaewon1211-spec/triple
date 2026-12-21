@@ -182,6 +182,15 @@ async def drive_notepad(shots: Path) -> None:
             report("Notepad really has the text", "type_text 테스트" in text or "type_into 테스트" in text,
                    repr(text[:80]))
 
+            import uiautomation as auto
+
+            asking = asyncio.create_task(call("confirm", {"action": "점검: 아무것도 하지 않음"}))
+            await asyncio.sleep(1.5)
+            front = auto.GetForegroundControl().ClassName
+            res = await asking
+            report("confirmation card leaves the focus in the app", front == "Notepad", front)
+            report("confirmation with no click declines", "declined" in text_of(res).lower()
+                   or "not approved" in text_of(res).lower(), text_of(res)[:80])
             res = await call("wait_for_change", {"timeout_seconds": 1})
             report("wait_for_change", "nothing changed" in text_of(res) or "settled" in text_of(res),
                    text_of(res)[:80])
@@ -216,6 +225,8 @@ PAGE = """<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>트�
 <button id="go" onclick="document.title='받음: '+document.getElementById('q').value;
 document.getElementById('out').textContent='받음: '+document.getElementById('q').value">보내기</button>
 <p id="out"></p><a href="#done" onclick="document.title='링크 눌림'">다음 페이지</a>
+<p><label for="pw">비밀번호</label> <input id="pw" type="password" value="secret-1234"
+ style="font-size:28px;width:360px;height:48px;background:#ffffff"></p>
 </body></html>"""
 
 
@@ -281,8 +292,23 @@ async def drive_website(shots: Path) -> None:
             res = await session.call_tool("screenshot", {})
             if kinds(res) == ["image"]:
                 import base64
+                import io
 
-                (shots / "4-website-after.png").write_bytes(base64.b64decode(res.content[0].data))
+                from PIL import Image
+
+                raw = base64.b64decode(res.content[0].data)
+                (shots / "4-website-after.png").write_bytes(raw)
+                pw = await session.call_tool("find_element", {"text": "비밀번호"})
+                spots = [(float(a), float(b)) for a, b in
+                         re.findall(r"\(Edit\) at \((\d+(?:\.\d+)?),\s*(\d+(?:\.\d+)?)\)", text_of(pw))]
+                if spots:
+                    img = Image.open(io.BytesIO(raw)).convert("L")
+                    x, y = spots[0]
+                    dark = max(img.getpixel((int(x) + dx, int(y))) for dx in (-60, -20, 0, 20, 60))
+                    report("web: a password field is blacked out for Claude", dark < 30,
+                           f"brightest of 5 points in the field: {dark}")
+                else:
+                    report("web: a password field is blacked out for Claude", False, text_of(pw)[:100])
     finally:
         proc.kill()
 

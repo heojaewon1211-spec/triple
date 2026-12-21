@@ -99,7 +99,10 @@ def privacy_mask(img: Image.Image, geo, cfg, uia) -> Image.Image:
         img = mask_outside(img, [front[1]], geo)
     if cfg.mask_passwords and uia is not None:
         try:
-            rects = [e.rect for e in uia.elements_in_windows() if looks_like_password(e)]
+            if hasattr(uia, "password_rects"):  # Windows finds every one itself
+                rects = uia.password_rects()
+            else:
+                rects = [e.rect for e in uia.elements_in_windows() if looks_like_password(e)]
         except Exception:  # noqa: BLE001 - cannot see where the passwords are: show nothing
             return black
         img = mask_rects(img, rects, geo)
@@ -239,6 +242,41 @@ class WindowsUIA:
             if containers >= max_lists:
                 break
         return found
+
+    @_com
+    def password_rects(self, max_windows: int = 10) -> list[Rect]:
+        """Every password field (flagged, or a text field labelled like one) in the visible windows, found
+        by UI Automation itself (FindAll): no cap on how many elements a window has, unlike a walk."""
+        auto = self.auto
+        core = auto._AutomationClient.instance().IUIAutomation
+        cond = core.CreateOrCondition(
+            core.CreatePropertyCondition(auto.PropertyId.IsPasswordProperty, True),
+            core.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, auto.ControlType.EditControl))
+        descendants = 4  # TreeScope_Descendants
+        rects: list[Rect] = []
+        for win in self.auto.GetRootControl().GetChildren()[:max_windows * 3]:
+            try:
+                if win.IsOffscreen:
+                    continue
+                found = win.Element.FindAll(descendants, cond)
+            except Exception:  # noqa: BLE001 - a window that went away
+                continue
+            for i in range(found.Length):
+                try:
+                    e = found.GetElement(i)
+                    r = e.CurrentBoundingRectangle
+                    rect = (r.left, r.top, r.right, r.bottom)
+                    if rect[2] <= rect[0] or rect[3] <= rect[1]:
+                        continue
+                    kind = "Edit" if e.CurrentControlType == auto.ControlType.EditControl else ""
+                    if looks_like_password(Element(e.CurrentName or "", kind, rect, bool(e.CurrentIsPassword))):
+                        rects.append(rect)
+                except Exception:  # noqa: BLE001 - an element that vanished meanwhile
+                    continue
+            max_windows -= 1
+            if max_windows <= 0:
+                break
+        return rects
 
     @_com
     def elements_in_windows(self, max_windows: int = 10, per_window: int = 300) -> list[Element]:
