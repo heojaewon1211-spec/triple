@@ -351,7 +351,9 @@ export const register: Register = on => {
     return {
       text: ok
         ? `Triple will use ${which === 'venv' ? "this folder's .venv" : 'the installed Python (py -3)'}.`
-        : `${await read($, note)} Install Triple there first (pip install -e ".[mcp,voice,windows]"), then run /triple-python again.`,
+        : which === 'venv'
+          ? `Triple is not installed in this folder's .venv (${(await $.process.hookEnv()).CLAUDE_PROJECT_DIR ?? 'no project folder'}). In that folder run: py -3.12 -m venv .venv ; .\\.venv\\Scripts\\python -m pip install -e ".[mcp,voice,windows]" ; then /triple-python venv again.`
+          : 'Triple is not installed for py -3. Install it (pip install -e ".[mcp,voice,windows]"), then run /triple-python again, or use /triple-python venv.',
     }
   })
   on('command.run', { command: 'triple-fast' }, async $ => {
