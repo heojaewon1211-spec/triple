@@ -15,6 +15,14 @@ max_type_chars = 1000
 extra_instructions = ""
 speak = false              # true lets the MCP speak tool read updates aloud (or: triple mcp --speak)
 
+# Voice
+voice_model = "small"      # Whisper: base (faster), small, medium (more accurate, slower)
+voice_language = "ko"
+voice_hint = true          # tell Whisper "트리플" and the site/app names: fewer missed calls (see CHANGELOG 0.2.0)
+live_end_ms = 540          # this much quiet ends a sentence
+live_window_seconds = 10   # follow-ups without "트리플" for this long (not while acting)
+check_updates = true       # say when a newer Triple is out (one request to GitHub a day)
+
 # Sites the MCP open_shortcut tool may open, by name. http/https only. Ten are built in (이메일, 지메일,
 # 캘린더, 구글 드라이브, 구글, 네이버, 유튜브, 깃허브, 지도, 번역); lines here add to them or replace one.
 # [shortcuts]

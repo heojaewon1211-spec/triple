@@ -160,7 +160,7 @@ def cmd_voice(args) -> int:
             print(f"  - {risk}", file=sys.stderr)
         return 2
     from .guard import Guard
-    from .hearing import HoldHotkey, Recorder, Transcriber
+    from .hearing import HoldHotkey, Recorder, make_transcriber
     from .live import make_live_listener
     from .overlay import make_overlay
     from .screen import Screen
@@ -214,7 +214,7 @@ def cmd_voice(args) -> int:
     if hasattr(speaker, "warm"):
         threading.Thread(target=speaker.warm, daemon=True).start()  # first word without start-up delay
     speech = SpeechQueue(speaker)
-    transcriber = Transcriber(cfg.voice_model, cfg.voice_language)
+    transcriber = make_transcriber(cfg)
     recorder = Recorder(keep_open=True)  # open between presses: the first syllable is never cut
     loop = VoiceLoop(cfg, session, recorder, transcriber, speech, overlay, guard)
     # Live mode: the mic stays open; Triple's own speech raises the bar for barging in.

@@ -27,7 +27,7 @@ from pathlib import Path
 
 from triple.bridge import Bridge
 from triple.config import load_config
-from triple.hearing import Transcriber
+from triple.hearing import make_transcriber
 from triple.live import Partials, make_live_listener
 from triple.runtime import write_mode
 from triple.speech import SpeechQueue
@@ -89,7 +89,7 @@ def main(argv: list[str] | None = None) -> int:
             pass
 
     cfg = load_config(Path(args.config) if args.config else None)
-    transcriber = Transcriber(cfg.voice_model, cfg.voice_language)
+    transcriber = make_transcriber(cfg)
     started = time.perf_counter()
     transcriber.load()
     print(f"Whisper {cfg.voice_model} ({cfg.voice_language}) ready on {transcriber.device} "

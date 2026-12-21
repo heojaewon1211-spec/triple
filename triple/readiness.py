@@ -145,9 +145,9 @@ def default_bench(cfg, with_claude: bool = False) -> dict[str, Callable[[], obje
 
     steps: dict[str, Callable[[], object]] = {"screenshot + JPEG": capture_jpeg, "voice detector, 2 s of audio": vad_2s}
     try:
-        from .hearing import Transcriber
+        from .hearing import make_transcriber
 
-        whisper = Transcriber(cfg.voice_model, cfg.voice_language)
+        whisper = make_transcriber(cfg)
         whisper.load()
         steps["Whisper, 2 s of audio"] = lambda: whisper.transcribe(speechy)
     except Exception:  # noqa: BLE001 - the voice extra is optional

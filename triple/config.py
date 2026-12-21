@@ -70,6 +70,8 @@ class Config:
     # triple voice: local speech-to-text model and language, and whether replies are read aloud.
     voice_model: str = "small"
     voice_language: str = "ko"
+    # Tell Whisper Triple's words (an example call, the site and app names) so it writes them right more often.
+    voice_hint: bool = True
     voice_speak_replies: bool = True
     # Say a short "네." the moment a request is understood, before Claude's first words arrive.
     voice_ack: bool = True

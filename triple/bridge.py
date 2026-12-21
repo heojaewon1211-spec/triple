@@ -281,13 +281,13 @@ def run(cfg) -> int:
             pass
     emit = json_emitter(lambda line: (sys.stdout.write(line + "\n"), sys.stdout.flush()))
     try:
-        from .hearing import Transcriber, _default_stream
+        from .hearing import _default_stream, make_transcriber
         from .live import EarlyEnd, EnergyVAD, capture_utterance, make_live_listener
         from .speech import SpeechQueue, make_speaker
 
         speaker = make_speaker(cfg.voice_rate)
         speech = SpeechQueue(speaker)
-        transcriber = Transcriber(cfg.voice_model, cfg.voice_language)
+        transcriber = make_transcriber(cfg)
         factory = _default_stream(16000)
 
         def listener(on_start, on_utterance):

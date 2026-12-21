@@ -456,9 +456,9 @@ class DirectTools:
     def preload_voice(self) -> None:
         """Load the speech-to-text model ahead of the first listen (first use downloads it)."""
         if self._transcriber is None:
-            from .hearing import Transcriber
+            from .hearing import make_transcriber
 
-            self._transcriber = Transcriber(self.cfg.voice_model, self.cfg.voice_language)
+            self._transcriber = make_transcriber(self.cfg)
         self._transcriber.load()
 
     def listen(self, timeout_seconds: float = 30) -> str:
