@@ -143,13 +143,15 @@ and run it. It brings its own Python 3.11 with every extra, adds Start menu shor
 Live, Triple Fastest, Triple Check), puts `triple` on PATH and sets `TRIPLE_PYTHON`, which the Claude app's
 plugin uses in any folder. `installer/build-msi.ps1` builds it; CI installs and uninstalls it on every change.
 
-From source: requires Windows 10 2004 or later and Python 3.10+ (3.11 recommended; `.python-version` pins it).
-Or double-click `Setup-Venv.cmd`, which makes `.venv` with Python 3.11 (installing 3.11 with winget if it is missing) and installs everything below.
+From source: requires Windows 10 2004 or later and **Python 3.10 or newer** (3.10 to 3.14 are tested; 3.11 is
+the default in `.python-version`). Or double-click `Setup-Venv.cmd`: it makes `.venv` with the Python you already
+have (3.11 first, then 3.12 to 3.14, then 3.10), installs Python 3.11 with winget only when there is none, makes
+an old `.venv` again if its Python is older than 3.10, and installs everything below.
 
 ```powershell
 git clone https://github.com/heojaewon1211-spec/triple.git
 cd triple
-py -3.11 -m venv .venv
+py -3 -m venv .venv          # any Python 3.10 or newer; py -3.11 to pick one
 .\.venv\Scripts\pip install -e ".[mcp,voice,windows]"
 .\.venv\Scripts\triple doctor
 ```
@@ -367,7 +369,7 @@ It prints what Whisper wrote, what Claude would get, what Triple would say and w
 ```
 
 The plugin's pane has its own tests: `claude plugin test plugins/triple`.
-CI (GitHub Actions) runs the tests on Windows (Python 3.10 to 3.12) and Linux, the MCP check, and builds
+CI (GitHub Actions) runs the tests on Windows (Python 3.10 to 3.14) and Linux (3.10 and 3.14), runs `Setup-Venv.cmd`, the MCP check, and builds
 the wheel on every push and pull request.
 
 ## Release
@@ -379,7 +381,7 @@ the wheel on every push and pull request.
    (Pushing a `v*` tag by hand does the same.) Users can then install a fixed version:
 
 ```powershell
-py -3.11 -m pip install "triple[mcp,voice,windows] @ git+https://github.com/heojaewon1211-spec/triple@v0.2.0"
+py -3 -m pip install "triple[mcp,voice,windows] @ git+https://github.com/heojaewon1211-spec/triple@v0.2.0"
 ```
 
 ## License
