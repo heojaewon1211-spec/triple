@@ -281,8 +281,14 @@ def cmd_voice(args) -> int:
     if talker is not None:
         threading.Thread(target=talker.warm, daemon=True).start()
     overlay.set_state("thinking")
-    overlay.status("음성 인식 모델을 불러오는 중 (처음 한 번은 내려받아요)")
-    transcriber.load()
+    overlay.status("음성 인식 모델을 불러오는 중")
+    from .hearing import load_with_notice
+
+    def tell(message: str) -> None:
+        overlay.status(message)
+        print(f"[triple] {message}", file=sys.stderr, flush=True)
+
+    load_with_notice(transcriber, tell)
     from .live import tune_partials
 
     tune_partials(loop.listener, transcriber, cfg)

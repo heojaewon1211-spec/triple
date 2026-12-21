@@ -339,7 +339,13 @@ def run(cfg) -> int:
             bridge.listener = attach(bridge.on_start, bridge.on_utterance)
 
         def load():
-            transcriber.load()
+            from .hearing import load_with_notice
+
+            try:  # the first time the model is downloaded: the pane says so, and when it is ready
+                load_with_notice(transcriber, lambda message: emit({"event": "note", "message": message}))
+            except Exception as exc:  # noqa: BLE001 - said already; hearing reports it again when used
+                emit({"event": "error", "message": f"speech model: {exc}"})
+                return
             tune_partials(bridge.listener, transcriber, cfg)
 
         threading.Thread(target=load, daemon=True).start()

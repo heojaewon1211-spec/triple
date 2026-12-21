@@ -204,6 +204,9 @@ async function onBridge($: $T, line: string) {
     await addHistory($, { kind: 'note', text: '멈춤' })
     await update($, state, () => 'stopped')
     if (running) void $.turn.abort({ turnId: running }).catch(() => undefined)
+  } else if (ev.event === 'note' && typeof ev.message === 'string') {
+    // Progress worth seeing, such as the speech model's first download, and when it is ready.
+    await update($, note, () => ev.message)
   } else if (ev.event === 'error') {
     await update($, note, () => String(ev.message ?? ''))
     if (String(ev.message ?? '').includes('microphone')) await update($, live, () => false)

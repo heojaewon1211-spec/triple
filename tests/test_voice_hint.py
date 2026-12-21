@@ -45,3 +45,42 @@ def test_no_prompt_sends_none():
 def test_make_transcriber_follows_the_config():
     t = make_transcriber(Config(voice_model="base"))
     assert t.model_name == "base" and t.prompt and "트리플" in t.prompt
+
+
+# first run: the model download is said, not silent ------------------------------------------------
+from triple.hearing import load_with_notice  # noqa: E402
+
+
+class Loads:
+    def __init__(self):
+        self.loaded = False
+
+    def load(self):
+        self.loaded = True
+
+
+def test_a_first_download_is_announced_then_done():
+    said = []
+    t = Loads()
+    load_with_notice(t, said.append, cached=lambda: False)
+    assert t.loaded and len(said) == 2
+    assert "처음" in said[0] and "MB" in said[0] and "준비" in said[1]
+
+
+def test_a_cached_model_loads_quietly():
+    said = []
+    load_with_notice(Loads(), said.append, cached=lambda: True)
+    assert said == []
+
+
+def test_a_failed_download_says_why():
+    said = []
+
+    class Fails:
+        def load(self):
+            raise OSError("no network")
+
+    import pytest
+    with pytest.raises(OSError):
+        load_with_notice(Fails(), said.append, cached=lambda: False)
+    assert "no network" in said[-1]

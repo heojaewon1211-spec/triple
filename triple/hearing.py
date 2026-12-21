@@ -317,3 +317,33 @@ def voice_prompt(cfg) -> str | None:
 def make_transcriber(cfg) -> "Transcriber":
     """The Transcriber as configured: model, language and Triple's words."""
     return Transcriber(cfg.voice_model, cfg.voice_language, prompt=voice_prompt(cfg))
+
+
+_MODEL_MB = {"tiny": 75, "base": 145, "small": 460, "medium": 1500, "large-v3": 3100, "turbo": 1600}
+
+
+def model_cached(name: str) -> bool:
+    """Is this Whisper model already on this PC (no download needed)?"""
+    try:
+        from faster_whisper.utils import download_model
+
+        download_model(name, local_files_only=True)
+        return True
+    except Exception:  # noqa: BLE001 - not cached, or faster-whisper missing: loading will tell
+        return False
+
+
+def load_with_notice(transcriber, notify: Callable[[str], None], cached: Callable[[], bool] | None = None) -> None:
+    """Load the model; the first time, say that it is being downloaded (it takes a minute or two)."""
+    name = getattr(transcriber, "model_name", "small")
+    first = not (cached or (lambda: model_cached(name)))()
+    if first:
+        size = _MODEL_MB.get(name)
+        notify(f"음성 모델을 처음 받는 중이에요 ({f'약 {size}MB, ' if size else ''}처음 한 번만, 1~2분)…")
+    try:
+        transcriber.load()
+    except Exception as exc:
+        notify(f"음성 모델을 받지 못했어요: {exc}")
+        raise
+    if first:
+        notify("음성 모델 준비됐어요.")

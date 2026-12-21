@@ -323,3 +323,17 @@ test('without TRIPLE_PYTHON, 설치된 Python is py -3', async ($, on) => {
     runFor = undefined
   }
 })
+
+test('the pane says when the speech model is downloaded the first time', async ($, on) => {
+  engine(on, ['{"event":"note","message":"음성 모델을 처음 받는 중이에요 (약 460MB, 처음 한 번만, 1~2분)…"}'], [], [], true, [], false)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'live' })
+  let line: any
+  for (let i = 0; i < 100 && !line; i++) {
+    await settle()
+    line = await ui.find({ type: 'Text', text: /음성 모델을 처음 받는 중/ })
+  }
+  expect(line?.text).toContain('460MB')
+  await ui.unmount()
+})
