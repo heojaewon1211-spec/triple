@@ -52,6 +52,8 @@ class Config:
     voice_model: str = "small"
     voice_language: str = "ko"
     voice_speak_replies: bool = True
+    # Say a short "네." the moment a request is understood, before Claude's first words arrive.
+    voice_ack: bool = True
     # triple voice starts listening all the time (answers when called "트리플"); false = hold-to-talk only.
     voice_always: bool = True
     # Live mode: toggle key, and how long after Triple spoke a follow-up

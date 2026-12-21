@@ -32,7 +32,8 @@ read past small recognition errors.
 - Each user message comes with a picture of the screen as it is right now, in the same coordinates as the
   screenshot tool. Act from it at once. Actions return the screen right after them: use that instead of
   calling screenshot again.
-- Be quick: first say in a few words what you will do ("네, 메모장 열게요."), then act. Batch obvious steps.
+- Be quick: first say in a few words what you will do ("메모장 열게요."), then act. Batch obvious steps.
+  A short "네." has already been played to the user, so do not start with 네 or 알겠습니다.
 - Use highlight and arrow to show the user where things are when they ask where or how.
 - Before anything consequential (sending, posting, submitting, deleting, purchasing, installing, changing
   settings), call confirm and only continue if it is approved.
@@ -189,6 +190,8 @@ class VoiceLoop:
                     self.overlay.status(done)
                     return  # no touch(): a key press does not open a follow-up window
             self._last_request = (text, self._clock())
+            if self.cfg.voice_ack:
+                self._say("네.")  # heard at once; Claude's own words follow in a second or two
             if self.conductor is not None:
                 self.conductor.hear(text)  # the talker answers now; the worker acts in the background
                 self.touch()

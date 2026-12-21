@@ -312,3 +312,42 @@ def test_the_talker_is_asked_to_lead_with_the_control_line():
     from triple.duplex import TALKER_PROMPT
 
     assert "first line" in TALKER_PROMPT
+
+
+def test_a_request_is_acknowledged_out_loud_before_claude_answers():
+    from triple.config import Config
+    from triple.guard import Guard
+    from triple.voice import VoiceLoop
+
+    speech, order = Speech(), []
+    speech.say = lambda s: order.append(("say", s))
+    cond = type("C", (), {"busy": False, "hear": lambda self, t: order.append(("hear", t)),
+                          "stop_all": lambda self: None})()
+    loop = VoiceLoop(Config(), Session(), None, None, speech, Pill(), Guard(), run_async=lambda fn: fn())
+    loop.conductor = cond
+    loop.handle("메모장 열어줘")
+    assert order == [("say", "네."), ("hear", "메모장 열어줘")]
+    assert "네." in loop.recent_spoken()  # the mic hearing it back is not a request
+
+
+def test_the_acknowledgement_can_be_turned_off_and_instant_commands_skip_it():
+    from dataclasses import replace
+
+    from triple.config import Config
+    from triple.guard import Guard
+    from triple.voice import VoiceLoop
+
+    said = []
+    speech = Speech()
+    speech.say = said.append
+    cond = type("C", (), {"busy": False, "hear": lambda self, t: None, "stop_all": lambda self: None})()
+    loop = VoiceLoop(replace(Config(), voice_ack=False), Session(), None, None, speech, Pill(), Guard(),
+                     run_async=lambda fn: fn())
+    loop.conductor = cond
+    loop.handle("메모장 열어줘")
+    assert said == []
+    loop2 = VoiceLoop(Config(), Session(), None, None, speech, Pill(), Guard(), run_async=lambda fn: fn())
+    loop2.conductor = cond
+    loop2.instant = lambda t: "스크롤했어요"
+    loop2.handle("스크롤 내려")
+    assert said == []
