@@ -87,6 +87,7 @@ test('turning live on starts the bridge and sends what it hears to Claude as the
 
   expect(sent).toContain('live on\n')
   expect(submitted.map(s => s.text)).toContain('메모장 열어줘')
+  expect(sent).toContain('say 네.\n') // heard at once, before Claude answers
   expect(submitted[0]?.origin?.asUser).toBe(true)
   expect((await ui.find({ type: 'Text', text: /메모장 열어줘/ }))?.text).toContain('메모장 열어줘')
   await ui.unmount()

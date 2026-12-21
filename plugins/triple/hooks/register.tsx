@@ -160,6 +160,8 @@ async function onBridge($: $T, line: string) {
   if (ev.event === 'state') {
     await update($, state, () => (ev.state === 'off' ? 'idle' : ev.state))
   } else if (ev.event === 'heard' && typeof ev.text === 'string') {
+    // Heard at once, before Claude's first words: the same short "네." as `triple voice`.
+    if (await read($, speak)) await send($, 'say 네.')
     await addHistory($, { kind: 'heard', text: ev.text })
     if (await read($, popup)) {
       await update($, heard, () => ev.text)

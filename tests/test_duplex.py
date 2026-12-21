@@ -256,3 +256,98 @@ def test_a_crashing_worker_is_reported():
     c, speech, pill = conductor(talker, Boom())
     c.hear("앱 열어줘")
     assert wait(lambda: "error" in pill.states) and not c.busy
+
+
+class GatedTalker(Session):
+    """A talker that streams its first pieces, then waits on `gate` before the rest."""
+
+    def __init__(self, first, rest):
+        super().__init__()
+        self.first, self.rest = first, rest
+        self.gate = threading.Event()
+
+    def send(self, text, images=None):
+        self.sent.append(text)
+        for t in self.first:
+            yield TextDelta(t)
+        self.gate.wait(3)
+        for t in self.rest:
+            yield TextDelta(t)
+        yield TurnEnd(True, "".join(self.first + self.rest))
+
+
+def test_a_leading_control_line_starts_the_worker_before_the_talker_finishes():
+    talker = GatedTalker(["<<DO: 메모장 열기>>\n"], ["메모장 열게요."])
+    worker = Session(block=True)
+    c, speech, _ = conductor(talker, worker)
+    threading.Thread(target=c.hear, args=("메모장 열어줘",), daemon=True).start()
+    assert wait(lambda: worker.sent == ["메모장 열기"])  # while the talker is still talking
+    assert speech.said == []
+    talker.gate.set()
+    assert wait(lambda: speech.said == ["메모장 열게요."])
+    worker.release.set()
+
+
+def test_a_leading_control_line_split_across_pieces_is_never_spoken():
+    talker = Session([[TextDelta("<"), TextDelta("<DO: 메모"), TextDelta("장 열기>>\n네"), TextDelta(", 열게요."),
+                       TurnEnd(True, "<<DO: 메모장 열기>>\n네, 열게요.")]])
+    worker = Session([[TurnEnd(True, "")]])
+    c, speech, _ = conductor(talker, worker)
+    c.hear("메모장 열어줘")
+    assert wait(lambda: worker.sent == ["메모장 열기"])
+    assert "네, 열게요." in speech.said
+    assert not any("<" in x or ">" in x or "메모" in x for x in speech.said)
+
+
+def test_a_leading_stop_stops_at_once_and_only_one_control_counts():
+    talker = Session(talker_says("<<STOP>>\n멈출게요.\n<<DO: 다른 일>>"))
+    worker = Session()
+    c, speech, _ = conductor(talker, worker)
+    c.hear("그만")
+    assert worker.interrupts == 1 and worker.sent == []
+    assert speech.said == ["멈출게요."]
+
+
+def test_the_talker_is_asked_to_lead_with_the_control_line():
+    from triple.duplex import TALKER_PROMPT
+
+    assert "first line" in TALKER_PROMPT
+
+
+def test_a_request_is_acknowledged_out_loud_before_claude_answers():
+    from triple.config import Config
+    from triple.guard import Guard
+    from triple.voice import VoiceLoop
+
+    speech, order = Speech(), []
+    speech.say = lambda s: order.append(("say", s))
+    cond = type("C", (), {"busy": False, "hear": lambda self, t: order.append(("hear", t)),
+                          "stop_all": lambda self: None})()
+    loop = VoiceLoop(Config(), Session(), None, None, speech, Pill(), Guard(), run_async=lambda fn: fn())
+    loop.conductor = cond
+    loop.handle("메모장 열어줘")
+    assert order == [("say", "네."), ("hear", "메모장 열어줘")]
+    assert "네." in loop.recent_spoken()  # the mic hearing it back is not a request
+
+
+def test_the_acknowledgement_can_be_turned_off_and_instant_commands_skip_it():
+    from dataclasses import replace
+
+    from triple.config import Config
+    from triple.guard import Guard
+    from triple.voice import VoiceLoop
+
+    said = []
+    speech = Speech()
+    speech.say = said.append
+    cond = type("C", (), {"busy": False, "hear": lambda self, t: None, "stop_all": lambda self: None})()
+    loop = VoiceLoop(replace(Config(), voice_ack=False), Session(), None, None, speech, Pill(), Guard(),
+                     run_async=lambda fn: fn())
+    loop.conductor = cond
+    loop.handle("메모장 열어줘")
+    assert said == []
+    loop2 = VoiceLoop(Config(), Session(), None, None, speech, Pill(), Guard(), run_async=lambda fn: fn())
+    loop2.conductor = cond
+    loop2.instant = lambda t: "스크롤했어요"
+    loop2.handle("스크롤 내려")
+    assert said == []

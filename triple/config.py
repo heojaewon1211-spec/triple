@@ -52,6 +52,8 @@ class Config:
     voice_model: str = "small"
     voice_language: str = "ko"
     voice_speak_replies: bool = True
+    # Say a short "네." the moment a request is understood, before Claude's first words arrive.
+    voice_ack: bool = True
     # triple voice starts listening all the time (answers when called "트리플"); false = hold-to-talk only.
     voice_always: bool = True
     # Live mode: toggle key, and how long after Triple spoke a follow-up
@@ -62,6 +64,9 @@ class Config:
     live_window_seconds: float = 10.0
     # Quiet (ms) after which live listening takes a sentence as finished.
     live_end_ms: int = 540
+    # Live: transcribe during the first live_early_ms of the closing pause, and end at once when the words
+    # already read as a finished sentence (0 turns it off).
+    live_early_ms: int = 260
     # The Claude model the voice conversation runs on (a Claude Code alias): fast first.
     voice_claude_model: str = "haiku"
     # Talk while it works: a fast talker (voice_claude_model, no tools) answers at once while a worker
@@ -142,6 +147,8 @@ def validate(cfg: Config) -> None:
             raise ValueError(f"{name} must be one of {sorted(_VALID_EFFORT)}")
     if not 250 <= cfg.live_end_ms <= 2000:
         raise ValueError("live_end_ms must be between 250 and 2000")
+    if cfg.live_early_ms and not 100 <= cfg.live_early_ms <= cfg.live_end_ms - 60:
+        raise ValueError("live_early_ms must be 0, or from 100 to 60 ms under live_end_ms")
     if not 0 <= cfg.type_delay_ms <= 100:
         raise ValueError("type_delay_ms must be between 0 and 100")
     if cfg.screenshot_format not in ("jpeg", "png"):
@@ -162,4 +169,5 @@ def fastest(cfg: Config) -> Config:
     """The Fastest preset: both agents on Haiku thinking little, the mouse jumps, typing and speech hurry."""
     return replace(cfg, voice_claude_model="haiku", duplex_worker_model="haiku", voice_effort="low",
                    duplex_worker_effort="low", mouse_speed="instant", voice_rate=max(cfg.voice_rate, 3),
-                   type_delay_ms=min(cfg.type_delay_ms, 2.0), live_end_ms=min(cfg.live_end_ms, 420))
+                   type_delay_ms=min(cfg.type_delay_ms, 2.0), live_end_ms=min(cfg.live_end_ms, 420),
+                   live_early_ms=min(cfg.live_early_ms, 220) if cfg.live_early_ms else 0)

@@ -161,7 +161,7 @@ def cmd_voice(args) -> int:
         return 2
     from .guard import Guard
     from .hearing import HoldHotkey, Recorder, Transcriber
-    from .live import EnergyVAD, LiveListener
+    from .live import make_live_listener
     from .overlay import make_overlay
     from .screen import Screen
     from .speech import SpeechQueue, make_speaker
@@ -218,8 +218,8 @@ def cmd_voice(args) -> int:
     recorder = Recorder(keep_open=True)  # open between presses: the first syllable is never cut
     loop = VoiceLoop(cfg, session, recorder, transcriber, speech, overlay, guard)
     # Live mode: the mic stays open; Triple's own speech raises the bar for barging in.
-    loop.listener = LiveListener(EnergyVAD(end_ms=cfg.live_end_ms, echo=lambda: not speech.idle()), loop.on_live_start,
-                                 loop.on_live_utterance)
+    loop.listener = make_live_listener(cfg, transcriber.transcribe, loop.on_live_start, loop.on_live_utterance,
+                                       echo=lambda: not speech.idle())
     # Instant commands ("스크롤 내려") run here through Triple's own tools and safety gate.
     from .actions import Executor
     from .direct import DirectTools, Runtime
@@ -255,6 +255,7 @@ def cmd_voice(args) -> int:
 
         loop.conductor = Conductor(talker, session, SimpleNamespace(say=loop._say, cut=speech.cut), overlay,
                                    screen_jpeg=loop.screen_jpeg, on_activity=loop.touch)
+        loop.conductor.mark = loop.latency.mark
         loop.session = talker
     loop.watch_stop()
     hotkey = HoldHotkey(cfg.hotkey, loop.on_hotkey_down, loop.on_hotkey_up)

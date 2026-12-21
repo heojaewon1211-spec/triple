@@ -82,7 +82,7 @@ class Pill(BaseOverlay):
 
 def make_loop(text="메모장 열어줘", turns=(), seconds=1.0, speak=True):
     session, speech, pill, guard = FakeSession(*turns), FakeSpeech(), Pill(), Guard()
-    loop = VoiceLoop(Config(voice_speak_replies=speak), session, FakeRecorder(seconds), FakeTranscriber(text),
+    loop = VoiceLoop(Config(voice_speak_replies=speak, voice_ack=False), session, FakeRecorder(seconds), FakeTranscriber(text),
                      speech, pill, guard, run_async=lambda fn: fn())
     return loop, session, speech, pill, guard
 
@@ -247,7 +247,7 @@ class Clock:
 
 def live_loop(text, turns=()):
     session, speech, pill, guard, clock = FakeSession(*turns), FakeSpeech(), Pill(), Guard(), Clock()
-    loop = VoiceLoop(Config(live_window_seconds=10), session, FakeRecorder(), FakeTranscriber(text), speech, pill,
+    loop = VoiceLoop(Config(live_window_seconds=10, voice_ack=False), session, FakeRecorder(), FakeTranscriber(text), speech, pill,
                      guard, run_async=lambda fn: fn(), clock=clock)
     loop.set_live(True)
     return loop, session, speech, pill, clock

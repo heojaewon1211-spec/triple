@@ -186,3 +186,12 @@ def test_a_voice_command_while_live_uses_one_microphone():
     b._capture = lambda timeout: seen.append(listener.running) or b"\0" * 32000
     b.command("once")
     assert seen == [False] and listener.running and heard(out) == ["계산기 열어줘"]
+
+
+def test_the_popup_leaves_out_the_name_when_it_is_said_anyway():
+    b, out, *_ = bridge("트리플 계산기 켜줘")
+    b.command("once")
+    assert heard(out) == ["계산기 켜줘"]
+    b2, out2, *_ = bridge("계산기 켜줘")
+    b2.command("once")
+    assert heard(out2) == ["계산기 켜줘"]

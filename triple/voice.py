@@ -32,7 +32,8 @@ read past small recognition errors.
 - Each user message comes with a picture of the screen as it is right now, in the same coordinates as the
   screenshot tool. Act from it at once. Actions return the screen right after them: use that instead of
   calling screenshot again.
-- Be quick: first say in a few words what you will do ("네, 메모장 열게요."), then act. Batch obvious steps.
+- Be quick: first say in a few words what you will do ("메모장 열게요."), then act. Batch obvious steps.
+  A short "네." has already been played to the user, so do not start with 네 or 알겠습니다.
 - Use highlight and arrow to show the user where things are when they ask where or how.
 - Before anything consequential (sending, posting, submitting, deleting, purchasing, installing, changing
   settings), call confirm and only continue if it is approved.
@@ -78,6 +79,9 @@ class VoiceLoop:
         self._spoken: deque[tuple[float, str]] = deque(maxlen=50)
         self._spoken_lock = threading.Lock()
         self._last_request: tuple[str, float] = ("", float("-inf"))
+        from .latency import Latency
+
+        self.latency = Latency()  # how long each step took, one console line per request
 
     # hold to talk -------------------------------------------------------------------
     def on_hotkey_down(self) -> None:
@@ -110,6 +114,7 @@ class VoiceLoop:
             return
         self.overlay.set_state("transcribing")
         self.overlay.status("받아 적는 중")
+        self.latency.start()
         self._run_async(lambda: self._after_recording(audio))
 
     def _resume_listener(self) -> None:
@@ -126,6 +131,7 @@ class VoiceLoop:
         except Exception as exc:  # noqa: BLE001 - shown to the user, the loop keeps running
             self._fail(f"음성 인식 오류: {exc}")
             return
+        self.latency.mark("words")
         if not text:
             self.overlay.set_state("stopped")
             self.overlay.status("못 알아들었어요 - 다시 말해 주세요")
@@ -189,6 +195,9 @@ class VoiceLoop:
                     self.overlay.status(done)
                     return  # no touch(): a key press does not open a follow-up window
             self._last_request = (text, self._clock())
+            if self.cfg.voice_ack:
+                self.latency.mark("ack")
+                self._say("네.")  # heard at once; Claude's own words follow in a second or two
             if self.conductor is not None:
                 self.conductor.hear(text)  # the talker answers now; the worker acts in the background
                 self.touch()
@@ -216,16 +225,21 @@ class VoiceLoop:
             if isinstance(event, TextDelta):
                 for sentence in splitter.feed(event.text):
                     last = sentence
+                    self.latency.mark("voice")
                     self._say(sentence)
             elif isinstance(event, ToolUse):
                 for sentence in splitter.flush():  # "I'll open Notepad." is said before it happens
                     last = sentence
+                    self.latency.mark("voice")
                     self._say(sentence)
+                self.latency.mark("act")
                 self.overlay.set_state("working")
             elif isinstance(event, TurnEnd):
                 for sentence in splitter.flush():
                     last = sentence
+                    self.latency.mark("voice")
                     self._say(sentence)
+                self.latency.mark("settled")
                 if event.text != "stopped" or event.ok:
                     self.touch()
                 if event.ok:
@@ -295,6 +309,7 @@ class VoiceLoop:
         self.overlay.status("듣는 중")
 
     def on_live_utterance(self, audio: bytes) -> None:
+        self.latency.start()
         self.overlay.set_state("transcribing")
         self.overlay.status("받아 적는 중")
         if not hasattr(self, "_transcribing"):
@@ -306,11 +321,15 @@ class VoiceLoop:
     def _after_live(self, audio: bytes) -> None:
         """Queued work is only the transcription; deciding and running the request happen on their own
         thread, so a long request never holds back the next words (멈춰 above all)."""
-        try:
-            text = self.transcriber.transcribe(audio).strip()
-        except Exception as exc:  # noqa: BLE001
-            self._fail(f"음성 인식 오류: {exc}")
-            return
+        early = getattr(self.listener, "early", None)
+        text = early.text_for(audio) if early is not None else None  # transcribed during the pause
+        if text is None:
+            try:
+                text = self.transcriber.transcribe(audio).strip()
+            except Exception as exc:  # noqa: BLE001
+                self._fail(f"음성 인식 오류: {exc}")
+                return
+        self.latency.mark("words")
         self._run_async(lambda: self._decide_live(text))
 
     def _decide_live(self, text: str) -> None:
