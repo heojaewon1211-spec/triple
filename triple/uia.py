@@ -161,19 +161,82 @@ class WindowsUIA:
             if rect[2] <= rect[0] or rect[3] <= rect[1]:
                 return None
             is_password = bool(getattr(control, "IsPassword", False))
-            return Element(control.Name or "", control.ControlTypeName or "", rect, is_password, control)
+            kind = control.ControlTypeName or ""
+            if kind.endswith("Control") and len(kind) > 7:
+                kind = kind[:-7]  # "EditControl" -> "Edit": the names Triple's rules use
+            return Element(control.Name or "", kind, rect, is_password, control)
         except Exception:  # noqa: BLE001 - elements vanish while walking
             return None
 
     @_com
-    def elements_in_foreground(self) -> list[Element]:
+    def elements_in_foreground(self, max_elements: int | None = None, budget_s: float | None = None) -> list[Element]:
+        """Elements of the window in front. A search by name looks further (File Explorer's folder tree and
+        ribbon alone pass 800 before its file list), within a time budget."""
+        import time
+
+        limit = max_elements or self.max_elements
+        deadline = time.monotonic() + budget_s if budget_s else None
         root = self.auto.GetForegroundControl()
         found: list[Element] = []
         for control, _depth in self.auto.WalkControl(root, includeTop=True, maxDepth=self.max_depth):
             el = self._element(control)
             if el is not None:
                 found.append(el)
-            if len(found) >= self.max_elements:
+            if len(found) >= limit or (deadline is not None and time.monotonic() > deadline):
+                break
+        return found
+
+    def _find_item(self, pattern, name: str):
+        """ItemContainer's FindItemByProperty from the start of the list. The uiautomation wrapper wants a
+        start element; the COM call takes NULL for "from the beginning", so call that directly."""
+        auto = self.auto
+        raw = getattr(pattern, "pattern", None)
+        if raw is not None:
+            try:
+                ele = raw.FindItemByProperty(None, auto.PropertyId.NameProperty, name)
+                if ele:
+                    return auto.Control.CreateControlFromElement(ele)
+            except Exception:  # noqa: BLE001 - try the wrapper
+                pass
+        try:
+            return pattern.FindItemByProperty(None, auto.PropertyId.NameProperty, name)
+        except Exception:  # noqa: BLE001
+            return None
+
+    @_com
+    def find_in_lists(self, name: str, max_lists: int = 20) -> list[Element]:
+        """An item by its exact name inside the lists, trees and grids of the window in front, even when it
+        is off screen (Windows lists expose only the items shown): found through the list itself, brought
+        into being and scrolled into view, as a person would scroll to it."""
+        auto = self.auto
+        root = auto.GetForegroundControl()
+        found: list[Element] = []
+        containers = 0
+        for control, _depth in auto.WalkControl(root, includeTop=True, maxDepth=self.max_depth):
+            try:
+                if control.ControlTypeName not in ("ListControl", "TreeControl", "DataGridControl", "TableControl"):
+                    continue
+                # GetPattern by id: the uiautomation release in use has no GetItemContainerPattern helper
+                pattern = control.GetPattern(auto.PatternId.ItemContainerPattern)
+            except Exception:  # noqa: BLE001 - no such pattern on this control
+                continue
+            if pattern is None:
+                continue
+            containers += 1
+            item = self._find_item(pattern, name)
+            if item:
+                for pid, act in ((auto.PatternId.VirtualizedItemPattern, "Realize"),
+                                 (auto.PatternId.ScrollItemPattern, "ScrollIntoView")):
+                    try:
+                        p = item.GetPattern(pid)
+                        if p is not None:
+                            getattr(p, act)()
+                    except Exception:  # noqa: BLE001 - already realized, or not scrollable
+                        pass
+                el = self._element(item)
+                if el is not None:
+                    found.append(el)
+            if containers >= max_lists:
                 break
         return found
 

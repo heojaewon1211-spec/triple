@@ -143,6 +143,14 @@ class Bridge:
     def touch(self) -> None:
         self._active_at = self._clock()
 
+    def uncalled_counts_now(self) -> bool:
+        """Would speech without "트리플" be taken now? (Then the wake check must not skip it.)"""
+        now = self._clock()
+        if now - self._called_at <= self.cfg.live_window_seconds:
+            return True
+        acting = self.mode_path is not None and read_mode(self.mode_path) in ("drive", "background")
+        return not acting and now - self._active_at <= self.cfg.live_window_seconds
+
     def _recent(self) -> list[str]:
         cutoff = self._clock() - ECHO_MEMORY_SECONDS
         with self._lock:
@@ -285,7 +293,7 @@ def run(cfg) -> int:
         from .live import EarlyEnd, EnergyVAD, capture_utterance, make_live_listener
         from .speech import SpeechQueue, make_speaker
 
-        speaker = make_speaker(cfg.voice_rate)
+        speaker = make_speaker(cfg.voice_rate, cfg)
         speech = SpeechQueue(speaker)
         transcriber = make_transcriber(cfg)
         factory = _default_stream(16000)
@@ -337,6 +345,9 @@ def run(cfg) -> int:
                 return li
 
             bridge.listener = attach(bridge.on_start, bridge.on_utterance)
+        from .live import make_wake_gate
+
+        bridge.listener.gate = make_wake_gate(cfg, bridge.uncalled_counts_now, bridge._back)
 
         def load():
             from .hearing import load_with_notice

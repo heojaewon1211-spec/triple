@@ -74,9 +74,9 @@ async def run(overlay: bool, shots: int) -> None:
         report("server starts", True, f"{(time.perf_counter() - t0) * 1000:.0f} ms to initialize")
         tools = {t.name for t in (await session.list_tools()).tools}
         expected = {"screenshot", "zoom", "click", "move", "drag", "scroll", "type_text", "press_key", "wait",
-                    "annotate", "confirm", "show_status", "speak", "open_shortcut", "highlight", "arrow", "find_element", "press_element", "type_into",
+                    "annotate", "confirm", "show_status", "speak", "open_shortcut", "highlight", "arrow", "find_element", "press_element", "type_into", "wait_for_change", "do_steps",
                     "triple_run_task", "triple_task_status", "triple_stop"}
-        report("all 22 tools listed", tools == expected, f"missing {sorted(expected - tools)} extra {sorted(tools - expected)}")
+        report("all 24 tools listed", tools == expected, f"missing {sorted(expected - tools)} extra {sorted(tools - expected)}")
 
         print("\n[observe]")
         first = time.perf_counter()
@@ -145,6 +145,12 @@ async def run(overlay: bool, shots: int) -> None:
         await check(session, "show_status", "show_status", {"text": "테스트 중"}, "shown")
         await check(session, "confirm (no click)", "confirm", {"action": "테스트"}, "declined")
         await check(session, "speak is off by default", "speak", {"text": "안녕하세요"}, "--speak")
+        await check(session, "do_steps runs several actions (dry run)", "do_steps",
+                    {"steps": [{"action": "click", "x": 10, "y": 10}, {"action": "press_key", "keys": "Return"}]},
+                    "2. press_key")
+        await check(session, "do_steps stops at a blocked step", "do_steps",
+                    {"steps": [{"action": "press_key", "keys": "super+l"}, {"action": "type_text", "text": "x"}]},
+                    "were not done")
         await check(session, "open_shortcut of a built-in site is a dry run", "open_shortcut",
                     {"name": "깃허브"}, "Dry run: would open")
         await check(session, "open_shortcut of an unknown name opens nothing", "open_shortcut",

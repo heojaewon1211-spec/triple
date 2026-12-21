@@ -7,6 +7,7 @@ stop/takeover guard and overlay, and runs as a dry run unless the server was sta
 
 from __future__ import annotations
 
+import time
 import webbrowser
 from dataclasses import dataclass
 
@@ -73,7 +74,7 @@ class DirectTools:
                  mode_file=None, uia="auto") -> None:
         self.cfg = cfg
         self._factory = runtime_factory
-        self._speaker_factory = speaker_factory or (lambda: make_speaker(cfg.voice_rate))
+        self._speaker_factory = speaker_factory or (lambda: make_speaker(cfg.voice_rate, cfg))
         self._speaker = None
         self._opener = opener
         self._mode_file = mode_file
@@ -137,6 +138,72 @@ class DirectTools:
 
         return privacy_mask(img, geo, self.cfg, self.uia)
 
+    def settle(self) -> None:
+        """After an action: watch until the screen stops changing (at most action_settle_max_ms)."""
+        from .screen import settle
+
+        cfg = self.cfg
+        if cfg.action_settle_max_ms <= 0:
+            time.sleep(cfg.action_settle_ms / 1000)
+            return
+        try:
+            settle(self.rt.screen.signature, min_ms=min(60, cfg.action_settle_ms), max_ms=cfg.action_settle_max_ms)
+        except Exception:  # noqa: BLE001 - no way to watch the screen: the fixed pause, as before
+            time.sleep(cfg.action_settle_ms / 1000)
+
+    _STEP_SETTLES = {"click", "press_key", "press_element", "drag", "scroll"}  # the screen answers these
+    _STOP_ANSWERS = ("Blocked", "Error", "The user declined", "No ", "More than one", "Guide mode")
+
+    def do_steps(self, steps: list) -> str:
+        """Several actions in one call ("click the box, type, press Enter"): one model turn instead of one
+        per action. Each step goes through the same safety gate and Esc Esc as on its own; the first step
+        that is blocked, fails or is stopped ends the run. Between steps that change the screen, Triple
+        waits until it settles, as a person would."""
+        if not isinstance(steps, list) or not steps:
+            return "Error: steps must be a non-empty list of actions"
+        if len(steps) > 20:
+            return "Error: at most 20 steps in one call"
+        actions = {"click": self.click, "move": self.move, "drag": self.drag, "scroll": self.scroll,
+                   "type_text": self.type_text, "press_key": self.press_key, "wait": self.wait,
+                   "wait_for_change": lambda timeout_seconds=10: self.wait_for_change(timeout_seconds),
+                   "press_element": self.press_element, "type_into": self.type_into}
+        lines = []
+        for i, step in enumerate(steps, 1):
+            step = dict(step) if isinstance(step, dict) else {}
+            name = step.pop("action", None)
+            fn = actions.get(name)
+            if fn is None:
+                lines.append(f"{i}. {name}: Error: unknown action (use one of {', '.join(actions)})")
+                break
+            try:
+                result = fn(**step)
+            except TypeError as exc:
+                result = f"Error: {exc}"
+            lines.append(f"{i}. {name}: {result}")
+            if result == STOPPED or str(result).startswith(self._STOP_ANSWERS):
+                if i < len(steps):
+                    lines.append(f"steps {i + 1}-{len(steps)} were not done")
+                break
+            if i < len(steps) and name in self._STEP_SETTLES and self.is_live():
+                self.settle()
+        return "\n".join(lines)
+
+    def wait_for_change(self, timeout: float) -> str:
+        """Wait until the screen changes, then settles: for a download, a reply, a page that loads."""
+        from .screen import wait_for_change
+
+        if self._stopped():
+            return STOPPED
+        timeout = max(0.5, min(float(timeout), 120.0))
+        rt = self.rt
+        started = rt.guard.stop_count
+        changed, seconds = wait_for_change(rt.screen.signature, timeout,
+                                           should_stop=lambda: rt.guard.stopped or rt.guard.stop_count != started)
+        if rt.guard.stopped or rt.guard.stop_count != started:
+            return STOPPED
+        return (f"the screen changed and settled after {seconds:.1f}s" if changed
+                else f"nothing changed in {timeout:.0f}s")
+
     def screenshot(self):
         rt = self.rt
         return self._private(rt.screen.screenshot(), rt.screen.geometry)
@@ -159,7 +226,16 @@ class DirectTools:
         from .uia import inside
 
         want = text.strip().casefold()
-        found = [e for e in self.uia.elements_in_foreground() if want and want in e.name.casefold()]
+        try:
+            everything = self.uia.elements_in_foreground(max_elements=4000, budget_s=3.0)
+        except TypeError:  # a backend without the wider search
+            everything = self.uia.elements_in_foreground()
+        found = [e for e in everything if want and want in e.name.casefold()]
+        if not found and want and hasattr(self.uia, "find_in_lists"):
+            try:  # further down a long list (only the items on screen are exposed): look inside the lists
+                found = self.uia.find_in_lists(text.strip())
+            except Exception:  # noqa: BLE001 - nothing more to find
+                found = []
         if self.cfg.private_app:  # private mode: nothing about other apps, not even names
             front = self.uia.foreground_app()
             found = [e for e in found if front and inside(e.center, front[1])]

@@ -1,0 +1,541 @@
+"""Windows end to end: the features that need real Windows, on a real desktop.
+
+It really clicks and types: it opens Notepad, drives it through Triple's MCP server in LIVE mode (the
+path Claude uses), reads Notepad's text back through Windows UI Automation, and checks the overlay,
+screen capture, the voice, the hotkeys, the Triple pane's bridge and the CLI. CI runs it on windows-latest;
+on your own PC, run it only when you can leave the mouse and keyboard alone for a minute:
+
+    .\\.venv\\Scripts\\python scripts\\windows_check.py [--shots folder]
+
+Exit code 1 when a required check fails. Checks that need hardware a CI machine lacks (speakers, a
+microphone) are reported but not required.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+RESULTS: list[tuple[str, bool, bool, str]] = []
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def report(name: str, ok: bool, detail: str = "", required: bool = True) -> None:
+    RESULTS.append((name, ok, required, detail))
+    mark = "PASS" if ok else ("FAIL" if required else "note")
+    print(f"  {mark}  {name}{'  - ' + detail if detail else ''}", flush=True)
+
+
+def guarded(name: str, required: bool = True):
+    def wrap(fn):
+        def run(*a, **k):
+            try:
+                return fn(*a, **k)
+            except Exception as exc:  # noqa: BLE001 - a check that raises has failed, the rest still run
+                report(name, False, f"{type(exc).__name__}: {exc}", required)
+        return run
+    return wrap
+
+
+# screen and overlay ----------------------------------------------------------------------------
+@guarded("screen capture")
+def check_screen(shots: Path) -> None:
+    from triple.screen import Screen, settle
+
+    s = Screen()
+    img = s.screenshot()
+    t = time.perf_counter()
+    s.signature()
+    look_ms = (time.perf_counter() - t) * 1000
+    changed, seconds = settle(s.signature)
+    img.save(shots / "1-desktop.png")
+    report("screen capture", img.size[0] > 0, f"{img.size[0]}x{img.size[1]}, a look {look_ms:.0f} ms, "
+           f"a still screen settled in {seconds:.2f}s")
+
+
+@guarded("overlay (tkinter, excluded from capture)")
+def check_overlay(shots: Path) -> None:
+    from triple.overlay import Overlay, make_overlay
+    from triple.screen import Screen
+
+    g = Screen().geometry
+    o = make_overlay(True, g.left, g.top, g.width, g.height)
+    report("overlay starts", isinstance(o, Overlay), type(o).__name__)
+    o.set_mode(True)
+    o.set_state("working")
+    o.status("트리플 Windows 점검")
+    o.mark(g.left + 200, g.top + 200, "left_click")
+    o.annotate(g.left + 400, g.top + 300, "여기를 누르세요")
+    time.sleep(1.0)
+    shot = Screen().screenshot()
+    shot.save(shots / "2-overlay-hidden-from-capture.png")
+    o.close()
+    report("overlay draws and closes", True, "the screenshot above should NOT show it (excluded from capture)")
+
+
+# the MCP server in LIVE mode on Notepad ------------------------------------------------------------
+def notepad_text() -> str:
+    import uiautomation as auto
+
+    win = auto.WindowControl(searchDepth=1, ClassName="Notepad")
+    if not win.Exists(5):
+        raise RuntimeError("no Notepad window")
+    for ctrl in (win.EditControl(searchDepth=6), win.DocumentControl(searchDepth=6)):
+        if ctrl.Exists(1):
+            try:
+                return ctrl.GetValuePattern().Value
+            except Exception:  # noqa: BLE001 - the other kind of text control
+                try:
+                    return ctrl.GetTextPattern().DocumentRange.GetText(-1)
+                except Exception:  # noqa: BLE001
+                    continue
+    raise RuntimeError("Notepad's text control was not found")
+
+
+def bring_to_front(class_name: str) -> bool:
+    """Put a window in front, as a person's click would (Windows keeps new windows of other processes back)."""
+    import uiautomation as auto
+
+    win = auto.WindowControl(searchDepth=1, ClassName=class_name)
+    if not win.Exists(10):
+        return False
+    try:
+        win.SetActive()
+        win.SetFocus()
+    except Exception:  # noqa: BLE001 - try the click below anyway
+        pass
+    rect = win.BoundingRectangle
+    auto.Click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+    time.sleep(0.5)
+    return True
+
+
+def missing(res) -> bool:
+    """A tool answer that means it did not find or do the thing."""
+    t = text_of(res)
+    return t.startswith(("No ", "Error", "Blocked", "Dry run", "The user", "More than one")) or "not found" in t
+
+
+def text_of(res) -> str:
+    return " ".join(getattr(c, "text", "") or "" for c in res.content)
+
+
+def kinds(res) -> list[str]:
+    return [c.type for c in res.content]
+
+
+async def drive_notepad(shots: Path) -> None:
+    from mcp import ClientSession
+    from mcp.client.stdio import StdioServerParameters, stdio_client
+
+    proc = subprocess.Popen(["notepad.exe"])
+    time.sleep(2.5)
+    report("Notepad in front", bring_to_front("Notepad"))
+    params = StdioServerParameters(command=sys.executable, args=["-m", "triple", "mcp", "--live"],
+                                   env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    try:
+        async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+            await session.initialize()
+
+            async def call(tool: str, args: dict):
+                return await session.call_tool(tool, args)
+
+            res = await call("screenshot", {})
+            report("MCP screenshot", kinds(res) == ["image"])
+
+            found = await call("find_element", {"text": "Text Editor"})
+            ftxt = text_of(found)
+            m = re.search(r"\((\d+(?:\.\d+)?),\s*(\d+(?:\.\d+)?)\)", ftxt)
+            report("find_element (UI Automation)", bool(m), ftxt[:120])
+            if m:
+                res = await call("click", {"x": float(m.group(1)), "y": float(m.group(2))})
+                report("click (live) returns the settled screen", kinds(res) == ["text", "image"], text_of(res)[:80])
+
+            res = await call("type_text", {"text": "트리플 type_text 테스트 "})
+            report("type_text (Korean, live)", not text_of(res).startswith(("Error", "Blocked", "Dry")),
+                   text_of(res)[:80])
+            res = await call("press_key", {"keys": "Return"})
+            report("press_key", kinds(res)[0] == "text" and "Error" not in text_of(res), text_of(res)[:80])
+            time.sleep(0.5)
+            typed = notepad_text()
+            report("Korean typed correctly (type_text)", "트리플 type_text 테스트" in typed, repr(typed[:50]))
+            res = await call("do_steps", {"steps": [{"action": "type_text", "text": "do_steps 한 번에 "},
+                                                    {"action": "press_key", "keys": "Return"},
+                                                    {"action": "type_text", "text": "두 줄째"}]})
+            time.sleep(0.5)
+            typed = notepad_text()
+            report("do_steps: several actions in one call", "do_steps 한 번에" in typed and "두 줄째" in typed
+                   and "3. type_text" in text_of(res), repr(typed[-40:]))
+
+            res = await call("type_into", {"field": "Text Editor", "text": "type_into 테스트"})
+            report("type_into (UI Automation, no pointer)", not missing(res), text_of(res)[:100])
+
+            time.sleep(0.5)
+            text = notepad_text()
+            report("Notepad really has the text", "type_text 테스트" in text or "type_into 테스트" in text,
+                   repr(text[:80]))
+
+            res = await call("wait_for_change", {"timeout_seconds": 1})
+            report("wait_for_change", "nothing changed" in text_of(res) or "settled" in text_of(res),
+                   text_of(res)[:80])
+            res = await call("scroll", {"x": 300, "y": 300, "direction": "down", "amount": 2})
+            report("scroll", "Error" not in text_of(res), text_of(res)[:60])
+            res = await call("press_element", {"text": "File"})
+            report("press_element (menu)", not missing(res), text_of(res)[:100], required=False)
+            await call("press_key", {"keys": "Escape"})
+            res = await call("press_key", {"keys": "super+l"})
+            report("safety gate blocks Win+L", text_of(res).startswith("Blocked"), text_of(res)[:60])
+            res = await call("annotate", {"x": 200, "y": 200, "text": "점검"})
+            report("annotate", "shown" in text_of(res))
+            res = await call("screenshot", {})
+            if kinds(res) == ["image"]:
+                import base64
+
+                (shots / "3-notepad-after.png").write_bytes(base64.b64decode(res.content[0].data))
+    finally:
+        proc.kill()
+
+
+@guarded("MCP server, live, on Notepad")
+def check_mcp(shots: Path) -> None:
+    asyncio.run(drive_notepad(shots))
+
+
+# a website in a real browser -------------------------------------------------------------------------
+PAGE = """<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>트리플 웹 점검</title></head>
+<body style="font:20px sans-serif;padding:40px">
+<h1>트리플 웹 점검</h1>
+<label for="q">검색어</label> <input id="q" aria-label="검색어" style="font-size:20px">
+<button id="go" onclick="document.title='받음: '+document.getElementById('q').value;
+document.getElementById('out').textContent='받음: '+document.getElementById('q').value">보내기</button>
+<p id="out"></p><a href="#done" onclick="document.title='링크 눌림'">다음 페이지</a>
+</body></html>"""
+
+
+def browser_title() -> str:
+    import uiautomation as auto
+
+    for cls in ("Chrome_WidgetWin_1",):
+        win = auto.WindowControl(searchDepth=1, ClassName=cls)
+        if win.Exists(3):
+            return win.Name
+    return ""
+
+
+def find_browser() -> str | None:
+    for path in (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                 r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+                 r"C:\Program Files\Google\Chrome\Application\chrome.exe"):
+        if Path(path).exists():
+            return path
+    return None
+
+
+async def drive_website(shots: Path) -> None:
+    from mcp import ClientSession
+    from mcp.client.stdio import StdioServerParameters, stdio_client
+
+    browser = find_browser()
+    if not browser:
+        report("a browser to test with", False, "neither Edge nor Chrome found")
+        return
+    page = shots / "page.html"
+    page.write_text(PAGE, encoding="utf-8")
+    profile = shots / "browser-profile"
+    proc = subprocess.Popen([browser, "--no-first-run", "--no-default-browser-check", "--new-window",
+                             "--force-renderer-accessibility", f"--user-data-dir={profile}", page.resolve().as_uri()])
+    time.sleep(6)
+    report("browser in front", bring_to_front("Chrome_WidgetWin_1"))
+    params = StdioServerParameters(command=sys.executable, args=["-m", "triple", "mcp", "--live"],
+                                   env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    try:
+        async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+            await session.initialize()
+            report("browser opened the page", "트리플 웹 점검" in browser_title(), browser_title()[:60])
+            res = await session.call_tool("find_element", {"text": "보내기"})
+            report("web: find_element finds a button", "보내기" in text_of(res) and "(" in text_of(res),
+                   text_of(res)[:100])
+            res = await session.call_tool("type_into", {"field": "검색어", "text": "트리플"})
+            report("web: type_into a text field (Korean)", not missing(res), text_of(res)[:100])
+            res = await session.call_tool("press_element", {"text": "보내기"})
+            report("web: press_element presses a button", not missing(res), text_of(res)[:100])
+            await session.call_tool("wait_for_change", {"timeout_seconds": 3})
+            title = browser_title()
+            report("web: the page really reacted", "받음: 트리플" in title, title[:60])
+            # The same by pointer, as Claude does on a site without good names: screenshot coordinates.
+            found = await session.call_tool("find_element", {"text": "다음 페이지"})
+            m = re.search(r"\((\d+(?:\.\d+)?),\s*(\d+(?:\.\d+)?)\)", text_of(found))
+            if m:
+                res = await session.call_tool("click", {"x": float(m.group(1)), "y": float(m.group(2))})
+                time.sleep(1)
+                report("web: click on a link by coordinates", "링크 눌림" in browser_title(), browser_title()[:60])
+            else:
+                report("web: click on a link by coordinates", False, text_of(found)[:100])
+            res = await session.call_tool("screenshot", {})
+            if kinds(res) == ["image"]:
+                import base64
+
+                (shots / "4-website-after.png").write_bytes(base64.b64decode(res.content[0].data))
+    finally:
+        proc.kill()
+
+
+@guarded("a website in a real browser")
+def check_website(shots: Path) -> None:
+    asyncio.run(drive_website(shots))
+
+
+# other kinds of apps ----------------------------------------------------------------------------------
+def window_name(class_name: str) -> str:
+    import uiautomation as auto
+
+    win = auto.WindowControl(searchDepth=1, ClassName=class_name)
+    return win.Name if win.Exists(3) else ""
+
+
+def document_text(class_name: str) -> str:
+    import uiautomation as auto
+
+    win = auto.WindowControl(searchDepth=1, ClassName=class_name)
+    for ctrl in (win.DocumentControl(searchDepth=8), win.EditControl(searchDepth=8)):
+        if ctrl.Exists(2):
+            try:
+                return ctrl.GetTextPattern().DocumentRange.GetText(-1)
+            except Exception:  # noqa: BLE001
+                try:
+                    return ctrl.GetValuePattern().Value
+                except Exception:  # noqa: BLE001
+                    continue
+    return ""
+
+
+async def drive_apps(shots: Path) -> None:
+    from mcp import ClientSession
+    from mcp.client.stdio import StdioServerParameters, stdio_client
+
+    params = StdioServerParameters(command=sys.executable, args=["-m", "triple", "mcp", "--live"],
+                                   env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+        await session.initialize()
+
+        async def call(tool, args):
+            return await session.call_tool(tool, args)
+
+        async def shot(name):
+            res = await call("screenshot", {})
+            if kinds(res) == ["image"]:
+                import base64
+
+                (shots / name).write_bytes(base64.b64decode(res.content[0].data))
+            return res
+
+        # WordPad: a rich-text document
+        wordpad = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Windows NT" / "Accessories" / "wordpad.exe"
+        if wordpad.exists():
+            proc = subprocess.Popen([str(wordpad)])
+            try:
+                time.sleep(3)
+                bring_to_front("WordPadClass")
+                res = await call("type_text", {"text": "워드패드에서 트리플 입력 "})
+                time.sleep(0.5)
+                text = document_text("WordPadClass")
+                report("WordPad: type Korean into a document", "트리플" in text, repr(text[:50]))
+                await shot("5-wordpad.png")
+            finally:
+                proc.kill()
+        else:
+            report("WordPad", False, "not on this Windows", required=False)
+
+        # Paint: drag on a canvas, the screen must change where it was drawn
+        proc = subprocess.Popen(["mspaint.exe"])
+        try:
+            time.sleep(3)
+            if bring_to_front("MSPaintApp"):
+                from triple.screen import Screen
+
+                scr = Screen()
+                g = scr.geometry
+                before = scr.signature()
+                w, h = g.shot_size
+                res = await call("drag", {"x0": w * 0.35, "y0": h * 0.45, "x1": w * 0.6, "y1": h * 0.6})
+                time.sleep(0.5)
+                report("Paint: drag draws on the canvas", scr.signature() != before and not missing(res),
+                       text_of(res)[:60])
+                await shot("6-paint.png")
+            else:
+                report("Paint", False, "no Paint window", required=False)
+        finally:
+            proc.kill()
+
+        # File Explorer: find a folder by name in a list and open it
+        # C:\ has few folders, so "Users" is on screen: Windows lists expose only the items shown
+        # (further down, Claude scrolls first).
+        proc = subprocess.Popen(["explorer.exe", "C:\\"])
+        try:
+            time.sleep(4)
+            if bring_to_front("CabinetWClass"):
+                res = await call("find_element", {"text": "Users"})
+                if missing(res):  # say why: which window is in front, how far the search got
+                    import uiautomation as auto
+
+                    from triple.uia import WindowsUIA
+
+                    front = auto.GetForegroundControl()
+                    t0 = time.perf_counter()
+                    els = WindowsUIA().elements_in_foreground(max_elements=4000, budget_s=3.0)
+                    took = time.perf_counter() - t0
+                    items = [f"{e.name}({e.kind})" for e in els if e.kind in ("ListItem", "DataItem", "TreeItem")]
+                    print(f"    front: {front.ClassName!r} {front.Name!r}; walked {len(els)} in {took:.1f}s; "
+                          f"items: {items[:15]}", flush=True)
+                    for control, _d in auto.WalkControl(front, includeTop=True, maxDepth=30):
+                        if control.ControlTypeName != "ListControl":
+                            continue
+                        try:
+                            pat = control.GetPattern(auto.PatternId.ItemContainerPattern)
+                            raw = pat.pattern.FindItemByProperty(None, auto.PropertyId.NameProperty, "Users")
+                            print(f"    list {control.Name!r}: ItemContainer found {bool(raw)}", flush=True)
+                        except Exception as exc:  # noqa: BLE001
+                            print(f"    list {control.Name!r}: {type(exc).__name__}: {exc}", flush=True)
+                    print(f"    find_in_lists: {WindowsUIA().find_in_lists('Users')}", flush=True)
+                report("Explorer: find a folder in the list", "Users" in text_of(res) and not missing(res),
+                       text_of(res)[:80])
+                m = re.search(r"\((\d+(?:\.\d+)?),\s*(\d+(?:\.\d+)?)\)", text_of(res))
+                if m:
+                    await call("click", {"x": float(m.group(1)), "y": float(m.group(2)), "clicks": 2})
+                    time.sleep(2)
+                    report("Explorer: double-click opens it", "Users" in window_name("CabinetWClass"),
+                           window_name("CabinetWClass")[:60])
+                await shot("7-explorer.png")
+            else:
+                report("File Explorer", False, "no Explorer window")
+        finally:
+            import uiautomation as auto
+
+            explorer = auto.WindowControl(searchDepth=1, ClassName="CabinetWClass")
+            if explorer.Exists(1):
+                explorer.GetWindowPattern().Close()
+
+        # Calculator: press buttons by name (not on every Windows edition)
+        proc = subprocess.Popen(["calc.exe"])
+        time.sleep(4)
+        import uiautomation as auto
+
+        calc = auto.WindowControl(searchDepth=1, Name="Calculator")
+        if calc.Exists(5):
+            calc.SetActive()
+            for name in ("Seven", "Plus", "Eight", "Equals"):
+                res = await call("press_element", {"text": name})
+            result = calc.TextControl(AutomationId="CalculatorResults")
+            shown = result.Name if result.Exists(3) else ""
+            report("Calculator: press buttons by name", "15" in shown, shown[:40], required=False)
+            await shot("8-calculator.png")
+            subprocess.run(["taskkill", "/f", "/im", "CalculatorApp.exe"], capture_output=True)
+        else:
+            report("Calculator", False, "not on this Windows edition", required=False)
+
+
+@guarded("other apps")
+def check_apps(shots: Path) -> None:
+    asyncio.run(drive_apps(shots))
+
+
+# voice, hotkeys, bridge, CLI -----------------------------------------------------------------------
+@guarded("Windows voice (SAPI)", required=False)
+def check_voice() -> None:
+    from triple.speech import PersistentSpeaker
+
+    r = PersistentSpeaker().say("트리플 음성 점검입니다.", lambda: False)
+    report("Windows voice (SAPI)", r == "spoken", r, required=False)
+
+
+@guarded("hotkeys (keyboard hook)")
+def check_hotkeys() -> None:
+    from triple.hearing import HoldHotkey
+
+    hk = HoldHotkey("ctrl+shift+space", lambda: None, lambda: None)
+    hk.start()
+    time.sleep(0.5)
+    hk.close()
+    report("hotkeys (keyboard hook)", True)
+
+
+@guarded("microphone", required=False)
+def check_mic() -> None:
+    import sounddevice
+
+    inputs = [d for d in sounddevice.query_devices() if d.get("max_input_channels", 0) > 0]
+    report("microphone", bool(inputs), f"{len(inputs)} input device(s)", required=False)
+
+
+@guarded("Triple pane bridge")
+def check_bridge() -> None:
+    r = subprocess.run([sys.executable, "-m", "triple", "bridge"], input="say 점검.\nlive on\nquit\n",
+                       capture_output=True, text=True, encoding="utf-8", timeout=180)
+    events = []
+    for line in r.stdout.splitlines():
+        try:
+            events.append(json.loads(line))
+        except ValueError:
+            pass
+    names = [e.get("event") for e in events]
+    report("Triple pane bridge", "ready" in names and r.returncode == 0,
+           ", ".join(f"{e.get('event')}:{e.get('state') or e.get('message', '')}"[:60] for e in events))
+
+
+@guarded("CLI")
+def check_cli() -> None:
+    for args in (["--version"], ["config", "--path"], ["doctor"]):
+        r = subprocess.run([sys.executable, "-m", "triple", *args], capture_output=True, text=True,
+                           encoding="utf-8", timeout=120)
+        out = (r.stdout + r.stderr).strip().splitlines()
+        report(f"triple {' '.join(args)}", r.returncode in (0, 1) and bool(out),
+               (out[-1] if out else "")[:100])
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--shots", default="windows-check")
+    args = ap.parse_args()
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
+    if sys.platform != "win32":
+        print("This check is for Windows.")
+        return 2
+    shots = Path(args.shots)
+    shots.mkdir(parents=True, exist_ok=True)
+    print("[screen and overlay]")
+    check_screen(shots)
+    check_overlay(shots)
+    print("\n[Claude's tools, live, on Notepad]")
+    check_mcp(shots)
+    print("\n[a website in a real browser]")
+    check_website(shots)
+    print("\n[other apps: WordPad, Paint, File Explorer, Calculator]")
+    check_apps(shots)
+    print("\n[voice, keys, pane, CLI]")
+    check_voice()
+    check_mic()
+    check_hotkeys()
+    check_bridge()
+    check_cli()
+    failed = [r for r in RESULTS if not r[1] and r[2]]
+    notes = [r for r in RESULTS if not r[1] and not r[2]]
+    print(f"\n{sum(1 for r in RESULTS if r[1])}/{len(RESULTS)} passed"
+          + (f"; {len(notes)} note(s) for hardware this machine lacks" if notes else ""))
+    for name, _, _, detail in failed:
+        print(f"  FAIL {name}: {detail}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

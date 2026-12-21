@@ -284,6 +284,12 @@ class VoiceLoop:
         with self._spoken_lock:
             return [s for t, s in self._spoken if t >= cutoff]
 
+    def uncalled_counts_now(self) -> bool:
+        """Would speech without "트리플" be taken now? (Then the wake check must not skip it.)"""
+        if self._turn_running or (self.conductor is not None and self.conductor.busy):
+            return True  # the rest of a request, or a correction while it runs
+        return self._clock() - self._active_at <= self.cfg.live_window_seconds
+
     def _show_live_idle(self) -> None:
         if self.live:
             self.overlay.set_state("live")

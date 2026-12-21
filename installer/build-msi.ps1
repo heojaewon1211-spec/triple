@@ -31,9 +31,9 @@ $py = Join-Path $pydir "python.exe"
 
 # 2. Triple and its extras into it.
 Run $py @("-m", "ensurepip", "--upgrade")
-Run $py @("-m", "pip", "install", "--no-warn-script-location", "--disable-pip-version-check", "${root}[mcp,voice,windows]")
+Run $py @("-m", "pip", "install", "--no-warn-script-location", "--disable-pip-version-check", "${root}[mcp,voice,windows,edge]")
 $version = (& $py -I -c "import importlib.metadata as m; print(m.version('triple'))").Trim()
-Run $py @("-I", "-c", "import triple, faster_whisper, sounddevice, mcp, tkinter, uiautomation; print('imports ok')")
+Run $py @("-I", "-c", "import triple, faster_whisper, sounddevice, mcp, tkinter, uiautomation, edge_tts; print('imports ok')")
 & $py -m compileall -q -j 0 (Join-Path $pydir "Lib") | Out-Null  # faster starts; Program Files is read-only
 # pip's Scripts\*.exe point at this build folder, not the installed one: the launchers use python -m.
 Get-ChildItem (Join-Path $pydir "Scripts") -Filter "*.exe" -ErrorAction SilentlyContinue | Remove-Item -Force

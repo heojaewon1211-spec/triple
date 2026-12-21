@@ -72,6 +72,14 @@ class Config:
     voice_language: str = "ko"
     # Tell Whisper Triple's words (an example call, the site and app names) so it writes them right more often.
     voice_hint: bool = True
+    # A small Whisper model checks "트리플" while you speak; talk not meant for Triple skips the big model.
+    wake_gate: bool = True
+    # The voice that reads replies: "windows" (on this PC) or "edge" (Microsoft's natural neural voice;
+    # each sentence is sent to Microsoft to be spoken, so it is off unless chosen). voice_name picks an
+    # Edge voice, e.g. "ko-KR-InJoonNeural"; empty is ko-KR-SunHiNeural.
+    voice_engine: str = "windows"
+    voice_name: str = ""
+    wake_gate_model: str = "tiny"
     # Say when a newer Triple is out: one request to GitHub's latest-release API at most once a day.
     check_updates: bool = True
     voice_speak_replies: bool = True
@@ -114,6 +122,9 @@ class Config:
     # without another screenshot call: one model turn less per step. Waits action_settle_ms first.
     action_screenshots: bool = True
     action_settle_ms: int = 300
+    # 0.2.1: rather than a fixed pause, watch the screen until it stops changing (a live view), at most
+    # this long; 0 goes back to the fixed action_settle_ms.
+    action_settle_max_ms: int = 2000
     jpeg_quality: int = 80
     # How the real mouse moves to a target: instant | fast | normal | slow (visible, like a person).
     mouse_speed: str = "fast"
@@ -157,6 +168,8 @@ def load_config(path: Path | None = None) -> Config:
 
 
 def validate(cfg: Config) -> None:
+    if cfg.voice_engine not in ("windows", "edge"):
+        raise ValueError(f'voice_engine must be "windows" or "edge", got {cfg.voice_engine!r}')
     if cfg.effort not in _VALID_EFFORT:
         raise ValueError(f"effort must be one of {sorted(_VALID_EFFORT)}, got {cfg.effort!r}")
     if cfg.max_steps < 1:

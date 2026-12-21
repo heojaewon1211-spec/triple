@@ -156,6 +156,37 @@ def _exclude_from_capture(widget_id: int) -> None:
     ctypes.windll.user32.SetWindowDisplayAffinity(_toplevel_hwnd(widget_id), WDA_EXCLUDEFROMCAPTURE)
 
 
+WS_EX_NOACTIVATE = 0x08000000
+
+
+def _no_activate(hwnd: int, user32=None) -> None:
+    """A window that never takes the keyboard focus (it still takes clicks)."""
+    if user32 is None:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+    GWL_EXSTYLE = -20
+    user32.SetWindowLongW(hwnd, GWL_EXSTYLE, user32.GetWindowLongW(hwnd, GWL_EXSTYLE) | WS_EX_NOACTIVATE)
+
+
+def _return_focus(previous: int, ours: set[int], user32=None) -> None:
+    """If one of our windows took the focus, give it back to the window the user had."""
+    if user32 is None:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+    if previous and previous not in ours and user32.GetForegroundWindow() in ours:
+        user32.SetForegroundWindow(previous)
+
+
+def _foreground() -> int:
+    if sys.platform != "win32":
+        return 0
+    import ctypes
+
+    return ctypes.windll.user32.GetForegroundWindow() or 0
+
+
 def _make_click_through(widget_id: int) -> None:
     if sys.platform != "win32":
         return
@@ -168,7 +199,8 @@ def _make_click_through(widget_id: int) -> None:
     user32 = ctypes.windll.user32
     hwnd = _toplevel_hwnd(widget_id)
     style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-    user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW)
+    user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW
+                          | WS_EX_NOACTIVATE)
     _exclude_from_capture(widget_id)
 
 
@@ -280,6 +312,7 @@ class Overlay(BaseOverlay):
             import tkinter as tk
 
             left, top, width, height = self.area
+            previous = _foreground()  # the user's app: it keeps the keyboard focus
             root = tk.Tk()
             root.overrideredirect(True)
             root.geometry(f"{width}x{height}+{left}+{top}")
@@ -291,6 +324,8 @@ class Overlay(BaseOverlay):
             canvas.pack(fill="both", expand=True)
             root.update_idletasks()
             _make_click_through(root.winfo_id())
+            if sys.platform == "win32":
+                _return_focus(previous, {_toplevel_hwnd(root.winfo_id())})
             self._root, self._canvas, self._tk = root, canvas, tk
             self._status_items: list[int] = []
             self._glyph_items: list[int] = []
@@ -599,6 +634,7 @@ class Overlay(BaseOverlay):
 
         def build():
             tk = self._tk
+            previous = _foreground()  # the card is clicked, never typed into: the app keeps the focus
             win = self._card(460, 64, accent=PALETTE["paused"])
             tk.Label(win, text="확인이 필요해요", fg=PALETTE["paused"], bg=PALETTE["ink"],
                      font=_FONT_SMALL_BOLD, anchor="w").pack(fill="x", padx=20, pady=(14, 4))
@@ -639,6 +675,9 @@ class Overlay(BaseOverlay):
 
             win.update_idletasks()
             _exclude_from_capture(win.winfo_id())
+            if sys.platform == "win32":
+                _no_activate(_toplevel_hwnd(win.winfo_id()))
+                _return_focus(previous, {_toplevel_hwnd(win.winfo_id())})
             tick()
 
         self._post(build)

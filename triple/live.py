@@ -282,6 +282,106 @@ class Partials:
         self._run_async(work)
 
 
+_CALLED_START = ("트리", "테리", "프리플", "트리프", "트리풀", "트리블", "triple")
+_STOP_WORDS = ("멈춰", "그만", "중지", "정지", "스톱", "stop")
+
+
+def looks_called(text: str) -> bool:
+    """A quick yes for the wake check: the name (as a small model may write it) or a stop word."""
+    plain = re.sub(r"[\s.,!?~'\"]+", "", text).lower()
+    if not plain:
+        return False
+    return (wake(text) is not None or any(k in plain[:8] for k in _CALLED_START)
+            or any(w in plain for w in _STOP_WORDS))
+
+
+class WakeGate:
+    """While the user speaks, a small Whisper model checks whether Triple was called ("트리플, ..." or a
+    stop word). If not, that speech skips the big model: no words so far, no early guess, no final
+    transcription. Measured on spoken Korean: the tiny model caught 13 of 14 calls and none of 9 noises
+    or remarks not for Triple, at about a quarter of the big model's time.
+
+    Speech that ends before the first check (a short "멈춰", "트리플" alone) is never gated, nor is any
+    speech while `counts_anyway()` (a follow-up would be heard now), nor anything when the check fails.
+    """
+
+    def __init__(self, transcribe: Callable[[bytes], str], run_async: Callable[[Callable[[], None]], None]
+                 = _spawn_early, counts_anyway: Callable[[], bool] = lambda: False, wait: float = 0.6) -> None:
+        self._transcribe, self._run_async = transcribe, run_async
+        self.counts_anyway = counts_anyway
+        self.on_ignored: Callable[[], None] = lambda: None
+        self._wait = wait
+        self._lock = threading.Lock()
+        self._gen = 0
+        self.verdict: bool | None = None  # None: not judged yet
+        self._done: threading.Event | None = None
+
+    def start(self) -> None:
+        with self._lock:
+            self._gen += 1
+            self.verdict, self._done = None, None
+
+    def check(self, audio: bytes) -> None:
+        """Judge the words so far, once per utterance."""
+        with self._lock:
+            if self._done is not None:
+                return
+            done, gen = threading.Event(), self._gen
+            self._done = done
+
+        def work() -> None:
+            try:
+                verdict = looks_called(self._transcribe(audio))
+            except Exception:  # noqa: BLE001 - no small model: never block speech because of it
+                verdict = True
+            with self._lock:
+                if gen == self._gen:
+                    self.verdict = verdict
+            done.set()
+
+        self._run_async(work)
+
+    def allows(self) -> bool:
+        return self.verdict is not False or self.counts_anyway()
+
+    def finish(self) -> bool:
+        """At the end of an utterance: should the big model hear it?"""
+        done = self._done
+        if done is not None and not done.is_set():
+            done.wait(self._wait)
+        return self.allows()
+
+
+def make_wake_gate(cfg, counts_anyway: Callable[[], bool], on_ignored: Callable[[], None]) -> WakeGate | None:
+    """The wake check as configured, its small model loading in the background (until then nothing is
+    gated). None when `wake_gate = false` or without the words-so-far reports it listens to."""
+    if not getattr(cfg, "wake_gate", True) or not cfg.live_partial_ms:
+        return None
+    from .hearing import Transcriber
+
+    small = Transcriber(cfg.wake_gate_model, cfg.voice_language, prompt="트리플, 메모장 열어줘.")
+    loaded = threading.Event()
+
+    def load() -> None:
+        try:
+            small.load()
+            loaded.set()
+        except Exception:  # noqa: BLE001 - no small model (offline first run): nothing is gated
+            pass
+
+    threading.Thread(target=load, name="triple-wake-model", daemon=True).start()
+
+    def transcribe(audio: bytes) -> str:
+        if not loaded.is_set():
+            raise RuntimeError("the wake model is not loaded yet")
+        return small.transcribe(audio)
+
+    gate = WakeGate(transcribe, counts_anyway=counts_anyway)
+    gate.on_ignored = on_ignored
+    gate.ready = loaded  # set once the small model is loaded
+    return gate
+
+
 class LiveListener:
     """Keeps the microphone open and hands each utterance to `on_utterance`, on the audio thread."""
 
@@ -303,17 +403,31 @@ class LiveListener:
     def running(self) -> bool:
         return self._stream is not None
 
+    gate: WakeGate | None = None
+
     def _callback(self, indata, frames, time_info, status) -> None:
+        gate = self.gate
         for event in self.vad.feed(bytes(indata)):
             if event[0] == "start":
+                if gate is not None:
+                    gate.start()
                 self._on_start()
             elif event[0] == "end":
+                if gate is not None and not gate.finish():
+                    gate.on_ignored()  # not for Triple: the big model never runs on it
+                    continue
                 self._on_utterance(event[1])
             elif event[0] == "partial":
+                if gate is not None:
+                    gate.check(event[1])
+                    if not gate.allows():
+                        continue
                 if self.partials is not None:
                     self.partials.feed(event[1])
             elif self.early is not None:
                 if event[0] == "pause":
+                    if gate is not None and not gate.allows():
+                        continue
                     self.early.pause(event[1], event[2])
                 else:
                     self.early.resume()
