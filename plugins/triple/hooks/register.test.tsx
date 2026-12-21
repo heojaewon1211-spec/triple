@@ -14,6 +14,9 @@ const PANE = {
   },
 } as const
 
+const opens: string[][] = [] // argv of every process.open
+const runs: string[][] = [] // argv of every process.run
+
 async function settle() {
   // Let the pane's background work (the bridge's read loop, the readiness check) run.
   for (let i = 0; i < 50; i++) await Promise.resolve()
@@ -36,7 +39,7 @@ function engine(on: any, script: string[], sent: string[], submitted: any[], pyt
     return { value: { isSet: true } }
   })
   on('process.close', () => ({ value: undefined }))
-  on('process.run', () => ({
+  on('process.run', (_: any, e: any) => (runs.push(e.argv), {
     value: {
       exitCode: 0,
       stderr: '',
@@ -44,7 +47,10 @@ function engine(on: any, script: string[], sent: string[], submitted: any[], pyt
       stdout: JSON.stringify({ ready: false, passed: 7, total: 8, checks: [{ id: 'mic', label: '마이크', ok: false, fix: '마이크를 연결하세요' }] }),
     },
   }))
-  on('process.open', () => ({ value: { token: 'bridge-1' } }))
+  on('process.open', (_: any, e: any) => {
+    opens.push(e.argv)
+    return { value: { token: 'bridge-1' } }
+  })
   on('process.send', (_: any, e: any) => {
     sent.push(e.text)
     return { value: undefined }
@@ -184,5 +190,56 @@ test('the live mark turns listening on, and a band above the prompt says so with
   await band.press({ key: 'band-off' })
   expect(sent).toContain('live off\n')
   await band.unmount()
+  await bar.unmount()
+})
+
+
+test('⚡ in the pane: Claude answers on Haiku thinking little, and Triple is told to hurry', async ($, on) => {
+  const sent: string[] = []
+  runs.length = 0
+  engine(on, [], sent, [])
+  const steps: any[] = []
+  on('turn.step', async function* (_: any, e: any) {
+    steps.push(e)
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: null } as any
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'fast' })
+  for (let i = 0; i < 50 && !runs.some(r => r.join(' ').includes('write_fast(True)')); i++) await settle()
+  expect(runs.some(r => r.join(' ').includes('write_fast(True)'))).toBe(true)
+  expect((await ui.find({ type: 'Text', text: /⚡ 가장 빠르게/ }))?.text).toContain('⚡')
+
+  const main = $.turn.step({ turnId: 't1', index: 0, model: 'claude-opus-5-5', effort: 'high', messageCount: 2 } as any)
+  for await (const _ of main) { /* drain */ }
+  await main.result
+  const sub = $.turn.step({ turnId: 't2', index: 0, model: 'claude-opus-5-5', effort: 'high', messageCount: 2, agentId: 'a1' } as any)
+  for await (const _ of sub) { /* drain */ }
+  await sub.result
+  expect(steps[0].model).toBe('haiku')
+  expect(steps[0].effort).toBe('low')
+  expect(steps[1].model).toBe('claude-opus-5-5') // a subagent keeps its own
+
+  await ui.press({ key: 'fast' })
+  for (let i = 0; i < 50 && !runs.some(r => r.join(' ').includes('write_fast(False)')); i++) await settle()
+  const again = $.turn.step({ turnId: 't3', index: 0, model: 'claude-opus-5-5', effort: 'high', messageCount: 2 } as any)
+  for await (const _ of again) { /* drain */ }
+  await again.result
+  expect(steps[2].model).toBe('claude-opus-5-5')
+  await ui.unmount()
+})
+
+test('the ⚡ mark beside the prompt switches it, and the bridge is told when it starts', async ($, on) => {
+  const sent: string[] = []
+  opens.length = 0
+  engine(on, [], sent, [], true, [], true)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const bar: any = await $.ui.mount({ plugin: 'triple', component: 'BesidePrompt', props: { maxColumns: 30 }, surface: 'desktop' } as any)
+  await bar.pointer({ type: 'down', x: 7, y: 0, button: 'left' }) // the third mark, ⚡
+  await bar.pointer({ type: 'down', x: 4, y: 0, button: 'left' }) // then live on: the bridge starts
+  for (let i = 0; i < 50 && !sent.includes('live on\n'); i++) await settle()
+  expect(opens[0]).not.toContain('--fastest')
+  expect(sent.indexOf('fast on\n')).toBeGreaterThanOrEqual(0)
+  expect(sent.indexOf('fast on\n')).toBeLessThan(sent.indexOf('live on\n'))
   await bar.unmount()
 })

@@ -16,6 +16,7 @@ const note = atom({ plugin: 'triple', key: 'note' } as const, '')
 const ready = atom({ plugin: 'triple', key: 'ready' } as const, '')
 const heard = atom({ plugin: 'triple', key: 'heard' } as const, '')
 const popup = atom({ plugin: 'triple', key: 'popup' } as const, false)
+const fast = atom({ plugin: 'triple', key: 'fast' } as const, false) // ⚡ the fastest preset
 const history = atom({ plugin: 'triple', key: 'history' } as const, [] as Entry[], { shape: 'history-1' })
 
 // Triple's palette (see triple/overlay.py): blue graphite, teal acting, violet dry run, amber, red, mint.
@@ -115,6 +116,8 @@ async function ensureBridge($: $T): Promise<Child | undefined> {
     }
     const opened = await $.process.open({ argv: runPy(one, '-m', 'triple', 'bridge'), cwd: one.cwd })
     token = opened.token
+    // Started plain, then told: so ⚡ off later goes back to the normal settings.
+    if (await read($, fast)) await $.process.send({ token, text: 'fast on\n' }).catch(() => undefined)
     void readLoop($, opened.token)
     return token
   })()
@@ -216,6 +219,22 @@ function toolName(tool: string): string | undefined {
   return m ? m[1] : undefined
 }
 
+// ⚡ The fastest preset, inside Claude: Claude's replies in this chat on Haiku thinking little (turn.step),
+// the ears and voice of the bridge quicker, and Triple's mouse and typing at full speed (runtime.json).
+async function setFast($: $T, on: boolean) {
+  await update($, fast, () => on)
+  await $.store.set('fast', on ? '1' : '').catch(() => undefined)
+  if (token) await send($, on ? 'fast on' : 'fast off')
+  const one = await findPython($)
+  if (one) {
+    const code = `from triple.runtime import write_fast; write_fast(${on ? 'True' : 'False'})`
+    const r = await $.process.run(runPy(one, '-c', code), { cwd: one.cwd, timeoutMs: 20000 }).catch(() => undefined)
+    if (!r || r.exitCode !== 0) await update($, note, () => '마우스 속도는 다음 동작부터 바뀌지 못했어요. 다시 눌러 주세요.')
+  }
+  await update($, note, n => (on ? '⚡ 가장 빠르게: Haiku로 답하고, 마우스는 바로 움직여요' : n.startsWith('⚡') ? '' : n))
+  await addHistory($, { kind: 'note', text: on ? '⚡ 가장 빠르게 켬' : '⚡ 가장 빠르게 끔' })
+}
+
 async function setLive($: $T, on: boolean) {
   await update($, live, () => on)
   await send($, on ? 'live on' : 'live off')
@@ -273,6 +292,12 @@ export const register: Register = on => {
     await $.command.register({ name: 'triple-live', description: 'Turn Triple live listening on or off' })
     await $.command.register({ name: 'triple-voice', description: 'Say one request to Triple now' })
     await $.command.register({ name: 'triple-mode', description: 'Choose how Triple acts: preview, drive, background, guide' })
+    await $.command.register({ name: 'triple-fast', description: 'Turn the fastest preset on or off (Haiku, quick ears, instant mouse)' })
+    try {
+      if ((await $.store.get('fast')) === '1') await update($, fast, () => true) // remembered across sessions
+    } catch {
+      // nothing stored
+    }
     void $.ui.open({ id: PANE, title: 'Triple' })
     // Background work outlives this hook only on a timer; the pane's first drawing also starts it.
     try {
@@ -296,6 +321,16 @@ export const register: Register = on => {
     await voiceCommand($)
     return { text: 'Triple is listening for one request.' }
   })
+  on('command.run', { command: 'triple-fast' }, async $ => {
+    const on2 = !(await read($, fast))
+    await setFast($, on2)
+    return { text: on2 ? 'Triple fastest is on: Haiku, quick ears, instant mouse.' : 'Triple fastest is off.' }
+  })
+  // While ⚡ is on, the main conversation's model requests go to Haiku thinking little; subagents keep theirs.
+  on('turn.step', async function* ($, e, next) {
+    if (e.agentId !== undefined || !(await read($, fast))) return yield* next(e)
+    return yield* next({ ...e, model: 'haiku', ...(e.effort !== undefined ? { effort: 'low' as const } : {}) })
+  })
   on('command.run', { command: 'triple-mode' }, async $ => {
     await askMode($)
     const m = await read($, mode)
@@ -304,12 +339,13 @@ export const register: Register = on => {
 
   // Beside the prompt: 🎤 one voice request (popup), ●/○ live listening, ∴ the Triple pane (hooks/beside.tsx).
   on('ui.render', { component: 'BesidePrompt' }, async ($, e, next) => {
-    if ((e.props.maxColumns ?? 0) < 9) return next(e)
+    if ((e.props.maxColumns ?? 0) < 12) return next(e)
     const els = $.ui.resolve(e)
     if (!('Client' in els)) return next(e) // only the terminal and the desktop draw this cell
     const { Client } = els
     const isLive = await read($, live)
-    return <Client key="triple-beside" module="./beside.tsx" props={{ live: isLive }} />
+    const isFast = await read($, fast)
+    return <Client key="triple-beside" module="./beside.tsx" props={{ live: isLive, fast: isFast }} />
   })
   on('ui.message', async ($, e, next) => {
     if (e.element !== 'triple-beside') return next(e)
@@ -317,6 +353,7 @@ export const register: Register = on => {
     if (press === 'voice') await voiceCommand($)
     else if (press === 'live') await setLive($, !(await read($, live)))
     else if (press === 'pane') void $.ui.open({ id: PANE, title: 'Triple' }).catch(() => undefined)
+    else if (press === 'fast') await setFast($, !(await read($, fast)))
     return {}
   })
 
@@ -412,6 +449,7 @@ export const register: Register = on => {
     const n = await read($, note)
     const list = await read($, history)
     const readyLine = await read($, ready)
+    const isFast = await read($, fast)
     const chosen = await findPython($)
     if (chosen && !checking) void checkReadiness($).then(() => readMode($))
     const [word, color] = WORDS[st] ?? ['대기', C.dry]
@@ -422,6 +460,7 @@ export const register: Register = on => {
         <Box gap="sm">
           <Text color={color} bold>∴ Triple</Text>
           <Text color={color}>{word}</Text>
+          {isFast && <Text color={C.paused} bold>⚡ 가장 빠르게</Text>}
           {n !== '' && <Text dimColor>{n}</Text>}
         </Box>
 
@@ -443,6 +482,9 @@ export const register: Register = on => {
           <Button key="once" onPress={() => voiceCommand($)}>음성 명령</Button>
           <Button key="speak" onPress={() => update($, speak, v => !v)}>
             {isSpeaking ? '답 읽기 끄기' : '답 읽기 켜기'}
+          </Button>
+          <Button key="fast" onPress={() => setFast($, !isFast)}>
+            {isFast ? '⚡ 빠르게 끄기' : '⚡ 가장 빠르게'}
           </Button>
         </Box>
 
