@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.2
+
+- **Every password field masked:** Windows itself finds them (UI Automation FindAll on every visible
+  window) instead of the first 300 elements of each window, so a password box low on a long page is
+  blacked out too. Checked on a real desktop: a password field on a web page is black in Claude's picture.
+- **Send only what changed:** after an action Claude gets just the changed region (with its position)
+  when it is a small part of the screen, and no picture when nothing changed. Measured: typing a word
+  1365 -> 11 image tokens, a menu opening 1365 -> 18. `action_changed_only = false` sends the whole screen.
+- **Tray icon** while `triple voice` runs: live listening, settings, check, start with Windows, quit.
+- **Start with Windows:** `triple autostart on` (or the tray), no admin, no console window.
+- **Focus:** closing the typing box (Ctrl+Alt+T) gives the focus back to the app you were in; the
+  confirmation card is checked on a real desktop to leave the focus in the app.
+- The small wake model's first download is announced like the big one's.
+
 ## 0.2.1
 
 - **Wake check:** while you speak, a small Whisper model (tiny) checks whether Triple was called; talk not

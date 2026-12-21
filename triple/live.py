@@ -352,7 +352,8 @@ class WakeGate:
         return self.allows()
 
 
-def make_wake_gate(cfg, counts_anyway: Callable[[], bool], on_ignored: Callable[[], None]) -> WakeGate | None:
+def make_wake_gate(cfg, counts_anyway: Callable[[], bool], on_ignored: Callable[[], None],
+                   notify: Callable[[str], None] | None = None) -> WakeGate | None:
     """The wake check as configured, its small model loading in the background (until then nothing is
     gated). None when `wake_gate = false` or without the words-so-far reports it listens to."""
     if not getattr(cfg, "wake_gate", True) or not cfg.live_partial_ms:
@@ -364,7 +365,12 @@ def make_wake_gate(cfg, counts_anyway: Callable[[], bool], on_ignored: Callable[
 
     def load() -> None:
         try:
-            small.load()
+            if notify is not None:  # the first time it is downloaded too (about 75 MB): say so
+                from .hearing import load_with_notice
+
+                load_with_notice(small, notify)
+            else:
+                small.load()
             loaded.set()
         except Exception:  # noqa: BLE001 - no small model (offline first run): nothing is gated
             pass
