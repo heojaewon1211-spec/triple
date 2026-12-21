@@ -215,7 +215,8 @@ def cmd_voice(args) -> int:
         threading.Thread(target=speaker.warm, daemon=True).start()  # first word without start-up delay
     speech = SpeechQueue(speaker)
     transcriber = Transcriber(cfg.voice_model, cfg.voice_language)
-    loop = VoiceLoop(cfg, session, Recorder(), transcriber, speech, overlay, guard)
+    recorder = Recorder(keep_open=True)  # open between presses: the first syllable is never cut
+    loop = VoiceLoop(cfg, session, recorder, transcriber, speech, overlay, guard)
     # Live mode: the mic stays open; Triple's own speech raises the bar for barging in.
     loop.listener = LiveListener(EnergyVAD(end_ms=cfg.live_end_ms, echo=lambda: not speech.idle()), loop.on_live_start,
                                  loop.on_live_utterance)
@@ -261,6 +262,14 @@ def cmd_voice(args) -> int:
     type_key = HoldHotkey(cfg.type_hotkey, loop.type_request, lambda: None)
 
     threading.Thread(target=session.warm, daemon=True).start()  # Claude and the MCP server start meanwhile
+
+    def open_mic():
+        try:
+            recorder.open()
+        except Exception as exc:  # noqa: BLE001 - reported again when the key is pressed
+            print(f"[triple] microphone: {exc}", file=sys.stderr)
+
+    threading.Thread(target=open_mic, daemon=True).start()
     if talker is not None:
         threading.Thread(target=talker.warm, daemon=True).start()
     overlay.set_state("thinking")
@@ -287,6 +296,7 @@ def cmd_voice(args) -> int:
         pass
     finally:
         hotkey.close()
+        recorder.close()
         live_key.close()
         type_key.close()
         if loop.listener is not None:

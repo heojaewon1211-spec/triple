@@ -297,7 +297,11 @@ class VoiceLoop:
     def on_live_utterance(self, audio: bytes) -> None:
         self.overlay.set_state("transcribing")
         self.overlay.status("받아 적는 중")
-        self._run_async(lambda: self._after_live(audio))
+        if not hasattr(self, "_transcribing"):
+            from .live import OneAtATime
+
+            self._transcribing = OneAtATime(self._run_async)
+        self._transcribing.submit(lambda: self._after_live(audio))
 
     def _after_live(self, audio: bytes) -> None:
         try:
@@ -340,6 +344,8 @@ class VoiceLoop:
             message = ("Claude Code 로그인이 필요해요. 터미널에서 claude 를 실행해 로그인해 주세요." if needs_login
                        else "문제가 생겼어요. 화면 아래 메시지를 확인해 주세요.")
         self.overlay.status(f"{message} ({detail[:80]})")
+        with self._spoken_lock:  # so the mic hearing it back is not taken for a request
+            self._spoken.append((self._clock(), message))
         self.speech.say(message)
 
     def watch_stop(self) -> None:

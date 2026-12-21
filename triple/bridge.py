@@ -125,7 +125,11 @@ class Bridge:
 
     def on_utterance(self, audio: bytes) -> None:
         self.emit({"event": "state", "state": "transcribing"})
-        self._run_async(lambda: self._decide(self._text(audio), called_already=False))
+        if not hasattr(self, "_transcribing"):
+            from .live import OneAtATime
+
+            self._transcribing = OneAtATime(self._run_async)
+        self._transcribing.submit(lambda: self._decide(self._text(audio), called_already=False))
 
     def _once(self) -> None:
         """The pane's voice-command popup: one sentence, no wake word needed."""

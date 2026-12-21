@@ -124,13 +124,21 @@ def _default_stream(rate: int):
 
 
 class Recorder:
-    """Records the microphone while the hotkey is held. `level` (0..1) follows the voice for the overlay."""
+    """Records the microphone while the hotkey is held. `level` (0..1) follows the voice for the overlay.
 
-    def __init__(self, rate: int = 16000, stream_factory=None) -> None:
+    With keep_open the stream stays open between presses and the last `pre_ms` before the key are kept, so
+    the first syllable is never lost to the time it takes to open a microphone.
+    """
+
+    def __init__(self, rate: int = 16000, stream_factory=None, keep_open: bool = False, pre_ms: int = 300) -> None:
         self.rate = rate
         self._factory = stream_factory or _default_stream(rate)
         self._stream = None
         self._chunks: list[bytes] = []
+        self._ring = bytearray()
+        self._ring_max = rate * 2 * pre_ms // 1000
+        self._collecting = False
+        self._keep_open = keep_open
         self._lock = threading.Lock()
         self.level = 0.0
 
@@ -141,24 +149,39 @@ class Recorder:
         if samples:
             self.level = min(1.0, math.sqrt(sum(s * s for s in samples) / len(samples)) / 32768)
         with self._lock:
-            self._chunks.append(data)
+            if self._collecting:
+                self._chunks.append(data)
+            elif self._keep_open:
+                self._ring += data
+                del self._ring[: max(0, len(self._ring) - self._ring_max)]
+
+    def open(self) -> None:
+        if self._stream is None:
+            self._stream = self._factory(self._callback)
+            self._stream.start()
 
     def start(self) -> None:
         with self._lock:
-            self._chunks = []
+            self._chunks = [bytes(self._ring)] if self._keep_open else []
+            self._ring = bytearray()
+            self._collecting = True
         self.level = 0.0
-        self._stream = self._factory(self._callback)
-        self._stream.start()
+        self.open()
 
     def stop(self) -> tuple[bytes, float]:
+        with self._lock:
+            self._collecting = False
+            audio, self._chunks = b"".join(self._chunks), []
+        if not self._keep_open:
+            self.close()
+        self.level = 0.0
+        return audio, len(audio) / 2 / self.rate
+
+    def close(self) -> None:
         stream, self._stream = self._stream, None
         if stream is not None:
             stream.stop()
             stream.close()
-        with self._lock:
-            audio, self._chunks = b"".join(self._chunks), []
-        self.level = 0.0
-        return audio, len(audio) / 2 / self.rate
 
 
 def _pcm_to_float(audio: bytes):

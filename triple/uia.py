@@ -7,6 +7,8 @@ here is plain geometry, so it is tested anywhere with a fake backend.
 
 from __future__ import annotations
 
+import functools
+import re
 import sys
 from dataclasses import dataclass, field
 from typing import Any
@@ -27,6 +29,14 @@ class Element:
     @property
     def center(self) -> tuple[int, int]:
         return (self.rect[0] + self.rect[2]) // 2, (self.rect[1] + self.rect[3]) // 2
+
+
+_PASSWORD_WORDS = re.compile(r"password|passcode|passwort|비밀번호|암호|PIN", re.IGNORECASE)
+
+
+def looks_like_password(e: Element) -> bool:
+    """A password field, or a text field labelled like one (some browsers do not report IsPassword)."""
+    return e.is_password or (e.kind in ("Edit", "Document") and bool(_PASSWORD_WORDS.search(e.name)))
 
 
 def same_app(path: str, app: str) -> bool:
@@ -85,7 +95,7 @@ def privacy_mask(img: Image.Image, geo, cfg, uia) -> Image.Image:
         img = mask_outside(img, [front[1]], geo)
     if cfg.mask_passwords and uia is not None:
         try:
-            rects = [e.rect for e in uia.elements_in_windows() if e.is_password]
+            rects = [e.rect for e in uia.elements_in_windows() if looks_like_password(e)]
         except Exception:  # noqa: BLE001 - cannot see where the passwords are: show nothing
             return black
         img = mask_rects(img, rects, geo)
@@ -113,11 +123,24 @@ class MaskedScreen:
         return privacy_mask(img, sub, self._cfg, self._uia)
 
 
+def _com(fn):
+    """UI Automation is COM: each thread that calls it needs COM initialised (MCP tools run on worker threads)."""
+    @functools.wraps(fn)
+    def wrapper(self, *args, **kwargs):
+        init = getattr(self.auto, "UIAutomationInitializerInThread", None)
+        if init is None:
+            return fn(self, *args, **kwargs)
+        with init():
+            return fn(self, *args, **kwargs)
+    return wrapper
+
+
 class WindowsUIA:
     """The real backend, on Windows with the `uiautomation` package."""
 
-    def __init__(self, max_elements: int = 800, max_depth: int = 30) -> None:
-        import uiautomation as auto
+    def __init__(self, max_elements: int = 800, max_depth: int = 30, auto=None) -> None:
+        if auto is None:
+            import uiautomation as auto
 
         self.auto = auto
         self.max_elements, self.max_depth = max_elements, max_depth
@@ -133,6 +156,7 @@ class WindowsUIA:
         except Exception:  # noqa: BLE001 - elements vanish while walking
             return None
 
+    @_com
     def elements_in_foreground(self) -> list[Element]:
         root = self.auto.GetForegroundControl()
         found: list[Element] = []
@@ -144,6 +168,7 @@ class WindowsUIA:
                 break
         return found
 
+    @_com
     def elements_in_windows(self, max_windows: int = 10, per_window: int = 300) -> list[Element]:
         """Elements of every visible top-level window (password fields anywhere on screen)."""
         found: list[Element] = []
@@ -179,6 +204,7 @@ class WindowsUIA:
         finally:
             kernel32.CloseHandle(handle)
 
+    @_com
     def foreground_app(self) -> tuple[str, Rect] | None:
         win = self.auto.GetForegroundControl()
         try:
@@ -188,6 +214,7 @@ class WindowsUIA:
         except Exception:  # noqa: BLE001
             return None
 
+    @_com
     def set_value(self, element: Element, text: str) -> bool:
         try:
             element.handle.GetValuePattern().SetValue(text)
@@ -195,9 +222,11 @@ class WindowsUIA:
         except Exception:  # noqa: BLE001
             return False
 
+    @_com
     def element_at(self, x: int, y: int) -> Element | None:
         return self._element(self.auto.ControlFromPoint(x, y))
 
+    @_com
     def invoke(self, element: Element) -> bool:
         c = element.handle
         for pattern, action in (("GetInvokePattern", "Invoke"), ("GetTogglePattern", "Toggle"),
@@ -212,6 +241,7 @@ class WindowsUIA:
                 continue
         return False
 
+    @_com
     def window_rects(self, app: str) -> list[Rect]:
         rects: list[Rect] = []
         for win in self.auto.GetRootControl().GetChildren():

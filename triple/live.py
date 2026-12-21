@@ -43,6 +43,40 @@ def is_echo(text: str, recent: list[str]) -> bool:
     return False
 
 
+class OneAtATime:
+    """Runs one job at a time; while one runs, only the newest waiting job is kept (older ones are dropped).
+
+    For transcription: when speech keeps coming faster than Whisper, the newest utterance is the one that
+    matters, and a backlog would delay a real request behind room noise.
+    """
+
+    def __init__(self, run_async: Callable[[Callable[[], None]], None]) -> None:
+        import threading
+
+        self._run_async = run_async
+        self._lock = threading.Lock()
+        self._running = False
+        self._pending: Callable[[], None] | None = None
+
+    def submit(self, fn: Callable[[], None]) -> None:
+        with self._lock:
+            if self._running:
+                self._pending = fn
+                return
+            self._running = True
+        self._run_async(lambda: self._drain(fn))
+
+    def _drain(self, fn: Callable[[], None]) -> None:
+        while fn is not None:
+            try:
+                fn()
+            finally:
+                with self._lock:
+                    fn, self._pending = self._pending, None
+                    if fn is None:
+                        self._running = False
+
+
 class EnergyVAD:
     """Cuts 16-bit mono PCM into utterances by loudness against a learned noise floor.
 
