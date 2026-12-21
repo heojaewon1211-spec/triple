@@ -243,3 +243,17 @@ test('the ⚡ mark beside the prompt switches it, and the bridge is told when it
   expect(sent.indexOf('fast on\n')).toBeLessThan(sent.indexOf('live on\n'))
   await bar.unmount()
 })
+
+test('a site opened mid-sentence shows in the history', async ($, on) => {
+  engine(on, ['{"event":"opened","name":"이메일","dry":false}'], [], [], true, [], false)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'live' })
+  let line: any
+  for (let i = 0; i < 100 && !line; i++) {
+    await settle()
+    line = await ui.find({ type: 'Text', text: /이메일 열기/ })
+  }
+  expect(line?.text).toContain('이메일 열기')
+  await ui.unmount()
+})

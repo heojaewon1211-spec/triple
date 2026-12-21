@@ -128,6 +128,10 @@ class EnergyVAD:
         early = max(1, early_ms // self.frame_ms) if early_ms else 0
         self.early_frames = early if early < self.end_frames else 0
 
+    def set_partial(self, partial_ms: int | None) -> None:
+        """How often the words so far are reported (a GPU can afford it more often)."""
+        self.partial_frames = max(2, partial_ms // self.frame_ms) if partial_ms else 0
+
     def request_end(self, seq: int) -> None:
         """End the utterance now, if the pause `seq` is still going on (safe from any thread)."""
         self._end_seq = seq
@@ -330,6 +334,13 @@ def make_live_listener(cfg, transcribe: Callable[[bytes], str], on_start: Callab
                     partial_ms=cfg.live_partial_ms or None)
     early = EarlyEnd(transcribe, vad) if vad.early_frames else None
     return LiveListener(vad, on_start, on_utterance, stream_factory=stream_factory, early=early)
+
+
+def tune_partials(listener, transcriber, cfg) -> None:
+    """After the model has loaded: on a GPU the words so far are reported more often."""
+    vad = getattr(listener, "vad", None)
+    if vad is not None and cfg.live_partial_ms and cfg.live_partial_gpu_ms and transcriber.device == "cuda":
+        vad.set_partial(cfg.live_partial_gpu_ms)
 
 
 def capture_utterance(stream_factory, timeout: float, should_stop: Callable[[], bool],
