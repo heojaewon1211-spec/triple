@@ -19,13 +19,20 @@ async function settle() {
   for (let i = 0; i < 50; i++) await Promise.resolve()
 }
 
-function engine(on: any, script: string[], sent: string[], submitted: any[]) {
+function engine(on: any, script: string[], sent: string[], submitted: any[], python = true) {
   // The engine beneath the plugin: Triple's Python is found, the bridge is opened and says `script`.
   const lines = [...script]
   on('command.register', (_: any, e: any) => ({ value: { command: e.name } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('process.hookEnv', () => ({ value: { CLAUDE_PROJECT_DIR: 'C:\\triple' } }))
+  const stored: Record<string, string> = python ? { python: JSON.stringify({ argv: ['py', '-3'] }) } : {}
+  on('store.get', (_: any, e: any) => ({ value: stored[e.key] }))
+  on('store.set', (_: any, e: any) => {
+    stored[e.key] = e.value
+    return { value: { isSet: true } }
+  })
+  on('process.close', () => ({ value: undefined }))
   on('process.run', () => ({
     value: {
       exitCode: 0,
@@ -91,5 +98,17 @@ test('the pane says what this PC still needs', async ($, on) => {
     line = await ui.find({ type: 'Text', text: /준비 7\/8/ })
   }
   expect(line?.text).toContain('마이크를 연결하세요')
+  await ui.unmount()
+})
+
+
+test('the pane runs no Python until the person picks one', async ($, on) => {
+  engine(on, [], [], [], false)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ type: 'Button', key: 'py-venv' }))?.text).toContain('.venv')
+  await ui.press({ key: 'py-system' })
+  for (let i = 0; i < 100; i++) await settle()
+  expect(await ui.find({ type: 'Button', key: 'py-venv' })).toBeUndefined()
   await ui.unmount()
 })

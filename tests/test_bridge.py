@@ -177,3 +177,12 @@ def test_a_spoken_stop_also_stops_the_actions(monkeypatch):
     b, out, *_ = bridge("멈춰")
     b.on_utterance(b"x")
     assert stops == [1]
+
+
+def test_a_voice_command_while_live_uses_one_microphone():
+    b, out, _, listener, _ = bridge("계산기 열어줘")
+    b.command("live on")
+    seen = []
+    b._capture = lambda timeout: seen.append(listener.running) or b"\0" * 32000
+    b.command("once")
+    assert seen == [False] and listener.running and heard(out) == ["계산기 열어줘"]

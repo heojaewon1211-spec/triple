@@ -128,8 +128,15 @@ class Bridge:
     def _once(self) -> None:
         """The pane's voice-command popup: one sentence, no wake word needed."""
         self.speech.cut()
+        was_live = getattr(self.listener, "running", False)
+        if was_live:  # one microphone stream at a time: live listening pauses meanwhile
+            self.listener.stop()
         self.emit({"event": "state", "state": "listening"})
-        audio = self._capture(15.0) if self._capture else None
+        try:
+            audio = self._capture(15.0) if self._capture else None
+        finally:
+            if was_live:
+                self.listener.start()
         if not audio or audio == "stopped":
             self.emit({"event": "state", "state": "idle"})
             return

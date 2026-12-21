@@ -30,17 +30,24 @@ What you say goes into the chat as your own words; while Claude works, it joins 
 
 Then open this repository's folder in Claude Code (the `triple` MCP server in `.mcp.json` does the acting)
 and run `/triple` if the pane is not open. `/triple-live` and `/triple-voice` do the same as the buttons.
-The pane runs `python -m triple bridge` from this folder's `.venv` for the microphone and the voice.
+The first time, press **이 폴더의 .venv** (or **설치된 Python**) in the pane: it runs no Python before
+you pick one, and runs it isolated (`-I`). The pane then runs `python -m triple bridge` for the microphone
+and the voice. The MCP server starts in its own mode (`--live` or not) every session; switching to 실행 or
+백그라운드 in the pane is confirmed once on screen before the first action. Saying "멈춰" stops running
+actions as Esc twice does; in 실행 and 백그라운드 only requests that start with "트리플" reach Claude.
 
 ### Modes, accessibility and privacy
 
 - **미리보기 (dry run)** shows, **실행 (drive)** moves the real mouse, **백그라운드 (background)** presses
   buttons through Windows UI Automation so your own pointer stays put, **안내 (guide)** only points and explains.
   Switch in the Triple pane; without it, `--live` means drive.
-- `find_element` and `press_element` (with the `windows` extra) find buttons, links and menu items by name in
-  the app in front: exact coordinates, or a press without the pointer.
-- Password fields are blacked out in every screenshot Claude gets (`mask_passwords`). `private_app =
-  "notepad.exe"` in the config shows Claude that app alone; the rest of the screen is black.
+- `find_element`, `press_element` and `type_into` (with the `windows` extra) find buttons, links, menu items
+  and text fields by name in the app in front: exact coordinates, or a press or text without touching your
+  pointer or keyboard focus. An unclear name lists the candidates instead of guessing; password fields are
+  never filled.
+- Password fields in every visible window are blacked out in each screenshot Claude gets (`mask_passwords`);
+  when Triple cannot tell where they are, Claude gets a black picture. `private_app = "notepad.exe"` shows
+  Claude that app alone, and only while it is in front.
 
 ## Quick start (Windows)
 

@@ -38,28 +38,58 @@ let checking = false // the readiness check has been started
 
 type $T = EngineInterface
 
-async function pythons($: $T): Promise<{ argv: string[]; cwd?: string }[]> {
-  const env = await $.process.hookEnv()
-  const root = env.CLAUDE_PROJECT_DIR
-  const list: { argv: string[]; cwd?: string }[] = []
-  if (root) {
-    list.push({ argv: [`${root}\\.venv\\Scripts\\python.exe`], cwd: root })
-    list.push({ argv: [`${root}/.venv/bin/python`], cwd: root })
+// Triple's Python is chosen by the person once (a button in the pane) and remembered: the pane never runs
+// a project's interpreter on its own. Every run is isolated (-I), so the current folder's code is not loaded.
+type Py = { argv: string[]; cwd?: string }
+let py: Py | undefined
+
+async function findPython($: $T): Promise<Py | undefined> {
+  if (py) return py
+  try {
+    const stored = await $.store.get('python')
+    if (typeof stored === 'string' && stored) py = JSON.parse(stored) as Py
+  } catch {
+    py = undefined
   }
-  list.push({ argv: ['py', '-3'] }, { argv: ['python'] }, { argv: ['python3'] })
-  return list
+  return py
 }
 
-async function findPython($: $T): Promise<{ argv: string[]; cwd?: string } | undefined> {
-  for (const one of await pythons($)) {
-    try {
-      const r = await $.process.run([...one.argv, '-c', 'import triple'], { cwd: one.cwd, timeoutMs: 15000 })
-      if (r.exitCode === 0) return one
-    } catch {
-      // not there: try the next
-    }
+function runPy(one: Py, ...args: string[]): string[] {
+  return [...one.argv, '-I', ...args]
+}
+
+async function choosePython($: $T, which: 'venv' | 'system') {
+  const env = await $.process.hookEnv()
+  const root = env.CLAUDE_PROJECT_DIR ?? ''
+  const one: Py = which === 'venv' ? { argv: [`${root}\\.venv\\Scripts\\python.exe`], cwd: root } : { argv: ['py', '-3'] }
+  try {
+    const r = await $.process.run(runPy(one, '-c', 'import triple'), { cwd: one.cwd, timeoutMs: 20000 })
+    if (r.exitCode !== 0) throw new Error(r.stderr)
+  } catch {
+    await update($, note, () => (which === 'venv'
+      ? '이 폴더의 .venv에 Triple이 없어요. pip install -e ".[mcp,voice,windows]" 후 다시 누르세요.'
+      : '설치된 Python에 Triple이 없어요.'))
+    return
   }
-  return undefined
+  py = one
+  await $.store.set('python', JSON.stringify(one))
+  await update($, note, () => '')
+  checking = false
+  await checkReadiness($)
+  await readMode($)
+}
+
+async function readMode($: $T) {
+  const one = await findPython($)
+  if (!one) return
+  try {
+    const r = await $.process.run(runPy(one, '-c', 'from triple.runtime import read_mode; print(read_mode() or "")'),
+      { cwd: one.cwd, timeoutMs: 20000 })
+    const m = r.stdout.trim()
+    if (MODES.some(x => x[0] === m)) await update($, mode, () => m)
+  } catch {
+    // keep what the pane shows
+  }
 }
 
 async function addHistory($: $T, entry: Entry) {
@@ -75,13 +105,12 @@ async function ensureBridge($: $T): Promise<Child | undefined> {
   if (token) return token
   if (starting) return starting
   starting = (async () => {
-    const py = await findPython($)
-    if (!py) {
-      await update($, state, () => 'error')
-      await update($, note, () => 'Triple이 설치된 Python을 찾지 못했어요. 레포 폴더에서 .venv를 만들고 pip install -e ".[mcp,voice]" 하세요.')
+    const one = await findPython($)
+    if (!one) {
+      await update($, note, () => '먼저 위에서 Triple이 쓸 Python을 고르세요.')
       return undefined
     }
-    const opened = await $.process.open({ argv: [...py.argv, '-m', 'triple', 'bridge'], cwd: py.cwd })
+    const opened = await $.process.open({ argv: runPy(one, '-m', 'triple', 'bridge'), cwd: one.cwd })
     token = opened.token
     void readLoop($, opened.token)
     return token
@@ -114,6 +143,7 @@ async function readLoop($: $T, t: Child) {
     }
   }
   if (token === t) token = undefined
+  await $.process.close({ token: t }).catch(() => undefined)
   await update($, live, () => false)
 }
 
@@ -148,12 +178,20 @@ async function setLive($: $T, on: boolean) {
 }
 
 async function setMode($: $T, m: string) {
+  const one = await findPython($)
+  if (!one) {
+    await update($, note, () => '먼저 위에서 Triple이 쓸 Python을 고르세요.')
+    return
+  }
+  // The MCP server reads this before every action (triple/runtime.py); the pane shows it only once written.
+  const r = await $.process.run(runPy(one, '-c', `from triple.runtime import write_mode; write_mode(${JSON.stringify(m)})`),
+    { cwd: one.cwd, timeoutMs: 20000 }).catch(() => undefined)
+  if (!r || r.exitCode !== 0) {
+    await update($, note, () => '모드를 바꾸지 못했어요. 다시 눌러 주세요.')
+    return
+  }
   await update($, mode, () => m)
-  const py = await findPython($)
-  if (!py) return
-  // The MCP server reads this before every action (triple/runtime.py).
-  await $.process.run([...py.argv, '-c', `from triple.runtime import write_mode; write_mode(${JSON.stringify(m)})`],
-    { cwd: py.cwd, timeoutMs: 15000 })
+  await update($, note, () => (m === 'drive' || m === 'background' ? '첫 동작 전에 화면에서 한 번 확인해요' : ''))
   await addHistory($, { kind: 'note', text: `모드: ${MODES.find(x => x[0] === m)?.[1] ?? m}` })
 }
 
@@ -161,13 +199,13 @@ async function checkReadiness($: $T) {
   // `triple doctor --json`: what this PC still needs, shown at the top of the pane with the fix.
   if (checking) return
   checking = true
-  const py = await findPython($)
-  if (!py) {
-    await update($, ready, () => '준비 안 됨 · Triple이 설치된 Python이 없어요 → 레포 폴더에서 .venv 만들고 pip install -e ".[mcp,voice,windows]"')
+  const one = await findPython($)
+  if (!one) {
+    checking = false
     return
   }
   try {
-    const r = await $.process.run([...py.argv, '-m', 'triple', 'doctor', '--json'], { cwd: py.cwd, timeoutMs: 60000 })
+    const r = await $.process.run(runPy(one, '-m', 'triple', 'doctor', '--json'), { cwd: one.cwd, timeoutMs: 60000 })
     const report = JSON.parse(r.stdout)
     const missing = (report.checks ?? []).filter((c: any) => !c.ok && !c.optional)
     const head = `준비 ${report.passed}/${report.total}`
@@ -192,7 +230,7 @@ export const register: Register = on => {
     void $.ui.open({ id: PANE, title: 'Triple' })
     // Background work outlives this hook only on a timer; the pane's first drawing also starts it.
     try {
-      $.clock.after(0, () => void checkReadiness($))
+      $.clock.after(0, () => void checkReadiness($).then(() => readMode($)))
     } catch {
       // no clock here: the pane starts the check when it is drawn
     }
@@ -241,7 +279,7 @@ export const register: Register = on => {
         const first = sentences(answer).slice(0, 3)
         await addHistory($, { kind: 'done', text: first.join(' ').slice(0, 160) })
         if (token && (await read($, speak))) {
-          for (const s of first) await send($, `say ${s.replace(/\n/g, ' ')}`)
+          for (const s of first) await send($, `say ${s.replace(/[\r\n\u2028\u2029]+/g, ' ')}`)
         } else if (token) {
           await send($, 'touch')
         }
@@ -264,7 +302,8 @@ export const register: Register = on => {
     const n = await read($, note)
     const list = await read($, history)
     const readyLine = await read($, ready)
-    if (!checking) void checkReadiness($)
+    const chosen = await findPython($)
+    if (chosen && !checking) void checkReadiness($).then(() => readMode($))
     const [word, color] = WORDS[st] ?? ['대기', C.dry]
     const room = Math.max(3, (e.viewport?.rows ?? 24) - 14)
 
@@ -276,6 +315,13 @@ export const register: Register = on => {
           {n !== '' && <Text dimColor>{n}</Text>}
         </Box>
 
+        {!chosen && (
+          <Box gap="sm">
+            <Text color={C.paused}>Triple이 쓸 Python을 고르세요</Text>
+            <Button key="py-venv" onPress={() => choosePython($, 'venv')}>이 폴더의 .venv</Button>
+            <Button key="py-system" onPress={() => choosePython($, 'system')}>설치된 Python</Button>
+          </Box>
+        )}
         {readyLine !== '' && (
           <Text color={readyLine.includes('준비 완료') ? C.done : C.paused}>{readyLine}</Text>
         )}
@@ -309,7 +355,7 @@ export const register: Register = on => {
           ))}
         </Box>
 
-        <Text dimColor>Esc 두 번: 중지 · "멈춰"라고 말해도 멈춰요 · 실행 모드에서만 실제로 클릭해요</Text>
+        <Text dimColor>Esc 두 번이나 "멈춰": 중지 · 실행과 백그라운드는 실제로 조작해요 · 안내는 가리키기만 해요</Text>
       </Box>
     )
   })
