@@ -22,7 +22,7 @@ async function settle() {
   for (let i = 0; i < 50; i++) await Promise.resolve()
 }
 
-function engine(on: any, script: string[], sent: string[], submitted: any[], python = true, opened: any[] = [], hold = false, placed = true) {
+function engine(on: any, script: string[], sent: string[], submitted: any[], python = true, opened: any[] = [], hold = false, placed = true, runExit = 0) {
   // The engine beneath the plugin: Triple's Python is found, the bridge is opened and says `script`.
   const lines = [...script]
   on('command.register', (_: any, e: any) => ({ value: { command: e.name } }))
@@ -41,7 +41,7 @@ function engine(on: any, script: string[], sent: string[], submitted: any[], pyt
   on('process.close', () => ({ value: undefined }))
   on('process.run', (_: any, e: any) => (runs.push(e.argv), {
     value: {
-      exitCode: 0,
+      exitCode: runExit,
       stderr: '',
       // Finding Python reads only the exit code; `triple doctor --json` reads this report.
       stdout: JSON.stringify({ ready: false, passed: 7, total: 8, checks: [{ id: 'mic', label: '마이크', ok: false, fix: '마이크를 연결하세요' }] }),
@@ -277,4 +277,13 @@ test('/triple-voice does not claim to listen without Python, and /triple-python 
   expect(set.text).toContain('installed Python')
   const ok: any = await $.command.run({ command: 'triple-voice', args: '' } as any)
   expect(ok.text).toContain('listening')
+})
+
+test('/triple-python says which Python lacks Triple', async ($, on) => {
+  engine(on, [], [], [], false, [], true, true, 1) // Python runs, but `import triple` fails
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const v: any = await $.command.run({ command: 'triple-python', args: 'venv' } as any)
+  expect(v.text).toContain('.venv')
+  const sys: any = await $.command.run({ command: 'triple-python', args: '' } as any)
+  expect(sys.text).toContain('py -3')
 })
