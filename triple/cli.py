@@ -433,9 +433,27 @@ def cmd_doctor(args) -> int:
             out = subprocess.run([ant, "auth", "status"], capture_output=True, text=True, timeout=20).stdout
             if "(active) *" in out:
                 return "signed in with `ant auth login`"
-        raise RuntimeError("none found: run `ant auth login` or set ANTHROPIC_API_KEY")
+        return None
 
-    check("Claude credentials", creds)
+    def claude_code():
+        import shutil
+
+        path = shutil.which("claude")
+        if not path:
+            raise RuntimeError("not found: install Claude Code, run `claude` once and sign in with your Claude plan")
+        return path
+
+    # Voice, the Claude app and the MCP server run on your Claude plan through Claude Code.
+    check("Claude Code (voice, Claude app)", claude_code)
+    # Only `triple run` and `triple daemon` use the Claude API: a missing key is a note, not a failure.
+    try:
+        how = creds()
+    except Exception:  # noqa: BLE001 - `ant` misbehaving is no reason to fail the doctor
+        how = None
+    if how:
+        print(f"  ok   Claude API key: {how}")
+    else:
+        print("  --   Claude API key: not set (only `triple run` and `triple daemon` need one: `ant auth login`)")
     return 0 if ok else 1
 
 
