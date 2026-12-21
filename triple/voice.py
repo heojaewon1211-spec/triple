@@ -71,6 +71,8 @@ class VoiceLoop:
         self._clock = clock
         self.live = False
         self.listener = None  # LiveListener, when live mode is available
+        self.preopen: Callable[..., str | None] | None = None  # opens a registered site named mid-sentence
+        self._preopened: str | None = None  # the site opened while this utterance was still being spoken
         self.instant: Callable[[str], str | None] | None = None  # quick commands that skip Claude
         self.screen_jpeg: Callable[[], bytes] | None = None  # the screen, sent along with each request
         self.conductor = None  # duplex: talker + worker (triple.duplex.Conductor)
@@ -305,8 +307,28 @@ class VoiceLoop:
     def on_live_start(self) -> None:
         """The voice detector heard speech start: if Triple is talking, it stops (barge-in)."""
         self.speech.cut()
+        self._preopened = None
         self.overlay.set_state("listening")
         self.overlay.status("듣는 중")
+
+    def on_partial_text(self, text: str) -> None:
+        """The words so far of the sentence being spoken. A registered site named after "트리플" opens at
+        once (only opening: everything else waits for the whole sentence)."""
+        if self.preopen is None or self._preopened is not None:
+            return
+        request = wake(text)
+        if not request or is_echo(text, self.recent_spoken()) or is_stop(text) or is_stop(request):
+            return
+        if any(w in request for w in ("멈춰", "그만", "하지마", "취소")):
+            return
+        opened = self.preopen(request, mentioned=True)
+        if opened is None:
+            return
+        from .instant import mentions_shortcut
+
+        self._preopened = mentions_shortcut(request, self.cfg.shortcuts)
+        self.overlay.set_state("working")
+        self.overlay.status(opened)
 
     def on_live_utterance(self, audio: bytes) -> None:
         self.latency.start()
@@ -354,6 +376,15 @@ class VoiceLoop:
             called = False
         else:
             called = True
+        if self._preopened is not None and called:
+            from .instant import find_shortcut
+
+            done, self._preopened = find_shortcut(request, self.cfg.shortcuts) == self._preopened, None
+            if done:  # "이메일 열어줘": it is open already, nothing more to do
+                self.touch()
+                self.overlay.set_state("done")
+                self.overlay.status(f"{request} (이미 열었어요)")
+                return
         if request == "":
             self._say("네?")
             self.overlay.set_state("live")

@@ -17,6 +17,21 @@ def default_config_path() -> Path:
     return Path.home() / ".config" / "triple" / "config.toml"
 
 
+# Sites that open by name ("트리플, 이메일 열어줘"). http/https only; add or replace under [shortcuts].
+DEFAULT_SHORTCUTS = {
+    "이메일": "https://mail.google.com",
+    "지메일": "https://mail.google.com",
+    "캘린더": "https://calendar.google.com",
+    "구글 드라이브": "https://drive.google.com",
+    "구글": "https://www.google.com",
+    "네이버": "https://www.naver.com",
+    "유튜브": "https://www.youtube.com",
+    "깃허브": "https://github.com",
+    "지도": "https://maps.google.com",
+    "번역": "https://translate.google.com",
+}
+
+
 @dataclass(frozen=True)
 class Config:
     model: str = "claude-opus-5-5"
@@ -47,7 +62,7 @@ class Config:
     extra_instructions: str = ""
     allowed_apps: tuple[str, ...] = field(default_factory=tuple)
     # Sites `open_shortcut` may open, by name: {"깃허브": "https://github.com"}. http/https only.
-    shortcuts: dict[str, str] = field(default_factory=dict)
+    shortcuts: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_SHORTCUTS))
     # triple voice: local speech-to-text model and language, and whether replies are read aloud.
     voice_model: str = "small"
     voice_language: str = "ko"
@@ -67,6 +82,9 @@ class Config:
     # Live: transcribe during the first live_early_ms of the closing pause, and end at once when the words
     # already read as a finished sentence (0 turns it off).
     live_early_ms: int = 260
+    # While speaking: the words so far are transcribed about this often, so a registered site named
+    # after "트리플" opens the moment it is heard (`triple voice` only; 0 turns it off).
+    live_partial_ms: int = 800
     # The Claude model the voice conversation runs on (a Claude Code alias): fast first.
     voice_claude_model: str = "haiku"
     # Talk while it works: a fast talker (voice_claude_model, no tools) answers at once while a worker
@@ -121,7 +139,8 @@ def load_config(path: Path | None = None) -> Config:
     if "shortcuts" in values:
         if not isinstance(values["shortcuts"], dict):
             raise ValueError('shortcuts must be a table: [shortcuts] then lines like "name" = "https://..."')
-        values["shortcuts"] = {str(k): str(v) for k, v in values["shortcuts"].items()}
+        # your [shortcuts] add to the built-in sites; the same name replaces one
+        values["shortcuts"] = {**DEFAULT_SHORTCUTS, **{str(k): str(v) for k, v in values["shortcuts"].items()}}
     cfg = replace(cfg, **values)
     validate(cfg)
     return cfg
@@ -147,6 +166,8 @@ def validate(cfg: Config) -> None:
             raise ValueError(f"{name} must be one of {sorted(_VALID_EFFORT)}")
     if not 250 <= cfg.live_end_ms <= 2000:
         raise ValueError("live_end_ms must be between 250 and 2000")
+    if cfg.live_partial_ms and not 400 <= cfg.live_partial_ms <= 3000:
+        raise ValueError("live_partial_ms must be 0, or from 400 to 3000")
     if cfg.live_early_ms and not 100 <= cfg.live_early_ms <= cfg.live_end_ms - 60:
         raise ValueError("live_early_ms must be 0, or from 100 to 60 ms under live_end_ms")
     if not 0 <= cfg.type_delay_ms <= 100:

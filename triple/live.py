@@ -95,7 +95,8 @@ class EnergyVAD:
 
     def __init__(self, rate: int = 16000, frame_ms: int = 30, start_ms: int = 150, end_ms: int = 540,
                  pre_ms: int = 300, max_s: float = 30, calibrate_ms: int = 300, echo_start_ms: int = 400,
-                 echo: Callable[[], bool] = lambda: False, early_ms: int | None = None) -> None:
+                 echo: Callable[[], bool] = lambda: False, early_ms: int | None = None,
+                 partial_ms: int | None = None) -> None:
         self.frame_bytes = rate * frame_ms // 1000 * 2
         self.frame_ms = frame_ms
         self.start_frames = max(1, start_ms // frame_ms)
@@ -105,6 +106,7 @@ class EnergyVAD:
         self.early_frames = max(1, early_ms // frame_ms) if early_ms else 0
         if self.early_frames >= self.end_frames:
             self.early_frames = 0
+        self.partial_frames = max(2, partial_ms // frame_ms) if partial_ms else 0
         self._pause_seq = 0
         self._paused = False
         self._end_seq = -1  # set from another thread by request_end
@@ -176,6 +178,9 @@ class EnergyVAD:
         self._speech.append(frame)
         self._quiet = 0 if loud else self._quiet + 1
         events: list[tuple] = []
+        if (self.partial_frames and loud and not self._paused and len(self._speech) % self.partial_frames == 0
+                and len(self._speech) >= self.start_frames + self.partial_frames):
+            events.append(("partial", b"".join(self._speech)))  # the words so far, while still speaking
         if loud and self._paused:  # the speaker went on: the guess made in the pause is stale
             self._paused, self._pause_seq = False, self._pause_seq + 1
             events.append(("resume",))
@@ -244,13 +249,40 @@ class EarlyEnd:
         return job["text"]
 
 
+class Partials:
+    """The words so far, while the user is still speaking: one transcription at a time, never queued."""
+
+    def __init__(self, transcribe: Callable[[bytes], str], on_text: Callable[[str], None],
+                 run_async: Callable[[Callable[[], None]], None] = _spawn_early) -> None:
+        self._transcribe, self._on_text, self._run_async = transcribe, on_text, run_async
+        self._busy = threading.Lock()
+
+    def feed(self, audio: bytes) -> None:
+        if not self._busy.acquire(blocking=False):
+            return  # still working on the earlier piece: the next one has more words anyway
+
+        def work() -> None:
+            try:
+                text = self._transcribe(audio).strip()
+                if text:
+                    self._on_text(text)
+            except Exception:  # noqa: BLE001 - a preview is never worth an error
+                pass
+            finally:
+                self._busy.release()
+
+        self._run_async(work)
+
+
 class LiveListener:
     """Keeps the microphone open and hands each utterance to `on_utterance`, on the audio thread."""
 
     def __init__(self, vad: EnergyVAD, on_start: Callable[[], None], on_utterance: Callable[[bytes], None],
-                 stream_factory=None, rate: int = 16000, early: EarlyEnd | None = None) -> None:
+                 stream_factory=None, rate: int = 16000, early: EarlyEnd | None = None,
+                 partials: Partials | None = None) -> None:
         self.vad = vad
         self.early = early
+        self.partials = partials
         self._on_start, self._on_utterance = on_start, on_utterance
         if stream_factory is None:
             from .hearing import _default_stream
@@ -269,6 +301,9 @@ class LiveListener:
                 self._on_start()
             elif event[0] == "end":
                 self._on_utterance(event[1])
+            elif event[0] == "partial":
+                if self.partials is not None:
+                    self.partials.feed(event[1])
             elif self.early is not None:
                 if event[0] == "pause":
                     self.early.pause(event[1], event[2])
@@ -291,7 +326,8 @@ def make_live_listener(cfg, transcribe: Callable[[bytes], str], on_start: Callab
                        on_utterance: Callable[[bytes], None], echo: Callable[[], bool],
                        stream_factory=None) -> LiveListener:
     """The live listener as configured: the end-of-speech pause and, unless off, the early words."""
-    vad = EnergyVAD(end_ms=cfg.live_end_ms, echo=echo, early_ms=cfg.live_early_ms or None)
+    vad = EnergyVAD(end_ms=cfg.live_end_ms, echo=echo, early_ms=cfg.live_early_ms or None,
+                    partial_ms=cfg.live_partial_ms or None)
     early = EarlyEnd(transcribe, vad) if vad.early_frames else None
     return LiveListener(vad, on_start, on_utterance, stream_factory=stream_factory, early=early)
 
