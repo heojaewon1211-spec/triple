@@ -375,26 +375,30 @@ async def drive_apps(shots: Path) -> None:
             proc.kill()
 
         # File Explorer: find a folder by name in a list and open it
-        windows_dir = os.environ.get("WINDIR", r"C:\Windows")
-        proc = subprocess.Popen(["explorer.exe", windows_dir])
+        # C:\ has few folders, so "Users" is on screen: Windows lists expose only the items shown
+        # (further down, Claude scrolls first).
+        proc = subprocess.Popen(["explorer.exe", "C:\\"])
         try:
             time.sleep(4)
             if bring_to_front("CabinetWClass"):
-                res = await call("find_element", {"text": "System32"})
-                report("Explorer: find a folder in the list", "System32" in text_of(res) and not missing(res),
+                res = await call("find_element", {"text": "Users"})
+                report("Explorer: find a folder in the list", "Users" in text_of(res) and not missing(res),
                        text_of(res)[:80])
                 m = re.search(r"\((\d+(?:\.\d+)?),\s*(\d+(?:\.\d+)?)\)", text_of(res))
                 if m:
                     await call("click", {"x": float(m.group(1)), "y": float(m.group(2)), "clicks": 2})
                     time.sleep(2)
-                    report("Explorer: double-click opens it", "System32" in window_name("CabinetWClass"),
+                    report("Explorer: double-click opens it", "Users" in window_name("CabinetWClass"),
                            window_name("CabinetWClass")[:60])
                 await shot("7-explorer.png")
             else:
                 report("File Explorer", False, "no Explorer window")
         finally:
-            subprocess.run(["taskkill", "/f", "/fi", "WINDOWTITLE eq System32*"], capture_output=True)
-            subprocess.run(["taskkill", "/f", "/fi", "WINDOWTITLE eq Windows*"], capture_output=True)
+            import uiautomation as auto
+
+            explorer = auto.WindowControl(searchDepth=1, ClassName="CabinetWClass")
+            if explorer.Exists(1):
+                explorer.GetWindowPattern().Close()
 
         # Calculator: press buttons by name (not on every Windows edition)
         proc = subprocess.Popen(["calc.exe"])
