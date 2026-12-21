@@ -283,6 +283,9 @@ def cmd_voice(args) -> int:
     overlay.set_state("thinking")
     overlay.status("음성 인식 모델을 불러오는 중 (처음 한 번은 내려받아요)")
     transcriber.load()
+    from .live import tune_partials
+
+    tune_partials(loop.listener, transcriber, cfg)
     hotkey.start()
     live_key.start()
     type_key.start()

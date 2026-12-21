@@ -69,7 +69,9 @@ class Bridge:
     def __init__(self, cfg, emit: Callable[[dict], None], transcriber, speech, listener_factory,
                  run_async: Callable[[Callable[[], None]], None] = _spawn, clock: Callable[[], float] = time.monotonic,
                  capture: Callable[[float], bytes | None] | None = None, overlay=None,
-                 mode_path=None) -> None:
+                 mode_path=None, opener=None) -> None:
+        self._opener = opener
+        self._preopened: str | None = None  # the site opened while this sentence was still being spoken
         self.cfg = cfg
         self._base_cfg = cfg  # the ⚡ switch turns the fastest preset on over this and back
         self._raw_emit = emit
@@ -146,7 +148,33 @@ class Bridge:
             return [s for t, s in self._spoken if t >= cutoff]
 
     # hearing ----------------------------------------------------------------------------
+    def on_partial_text(self, text: str) -> None:
+        """The words so far: a registered site named after "트리플" opens at once (only opening). In a
+        preview or guide it is only shown, as everything else is."""
+        if self._preopened is not None:
+            return
+        request = wake(text)
+        if not request or is_echo(text, self._recent()) or is_stop(request):
+            return
+        if any(w in request for w in ("멈춰", "그만", "하지마", "취소")):
+            return
+        from .instant import mentions_shortcut
+
+        name = mentions_shortcut(request, self.cfg.shortcuts)
+        if name is None:
+            return
+        acting = self.mode_path is not None and read_mode(self.mode_path) in ("drive", "background")
+        self._preopened = name
+        if acting:
+            try:
+                (self._opener or __import__("webbrowser").open)(self.cfg.shortcuts[name])
+            except Exception as exc:  # noqa: BLE001 - nothing opened; Claude still gets the sentence
+                self.emit({"event": "error", "message": f"open {name}: {exc}"})
+                return
+        self.emit({"event": "opened", "name": name, "dry": not acting})
+
     def on_start(self) -> None:
+        self._preopened = None
         self.speech.cut()  # the user talks over Triple: it stops talking
         self.emit({"event": "state", "state": "listening"})
 
@@ -224,6 +252,13 @@ class Bridge:
             self.command("say 네?")
             self._back()
             return
+        if self._preopened is not None:
+            from .instant import find_shortcut
+
+            done, self._preopened = find_shortcut(request, self.cfg.shortcuts) == self._preopened, None
+            if done:  # "이메일 열어줘": it is open already
+                self._back()
+                return
         self.emit({"event": "heard", "text": request})
         self._back()
 
@@ -282,7 +317,21 @@ def run(cfg) -> int:
                     time.sleep(0.05)
 
             threading.Thread(target=levels, daemon=True).start()
-        threading.Thread(target=transcriber.load, daemon=True).start()
+        from .live import Partials, tune_partials
+
+        if cfg.live_partial_ms and cfg.shortcuts:
+            def attach(on_start, on_utterance):
+                li = listener(on_start, on_utterance)
+                li.partials = Partials(transcriber.transcribe, lambda t: bridge.on_partial_text(t))
+                return li
+
+            bridge.listener = attach(bridge.on_start, bridge.on_utterance)
+
+        def load():
+            transcriber.load()
+            tune_partials(bridge.listener, transcriber, cfg)
+
+        threading.Thread(target=load, daemon=True).start()
         if hasattr(speaker, "warm"):
             threading.Thread(target=speaker.warm, daemon=True).start()
     except Exception as exc:  # noqa: BLE001 - e.g. the voice extra is not installed

@@ -173,6 +173,9 @@ async function onBridge($: $T, line: string) {
     await update($, state, () => 'thinking')
     // The user's own spoken words. While Claude works, they join the running turn at its next step.
     void $.prompt.submit({ text: ev.text, asUser: true, wait: false })
+  } else if (ev.event === 'opened' && typeof ev.name === 'string') {
+    // A named site opened while the sentence was still being spoken (a preview only shows it).
+    await addHistory($, { kind: 'note', text: `${ev.name} 열기${ev.dry ? ' (미리보기)' : ''}` })
   } else if (ev.event === 'stop') {
     await addHistory($, { kind: 'note', text: '멈춤' })
     await update($, state, () => 'stopped')

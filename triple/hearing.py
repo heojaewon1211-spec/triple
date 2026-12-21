@@ -254,6 +254,13 @@ class Transcriber:
             if self._model is None:
                 self._model = self._factory(self.model_name)
 
+    @property
+    def device(self) -> str:
+        """"cuda" when the model runs on the GPU, else "cpu" (also before it is loaded)."""
+        if self._on_cpu:
+            return "cpu"
+        return str(getattr(getattr(self._model, "model", None), "device", "cpu"))
+
     def transcribe(self, audio: bytes) -> str:
         self.load()
         with self._busy:

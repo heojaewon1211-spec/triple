@@ -85,6 +85,8 @@ class Config:
     # While speaking: the words so far are transcribed about this often, so a registered site named
     # after "트리플" opens the moment it is heard (`triple voice` only; 0 turns it off).
     live_partial_ms: int = 800
+    # The same on a GPU (NVIDIA), which can afford it more often; 0 keeps live_partial_ms.
+    live_partial_gpu_ms: int = 450
     # The Claude model the voice conversation runs on (a Claude Code alias): fast first.
     voice_claude_model: str = "haiku"
     # Talk while it works: a fast talker (voice_claude_model, no tools) answers at once while a worker
@@ -166,6 +168,8 @@ def validate(cfg: Config) -> None:
             raise ValueError(f"{name} must be one of {sorted(_VALID_EFFORT)}")
     if not 250 <= cfg.live_end_ms <= 2000:
         raise ValueError("live_end_ms must be between 250 and 2000")
+    if cfg.live_partial_gpu_ms and not 250 <= cfg.live_partial_gpu_ms <= 3000:
+        raise ValueError("live_partial_gpu_ms must be 0, or from 250 to 3000")
     if cfg.live_partial_ms and not 400 <= cfg.live_partial_ms <= 3000:
         raise ValueError("live_partial_ms must be 0, or from 400 to 3000")
     if cfg.live_early_ms and not 100 <= cfg.live_early_ms <= cfg.live_end_ms - 60:
