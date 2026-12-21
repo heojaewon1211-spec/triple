@@ -156,7 +156,9 @@ async def drive_notepad(shots: Path) -> None:
             report("find_element (UI Automation)", bool(m), ftxt[:120])
             if m:
                 res = await call("click", {"x": float(m.group(1)), "y": float(m.group(2))})
-                report("click (live) returns the settled screen", kinds(res) == ["text", "image"], text_of(res)[:80])
+                # 0.2.2: the screen that settled, only the part that changed, or words alone when nothing did
+                report("click (live) returns the settled screen", kinds(res) == ["text", "image"]
+                       or "did not change" in text_of(res), text_of(res)[:80].replace("\n", " "))
 
             res = await call("type_text", {"text": "트리플 type_text 테스트 "})
             report("type_text (Korean, live)", not text_of(res).startswith(("Error", "Blocked", "Dry")),
