@@ -6,6 +6,7 @@ import base64
 import ctypes
 import io
 import sys
+import time
 from dataclasses import dataclass
 
 from PIL import Image
@@ -90,6 +91,12 @@ class Screen:
         raw = self._mss.grab(box)
         return Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
 
+    def signature(self) -> bytes:
+        """A tiny, coarse picture of the screen: equal while nothing visible changes (a blinking caret or a
+        tick of the clock barely moves it), different when a page, menu or window changes."""
+        small = self._grab(self.monitor).convert("L").resize((48, 27), Image.BOX)
+        return bytes(v // 24 for v in small.tobytes())
+
     def screenshot(self) -> Image.Image:
         img = self._grab(self.monitor)
         size = self.geometry.shot_size
@@ -133,3 +140,37 @@ def image_block(img: Image.Image) -> dict:
         "type": "image",
         "source": {"type": "base64", "media_type": "image/png", "data": encode_png(img)},
     }
+
+
+def settle(grab, now=time.monotonic, sleep=time.sleep, min_ms: int = 60, quiet_ms: int = 200,
+           max_ms: int = 2000, step_ms: int = 40) -> tuple[bool, float]:
+    """Watch the screen until it stops changing (quiet for quiet_ms), at most max_ms. Like a live view:
+    a page that is still loading is waited for, a still screen is read at once. Returns (changed, seconds)."""
+    start = now()
+    last, changed = grab(), False
+    quiet_since = start
+    sleep(min_ms / 1000)
+    while True:
+        current = grab()
+        t = now()
+        if current != last:
+            last, changed, quiet_since = current, True, t
+        elif t - quiet_since >= quiet_ms / 1000 and t - start >= min_ms / 1000:
+            return changed, t - start
+        if t - start >= max_ms / 1000:
+            return changed, t - start
+        sleep(step_ms / 1000)
+
+
+def wait_for_change(grab, timeout: float, now=time.monotonic, sleep=time.sleep, step_ms: int = 100,
+                    should_stop=lambda: False, **settle_kw) -> tuple[bool, float]:
+    """Wait until the screen changes (a download ends, a reply arrives), then until it settles; or give up
+    after `timeout` seconds. Returns (changed, seconds)."""
+    start = now()
+    first = grab()
+    while now() - start < timeout and not should_stop():
+        sleep(step_ms / 1000)
+        if grab() != first:
+            _, more = settle(grab, now=now, sleep=sleep, **settle_kw)
+            return True, now() - start
+    return False, now() - start

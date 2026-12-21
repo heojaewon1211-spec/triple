@@ -7,6 +7,7 @@ stop/takeover guard and overlay, and runs as a dry run unless the server was sta
 
 from __future__ import annotations
 
+import time
 import webbrowser
 from dataclasses import dataclass
 
@@ -136,6 +137,35 @@ class DirectTools:
         from .uia import privacy_mask
 
         return privacy_mask(img, geo, self.cfg, self.uia)
+
+    def settle(self) -> None:
+        """After an action: watch until the screen stops changing (at most action_settle_max_ms)."""
+        from .screen import settle
+
+        cfg = self.cfg
+        if cfg.action_settle_max_ms <= 0:
+            time.sleep(cfg.action_settle_ms / 1000)
+            return
+        try:
+            settle(self.rt.screen.signature, min_ms=min(60, cfg.action_settle_ms), max_ms=cfg.action_settle_max_ms)
+        except Exception:  # noqa: BLE001 - no way to watch the screen: the fixed pause, as before
+            time.sleep(cfg.action_settle_ms / 1000)
+
+    def wait_for_change(self, timeout: float) -> str:
+        """Wait until the screen changes, then settles: for a download, a reply, a page that loads."""
+        from .screen import wait_for_change
+
+        if self._stopped():
+            return STOPPED
+        timeout = max(0.5, min(float(timeout), 120.0))
+        rt = self.rt
+        started = rt.guard.stop_count
+        changed, seconds = wait_for_change(rt.screen.signature, timeout,
+                                           should_stop=lambda: rt.guard.stopped or rt.guard.stop_count != started)
+        if rt.guard.stopped or rt.guard.stop_count != started:
+            return STOPPED
+        return (f"the screen changed and settled after {seconds:.1f}s" if changed
+                else f"nothing changed in {timeout:.0f}s")
 
     def screenshot(self):
         rt = self.rt

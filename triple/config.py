@@ -122,6 +122,9 @@ class Config:
     # without another screenshot call: one model turn less per step. Waits action_settle_ms first.
     action_screenshots: bool = True
     action_settle_ms: int = 300
+    # 0.2.1: rather than a fixed pause, watch the screen until it stops changing (a live view), at most
+    # this long; 0 goes back to the fixed action_settle_ms.
+    action_settle_max_ms: int = 2000
     jpeg_quality: int = 80
     # How the real mouse moves to a target: instant | fast | normal | slow (visible, like a person).
     mouse_speed: str = "fast"
