@@ -31,7 +31,11 @@ def build_runtime(cfg: Config, teach: bool = False, interactive: bool = True):
     g = screen.geometry
     overlay = make_overlay(cfg.overlay, g.left, g.top, g.width, g.height, interactive=interactive,
                            flight_seconds=MOUSE_SPEEDS[cfg.mouse_speed])
-    agent = Agent(cfg, anthropic.Anthropic(), screen, executor, overlay, guard, teach=teach)
+    from .uia import MaskedScreen, make_uia
+
+    # The API agent sees the same masked pictures as Claude in the app: passwords and private mode.
+    agent = Agent(cfg, anthropic.Anthropic(), MaskedScreen(screen, cfg, make_uia()), executor, overlay, guard,
+                  teach=teach)
     return agent, guard, overlay
 
 

@@ -132,34 +132,10 @@ class DirectTools:
         return self._uia
 
     def _private(self, img, geo, region=None):
-        """Mask what Claude must not see. Fails closed: when it cannot tell, Claude sees black.
+        """Mask what Claude must not see (see triple.uia.privacy_mask)."""
+        from .uia import privacy_mask
 
-        Private mode: only the chosen app, and only while it is in front (so nothing on top of it leaks).
-        Passwords: every password field in the visible windows is blacked out.
-        """
-        from PIL import Image as PILImage
-
-        from .uia import mask_outside, mask_rects, same_app
-
-        uia = self.uia
-        black = PILImage.new(img.mode, img.size, (0, 0, 0))
-        if self.cfg.private_app:
-            front = None
-            if uia is not None:
-                try:
-                    front = uia.foreground_app()
-                except Exception:  # noqa: BLE001
-                    front = None
-            if not front or not same_app(front[0], self.cfg.private_app):
-                return black
-            img = mask_outside(img, [front[1]], geo)
-        if self.cfg.mask_passwords and uia is not None:
-            try:
-                rects = [e.rect for e in uia.elements_in_windows() if e.is_password]
-            except Exception:  # noqa: BLE001 - cannot see where the passwords are: show nothing
-                return black
-            img = mask_rects(img, rects, geo)
-        return img
+        return privacy_mask(img, geo, self.cfg, self.uia)
 
     def screenshot(self):
         rt = self.rt

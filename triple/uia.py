@@ -66,6 +66,53 @@ def mask_outside(img: Image.Image, keep: list[Rect], geo) -> Image.Image:
     return out
 
 
+def privacy_mask(img: Image.Image, geo, cfg, uia) -> Image.Image:
+    """What Claude may see of a screenshot. Fails closed: when it cannot tell, Claude sees black.
+
+    Private mode (cfg.private_app): only that app, and only while it is in front, so nothing on top of it
+    leaks. Passwords (cfg.mask_passwords): every password field in the visible windows is blacked out.
+    """
+    black = Image.new(img.mode, img.size, (0, 0, 0))
+    if cfg.private_app:
+        front = None
+        if uia is not None:
+            try:
+                front = uia.foreground_app()
+            except Exception:  # noqa: BLE001
+                front = None
+        if not front or not same_app(front[0], cfg.private_app):
+            return black
+        img = mask_outside(img, [front[1]], geo)
+    if cfg.mask_passwords and uia is not None:
+        try:
+            rects = [e.rect for e in uia.elements_in_windows() if e.is_password]
+        except Exception:  # noqa: BLE001 - cannot see where the passwords are: show nothing
+            return black
+        img = mask_rects(img, rects, geo)
+    return img
+
+
+class MaskedScreen:
+    """A Screen whose pictures go through privacy_mask: for Triple's own API agent."""
+
+    def __init__(self, screen, cfg, uia) -> None:
+        self._screen, self._cfg, self._uia = screen, cfg, uia
+        self.geometry = screen.geometry
+
+    def screenshot(self) -> Image.Image:
+        return privacy_mask(self._screen.screenshot(), self.geometry, self._cfg, self._uia)
+
+    def zoom(self, region) -> Image.Image:
+        img = self._screen.zoom(region)
+        g = self.geometry
+        x0, y0, x1, y1 = region
+        sx0, sy0 = g.to_screen(min(x0, x1), min(y0, y1))
+        sx1, sy1 = g.to_screen(max(x0, x1), max(y0, y1))
+        width = max(1, sx1 - sx0)
+        sub = type(g)(sx0, sy0, width, max(1, sy1 - sy0), img.width / width)
+        return privacy_mask(img, sub, self._cfg, self._uia)
+
+
 class WindowsUIA:
     """The real backend, on Windows with the `uiautomation` package."""
 

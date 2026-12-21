@@ -195,3 +195,22 @@ def test_private_app_names_must_match_exactly():
 
     assert same_app("C:/Windows/notepad.exe", "notepad.exe")
     assert not same_app("C:/x/evilnotepad.exe", "notepad.exe")
+
+
+def test_the_api_agent_sees_masked_screens_too():
+    from triple.uia import MaskedScreen
+
+    class Plain:
+        geometry = Geometry(0, 0, 200, 100, 0.5)
+
+        def screenshot(self):
+            return Image.new("RGB", (100, 50), "white")
+
+        def zoom(self, region):
+            return Image.new("RGB", (100, 50), "white")
+
+    pw = Element("암호", "Edit", (20, 20, 60, 30), True)
+    screen = MaskedScreen(Plain(), Config(), UIA([pw]))
+    assert screen.geometry is Plain.geometry
+    assert screen.screenshot().getpixel((20, 12)) == (0, 0, 0)
+    assert MaskedScreen(Plain(), Config(), Broken([])).screenshot().getpixel((90, 40)) == (0, 0, 0)
