@@ -63,3 +63,40 @@ jobs:
         with:
           name: dist
           path: dist/
+
+  msi:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install WiX
+        run: dotnet tool install --global wix --version 5.0.2
+      - name: Build the MSI
+        run: powershell -ExecutionPolicy Bypass -File installer\build-msi.ps1 -OutDir dist
+      - name: Install it, use it, uninstall it
+        shell: pwsh
+        run: |
+          $msi = (Get-ChildItem dist\*.msi).FullName
+          $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /l*v install.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content install.log -Tail 60; throw "install failed: $($p.ExitCode)" }
+          $py = [Environment]::GetEnvironmentVariable("TRIPLE_PYTHON", "Machine")
+          if ($py -ne "C:\Program Files\Triple\python\python.exe") { throw "TRIPLE_PYTHON is '$py'" }
+          & $py -I -m triple --version; if ($LASTEXITCODE) { throw "python -m triple" }
+          & $py -I -c "import faster_whisper, sounddevice, mcp, tkinter, uiautomation; print('extras ok')"; if ($LASTEXITCODE) { throw "extras" }
+          & "C:\Program Files\Triple\bin\triple.cmd" --version; if ($LASTEXITCODE) { throw "bin\triple.cmd" }
+          $env:TRIPLE_PYTHON = $py
+          cmd /d /c plugins\triple\mcp_launch.cmd --version; if ($LASTEXITCODE) { throw "the plugin's launcher" }
+          foreach ($f in "Triple.cmd", "Triple-Live.cmd", "Triple-Fastest.cmd", "Triple-Check.cmd", "Getting-Started-ko.txt") {
+            if (-not (Test-Path "C:\Program Files\Triple\$f")) { throw "missing $f" }
+          }
+          if (-not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Triple\Triple (Preview).lnk")) { throw "no Start menu shortcut" }
+          $p = Start-Process msiexec -ArgumentList "/x `"$msi`" /qn" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "uninstall failed: $($p.ExitCode)" }
+          if (Test-Path "C:\Program Files\Triple\python\python.exe") { throw "uninstall left Python behind" }
+          if ([Environment]::GetEnvironmentVariable("TRIPLE_PYTHON", "Machine")) { throw "uninstall left TRIPLE_PYTHON" }
+          Write-Host "MSI installs, runs and uninstalls cleanly"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: msi
+          path: dist/*.msi
+          retention-days: 7

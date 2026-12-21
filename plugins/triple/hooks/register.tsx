@@ -62,17 +62,40 @@ function runPy(one: Py, ...args: string[]): string[] {
   return [...one.argv, '-I', ...args]
 }
 
+// The Python the Triple MSI installed, which it names in the TRIPLE_PYTHON variable (as the MCP launcher reads it).
+async function msiPython($: $T): Promise<string | undefined> {
+  try {
+    const r = await $.process.run(['cmd', '/d', '/c', 'echo %TRIPLE_PYTHON%'], { timeoutMs: 10000 })
+    const path = r.stdout.trim()
+    return r.exitCode === 0 && path && !path.includes('%') ? path : undefined
+  } catch {
+    return undefined
+  }
+}
+
 async function choosePython($: $T, which: 'venv' | 'system'): Promise<boolean> {
   const env = await $.process.hookEnv()
   const root = env.CLAUDE_PROJECT_DIR ?? ''
-  const one: Py = which === 'venv' ? { argv: [`${root}\\.venv\\Scripts\\python.exe`], cwd: root } : { argv: ['py', '-3'] }
-  try {
-    const r = await $.process.run(runPy(one, '-c', 'import triple'), { cwd: one.cwd, timeoutMs: 20000 })
-    if (r.exitCode !== 0) throw new Error(r.stderr)
-  } catch {
+  const msi = which === 'system' ? await msiPython($) : undefined
+  const options: Py[] = which === 'venv'
+    ? [{ argv: [`${root}\\.venv\\Scripts\\python.exe`], cwd: root }]
+    : [...(msi ? [{ argv: [msi] }] : []), { argv: ['py', '-3'] }]
+  let one: Py | undefined
+  for (const option of options) {
+    try {
+      const r = await $.process.run(runPy(option, '-c', 'import triple'), { cwd: option.cwd, timeoutMs: 20000 })
+      if (r.exitCode === 0) {
+        one = option
+        break
+      }
+    } catch {
+      // the next one
+    }
+  }
+  if (!one) {
     await update($, note, () => (which === 'venv'
       ? '이 폴더의 .venv에 Triple이 없어요. pip install -e ".[mcp,voice,windows]" 후 다시 누르세요.'
-      : '설치된 Python에 Triple이 없어요.'))
+      : '설치된 Python에 Triple이 없어요. Triple 설치 프로그램(MSI)을 설치하거나 py -3에 설치하세요.'))
     return false
   }
   py = one
@@ -350,10 +373,10 @@ export const register: Register = on => {
     const ok = await choosePython($, which)
     return {
       text: ok
-        ? `Triple will use ${which === 'venv' ? "this folder's .venv" : 'the installed Python (py -3)'}.`
+        ? `Triple will use ${which === 'venv' ? "this folder's .venv" : `the installed Python (${(py?.argv ?? []).join(' ')})`}.`
         : which === 'venv'
           ? `Triple is not installed in this folder's .venv (${(await $.process.hookEnv()).CLAUDE_PROJECT_DIR ?? 'no project folder'}). In that folder run: py -3.12 -m venv .venv ; .\\.venv\\Scripts\\python -m pip install -e ".[mcp,voice,windows]" ; then /triple-python venv again.`
-          : 'Triple is not installed for py -3. Install it (pip install -e ".[mcp,voice,windows]"), then run /triple-python again, or use /triple-python venv.',
+          : 'Triple is not installed for py -3, and no Triple MSI was found (TRIPLE_PYTHON). Install the MSI from the latest release, or pip install -e ".[mcp,voice,windows]" for py -3, then run /triple-python again, or use /triple-python venv.',
     }
   })
   on('command.run', { command: 'triple-fast' }, async $ => {

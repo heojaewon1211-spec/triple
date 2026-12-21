@@ -138,7 +138,12 @@ the background. So you can keep talking while it works:
 
 ## Install
 
-Requires Windows 10 2004 or later and Python 3.10+ (3.11 recommended; `.python-version` pins it).
+**Easiest:** download `Triple-<version>-x64.msi` from the [latest release](https://github.com/heojaewon1211-spec/triple/releases/latest)
+and run it. It brings its own Python 3.11 with every extra, adds Start menu shortcuts (Triple (Preview), Triple
+Live, Triple Fastest, Triple Check), puts `triple` on PATH and sets `TRIPLE_PYTHON`, which the Claude app's
+plugin uses in any folder. `installer/build-msi.ps1` builds it; CI installs and uninstalls it on every change.
+
+From source: requires Windows 10 2004 or later and Python 3.10+ (3.11 recommended; `.python-version` pins it).
 Or double-click `Setup-Venv.cmd`, which makes `.venv` with Python 3.11 (installing 3.11 with winget if it is missing) and installs everything below.
 
 ```powershell

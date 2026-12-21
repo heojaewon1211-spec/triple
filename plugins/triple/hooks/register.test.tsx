@@ -16,6 +16,7 @@ const PANE = {
 
 const opens: string[][] = [] // argv of every process.open
 const runs: string[][] = [] // argv of every process.run
+let runFor: ((argv: string[]) => any) | undefined // a test's own answer to process.run, else the default
 
 async function settle() {
   // Let the pane's background work (the bridge's read loop, the readiness check) run.
@@ -39,7 +40,7 @@ function engine(on: any, script: string[], sent: string[], submitted: any[], pyt
     return { value: { isSet: true } }
   })
   on('process.close', () => ({ value: undefined }))
-  on('process.run', (_: any, e: any) => (runs.push(e.argv), {
+  on('process.run', (_: any, e: any) => (runs.push(e.argv), runFor?.(e.argv) ?? {
     value: {
       exitCode: runExit,
       stderr: '',
@@ -286,4 +287,39 @@ test('/triple-python says which Python lacks Triple', async ($, on) => {
   expect(v.text).toContain('.venv')
   const sys: any = await $.command.run({ command: 'triple-python', args: '' } as any)
   expect(sys.text).toContain('py -3')
+})
+
+test('설치된 Python finds the Python the MSI installed, through TRIPLE_PYTHON', async ($, on) => {
+  const MSI = 'C:\\Program Files\\Triple\\python\\python.exe'
+  runFor = (argv: string[]) => {
+    if (argv[0] === 'cmd') return { value: { exitCode: 0, stderr: '', stdout: `${MSI}\r\n` } }
+    if (argv[0] === 'py') return { value: { exitCode: 1, stderr: 'No module named triple', stdout: '' } }
+    return undefined
+  }
+  try {
+    engine(on, [], [], [], false, [], true)
+    await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+    const set: any = await $.command.run({ command: 'triple-python', args: '' } as any)
+    expect(set.text).toContain('Triple will use')
+    await $.command.run({ command: 'triple-voice', args: '' } as any)
+    await settle()
+    expect(opens.some(argv => argv[0] === MSI)).toBe(true)
+  } finally {
+    runFor = undefined
+  }
+})
+
+test('without TRIPLE_PYTHON, 설치된 Python is py -3', async ($, on) => {
+  runFor = (argv: string[]) =>
+    argv[0] === 'cmd' ? { value: { exitCode: 0, stderr: '', stdout: '%TRIPLE_PYTHON%\r\n' } } : undefined
+  try {
+    engine(on, [], [], [], false, [], true)
+    await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+    await $.command.run({ command: 'triple-python', args: '' } as any)
+    await $.command.run({ command: 'triple-voice', args: '' } as any)
+    await settle()
+    expect(opens.some(argv => argv[0] === 'py' && argv[1] === '-3')).toBe(true)
+  } finally {
+    runFor = undefined
+  }
 })
