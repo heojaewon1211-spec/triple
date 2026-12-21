@@ -18,6 +18,19 @@ from .speech import MAX_SPEAK_CHARS, make_speaker
 _POINTER_ACTIONS = {"left_click", "double_click", "triple_click", "right_click", "middle_click", "mouse_move",
                     "left_click_drag", "scroll", "left_mouse_down", "left_mouse_up"}
 
+def _check_params(name: str, params: dict) -> str | None:
+    from .actions import ActionError, check_keys
+
+    try:
+        if name in ("key", "hold_key") or (params.get("text") and name.endswith("click")):
+            check_keys(str(params.get("text", "")))
+        if name == "scroll" and params.get("scroll_direction", "down") not in ("up", "down", "left", "right"):
+            return f"bad scroll_direction: {params.get('scroll_direction')!r}"
+    except ActionError as exc:
+        return str(exc)
+    return None
+
+
 STOPPED = ("The user pressed Esc twice to stop. Stop now: do not take further actions, "
            "and ask the user what to do next.")
 
@@ -186,6 +199,9 @@ class DirectTools:
             rt.overlay.set_state("stopped")
             rt.overlay.status("사용자가 멈췄어요")
             return STOPPED
+        problem = _check_params(name, params)
+        if problem:  # the same answer a live run would give, also in a dry run
+            return f"Error: {problem}"
         mode = self.mode()
         if mode == "guide":
             return ("Guide mode: the user wants to be shown, not to have it done. Point with highlight, arrow or "

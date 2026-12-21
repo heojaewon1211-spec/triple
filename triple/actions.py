@@ -44,6 +44,19 @@ class ActionError(Exception):
     """An action that could not be carried out; reported back to Claude."""
 
 
+def check_keys(text: str) -> None:
+    """Raise ActionError for a key name the executor would not know, without touching the keyboard."""
+    parts = [p for p in text.split("+") if p != ""]
+    if text.endswith("++"):
+        parts.append("+")
+    if not parts:
+        raise ActionError("empty key combination")
+    for part in parts:
+        raw = part.strip()
+        if raw.lower() not in _SPECIAL_KEYS and raw.lower() not in _CHAR_ALIASES and len(raw) != 1:
+            raise ActionError(f"unknown key: {part!r}")
+
+
 def resolve_key(name: str):
     from pynput.keyboard import Key, KeyCode
 

@@ -48,12 +48,16 @@ _KEY_ALIASES = {
     "del": "delete",
     "esc": "escape",
     "return": "enter",
+    "option": "alt",
+    "alt_gr": "alt",
+    "altgr": "alt",
 }
 
 # Text that looks like a destructive or obfuscated shell command.
 _DANGEROUS_TEXT = [
     (re.compile(r"\brm\s+-[a-z]*r[a-z]*f|\brm\s+-[a-z]*f[a-z]*r", re.I), "recursive force delete"),
-    (re.compile(r"\b(format|diskpart)\b\s+[a-z]:?", re.I), "disk formatting"),
+    (re.compile(r"\bformat\s+[a-z]:", re.I), "disk formatting"),
+    (re.compile(r"\bdiskpart\b", re.I), "disk formatting"),
     (re.compile(r"\bremove-item\b.*-recurse", re.I), "recursive delete"),
     (re.compile(r"\b(rd|rmdir)\s+/s", re.I), "recursive delete"),
     (re.compile(r"\bdel\s+/[a-z]*[sq]", re.I), "bulk delete"),
@@ -64,9 +68,17 @@ _DANGEROUS_TEXT = [
 ]
 
 
+def _key(part: str) -> str:
+    """One key the way the gate compares it: Super_L, super_r and win are all 'super'."""
+    part = part.strip().lower()
+    for side in ("_l", "_r"):
+        if part.endswith(side) and len(part) > 2:
+            part = part[: -len(side)]
+    return _KEY_ALIASES.get(part, part)
+
+
 def normalize_combo(text: str) -> frozenset[str]:
-    parts = [p.strip().lower() for p in text.split("+") if p.strip()]
-    return frozenset(_KEY_ALIASES.get(p, p) for p in parts)
+    return frozenset(_key(p) for p in text.split("+") if p.strip())
 
 
 class SafetyGate:
