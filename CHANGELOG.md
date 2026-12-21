@@ -13,6 +13,7 @@
 - **Focus:** closing the typing box (Ctrl+Alt+T) gives the focus back to the app you were in; the
   confirmation card is checked on a real desktop to leave the focus in the app.
 - The small wake model's first download is announced like the big one's.
+- **Lists:** an item further down a long list is found by part of its name too ("Use" for "Users").
 
 ## 0.2.1
 

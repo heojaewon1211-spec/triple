@@ -206,14 +206,42 @@ class WindowsUIA:
         except Exception:  # noqa: BLE001
             return None
 
+    def _items_containing(self, pattern, want: str, deadline: float, limit: int = 8) -> list:
+        """Walk a list's items from the start (FindItemByProperty with no property: the next item, virtualized
+        ones included) and keep those whose name contains `want`."""
+        import time
+
+        auto = self.auto
+        raw = getattr(pattern, "pattern", None)
+        if raw is None:
+            return []
+        found, prev = [], None
+        while time.monotonic() < deadline and len(found) < limit:
+            try:
+                ele = raw.FindItemByProperty(prev, 0, None)
+            except Exception:  # noqa: BLE001 - this list cannot be walked this way
+                break
+            if not ele:
+                break
+            try:
+                if want in (ele.CurrentName or "").casefold():
+                    found.append(auto.Control.CreateControlFromElement(ele))
+            except Exception:  # noqa: BLE001 - an item that went away
+                pass
+            prev = ele
+        return found
+
     @_com
-    def find_in_lists(self, name: str, max_lists: int = 20) -> list[Element]:
+    def find_in_lists(self, name: str, max_lists: int = 20, partial_budget_s: float = 2.0) -> list[Element]:
         """An item by its exact name inside the lists, trees and grids of the window in front, even when it
         is off screen (Windows lists expose only the items shown): found through the list itself, brought
         into being and scrolled into view, as a person would scroll to it."""
         auto = self.auto
         root = auto.GetForegroundControl()
+        import time
+
         found: list[Element] = []
+        patterns = []
         containers = 0
         for control, _depth in auto.WalkControl(root, includeTop=True, maxDepth=self.max_depth):
             try:
@@ -226,6 +254,7 @@ class WindowsUIA:
             if pattern is None:
                 continue
             containers += 1
+            patterns.append(pattern)
             item = self._find_item(pattern, name)
             if item:
                 for pid, act in ((auto.PatternId.VirtualizedItemPattern, "Realize"),
@@ -241,6 +270,32 @@ class WindowsUIA:
                     found.append(el)
             if containers >= max_lists:
                 break
+        if not found and patterns:  # no exact name: a part of one ("Use" for "Users"), within a time budget
+            deadline = time.monotonic() + partial_budget_s
+            want = name.strip().casefold()
+            for pattern in patterns:
+                for item in self._items_containing(pattern, want, deadline):
+                    try:
+                        p = item.GetPattern(auto.PatternId.VirtualizedItemPattern)
+                        if p is not None:
+                            p.Realize()
+                    except Exception:  # noqa: BLE001 - already realized
+                        pass
+                    el = self._element(item)
+                    if el is not None:
+                        found.append(el)
+                if time.monotonic() > deadline:
+                    break
+            if len(found) == 1:  # one clear match: bring it into view, as for an exact name
+                try:
+                    p = found[0].handle.GetPattern(auto.PatternId.ScrollItemPattern)
+                    if p is not None:
+                        p.ScrollIntoView()
+                        el = self._element(found[0].handle)
+                        if el is not None:
+                            found = [el]
+                except Exception:  # noqa: BLE001 - not scrollable
+                    pass
         return found
 
     @_com

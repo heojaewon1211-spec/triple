@@ -439,6 +439,9 @@ async def drive_apps(shots: Path) -> None:
                     report("Explorer: double-click opens it", "Users" in window_name("CabinetWClass"),
                            window_name("CabinetWClass")[:60])
                 await shot("7-explorer.png")
+                part = await call("find_element", {"text": "Use"})
+                report("Explorer: find by part of a name further down the list", "Users" in text_of(part),
+                       text_of(part)[:100], required=False)
             else:
                 report("File Explorer", False, "no Explorer window")
         finally:
