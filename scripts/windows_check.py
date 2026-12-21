@@ -283,6 +283,134 @@ def check_website(shots: Path) -> None:
     asyncio.run(drive_website(shots))
 
 
+# other kinds of apps ----------------------------------------------------------------------------------
+def window_name(class_name: str) -> str:
+    import uiautomation as auto
+
+    win = auto.WindowControl(searchDepth=1, ClassName=class_name)
+    return win.Name if win.Exists(3) else ""
+
+
+def document_text(class_name: str) -> str:
+    import uiautomation as auto
+
+    win = auto.WindowControl(searchDepth=1, ClassName=class_name)
+    for ctrl in (win.DocumentControl(searchDepth=8), win.EditControl(searchDepth=8)):
+        if ctrl.Exists(2):
+            try:
+                return ctrl.GetTextPattern().DocumentRange.GetText(-1)
+            except Exception:  # noqa: BLE001
+                try:
+                    return ctrl.GetValuePattern().Value
+                except Exception:  # noqa: BLE001
+                    continue
+    return ""
+
+
+async def drive_apps(shots: Path) -> None:
+    from mcp import ClientSession
+    from mcp.client.stdio import StdioServerParameters, stdio_client
+
+    params = StdioServerParameters(command=sys.executable, args=["-m", "triple", "mcp", "--live"],
+                                   env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+        await session.initialize()
+
+        async def call(tool, args):
+            return await session.call_tool(tool, args)
+
+        async def shot(name):
+            res = await call("screenshot", {})
+            if kinds(res) == ["image"]:
+                import base64
+
+                (shots / name).write_bytes(base64.b64decode(res.content[0].data))
+            return res
+
+        # WordPad: a rich-text document
+        wordpad = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Windows NT" / "Accessories" / "wordpad.exe"
+        if wordpad.exists():
+            proc = subprocess.Popen([str(wordpad)])
+            try:
+                time.sleep(3)
+                bring_to_front("WordPadClass")
+                res = await call("type_text", {"text": "워드패드에서 트리플 입력 "})
+                time.sleep(0.5)
+                text = document_text("WordPadClass")
+                report("WordPad: type Korean into a document", "트리플" in text, repr(text[:50]))
+                await shot("5-wordpad.png")
+            finally:
+                proc.kill()
+        else:
+            report("WordPad", False, "not on this Windows", required=False)
+
+        # Paint: drag on a canvas, the screen must change where it was drawn
+        proc = subprocess.Popen(["mspaint.exe"])
+        try:
+            time.sleep(3)
+            if bring_to_front("MSPaintApp"):
+                from triple.screen import Screen
+
+                scr = Screen()
+                g = scr.geometry
+                before = scr.signature()
+                w, h = g.shot_size
+                res = await call("drag", {"x0": w * 0.35, "y0": h * 0.45, "x1": w * 0.6, "y1": h * 0.6})
+                time.sleep(0.5)
+                report("Paint: drag draws on the canvas", scr.signature() != before and not missing(res),
+                       text_of(res)[:60])
+                await shot("6-paint.png")
+            else:
+                report("Paint", False, "no Paint window", required=False)
+        finally:
+            proc.kill()
+
+        # File Explorer: find a folder by name in a list and open it
+        windows_dir = os.environ.get("WINDIR", r"C:\Windows")
+        proc = subprocess.Popen(["explorer.exe", windows_dir])
+        try:
+            time.sleep(4)
+            if bring_to_front("CabinetWClass"):
+                res = await call("find_element", {"text": "System32"})
+                report("Explorer: find a folder in the list", "System32" in text_of(res) and not missing(res),
+                       text_of(res)[:80])
+                m = re.search(r"\((\d+(?:\.\d+)?),\s*(\d+(?:\.\d+)?)\)", text_of(res))
+                if m:
+                    await call("click", {"x": float(m.group(1)), "y": float(m.group(2)), "clicks": 2})
+                    time.sleep(2)
+                    report("Explorer: double-click opens it", "System32" in window_name("CabinetWClass"),
+                           window_name("CabinetWClass")[:60])
+                await shot("7-explorer.png")
+            else:
+                report("File Explorer", False, "no Explorer window")
+        finally:
+            subprocess.run(["taskkill", "/f", "/fi", "WINDOWTITLE eq System32*"], capture_output=True)
+            subprocess.run(["taskkill", "/f", "/fi", "WINDOWTITLE eq Windows*"], capture_output=True)
+
+        # Calculator: press buttons by name (not on every Windows edition)
+        proc = subprocess.Popen(["calc.exe"])
+        time.sleep(4)
+        import uiautomation as auto
+
+        calc = auto.WindowControl(searchDepth=1, Name="Calculator")
+        if calc.Exists(5):
+            calc.SetActive()
+            for name in ("Seven", "Plus", "Eight", "Equals"):
+                res = await call("press_element", {"text": name})
+            result = calc.TextControl(AutomationId="CalculatorResults")
+            shown = result.Name if result.Exists(3) else ""
+            report("Calculator: press buttons by name", "15" in shown, shown[:40], required=False)
+            await shot("8-calculator.png")
+            subprocess.run(["taskkill", "/f", "/im", "CalculatorApp.exe"], capture_output=True)
+        else:
+            report("Calculator", False, "not on this Windows edition", required=False)
+
+
+@guarded("other apps")
+def check_apps(shots: Path) -> None:
+    asyncio.run(drive_apps(shots))
+
+
 # voice, hotkeys, bridge, CLI -----------------------------------------------------------------------
 @guarded("Windows voice (SAPI)", required=False)
 def check_voice() -> None:
@@ -357,6 +485,8 @@ def main() -> int:
     check_mcp(shots)
     print("\n[a website in a real browser]")
     check_website(shots)
+    print("\n[other apps: WordPad, Paint, File Explorer, Calculator]")
+    check_apps(shots)
     print("\n[voice, keys, pane, CLI]")
     check_voice()
     check_mic()
