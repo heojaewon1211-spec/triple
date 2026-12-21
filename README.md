@@ -104,6 +104,19 @@ the background. So you can keep talking while it works:
 `--single` (or `voice_duplex = false`) goes back to one Claude that talks and acts in turn.
 `voice_claude_model` and `duplex_worker_model` choose the two models.
 
+### How it answers quickly
+
+- **"네." at once:** the moment a request is understood, Triple says a short "네." on this PC, before
+  Claude's first words (`voice_ack = false` turns it off; in the Claude app it follows 답 읽기).
+- **Words during the pause:** transcription starts 260 ms into the pause after you speak (220 ms with
+  `--fastest`), and a sentence that already sounds finished ("…열어줘", "…주세요", "…몇 시야?") ends right
+  then instead of waiting out the whole pause (`live_early_ms`, 0 turns it off).
+- **The worker starts first:** the talker puts the task on its first line, so the worker sets off while
+  the talker is still speaking.
+- **Measured on your PC:** after each request the console prints one line, for example
+  `[지연] 말 끝부터 · 글자 0.40s · 네 0.42s · 첫마디 1.30s · 작업 시작 1.10s · 첫 동작 2.60s`.
+  A GPU (CUDA) makes 글자 several times faster than the CPU.
+
 ## Install
 
 Requires Windows 10 2004 or later and Python 3.10+.
