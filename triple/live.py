@@ -9,6 +9,7 @@ from __future__ import annotations
 import array
 import math
 import re
+import threading
 from collections import deque
 from difflib import SequenceMatcher
 from typing import Callable
@@ -86,16 +87,26 @@ class EnergyVAD:
     feed() returns ("start",) when speech begins and ("end", audio) when it ends. While `echo()` is true
     (Triple is speaking) only a clearly louder voice starts an utterance, so Triple's own voice from the
     speakers does not barge in on itself.
+
+    With `early_ms`, a shorter pause first gives ("pause", audio, seq): the words so far can be transcribed
+    while the pause runs on, and request_end(seq) ends the utterance at once (the sentence is finished).
+    Speech that goes on gives ("resume",) and makes that seq stale.
     """
 
     def __init__(self, rate: int = 16000, frame_ms: int = 30, start_ms: int = 150, end_ms: int = 540,
                  pre_ms: int = 300, max_s: float = 30, calibrate_ms: int = 300, echo_start_ms: int = 400,
-                 echo: Callable[[], bool] = lambda: False) -> None:
+                 echo: Callable[[], bool] = lambda: False, early_ms: int | None = None) -> None:
         self.frame_bytes = rate * frame_ms // 1000 * 2
         self.start_frames = max(1, start_ms // frame_ms)
         # While Triple speaks, a barge-in must also last longer: a clap, a key or an echo peak is not one.
         self.echo_start_frames = max(self.start_frames, echo_start_ms // frame_ms)
         self.end_frames = max(1, end_ms // frame_ms)
+        self.early_frames = max(1, early_ms // frame_ms) if early_ms else 0
+        if self.early_frames >= self.end_frames:
+            self.early_frames = 0
+        self._pause_seq = 0
+        self._paused = False
+        self._end_seq = -1  # set from another thread by request_end
         self.max_frames = int(max_s * 1000 // frame_ms)
         self.calibrate_frames = calibrate_ms // frame_ms
         self.echo = echo
@@ -107,6 +118,10 @@ class EnergyVAD:
         self._quiet = 0
         self._speech: list[bytes] | None = None
         self._seen = 0
+
+    def request_end(self, seq: int) -> None:
+        """End the utterance now, if the pause `seq` is still going on (safe from any thread)."""
+        self._end_seq = seq
 
     def _threshold(self) -> float:
         if self.echo():
@@ -153,18 +168,82 @@ class EnergyVAD:
         self.floor += (level - self.floor) * 0.002
         self._speech.append(frame)
         self._quiet = 0 if loud else self._quiet + 1
-        if self._quiet >= self.end_frames or len(self._speech) >= self.max_frames:
+        events: list[tuple] = []
+        if loud and self._paused:  # the speaker went on: the guess made in the pause is stale
+            self._paused, self._pause_seq = False, self._pause_seq + 1
+            events.append(("resume",))
+        ended_early = self._paused and self._end_seq == self._pause_seq
+        if self._quiet >= self.end_frames or len(self._speech) >= self.max_frames or ended_early:
             audio, self._speech, self._loud = b"".join(self._speech), None, 0
-            return [("end", audio)]
-        return []
+            self._paused, self._pause_seq = False, self._pause_seq + 1
+            return events + [("end", audio)]
+        if self.early_frames and self._quiet == self.early_frames:
+            self._paused = True
+            events.append(("pause", b"".join(self._speech), self._pause_seq))
+        return events
+
+
+_FINISHED = re.compile(r"(?:줘|요|다|까|해|래|자|니|죠|라|봐|야)[\s.!?~…]*$|[.!?]\s*$")
+
+
+def sounds_finished(text: str) -> bool:
+    """Does this read as a whole Korean sentence ("...열어줘", "...주세요.", "...몇 시야?")?"""
+    t = text.strip()
+    return len(t.replace(" ", "")) >= 2 and bool(_FINISHED.search(t))
+
+
+def _spawn_early(fn: Callable[[], None]) -> None:
+    threading.Thread(target=fn, name="triple-early-words", daemon=True).start()
+
+
+class EarlyEnd:
+    """Transcribes the words during the closing pause, so they are ready when the utterance ends, and ends
+    it at once when they already read as a finished sentence: up to a pause and a transcription sooner."""
+
+    def __init__(self, transcribe: Callable[[bytes], str], vad, run_async: Callable[[Callable[[], None]], None]
+                 = _spawn_early, finished: Callable[[str], bool] = sounds_finished) -> None:
+        self._transcribe, self.vad, self._run_async, self._finished = transcribe, vad, run_async, finished
+        self._lock = threading.Lock()
+        self._job: dict | None = None
+
+    def pause(self, audio: bytes, seq: int) -> None:
+        job = {"audio": audio, "done": threading.Event(), "text": None}
+        with self._lock:
+            self._job = job
+
+        def guess() -> None:
+            try:
+                job["text"] = self._transcribe(audio).strip()
+            except Exception:  # noqa: BLE001 - the normal transcription runs instead
+                job["text"] = None
+            finally:
+                job["done"].set()
+            if job["text"] and self._finished(job["text"]):
+                self.vad.request_end(seq)
+
+        self._run_async(guess)
+
+    def resume(self) -> None:
+        with self._lock:
+            self._job = None
+
+    def text_for(self, audio: bytes, timeout: float = 15.0) -> str | None:
+        """The words of this utterance if the pause already transcribed them (once), else None."""
+        with self._lock:
+            job, self._job = self._job, None
+        if job is None or not audio.startswith(job["audio"]):
+            return None
+        job["done"].wait(timeout)
+        return job["text"]
 
 
 class LiveListener:
     """Keeps the microphone open and hands each utterance to `on_utterance`, on the audio thread."""
 
     def __init__(self, vad: EnergyVAD, on_start: Callable[[], None], on_utterance: Callable[[bytes], None],
-                 stream_factory=None, rate: int = 16000) -> None:
+                 stream_factory=None, rate: int = 16000, early: EarlyEnd | None = None) -> None:
         self.vad = vad
+        self.early = early
         self._on_start, self._on_utterance = on_start, on_utterance
         if stream_factory is None:
             from .hearing import _default_stream
@@ -181,8 +260,13 @@ class LiveListener:
         for event in self.vad.feed(bytes(indata)):
             if event[0] == "start":
                 self._on_start()
-            else:
+            elif event[0] == "end":
                 self._on_utterance(event[1])
+            elif self.early is not None:
+                if event[0] == "pause":
+                    self.early.pause(event[1], event[2])
+                else:
+                    self.early.resume()
 
     def start(self) -> None:
         if self._stream is None:
@@ -196,8 +280,17 @@ class LiveListener:
             stream.close()
 
 
+def make_live_listener(cfg, transcribe: Callable[[bytes], str], on_start: Callable[[], None],
+                       on_utterance: Callable[[bytes], None], echo: Callable[[], bool],
+                       stream_factory=None) -> LiveListener:
+    """The live listener as configured: the end-of-speech pause and, unless off, the early words."""
+    vad = EnergyVAD(end_ms=cfg.live_end_ms, echo=echo, early_ms=cfg.live_early_ms or None)
+    early = EarlyEnd(transcribe, vad) if vad.early_frames else None
+    return LiveListener(vad, on_start, on_utterance, stream_factory=stream_factory, early=early)
+
+
 def capture_utterance(stream_factory, timeout: float, should_stop: Callable[[], bool],
-                      vad: EnergyVAD | None = None, max_wait: float = 60.0):
+                      vad: EnergyVAD | None = None, max_wait: float = 60.0, early: EarlyEnd | None = None):
     """Open the mic until one utterance ends. Returns its audio, None after `timeout` without speech,
     or "stopped" when should_stop() turns true. Speech that started before the timeout is heard out."""
     import threading
@@ -214,6 +307,10 @@ def capture_utterance(stream_factory, timeout: float, should_stop: Callable[[], 
             if event[0] == "end":
                 result["audio"] = event[1]
                 done.set()
+            elif early is not None and event[0] == "pause":
+                early.pause(event[1], event[2])
+            elif early is not None and event[0] == "resume":
+                early.resume()
 
     stream = stream_factory(callback)
     stream.start()

@@ -44,6 +44,15 @@ def json_emitter(write: Callable[[str], None]) -> Callable[[dict], None]:
     return emit
 
 
+class Heard(bytes):
+    """Captured audio whose words were already transcribed during the closing pause."""
+
+    def __new__(cls, audio: bytes, text: str) -> "Heard":
+        obj = super().__new__(cls, audio)
+        obj.text = text
+        return obj
+
+
 def _spawn(fn: Callable[[], None]) -> None:
     threading.Thread(target=fn, daemon=True).start()
 
@@ -154,6 +163,12 @@ class Bridge:
         self._decide(self._text(audio), called_already=True)
 
     def _text(self, audio: bytes) -> str:
+        if isinstance(audio, Heard):
+            return audio.text
+        early = getattr(self.listener, "early", None)
+        text = early.text_for(audio) if early is not None else None  # transcribed during the pause
+        if text is not None:
+            return text
         try:
             return self.transcriber.transcribe(audio).strip()
         except Exception as exc:  # noqa: BLE001
@@ -207,7 +222,7 @@ def run(cfg) -> int:
     emit = json_emitter(lambda line: (sys.stdout.write(line + "\n"), sys.stdout.flush()))
     try:
         from .hearing import Transcriber, _default_stream
-        from .live import EnergyVAD, LiveListener, capture_utterance
+        from .live import EarlyEnd, EnergyVAD, capture_utterance, make_live_listener
         from .speech import SpeechQueue, make_speaker
 
         speaker = make_speaker(cfg.voice_rate)
@@ -216,8 +231,19 @@ def run(cfg) -> int:
         factory = _default_stream(16000)
 
         def listener(on_start, on_utterance):
-            return LiveListener(EnergyVAD(end_ms=cfg.live_end_ms, echo=lambda: not speech.idle()),
-                                on_start, on_utterance, stream_factory=factory)
+            return make_live_listener(cfg, transcriber.transcribe, on_start, on_utterance,
+                                      echo=lambda: not speech.idle(), stream_factory=factory)
+
+        def capture(timeout):
+            # The popup's one sentence: transcribed during the closing pause, ended early once finished.
+            vad = EnergyVAD(end_ms=cfg.live_end_ms, early_ms=cfg.live_early_ms or None)
+            early = EarlyEnd(transcriber.transcribe, vad) if vad.early_frames else None
+            audio = capture_utterance(factory, timeout, lambda: False, vad=vad, early=early)
+            if isinstance(audio, bytes) and early is not None:
+                text = early.text_for(audio)
+                if text is not None:
+                    return Heard(audio, text)
+            return audio
 
         overlay = None
         if cfg.overlay:
@@ -227,7 +253,7 @@ def run(cfg) -> int:
             g = Screen(monitor_index=cfg.monitor).geometry
             overlay = make_overlay(True, g.left, g.top, g.width, g.height, interactive=False, pill_at="bottom")
         bridge = Bridge(cfg, emit, transcriber, speech, listener,
-                        capture=lambda timeout: capture_utterance(factory, timeout, lambda: False), overlay=overlay,
+                        capture=capture, overlay=overlay,
                         mode_path=default_mode_path())
         if overlay is not None:
             def levels():

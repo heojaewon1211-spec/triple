@@ -309,11 +309,14 @@ class VoiceLoop:
     def _after_live(self, audio: bytes) -> None:
         """Queued work is only the transcription; deciding and running the request happen on their own
         thread, so a long request never holds back the next words (멈춰 above all)."""
-        try:
-            text = self.transcriber.transcribe(audio).strip()
-        except Exception as exc:  # noqa: BLE001
-            self._fail(f"음성 인식 오류: {exc}")
-            return
+        early = getattr(self.listener, "early", None)
+        text = early.text_for(audio) if early is not None else None  # transcribed during the pause
+        if text is None:
+            try:
+                text = self.transcriber.transcribe(audio).strip()
+            except Exception as exc:  # noqa: BLE001
+                self._fail(f"음성 인식 오류: {exc}")
+                return
         self._run_async(lambda: self._decide_live(text))
 
     def _decide_live(self, text: str) -> None:

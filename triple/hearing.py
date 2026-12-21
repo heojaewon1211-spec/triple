@@ -247,6 +247,7 @@ class Transcriber:
         self._on_cpu = False
         self._model = None
         self._lock = threading.Lock()
+        self._busy = threading.Lock()  # one transcription at a time: the early guess and the final one
 
     def load(self) -> None:
         with self._lock:
@@ -255,6 +256,10 @@ class Transcriber:
 
     def transcribe(self, audio: bytes) -> str:
         self.load()
+        with self._busy:
+            return self._transcribe(audio)
+
+    def _transcribe(self, audio: bytes) -> str:
         try:
             segments = self._run(audio)
         except Exception:  # noqa: BLE001 - e.g. a CUDA library that fails only now
