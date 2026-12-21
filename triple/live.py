@@ -14,7 +14,7 @@ from collections import deque
 from difflib import SequenceMatcher
 from typing import Callable
 
-_WAKE = re.compile(r"^\s*(?:트리플|트리풀|트리블|triple)(?:아|야)?(?=$|[\s,.!?~])[\s,.!?~]*(.*)$",
+_WAKE = re.compile(r"^\s*(?:(?:트리플|트리풀|트리블|트리펄|테리플|triple)(?:아|야)?|트리프라)(?=$|[\s,.!?~])[\s,.!?~]*(.*)$",
                    re.IGNORECASE | re.DOTALL)
 
 

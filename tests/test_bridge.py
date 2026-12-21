@@ -195,3 +195,98 @@ def test_the_popup_leaves_out_the_name_when_it_is_said_anyway():
     b2, out2, *_ = bridge("계산기 켜줘")
     b2.command("once")
     assert heard(out2) == ["계산기 켜줘"]
+
+
+class Sequence(Words):
+    """Hears each text in turn: one per utterance."""
+
+    def __init__(self, *texts):
+        self.texts = list(texts)
+
+    def transcribe(self, audio):
+        return self.texts.pop(0)
+
+
+def test_while_acting_the_answer_to_a_bare_call_is_heard(tmp_path):
+    from triple.runtime import write_mode
+
+    path = tmp_path / "mode.json"
+    write_mode("drive", path)
+    b, out, speech, _, clock = bridge(mode_path=path)
+    b.transcriber = Sequence("트리플", "메모장 열어줘")
+    b.on_utterance(b"x")
+    assert speech.said[-1] == "네?"
+    clock.t += 3
+    b.on_utterance(b"x")  # the answer to "네?": called by name a moment ago, so it is for Triple
+    assert heard(out) == ["메모장 열어줘"]
+
+
+def test_while_acting_a_bare_call_admits_one_answer_only(tmp_path):
+    from triple.runtime import write_mode
+
+    path = tmp_path / "mode.json"
+    write_mode("drive", path)
+    b, out, _, _, clock = bridge(mode_path=path)
+    b.transcriber = Sequence("트리플", "메모장 열어줘", "계산기 열어줘")
+    for _ in range(3):
+        b.on_utterance(b"x")
+        clock.t += 2
+    assert heard(out) == ["메모장 열어줘"]  # talk in the room after that does not steer the desktop
+
+
+def test_while_acting_a_late_answer_to_a_bare_call_is_ignored(tmp_path):
+    from triple.runtime import write_mode
+
+    path = tmp_path / "mode.json"
+    write_mode("drive", path)
+    b, out, _, _, clock = bridge(mode_path=path)
+    b.transcriber = Sequence("트리플", "메모장 열어줘")
+    b.on_utterance(b"x")
+    clock.t += 60
+    b.on_utterance(b"x")
+    assert heard(out) == []
+
+
+def test_while_acting_uncalled_follow_ups_still_do_not_steer(tmp_path):
+    from triple.runtime import write_mode
+
+    path = tmp_path / "mode.json"
+    write_mode("drive", path)
+    b, out, _, _, clock = bridge("글자 크게 해줘", mode_path=path)
+    b.command("touch")
+    clock.t += 2
+    b.on_utterance(b"x")
+    assert heard(out) == []
+
+
+def test_the_bridge_still_hears_when_the_screen_cannot_be_read(monkeypatch, capsys):
+    """The companion overlay is decoration: no screen (locked session, no display) must not cost the voice."""
+    import io
+    import sys
+
+    import triple.bridge as br
+    import triple.hearing as hearing
+    import triple.screen as screen
+
+    class NoScreen:
+        def __init__(self, *a, **k):
+            raise RuntimeError("no display")
+
+    class Ears:
+        device = "cpu"
+
+        def __init__(self, *a, **k):
+            pass
+
+        def load(self):
+            pass
+
+        def transcribe(self, audio):
+            return ""
+
+    monkeypatch.setattr(screen, "Screen", NoScreen)
+    monkeypatch.setattr(hearing, "Transcriber", Ears)
+    monkeypatch.setattr(sys, "stdin", io.StringIO("quit\n"))
+    assert br.run(Config(live_partial_ms=0)) == 0
+    events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert {"event": "ready"} in events

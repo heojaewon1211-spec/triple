@@ -66,6 +66,11 @@ def test_very_long_speech_is_cut_at_the_cap():
     ("트리플야. 계산기", "계산기"),
     ("트리풀 메모장 열어줘", "메모장 열어줘"),
     ("트리블, 검색해줘", "검색해줘"),
+    ("테리플", ""),  # Whisper's hearing of a quick "트리플"
+    ("테리플, 스크롤 내려", "스크롤 내려"),
+    ("트리펄 메모장 열어줘", "메모장 열어줘"),
+    ("테리플이 뭐야", None),
+    ("트리프라 이메일 확인해줘", "이메일 확인해줘"),  # "트리플아" as it is pronounced
     ("Triple, open notepad", "open notepad"),
     ("트리플", ""),
     ("트리플!", ""),
