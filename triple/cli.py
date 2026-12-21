@@ -295,18 +295,19 @@ def cmd_voice(args) -> int:
     except KeyboardInterrupt:
         pass
     finally:
-        hotkey.close()
-        recorder.close()
-        live_key.close()
-        type_key.close()
+        # Each part is closed on its own: one that fails (a display already gone) must not leave the
+        # microphone open or Claude Code running.
+        parts = [hotkey.close, recorder.close, live_key.close, type_key.close, session.close, speech.close,
+                 overlay.close, guard.close]
         if loop.listener is not None:
-            loop.listener.stop()
-        session.close()
+            parts.insert(4, loop.listener.stop)
         if talker is not None:
-            talker.close()
-        speech.close()
-        overlay.close()
-        guard.close()
+            parts.insert(5, talker.close)
+        for close in parts:
+            try:
+                close()
+            except Exception:  # noqa: BLE001
+                pass
     return 0
 
 
