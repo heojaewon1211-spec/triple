@@ -174,3 +174,24 @@ def wait_for_change(grab, timeout: float, now=time.monotonic, sleep=time.sleep, 
             _, more = settle(grab, now=now, sleep=sleep, **settle_kw)
             return True, now() - start
     return False, now() - start
+
+
+def changed_region(before: Image.Image, after: Image.Image, max_fraction: float = 0.3, margin: int = 24,
+                   threshold: int = 40, min_pixels: int = 48):
+    """What changed between two screenshots of the same size: "none", a box (x0, y0, x1, y1) with a margin
+    when the change is small, or None when so much changed that the whole screen should be looked at.
+    A blinking caret or a few stray pixels are not a change."""
+    from PIL import ImageChops
+
+    if before.size != after.size:
+        return None
+    diff = ImageChops.difference(before.convert("L"), after.convert("L")).point(lambda v: 255 if v > threshold else 0)
+    changed = diff.histogram()[255]
+    if changed < min_pixels:
+        return "none"
+    x0, y0, x1, y1 = diff.getbbox()
+    w, h = after.size
+    box = (max(0, x0 - margin), max(0, y0 - margin), min(w, x1 + margin), min(h, y1 + margin))
+    if (box[2] - box[0]) * (box[3] - box[1]) > max_fraction * w * h:
+        return None
+    return box

@@ -126,14 +126,36 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         """Capture a region (screenshot coordinates, top-left to bottom-right) at full resolution."""
         return encode_image(direct.zoom(x0, y0, x1, y1), cfg.screenshot_format, cfg.jpeg_quality)
 
-    def with_screen(result: str):
-        """The result, plus the screen a moment later when the action really ran (one turn less)."""
+    def with_screen(action):
+        """Run the action; when it really ran, add the screen once it has settled (one turn less). Only what
+        changed goes back when that is a small part of the screen, nothing when nothing changed."""
+        before = None
+        if direct.is_live() and cfg.action_screenshots and cfg.action_changed_only:
+            try:
+                before = direct.raw_screenshot()  # compared only, never sent
+            except Exception:  # noqa: BLE001 - no comparison: the whole screen goes back
+                before = None
+        result = action()
         if not (direct.is_live() and cfg.action_screenshots) or result == STOPPED or result.startswith(
                 ("Blocked", "The user declined", "Error", "Dry run", "The user pressed")):
             return result
         try:
             direct.settle()  # until the screen stops changing, like a live view: a loading page is waited for
-            return [result, encode_image(direct.screenshot(), cfg.screenshot_format, cfg.jpeg_quality)]
+            region = None
+            if before is not None:
+                from .screen import changed_region
+
+                region = changed_region(before, direct.raw_screenshot())
+            if region == "none":
+                return f"{result}\n(The screen did not change.)"
+            img = direct.screenshot()
+            if region is not None:
+                x0, y0, x1, y1 = region
+                return [f"{result}\nOnly part of the screen changed. The image shows the region ({x0}, {y0})-"
+                        f"({x1}, {y1}) of the screenshot: a point (px, py) in it is ({x0} + px, {y0} + py) on the "
+                        "screen. Call screenshot to see the whole screen.",
+                        encode_image(img.crop(region), cfg.screenshot_format, cfg.jpeg_quality)]
+            return [result, encode_image(img, cfg.screenshot_format, cfg.jpeg_quality)]
         except Exception:  # noqa: BLE001 - the action ran; Claude can still take a screenshot
             return result
 
@@ -141,7 +163,7 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
     def click(x: float, y: float, button: str = "left", clicks: int = 1, modifiers: str = ""):
         """Click at (x, y). button: left | right | middle. clicks: 1-3. modifiers: e.g. "ctrl" or "ctrl+shift".
         In live mode the screen right after comes back with the result."""
-        return with_screen(direct.click(x, y, button, clicks, modifiers))
+        return with_screen(lambda: direct.click(x, y, button, clicks, modifiers))
 
     @server.tool()
     def move(x: float, y: float) -> str:
@@ -151,12 +173,12 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
     @server.tool()
     def drag(x0: float, y0: float, x1: float, y1: float):
         """Press at (x0, y0), drag to (x1, y1) and release. Returns the screen after, in live mode."""
-        return with_screen(direct.drag(x0, y0, x1, y1))
+        return with_screen(lambda: direct.drag(x0, y0, x1, y1))
 
     @server.tool()
     def scroll(x: float, y: float, direction: str = "down", amount: int = 3):
         """Scroll at (x, y). direction: up | down | left | right. amount: wheel clicks. Returns the screen after."""
-        return with_screen(direct.scroll(x, y, direction, amount))
+        return with_screen(lambda: direct.scroll(x, y, direction, amount))
 
     @server.tool()
     def type_text(text: str) -> str:
@@ -167,7 +189,7 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
     def press_key(keys: str, repeat: int = 1):
         """Press a key or combination, e.g. "Return", "ctrl+s", "alt+Tab", "super". repeat: 1-100.
         Returns the screen after, in live mode."""
-        return with_screen(direct.press_key(keys, repeat))
+        return with_screen(lambda: direct.press_key(keys, repeat))
 
     @server.tool()
     def wait(seconds: float) -> str:
@@ -183,7 +205,7 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         Between steps the screen is let settle. Returns each step's result and, in live mode, the screen
         after. Use it when you already know the next few steps; call confirm on its own first for anything
         consequential."""
-        return with_screen(direct.do_steps(steps))
+        return with_screen(lambda: direct.do_steps(steps))
 
     @server.tool()
     def wait_for_change(timeout_seconds: float = 10) -> str:

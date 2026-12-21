@@ -204,6 +204,10 @@ class DirectTools:
         return (f"the screen changed and settled after {seconds:.1f}s" if changed
                 else f"nothing changed in {timeout:.0f}s")
 
+    def raw_screenshot(self):
+        """The screen as it is, for comparing before and after an action only: never sent to Claude."""
+        return self.rt.screen.screenshot()
+
     def screenshot(self):
         rt = self.rt
         return self._private(rt.screen.screenshot(), rt.screen.geometry)
