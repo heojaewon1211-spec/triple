@@ -409,6 +409,9 @@ async def drive_apps(shots: Path) -> None:
         try:
             time.sleep(4)
             if bring_to_front("CabinetWClass"):
+                part = await call("find_element", {"text": "Use"})  # before opening it: the list, not the title
+                report("Explorer: find by part of a name further down the list", "Users (ListItem)" in text_of(part),
+                       text_of(part)[:100].replace("\n", "; "), required=False)
                 res = await call("find_element", {"text": "Users"})
                 if missing(res):  # say why: which window is in front, how far the search got
                     import uiautomation as auto
@@ -441,9 +444,6 @@ async def drive_apps(shots: Path) -> None:
                     report("Explorer: double-click opens it", "Users" in window_name("CabinetWClass"),
                            window_name("CabinetWClass")[:60])
                 await shot("7-explorer.png")
-                part = await call("find_element", {"text": "Use"})
-                report("Explorer: find by part of a name further down the list", "Users" in text_of(part),
-                       text_of(part)[:100], required=False)
             else:
                 report("File Explorer", False, "no Explorer window")
         finally:
