@@ -25,7 +25,7 @@ from typing import Callable
 
 from .hearing import is_stop
 from .live import is_echo, wake
-from .runtime import read_mode, request_stop
+from .runtime import default_mode_path, read_mode, request_stop
 
 ECHO_MEMORY_SECONDS = 30
 
@@ -59,7 +59,8 @@ class Bridge:
 
     def __init__(self, cfg, emit: Callable[[dict], None], transcriber, speech, listener_factory,
                  run_async: Callable[[Callable[[], None]], None] = _spawn, clock: Callable[[], float] = time.monotonic,
-                 capture: Callable[[float], bytes | None] | None = None, overlay=None) -> None:
+                 capture: Callable[[float], bytes | None] | None = None, overlay=None,
+                 mode_path=None) -> None:
         self.cfg = cfg
         self._raw_emit = emit
         self.emit = self._emit
@@ -70,6 +71,7 @@ class Bridge:
         self._clock = clock
         self._capture = capture
         self.overlay = overlay  # Triple's companion beside the pointer, when there is a screen
+        self.mode_path = mode_path  # the shared mode and stop file; None: touch no file
         self._active_at = float("-inf")
         self._spoken: deque[tuple[float, str]] = deque(maxlen=50)
         self._lock = threading.Lock()
@@ -161,17 +163,18 @@ class Bridge:
         if is_stop(text) or (request and is_stop(request)):
             self.speech.cut()
             self._active_at = float("-inf")
-            try:
-                request_stop()  # the MCP server's actions stop too, as on Esc Esc
-            except OSError:
-                pass
+            if self.mode_path is not None:
+                try:
+                    request_stop(self.mode_path)  # the MCP server's actions stop too, as on Esc Esc
+                except OSError:
+                    pass
             self.emit({"event": "stop"})
             self._back()
             return
         if request is None:
             # Follow-ups without the wake word only while nothing really acts: in drive or background a
             # video or a call in the room must never steer the desktop.
-            acting = read_mode() in ("drive", "background")
+            acting = self.mode_path is not None and read_mode(self.mode_path) in ("drive", "background")
             if acting or self._clock() - self._active_at > self.cfg.live_window_seconds:
                 self._back()
                 return
@@ -216,7 +219,8 @@ def run(cfg) -> int:
             g = Screen(monitor_index=cfg.monitor).geometry
             overlay = make_overlay(True, g.left, g.top, g.width, g.height, interactive=False, pill_at="bottom")
         bridge = Bridge(cfg, emit, transcriber, speech, listener,
-                        capture=lambda timeout: capture_utterance(factory, timeout, lambda: False), overlay=overlay)
+                        capture=lambda timeout: capture_utterance(factory, timeout, lambda: False), overlay=overlay,
+                        mode_path=default_mode_path())
         if overlay is not None:
             def levels():
                 while True:

@@ -224,7 +224,9 @@ def cmd_voice(args) -> int:
     executor = Executor(screen.geometry, on_inject=guard.mark_injected, should_stop=lambda: guard.stopped,
                         move_seconds=MOUSE_SPEEDS[cfg.mouse_speed], should_yield=guard.user_active,
                         type_delay=cfg.type_delay_ms / 1000)
-    direct = DirectTools(cfg, lambda c: Runtime(screen, executor, overlay, guard))
+    from .runtime import default_mode_path
+
+    direct = DirectTools(cfg, lambda c: Runtime(screen, executor, overlay, guard), mode_file=default_mode_path())
     w, h = screen.geometry.shot_size
     loop.instant = make_instant_runner(direct, (w / 2, h / 2))
     if cfg.voice_attach_screen:

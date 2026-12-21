@@ -46,10 +46,10 @@ class Words:
         return self.text
 
 
-def bridge(text="", **cfg):
+def bridge(text="", mode_path=None, **cfg):
     out, speech, listener, clock = [], Speech(), Listener(), Clock()
     b = Bridge(Config(**cfg), out.append, Words(text), speech, lambda on_start, on_utt: listener,
-               run_async=lambda fn: fn(), clock=clock, capture=lambda timeout: b"\0" * 32000)
+               run_async=lambda fn: fn(), clock=clock, capture=lambda timeout: b"\0" * 32000, mode_path=mode_path)
     return b, out, speech, listener, clock
 
 
@@ -163,18 +163,18 @@ def test_in_drive_mode_only_the_wake_word_counts(tmp_path, monkeypatch):
     import triple.bridge as br
 
     monkeypatch.setattr(br, "read_mode", lambda *a: "drive")
-    b, out, _, _, clock = bridge("그거 지워")
+    b, out, _, _, clock = bridge("그거 지워", mode_path=tmp_path / "runtime.json")
     b.command("touch")
     b.on_utterance(b"x")
     assert heard(out) == []
 
 
-def test_a_spoken_stop_also_stops_the_actions(monkeypatch):
+def test_a_spoken_stop_also_stops_the_actions(tmp_path, monkeypatch):
     import triple.bridge as br
 
     stops = []
     monkeypatch.setattr(br, "request_stop", lambda *a: stops.append(1))
-    b, out, *_ = bridge("멈춰")
+    b, out, *_ = bridge("멈춰", mode_path=tmp_path / "runtime.json")
     b.on_utterance(b"x")
     assert stops == [1]
 

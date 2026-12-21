@@ -101,6 +101,8 @@ class DirectTools:
 
         from .runtime import stop_requested_after
 
+        if self._mode_file is None:
+            return
         since = _time.time()
 
         def loop():
@@ -271,7 +273,8 @@ class DirectTools:
         from .runtime import read_mode, write_mode
 
         base = "drive" if self.cfg.live else "dry"
-        mode = read_mode(self._mode_file) or base
+        # Only a server that owns the shared mode file reads it (triple mcp, triple voice); else the flag decides.
+        mode = (read_mode(self._mode_file) if self._mode_file is not None else None) or base
         if mode in ("drive", "background") and mode != getattr(self, "_approved", base):
             label = "실행" if mode == "drive" else "백그라운드"
             ok = self.rt.overlay.confirm(f"{label} 모드로 바꿀까요? 실제로 클릭하고 입력해요", self.cfg.confirm_seconds,

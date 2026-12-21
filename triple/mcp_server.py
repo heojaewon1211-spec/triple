@@ -259,8 +259,11 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
 def serve(cfg: Config, task_tools: bool = True) -> None:
     from .runtime import reset_mode
 
+    from .runtime import default_mode_path
+
     reset_mode(cfg.live)  # yesterday's mode never carries over: this server's flag decides
     server = create_server(cfg, task_tools=task_tools)
+    server._triple_direct._mode_file = default_mode_path()  # this server follows the Triple pane's mode
     if cfg.voice:  # load Whisper meanwhile, so the first listen is quick
         def preload():
             try:
