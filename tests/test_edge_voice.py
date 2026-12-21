@@ -74,3 +74,74 @@ def test_an_unknown_engine_is_refused():
 
     with pytest.raises(ValueError):
         validate(Config(voice_engine="robot"))
+
+
+# found in the 0.2.1 review ---------------------------------------------------------------------
+class FakeCommunicate:
+    def __init__(self, text, voice, **kw):
+        self.text = text
+
+    async def stream(self):
+        yield {"type": "audio", "data": b"mp3:" + self.text.encode()}
+
+
+def test_synthesis_works_inside_a_running_event_loop(monkeypatch):
+    """The MCP server calls speak from its event loop: asyncio.run there used to fail every time."""
+    import asyncio
+    import sys
+    import types
+
+    from triple.speech import _edge_synth
+
+    monkeypatch.setitem(sys.modules, "edge_tts", types.SimpleNamespace(Communicate=FakeCommunicate))
+
+    async def inside():
+        return _edge_synth("안녕", "ko-KR-SunHiNeural", "+0%")
+
+    assert asyncio.run(inside()) == "mp3:안녕".encode()
+
+
+def test_queued_sentences_are_fetched_ahead_so_there_is_no_gap():
+    import threading
+
+    from triple.speech import SpeechQueue
+
+    synth_calls, order = [], []
+    first_playing, release = threading.Event(), threading.Event()
+
+    def synth(text, voice, rate):
+        synth_calls.append(text)
+        return text.encode()
+
+    def play(pcm, rate, stop):
+        order.append(pcm.decode())
+        if pcm == "첫 문장".encode():
+            first_playing.set()
+            release.wait(2)
+        return "spoken"
+
+    sp = EdgeSpeaker(fallback=Fallback(), synth=synth, decode=lambda b: (b, 24000), play=play)
+    q = SpeechQueue(sp)
+    q.say("첫 문장")
+    q.say("둘째 문장")
+    assert first_playing.wait(2)
+    for _ in range(100):  # while the first plays, the second is already being fetched
+        if "둘째 문장" in synth_calls:
+            break
+        threading.Event().wait(0.01)
+    assert "둘째 문장" in synth_calls
+    release.set()
+    for _ in range(200):
+        if q.idle():
+            break
+        threading.Event().wait(0.01)
+    assert order == ["첫 문장", "둘째 문장"] and synth_calls.count("둘째 문장") == 1
+
+
+def test_short_repeated_phrases_are_remembered():
+    calls = []
+    sp = EdgeSpeaker(fallback=Fallback(), synth=lambda t, v, r: calls.append(t) or b"x",
+                     decode=lambda b: (b"\0\0", 24000), play=lambda *a: "spoken")
+    for _ in range(3):
+        sp.say("네.", lambda: False)
+    assert calls == ["네."]

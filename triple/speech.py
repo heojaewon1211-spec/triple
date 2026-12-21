@@ -194,7 +194,22 @@ def _edge_synth(text: str, voice: str, rate: str) -> bytes:
                 out += chunk["data"]
         return bytes(out)
 
-    audio = asyncio.run(run())
+    # Its own thread and event loop: the MCP server calls speak from inside a running loop, where
+    # asyncio.run would refuse (and every sentence fell back to the Windows voice).
+    box: dict = {}
+
+    def worker() -> None:
+        try:
+            box["audio"] = asyncio.run(run())
+        except BaseException as exc:  # noqa: BLE001 - handed to the caller
+            box["error"] = exc
+
+    t = threading.Thread(target=worker, name="triple-edge-voice", daemon=True)
+    t.start()
+    t.join(30)
+    if "error" in box:
+        raise box["error"]
+    audio = box.get("audio", b"")
     if not audio:
         raise RuntimeError("the neural voice sent no audio")
     return audio
@@ -246,6 +261,51 @@ class EdgeSpeaker:
         self.fallback, self.voice = fallback, voice
         self._rate = edge_rate(rate)
         self._synth, self._decode, self._play = synth, decode, play
+        self._lock = threading.Lock()
+        self._ahead: dict[str, tuple[threading.Event, dict]] = {}  # sentences fetched before their turn
+        self._kept: dict[str, tuple[bytes, int]] = {}  # short phrases said again and again ("네.")
+
+    @staticmethod
+    def _key(text: str) -> str:
+        return " ".join(text.split())[:MAX_SPEAK_CHARS]
+
+    def prepare(self, text: str) -> None:
+        """Start fetching a queued sentence now, so it plays without a gap after the one before."""
+        key = self._key(text)
+        with self._lock:
+            if not key or key in self._kept or key in self._ahead or len(self._ahead) > 8:
+                return
+            done, box = threading.Event(), {}
+            self._ahead[key] = (done, box)
+
+        def fetch() -> None:
+            try:
+                box["audio"] = self._decode(self._synth(key, self.voice, self._rate))
+            except Exception as exc:  # noqa: BLE001 - said by the Windows voice when its turn comes
+                box["error"] = exc
+            done.set()
+
+        threading.Thread(target=fetch, name="triple-edge-ahead", daemon=True).start()
+
+    def _audio(self, key: str) -> tuple[bytes, int]:
+        with self._lock:
+            kept = self._kept.get(key)
+            ahead = self._ahead.pop(key, None)
+        if kept is not None:
+            return kept
+        if ahead is not None:
+            done, box = ahead
+            done.wait(30)
+            if "audio" not in box:
+                raise box.get("error") or RuntimeError("the neural voice did not answer")
+            audio = box["audio"]
+        else:
+            audio = self._decode(self._synth(key, self.voice, self._rate))
+        if len(key) <= 12:
+            with self._lock:
+                if len(self._kept) < 32:
+                    self._kept[key] = audio
+        return audio
 
     def warm(self) -> None:
         warm = getattr(self.fallback, "warm", None)
@@ -255,19 +315,22 @@ class EdgeSpeaker:
     def set_rate(self, rate: int) -> None:
         if not -10 <= int(rate) <= 10:
             raise ValueError("speaking rate must be between -10 and 10")
-        self._rate = edge_rate(rate)
+        with self._lock:
+            self._rate = edge_rate(rate)
+            self._ahead.clear()
+            self._kept.clear()
         set_rate = getattr(self.fallback, "set_rate", None)
         if set_rate is not None:
             set_rate(rate)
 
     def say(self, text: str, should_stop: Callable[[], bool]) -> str:
-        text = " ".join(text.split())[:MAX_SPEAK_CHARS]
+        text = self._key(text)
         if not text:
             return "nothing to say: the text is empty"
         if should_stop():
             return "stopped"
         try:
-            pcm, rate = self._decode(self._synth(text, self.voice, self._rate))
+            pcm, rate = self._audio(text)
         except Exception:  # noqa: BLE001 - offline, blocked or changed service: the Windows voice says it
             return self.fallback.say(text, should_stop)
         try:
@@ -331,6 +394,12 @@ class SpeechQueue:
         with self._lock:
             self._pending += 1
             self._q.put((self._gen, sentence))
+        prepare = getattr(self._speaker, "prepare", None)
+        if prepare is not None:  # a voice that fetches audio starts now, not when the sentence's turn comes
+            try:
+                prepare(sentence)
+            except Exception:  # noqa: BLE001 - it is fetched when its turn comes instead
+                pass
 
     def cut(self) -> None:
         with self._lock:
