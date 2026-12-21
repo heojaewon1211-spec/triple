@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import os
 import sys
-import tomllib
-from urllib.parse import urlsplit
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
+from urllib.parse import urlsplit
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:  # Python 3.10 has no tomllib: the same parser, as a package
+    import tomli as tomllib
 
 
 def default_config_path() -> Path:
