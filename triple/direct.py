@@ -73,7 +73,7 @@ class DirectTools:
                  mode_file=None, uia="auto") -> None:
         self.cfg = cfg
         self._factory = runtime_factory
-        self._speaker_factory = speaker_factory or (lambda: make_speaker(cfg.voice_rate))
+        self._speaker_factory = speaker_factory or (lambda: make_speaker(cfg.voice_rate, cfg))
         self._speaker = None
         self._opener = opener
         self._mode_file = mode_file

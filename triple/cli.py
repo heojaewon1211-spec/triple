@@ -210,7 +210,7 @@ def cmd_voice(args) -> int:
     overlay.set_mode(cfg.live)
     guard = Guard()
     guard.start()
-    speaker = make_speaker(cfg.voice_rate)
+    speaker = make_speaker(cfg.voice_rate, cfg)
     if hasattr(speaker, "warm"):
         threading.Thread(target=speaker.warm, daemon=True).start()  # first word without start-up delay
     speech = SpeechQueue(speaker)

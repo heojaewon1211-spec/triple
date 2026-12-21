@@ -293,7 +293,7 @@ def run(cfg) -> int:
         from .live import EarlyEnd, EnergyVAD, capture_utterance, make_live_listener
         from .speech import SpeechQueue, make_speaker
 
-        speaker = make_speaker(cfg.voice_rate)
+        speaker = make_speaker(cfg.voice_rate, cfg)
         speech = SpeechQueue(speaker)
         transcriber = make_transcriber(cfg)
         factory = _default_stream(16000)

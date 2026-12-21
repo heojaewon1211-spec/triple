@@ -39,7 +39,7 @@ if not exist ".venv\Scripts\python.exe" (
   %PY% -m venv .venv || goto :fail
 )
 ".venv\Scripts\python.exe" -m pip install --upgrade pip || goto :fail
-".venv\Scripts\python.exe" -m pip install -e ".[mcp,voice,windows]" || goto :fail
+".venv\Scripts\python.exe" -m pip install -e ".[mcp,voice,windows,edge]" || goto :fail
 ".venv\Scripts\triple.exe" doctor
 pause
 exit /b 0

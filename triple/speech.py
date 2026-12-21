@@ -172,8 +172,118 @@ class PersistentSpeaker:
                 return "spoken"
 
 
-def make_speaker(rate: int = 1) -> Speaker:
-    return PersistentSpeaker(rate=rate) if sys.platform == "win32" else UnavailableSpeaker()
+EDGE_VOICE = "ko-KR-SunHiNeural"
+
+
+def edge_rate(rate: int) -> str:
+    """Windows' speaking rate (-10..10) as an Edge voice rate: each step is about 8% faster or slower."""
+    return f"{int(rate) * 8:+d}%"
+
+
+def _edge_synth(text: str, voice: str, rate: str) -> bytes:
+    """MP3 of `text` from Microsoft Edge's online neural voices (the edge-tts package)."""
+    import asyncio
+
+    import edge_tts
+
+    async def run() -> bytes:
+        out = bytearray()
+        async for chunk in edge_tts.Communicate(text, voice, rate=rate, connect_timeout=5,
+                                                receive_timeout=15).stream():
+            if chunk.get("type") == "audio":
+                out += chunk["data"]
+        return bytes(out)
+
+    audio = asyncio.run(run())
+    if not audio:
+        raise RuntimeError("the neural voice sent no audio")
+    return audio
+
+
+def decode_mp3(data: bytes) -> tuple[bytes, int]:
+    """MP3 bytes to 16-bit mono PCM, with PyAV (already installed with faster-whisper)."""
+    import io
+
+    import av
+    import numpy
+
+    rate, resampler, parts = 24000, None, []
+    with av.open(io.BytesIO(data)) as container:
+        for frame in container.decode(audio=0):
+            if resampler is None:  # the rate comes with the frames (the stream's own attribute is deprecated)
+                rate = frame.sample_rate
+                resampler = av.AudioResampler(format="s16", layout="mono", rate=rate)
+            for out in resampler.resample(frame):
+                parts.append(out.to_ndarray().reshape(-1))
+        if resampler is not None:
+            for out in resampler.resample(None):
+                parts.append(out.to_ndarray().reshape(-1))
+    pcm = numpy.concatenate(parts).astype(numpy.int16) if parts else numpy.zeros(0, numpy.int16)
+    return pcm.tobytes(), rate
+
+
+def _play_pcm(pcm: bytes, rate: int, should_stop: Callable[[], bool]) -> str:
+    """Play 16-bit mono PCM on the default output, a tenth of a second at a time so a stop is at once."""
+    import sounddevice
+
+    step = rate // 10 * 2
+    with sounddevice.RawOutputStream(samplerate=rate, channels=1, dtype="int16") as out:
+        for i in range(0, len(pcm), step):
+            if should_stop():
+                out.abort()
+                return "stopped"
+            out.write(pcm[i:i + step])
+    return "spoken"
+
+
+class EdgeSpeaker:
+    """Microsoft Edge's neural Korean voice: far more natural than Windows' own, but each sentence is sent
+    to Microsoft to be spoken, so it is used only when chosen (`voice_engine = "edge"`). Offline, or on any
+    error, that sentence is spoken by the Windows voice instead."""
+
+    def __init__(self, fallback: Speaker, rate: int = 1, voice: str = EDGE_VOICE, synth=_edge_synth,
+                 decode=decode_mp3, play=_play_pcm) -> None:
+        self.fallback, self.voice = fallback, voice
+        self._rate = edge_rate(rate)
+        self._synth, self._decode, self._play = synth, decode, play
+
+    def warm(self) -> None:
+        warm = getattr(self.fallback, "warm", None)
+        if warm is not None:
+            warm()
+
+    def set_rate(self, rate: int) -> None:
+        if not -10 <= int(rate) <= 10:
+            raise ValueError("speaking rate must be between -10 and 10")
+        self._rate = edge_rate(rate)
+        set_rate = getattr(self.fallback, "set_rate", None)
+        if set_rate is not None:
+            set_rate(rate)
+
+    def say(self, text: str, should_stop: Callable[[], bool]) -> str:
+        text = " ".join(text.split())[:MAX_SPEAK_CHARS]
+        if not text:
+            return "nothing to say: the text is empty"
+        if should_stop():
+            return "stopped"
+        try:
+            pcm, rate = self._decode(self._synth(text, self.voice, self._rate))
+        except Exception:  # noqa: BLE001 - offline, blocked or changed service: the Windows voice says it
+            return self.fallback.say(text, should_stop)
+        try:
+            return self._play(pcm, rate, should_stop)
+        except Exception:  # noqa: BLE001 - no output device for this stream: the Windows voice tries
+            return self.fallback.say(text, should_stop)
+
+
+def make_speaker(rate: int = 1, cfg=None) -> Speaker:
+    """Windows' own voice, or with `voice_engine = "edge"` the neural voice in front of it."""
+    if sys.platform != "win32":
+        return UnavailableSpeaker()
+    windows = PersistentSpeaker(rate=rate)
+    if getattr(cfg, "voice_engine", "windows") == "edge":
+        return EdgeSpeaker(windows, rate=rate, voice=getattr(cfg, "voice_name", "") or EDGE_VOICE)
+    return windows
 
 
 _BOUNDARY = re.compile(r"[.!?。…]+(?=\s)|\n")

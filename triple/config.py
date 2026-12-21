@@ -74,6 +74,11 @@ class Config:
     voice_hint: bool = True
     # A small Whisper model checks "트리플" while you speak; talk not meant for Triple skips the big model.
     wake_gate: bool = True
+    # The voice that reads replies: "windows" (on this PC) or "edge" (Microsoft's natural neural voice;
+    # each sentence is sent to Microsoft to be spoken, so it is off unless chosen). voice_name picks an
+    # Edge voice, e.g. "ko-KR-InJoonNeural"; empty is ko-KR-SunHiNeural.
+    voice_engine: str = "windows"
+    voice_name: str = ""
     wake_gate_model: str = "tiny"
     # Say when a newer Triple is out: one request to GitHub's latest-release API at most once a day.
     check_updates: bool = True
@@ -160,6 +165,8 @@ def load_config(path: Path | None = None) -> Config:
 
 
 def validate(cfg: Config) -> None:
+    if cfg.voice_engine not in ("windows", "edge"):
+        raise ValueError(f'voice_engine must be "windows" or "edge", got {cfg.voice_engine!r}')
     if cfg.effort not in _VALID_EFFORT:
         raise ValueError(f"effort must be one of {sorted(_VALID_EFFORT)}, got {cfg.effort!r}")
     if cfg.max_steps < 1:
