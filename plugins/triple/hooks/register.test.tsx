@@ -19,11 +19,14 @@ async function settle() {
   for (let i = 0; i < 50; i++) await Promise.resolve()
 }
 
-function engine(on: any, script: string[], sent: string[], submitted: any[], python = true) {
+function engine(on: any, script: string[], sent: string[], submitted: any[], python = true, opened: any[] = [], hold = false) {
   // The engine beneath the plugin: Triple's Python is found, the bridge is opened and says `script`.
   const lines = [...script]
   on('command.register', (_: any, e: any) => ({ value: { command: e.name } }))
-  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.open', (_: any, e: any) => {
+    opened.push(e)
+    return { value: { isPlaced: true } }
+  })
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('process.hookEnv', () => ({ value: { CLAUDE_PROJECT_DIR: 'C:\\triple' } }))
   const stored: Record<string, string> = python ? { python: JSON.stringify({ argv: ['py', '-3'] }) } : {}
@@ -49,7 +52,9 @@ function engine(on: any, script: string[], sent: string[], submitted: any[], pyt
   on('process.read', () =>
     lines.length > 0
       ? { value: { stream: 'stdout', text: `${lines.shift()}\n` } }
-      : { value: { exit: { code: 0 } } },
+      : hold
+        ? new Promise(() => undefined) // the bridge stays open, saying nothing more
+        : { value: { exit: { code: 0 } } },
   )
   on('prompt.submit', (_: any, e: any) => {
     submitted.push(e)
@@ -111,4 +116,72 @@ test('the pane runs no Python until the person picks one', async ($, on) => {
   for (let i = 0; i < 100; i++) await settle()
   expect(await ui.find({ type: 'Button', key: 'py-venv' })).toBeUndefined()
   await ui.unmount()
+})
+
+
+test('buttons beside the prompt: voice opens a popup and listens for one request', async ($, on) => {
+  const sent: string[] = []
+  const submitted: any[] = []
+  const opened: any[] = []
+  const closed: any[] = []
+  engine(on, ['{"event":"state","state":"listening"}', '{"event":"heard","text":"계산기 열어줘"}'], sent, submitted, true, opened)
+  on('ui.close', (_: any, e: any) => {
+    closed.push(e)
+    return { value: undefined }
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const bar: any = await $.ui.mount({ plugin: 'triple', component: 'BesidePrompt', props: { maxColumns: 30 }, surface: 'desktop' } as any)
+
+  expect(await bar.find({ type: 'Client', key: 'triple-beside' })).toBeDefined()
+  await bar.pointer({ type: 'down', x: 1, y: 0, button: 'left' }) // the first mark, 🎤
+  for (let i = 0; i < 200 && submitted.length === 0; i++) await settle()
+
+  const popup = opened.find(o => o.id === 'triple-voice')
+  expect(popup?.focus).toBe(true)
+  expect(popup?.closeOnEscape).toBe(true)
+  expect(sent).toContain('once\n')
+  expect(submitted.map(s => s.text)).toContain('계산기 열어줘')
+  await bar.unmount()
+})
+
+test('the popup shows what was heard', async ($, on) => {
+  engine(on, ['{"event":"heard","text":"메모장 열어줘"}'], [], [])
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const bar: any = await $.ui.mount({ plugin: 'triple', component: 'BesidePrompt', props: { maxColumns: 30 }, surface: 'desktop' } as any)
+  await bar.post({ press: 'voice' })
+  const pop = await $.ui.mount({ ...PANE, requestId: 'triple-voice', surface: 'desktop' })
+  let line: any
+  for (let i = 0; i < 200 && !line; i++) {
+    await settle()
+    line = await pop.find({ type: 'Text', text: /메모장 열어줘/ })
+  }
+  expect(line?.text).toContain('메모장 열어줘')
+  await pop.unmount()
+  await bar.unmount()
+})
+
+test('a narrow gutter leaves the buttons out', async ($, on) => {
+  engine(on, [], [], [])
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const bar: any = await $.ui.mount({ plugin: 'triple', component: 'BesidePrompt', props: { maxColumns: 2 }, surface: 'desktop' } as any)
+  expect(await bar.find({ type: 'Client', key: 'triple-beside' })).toBeUndefined()
+  await bar.unmount()
+})
+
+test('the live mark turns listening on, and a band above the prompt says so with a way to stop', async ($, on) => {
+  const sent: string[] = []
+  engine(on, ['{"event":"ready"}'], sent, [], true, [], true)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const bar: any = await $.ui.mount({ plugin: 'triple', component: 'BesidePrompt', props: { maxColumns: 30 }, surface: 'desktop' } as any)
+  await bar.pointer({ type: 'down', x: 4, y: 0, button: 'left' }) // the second mark, ○
+  for (let i = 0; i < 50 && !sent.includes('live on\n'); i++) await settle()
+  expect(sent).toContain('live on\n')
+  const band = await $.ui.mount({
+    plugin: 'triple', component: 'AbovePrompt', surface: 'desktop',
+    props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10, bodyColumns: 60 },
+  } as any)
+  await band.press({ key: 'band-off' })
+  expect(sent).toContain('live off\n')
+  await band.unmount()
+  await bar.unmount()
 })

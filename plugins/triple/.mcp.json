@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "triple": {
+      "command": "py",
+      "args": ["-3", "-I", "-m", "triple", "mcp", "--voice"]
+    }
+  }
+}
