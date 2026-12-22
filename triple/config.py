@@ -128,6 +128,10 @@ class Config:
     # 0.2.2: after an action send only what changed when it is a small part of the screen, and no picture
     # when nothing changed (less for Claude to read: faster answers). false sends the whole screen each time.
     action_changed_only: bool = True
+    # 0.2.4: watch the screen this many times a second while Triple acts (as close to video as Claude can
+    # use): Claude hears what changed while it was thinking, and recent_changes shows the key frames.
+    # 0 turns it off.
+    screen_watch_fps: float = 5.0
     # A tray icon while `triple voice` runs (Windows): live listening, settings, check, quit.
     tray: bool = True
     jpeg_quality: int = 80

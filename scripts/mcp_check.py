@@ -74,9 +74,9 @@ async def run(overlay: bool, shots: int) -> None:
         report("server starts", True, f"{(time.perf_counter() - t0) * 1000:.0f} ms to initialize")
         tools = {t.name for t in (await session.list_tools()).tools}
         expected = {"screenshot", "zoom", "click", "move", "drag", "scroll", "type_text", "press_key", "wait",
-                    "annotate", "confirm", "show_status", "speak", "open_shortcut", "highlight", "arrow", "find_element", "press_element", "type_into", "wait_for_change", "do_steps",
+                    "annotate", "confirm", "show_status", "speak", "open_shortcut", "highlight", "arrow", "find_element", "press_element", "type_into", "wait_for_change", "do_steps", "recent_changes", "wait_until",
                     "triple_run_task", "triple_task_status", "triple_stop"}
-        report("all 24 tools listed", tools == expected, f"missing {sorted(expected - tools)} extra {sorted(tools - expected)}")
+        report("all 26 tools listed", tools == expected, f"missing {sorted(expected - tools)} extra {sorted(tools - expected)}")
 
         print("\n[observe]")
         first = time.perf_counter()
