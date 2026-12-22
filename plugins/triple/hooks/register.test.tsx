@@ -360,7 +360,7 @@ const no = { value: { exitCode: 1, stderr: '', stdout: '' } }
 
 test('/triple finds the .venv that ran Triple before, in any folder, without asking', async ($, on) => {
   runFor = argv => {
-    if (argv[0] === 'cmd') return argv[3].includes('python.txt') ? ok(`${GONE}\r\n${VENV}\r\nnot a path\r\n`) : ok('%TRIPLE_PYTHON%')
+    if (argv[0] === 'cmd') return argv[3]?.includes('python.txt') ? ok(`${GONE}\r\n${VENV}\r\nnot a path\r\n`) : ok('%TRIPLE_PYTHON%')
     if (argv[0] === GONE || argv[0] === 'py') return no
     return undefined
   }
@@ -374,7 +374,7 @@ test('/triple finds the .venv that ran Triple before, in any folder, without ask
     const v: any = await $.command.run({ command: 'triple-voice', args: '' } as any)
     expect(v.text).toContain('listening')
     await settle()
-    expect(opens[opens.length - 1][0]).toBe(VENV)
+    expect(opens[opens.length - 1]?.[0]).toBe(VENV)
   } finally {
     runFor = undefined
   }
@@ -383,7 +383,7 @@ test('/triple finds the .venv that ran Triple before, in any folder, without ask
 test('/triple looks again when the remembered Python is gone', async ($, on) => {
   runFor = argv => {
     if (argv[0] === 'py') return no // remembered by the engine, but Triple is no longer there
-    if (argv[0] === 'cmd') return argv[3].includes('python.txt') ? ok(`${VENV}\n`) : no
+    if (argv[0] === 'cmd') return argv[3]?.includes('python.txt') ? ok(`${VENV}\n`) : no
     return undefined
   }
   try {
