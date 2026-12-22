@@ -127,6 +127,11 @@ def text_of(res) -> str:
     return " ".join(getattr(c, "text", "") or "" for c in res.content)
 
 
+def image_of(res) -> str:
+    """The base64 picture in a tool answer (a screenshot may come with a note about changes)."""
+    return next(c.data for c in res.content if c.type == "image")
+
+
 def kinds(res) -> list[str]:
     return [c.type for c in res.content]
 
@@ -148,7 +153,7 @@ async def drive_notepad(shots: Path) -> None:
                 return await session.call_tool(tool, args)
 
             res = await call("screenshot", {})
-            report("MCP screenshot", kinds(res) == ["image"])
+            report("MCP screenshot", "image" in kinds(res))
 
             found = await call("find_element", {"text": "Text Editor"})
             ftxt = text_of(found)
@@ -206,10 +211,10 @@ async def drive_notepad(shots: Path) -> None:
             res = await call("annotate", {"x": 200, "y": 200, "text": "점검"})
             report("annotate", "shown" in text_of(res))
             res = await call("screenshot", {})
-            if kinds(res) == ["image"]:
+            if "image" in kinds(res):
                 import base64
 
-                (shots / "3-notepad-after.png").write_bytes(base64.b64decode(res.content[0].data))
+                (shots / "3-notepad-after.png").write_bytes(base64.b64decode(image_of(res)))
     finally:
         proc.kill()
 
@@ -227,6 +232,8 @@ PAGE = """<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>트�
 <button id="go" onclick="document.title='받음: '+document.getElementById('q').value;
 document.getElementById('out').textContent='받음: '+document.getElementById('q').value">보내기</button>
 <p id="out"></p><a href="#done" onclick="document.title='링크 눌림'">다음 페이지</a>
+<p><button onclick="setTimeout(function(){var d=document.createElement('p');d.textContent='완료됨';
+document.body.appendChild(d)},1200)">천천히 끝내기</button></p>
 <p><label for="pw">비밀번호</label> <input id="pw" type="password" value="secret-1234"
  style="font-size:28px;width:360px;height:48px;background:#ffffff"></p>
 </body></html>"""
@@ -291,14 +298,24 @@ async def drive_website(shots: Path) -> None:
                 report("web: click on a link by coordinates", "링크 눌림" in browser_title(), browser_title()[:60])
             else:
                 report("web: click on a link by coordinates", False, text_of(found)[:100])
+            await session.call_tool("press_element", {"text": "천천히 끝내기"})
+            t0 = time.perf_counter()
+            res = await session.call_tool("wait_until", {"text": "완료됨", "timeout_seconds": 10})
+            took = time.perf_counter() - t0
+            report("web: wait_until returns when something appears", "appeared" in text_of(res) and took < 6,
+                   f"{text_of(res)[:60]} after {took:.1f}s")
+            res = await session.call_tool("recent_changes", {"seconds": 20})
+            report("recent_changes: timeline and key frames", "image" in kinds(res) and "ago at" in text_of(res),
+                   text_of(res)[:80].replace("\n", " "))
             res = await session.call_tool("screenshot", {})
-            if kinds(res) == ["image"]:
+            if "image" in kinds(res):
+                res.content = [c for c in res.content if c.type == "image"]
                 import base64
                 import io
 
                 from PIL import Image
 
-                raw = base64.b64decode(res.content[0].data)
+                raw = base64.b64decode(image_of(res))
                 (shots / "4-website-after.png").write_bytes(raw)
                 pw = await session.call_tool("find_element", {"text": "비밀번호"})
                 spots = [(float(a), float(b)) for a, b in
@@ -358,10 +375,10 @@ async def drive_apps(shots: Path) -> None:
 
         async def shot(name):
             res = await call("screenshot", {})
-            if kinds(res) == ["image"]:
+            if "image" in kinds(res):
                 import base64
 
-                (shots / name).write_bytes(base64.b64decode(res.content[0].data))
+                (shots / name).write_bytes(base64.b64decode(image_of(res)))
             return res
 
         # WordPad: a rich-text document
@@ -410,8 +427,15 @@ async def drive_apps(shots: Path) -> None:
             time.sleep(4)
             if bring_to_front("CabinetWClass"):
                 part = await call("find_element", {"text": "Use"})  # before opening it: the list, not the title
+                why = ""
+                if "Users (ListItem)" not in text_of(part):
+                    from triple.uia import WindowsUIA
+
+                    probe = WindowsUIA()
+                    probe.find_in_lists("Use")
+                    why = f" | list walk: {getattr(probe, 'last_list_error', 'no error')}"
                 report("Explorer: find by part of a name further down the list", "Users (ListItem)" in text_of(part),
-                       text_of(part)[:100].replace("\n", "; "), required=False)
+                       text_of(part)[:100].replace("\n", "; ") + why, required=False)
                 res = await call("find_element", {"text": "Users"})
                 if missing(res):  # say why: which window is in front, how far the search got
                     import uiautomation as auto

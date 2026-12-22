@@ -215,11 +215,18 @@ class WindowsUIA:
         raw = getattr(pattern, "pattern", None)
         if raw is None:
             return []
+        try:  # "no property": an empty VARIANT (comtypes does not turn None into one here)
+            from comtypes.automation import VARIANT
+
+            empty = VARIANT()
+        except Exception:  # noqa: BLE001
+            empty = None
         found, prev = [], None
         while time.monotonic() < deadline and len(found) < limit:
             try:
-                ele = raw.FindItemByProperty(prev, 0, None)
-            except Exception:  # noqa: BLE001 - this list cannot be walked this way
+                ele = raw.FindItemByProperty(prev, 0, empty)
+            except Exception as exc:  # noqa: BLE001 - this list cannot be walked this way
+                self.last_list_error = f"{type(exc).__name__}: {exc}"
                 break
             if not ele:
                 break
