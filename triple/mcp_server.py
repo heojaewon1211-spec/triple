@@ -271,6 +271,46 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         return "\n".join(f"{t['at']}: {t['request']}" + (f" -> {t['result']}" if t["result"] else "")
                          for t in found) or "No past tasks" + (f" about {query!r}." if query else ".")
 
+    # learning by being shown -------------------------------------------------------------------
+    @server.tool()
+    def start_learning(name: str) -> str:
+        """Watch the user do a task once ("보여줄게", "배워") so it can be done again by name. Tell the user to
+        do it now and press Ctrl+Alt+S when finished, then call stop_learning (or wait_learning)."""
+        return direct.start_learning(name)
+
+    @server.tool()
+    def wait_learning(timeout: float = 120) -> str:
+        """Wait until the user presses Ctrl+Alt+S (at most `timeout` seconds), then save what was learned."""
+        if direct.wait_learning(max(1.0, min(float(timeout), 600.0))):
+            return direct.stop_learning()
+        return "Still learning (the user has not pressed Ctrl+Alt+S yet)."
+
+    @server.tool()
+    def stop_learning() -> str:
+        """Stop watching and save the learned task; returns its steps."""
+        return direct.stop_learning()
+
+    @server.tool()
+    def run_skill(name: str) -> str:
+        """Do a learned task again ("아까 배운 주간 보고 해줘"). Look at the screen after; fix what differs."""
+        return with_screen(lambda: direct.run_skill(name))
+
+    @server.tool()
+    def list_skills() -> str:
+        """The tasks Triple has learned, with their steps."""
+        from .learn import Skills, describe_steps
+
+        items = Skills().all()
+        return "\n\n".join(f"{x['name']} ({x['at']}):\n{describe_steps(x['steps'])}" for x in items) or \
+            "Nothing learned yet: start_learning watches the user do a task once."
+
+    @server.tool()
+    def forget_skill(name: str) -> str:
+        """Forget a learned task."""
+        from .learn import Skills
+
+        return "forgotten" if Skills().remove(name) else f"No learned task named {name!r}."
+
     # scheduled tasks ---------------------------------------------------------------------------
     @server.tool()
     def schedule_task(when: str, task: str, live: bool = False) -> str:

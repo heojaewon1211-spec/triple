@@ -7,6 +7,7 @@ stop/takeover guard and overlay, and runs as a dry run unless the server was sta
 
 from __future__ import annotations
 
+import threading
 import time
 import webbrowser
 from dataclasses import dataclass
@@ -205,6 +206,62 @@ class DirectTools:
             return STOPPED
         return (f"the screen changed and settled after {seconds:.1f}s" if changed
                 else f"nothing changed in {timeout:.0f}s")
+
+    # learning by being shown -------------------------------------------------------------------
+    def screen_to_shot(self, x: float, y: float):
+        return self.rt.screen.geometry.to_shot(x, y)
+
+    def start_learning(self, name: str) -> str:
+        """Watch the user do a task (clicks, typing, keys) until stop_learning or Ctrl+Alt+S."""
+        from .learn import LiveRecorder, hook
+
+        if self.uia is None:
+            return "Learning needs Windows UI Automation (the windows extra); not available here."
+        if getattr(self, "_learning", None):
+            return f"Already learning '{self._learning['name']}': stop_learning first."
+        name = " ".join(name.split())[:80]
+        if not name:
+            return "Give the task a name, e.g. 주간 보고."
+        self._learning = {"name": name, "done": threading.Event()}
+        recorder = LiveRecorder(self.uia, on_stop=lambda: self._learning and self._learning["done"].set())
+        self._learning["recorder"] = recorder
+        self._learning["unhook"] = hook(recorder)
+        self.rt.overlay.status(f"배우는 중: {name} · 끝내려면 Ctrl+Alt+S")
+        return (f"Learning '{name}': the user does the task now; Ctrl+Alt+S (or stop_learning) ends it. "
+                "Nothing typed into a password field is kept.")
+
+    def stop_learning(self) -> str:
+        from .learn import Skills, describe_steps
+
+        learning = getattr(self, "_learning", None)
+        if not learning:
+            return "Not learning anything now."
+        self._learning = None
+        try:
+            learning["unhook"]()
+        except Exception:  # noqa: BLE001
+            pass
+        steps = learning["recorder"].finish()
+        if not steps:
+            self.rt.overlay.status("배운 것이 없어요")
+            return "Nothing was done while learning; nothing saved."
+        Skills().save(learning["name"], steps)
+        self.rt.overlay.status(f"배웠어요: {learning['name']} ({len(steps)}단계)")
+        return f"Saved '{learning['name']}' ({len(steps)} steps):\n{describe_steps(steps)}"
+
+    def wait_learning(self, timeout: float | None = None) -> bool:
+        learning = getattr(self, "_learning", None)
+        return bool(learning and learning["done"].wait(timeout))
+
+    def run_skill(self, name: str) -> str:
+        from .learn import Skills, replay
+
+        skill = Skills().get(name)
+        if skill is None:
+            return f"No learned task named {name!r}; list_skills shows them."
+        if self._stopped():
+            return STOPPED
+        return replay(skill["steps"], self)
 
     # watching the screen, like video ------------------------------------------------------------
     def watcher(self):
