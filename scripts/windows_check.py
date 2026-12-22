@@ -485,11 +485,21 @@ async def drive_apps(shots: Path) -> None:
         calc = auto.WindowControl(searchDepth=1, Name="Calculator")
         if calc.Exists(5):
             calc.SetActive()
+            said = []
             for name in ("Seven", "Plus", "Eight", "Equals"):
                 res = await call("press_element", {"text": name})
+                said.append(f"{name}: {text_of(res).splitlines()[0][:70] if text_of(res) else '(no text)'}")
+                time.sleep(0.3)
             result = calc.TextControl(AutomationId="CalculatorResults")
             shown = result.Name if result.Exists(3) else ""
-            report("Calculator: press buttons by name", "15" in shown, shown[:40], required=False)
+            if "15" not in shown:  # say why: what each press answered, and what the window holds
+                front = auto.GetForegroundControl()
+                print(f"    calc window {calc.ClassName!r}; front {front.ClassName!r} {front.Name!r}", flush=True)
+                print(f"    presses: {said}; result control found: {result.Exists(1)}", flush=True)
+                for control, _d in auto.WalkControl(calc, includeTop=False, maxDepth=12):
+                    if control.ControlTypeName == "TextControl" or control.AutomationId.startswith("num"):
+                        print(f"      {control.ControlTypeName} id={control.AutomationId!r} name={control.Name!r}", flush=True)
+            report("Calculator: press buttons by name", "15" in shown, shown[:40] or " | ".join(said)[:200], required=False)
             await shot("8-calculator.png")
             subprocess.run(["taskkill", "/f", "/im", "CalculatorApp.exe"], capture_output=True)
         else:
