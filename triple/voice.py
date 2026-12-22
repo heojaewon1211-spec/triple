@@ -174,6 +174,13 @@ class VoiceLoop:
     def handle(self, text: str, called: bool = True) -> None:
         """Run one request. `called` is False for speech that did not use the wake word (follow-ups):
         those always go to Claude, never straight to an instant command."""
+        if not is_stop(text):
+            try:  # the user's request, in Triple's history (on this PC)
+                from .memory import Memory
+
+                Memory().note_task(text)
+            except Exception:  # noqa: BLE001 - history is a convenience
+                pass
         if is_stop(text):
             self.stop()
             return

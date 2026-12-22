@@ -186,8 +186,13 @@ def cmd_voice(args) -> int:
 
     from .duplex import worker_prompt
 
-    prompt = prompt_file("prompt.txt", worker_prompt(cfg.live) if cfg.voice_duplex
+    from .memory import Memory
+
+    remembered = Memory().summary()
+    remembered = f"\n\n{remembered}" if remembered else ""
+    prompt = prompt_file("prompt.txt", (worker_prompt(cfg.live) if cfg.voice_duplex
                          else VOICE_PROMPT + ("\nMode: LIVE." if cfg.live else "\nMode: DRY RUN: nothing really runs."))
+                         + remembered)
     worker_model = cfg.duplex_worker_model if cfg.voice_duplex else cfg.voice_claude_model
     worker_effort = cfg.duplex_worker_effort if cfg.voice_duplex else cfg.voice_effort
     # A private working folder: no project CLAUDE.md, hooks or settings, and no other conversation to resume.
@@ -195,7 +200,7 @@ def cmd_voice(args) -> int:
                                                              model=worker_model, effort=worker_effort), cwd=work)
     talker = None
     if cfg.voice_duplex:  # a second, tool-free session that only talks
-        talk_prompt = prompt_file("talker.txt", TALKER_PROMPT)
+        talk_prompt = prompt_file("talker.txt", TALKER_PROMPT + remembered)
         talk_dir = os.path.join(work, "talker")
         os.makedirs(talk_dir, exist_ok=True)
         talker = ClaudeSession(lambda resume_id: claude_command(None, resume_id, talk_prompt, claude=claude,
