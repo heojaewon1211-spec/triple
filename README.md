@@ -101,6 +101,9 @@ mouse jumps instead of gliding, quicker typing and speech, the end of a sentence
 | Ctrl+Alt+L | Turn always-listening on or off |
 | "멈춰" or Esc twice | Stop everything |
 | Move the mouse or type | Triple pauses and lets you work |
+| "트리플, 보여줄게 배워", do it once, Ctrl+Alt+S | Learns the task; "트리플, (name) 해줘" does it again |
+| "트리플, 매일 9시에 메일 정리해줘" | Runs it by itself then (Windows Task Scheduler, your plan) |
+| "트리플, 앞으로 메일은 지메일로 해" | Remembers it, on this PC only |
 
 ### Talk while it works
 

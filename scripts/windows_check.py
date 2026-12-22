@@ -629,6 +629,36 @@ def check_learning() -> None:
     asyncio.run(drive_learning())
 
 
+@guarded("settings window")
+def check_settings_window(shots: Path) -> None:
+    import tkinter as tk
+
+    from triple.settings_window import SettingsWindow
+
+    root = tk.Tk()
+    try:
+        w = SettingsWindow(root)
+        root.geometry("700x540+40+40")
+        for i in range(5):
+            w.tabs.select(i)
+            root.update()
+        w.tabs.select(0)
+        root.update()
+        time.sleep(0.5)
+        root.update()
+        from mss import tools
+
+        from triple.screen import open_mss
+
+        with open_mss() as s:
+            img = s.grab({"left": 40, "top": 40, "width": 700, "height": 540})
+            tools.to_png(img.rgb, img.size, output=str(shots / "settings-window.png"))
+        report("settings window: five tabs and the start-with-Windows switch",
+               len(w.tabs.tabs()) == 5 and w.autostart is not None)
+    finally:
+        root.destroy()
+
+
 @guarded("scheduled tasks (Windows Task Scheduler)")
 def check_schedule() -> None:
     from triple.schedule import Schedules, cancel_schedule, run_powershell, schedule_task
@@ -688,6 +718,7 @@ def main() -> int:
     check_bridge()
     check_tray_and_autostart()
     check_schedule()
+    check_settings_window(shots)
     check_learning()
     check_cli()
     failed = [r for r in RESULTS if not r[1] and r[2]]

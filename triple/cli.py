@@ -462,6 +462,9 @@ def cmd_config(args) -> int:
     if args.path:
         print(default_config_path())
         return 0
+    if getattr(args, "detach", False):
+        open_settings_window()
+        return 0
     if getattr(args, "file", False):
         path = open_config()
         print(f"[triple] settings: {path} (restart Triple after saving)")
@@ -641,6 +644,7 @@ def main(argv: list[str] | None = None) -> int:
     p_cfg = sub.add_parser("config", help="open the settings window (memory, schedules, learned tasks, history too)")
     p_cfg.add_argument("--path", action="store_true", help="only print where the settings file is")
     p_cfg.add_argument("--file", action="store_true", help="open the settings file itself (every setting explained)")
+    p_cfg.add_argument("--detach", action="store_true", help="open the window in its own process and return at once")
     p_cfg.set_defaults(fn=cmd_config)
 
     p_doc = sub.add_parser("doctor", help="check this machine")
