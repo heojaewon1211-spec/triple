@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.4
+
+- **Watching the screen like video** (Claude reads pictures, not video, so this is the closest it can
+  use): while Triple acts it looks at a small copy of the screen 5 times a second (about 4% of a core at
+  1280x800) and records each change, when it started, where, when it settled, with the screen at both
+  moments.
+  - Every screenshot and action tells Claude what changed while it was thinking (a popup that came and
+    went, a page that finished loading).
+  - **`recent_changes`** returns that timeline with the key frames side by side.
+  - **`wait_until`** returns the moment something named appears ("완료됨" shown after 1.2 s was caught at
+    1.3 s on a real Windows desktop).
+  - `screen_watch_fps = 0` turns it off.
+- **Lists:** finding an item further down a long list by part of its name now works on real Windows
+  ("Use" finds "Users" in File Explorer); the walk needed an empty VARIANT.
+
 ## 0.2.3
 
 - **A log file:** what Triple says on its console also goes to `%LOCALAPPDATA%\triple\triple.log`, with

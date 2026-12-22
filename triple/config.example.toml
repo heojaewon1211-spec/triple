@@ -23,6 +23,7 @@ voice_hint = true          # tell Whisper "트리플" and the site/app names: fe
 voice_engine = "windows"   # "edge": Microsoft's natural neural voice (sends each sentence to Microsoft)
 wake_gate = true           # a small model checks "트리플" first: talk not for Triple skips the big model
 action_changed_only = true  # after an action send only what changed (no picture if nothing did): faster
+screen_watch_fps = 5       # watch the screen while acting (like video); 0 turns it off
 live_end_ms = 540          # this much quiet ends a sentence
 live_window_seconds = 10   # follow-ups without "트리플" for this long (not while acting)
 check_updates = true       # say when a newer Triple is out (one request to GitHub a day)
