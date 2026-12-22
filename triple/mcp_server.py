@@ -117,9 +117,12 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
     server._triple_direct = direct  # for tests
 
     @server.tool()
-    def screenshot() -> Image:
-        """Capture the user's screen. Coordinates in other tools refer to this image's pixels."""
-        return encode_image(direct.screenshot(), cfg.screenshot_format, cfg.jpeg_quality)
+    def screenshot():
+        """See the screen now. Also says what changed while you were not looking."""
+        note = direct.take_note()
+        img = encode_image(direct.screenshot(), cfg.screenshot_format, cfg.jpeg_quality)
+        direct.looked()
+        return [note, img] if note else img
 
     @server.tool()
     def zoom(x0: float, y0: float, x1: float, y1: float) -> Image:
@@ -135,8 +138,10 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
                 before = direct.raw_screenshot()  # compared only, never sent
             except Exception:  # noqa: BLE001 - no comparison: the whole screen goes back
                 before = None
-        result = action()
-        if not (direct.is_live() and cfg.action_screenshots) or result == STOPPED or result.startswith(
+        note = direct.take_note()  # what changed while Claude was thinking, before this action
+        raw = action()
+        result = f"{note}\n{raw}" if note else raw  # what the checks below read is the action's own answer
+        if not (direct.is_live() and cfg.action_screenshots) or raw == STOPPED or raw.startswith(
                 ("Blocked", "The user declined", "Error", "Dry run", "The user pressed")):
             return result
         try:
@@ -146,6 +151,7 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
                 from .screen import changed_region
 
                 region = changed_region(before, direct.raw_screenshot())
+            direct.looked()
             if region == "none":
                 return f"{result}\n(The screen did not change.)"
             img = direct.screenshot()
@@ -206,6 +212,20 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         after. Use it when you already know the next few steps; call confirm on its own first for anything
         consequential."""
         return with_screen(lambda: direct.do_steps(steps))
+
+    @server.tool()
+    def recent_changes(seconds: float = 30):
+        """What changed on screen in the last seconds (up to 300), like a short video: when and where, and
+        the key frames (start and settled) side by side. Use it to see what happened while you were thinking,
+        e.g. a popup that came and went, before taking another screenshot."""
+        text, strip = direct.recent_changes(seconds)
+        return [text, encode_image(strip, cfg.screenshot_format, cfg.jpeg_quality)] if strip is not None else text
+
+    @server.tool()
+    def wait_until(text: str, timeout_seconds: float = 15) -> str:
+        """Wait until something named `text` appears in the window in front (a button, a message such as
+        "download complete"), up to 120 s, and say where it is. Returns at once when it appears."""
+        return direct.wait_until(text, timeout_seconds)
 
     @server.tool()
     def wait_for_change(timeout_seconds: float = 10) -> str:

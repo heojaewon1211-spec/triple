@@ -334,7 +334,7 @@ claude mcp add triple -- triple mcp
 ```
 
 Direct tools (Claude is the brain): `screenshot`, `zoom`, `click`, `move`, `drag`, `scroll`,
-`type_text`, `press_key`, `wait`, `wait_for_change`, `do_steps` (several actions in one call), `annotate`, `highlight`, `arrow`, `confirm`, `show_status`, `speak`,
+`type_text`, `press_key`, `wait`, `wait_for_change`, `do_steps` (several actions in one call), `recent_changes` (what changed, with key frames), `wait_until` (until something appears), `annotate`, `highlight`, `arrow`, `confirm`, `show_status`, `speak`,
 `open_shortcut`, and with `--voice` also `listen`. Task tools (Triple's own API
 agent is the brain): `triple_run_task`, `triple_task_status`, `triple_stop`. Everything is a dry run
 unless the server was started with `--live` (or a task passes `live=true`).

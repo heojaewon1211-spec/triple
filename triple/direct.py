@@ -82,6 +82,8 @@ class DirectTools:
         self._stream_factory = stream_factory
         self._transcriber = transcriber
         self._rt: Runtime | None = None
+        self._watcher = None
+        self._last_look = time.monotonic()
         self.gate = SafetyGate(cfg.max_type_chars)
         self.log: list[str] = []
 
@@ -203,6 +205,94 @@ class DirectTools:
             return STOPPED
         return (f"the screen changed and settled after {seconds:.1f}s" if changed
                 else f"nothing changed in {timeout:.0f}s")
+
+    # watching the screen, like video ------------------------------------------------------------
+    def watcher(self):
+        """The screen watcher, started the first time it is wanted while Triple really acts."""
+        if self._watcher is None and self.cfg.screen_watch_fps > 0 and self.is_live():
+            from PIL import Image
+
+            from .screen import Screen
+            from .watch import ScreenWatcher
+
+            cfg, holder = self.cfg, {}
+
+            def screen():  # its own capture, made in its own thread (capture handles belong to one thread)
+                if "s" not in holder:
+                    holder["s"] = Screen(long_edge=cfg.screenshot_long_edge, monitor_index=cfg.monitor)
+                return holder["s"]
+
+            def small():
+                s = screen()
+                w, h = s.geometry.shot_size
+                return s._grab(s.monitor).convert("L").resize((max(1, w // 4), max(1, h // 4)), Image.BOX)
+
+            self._watcher = ScreenWatcher(small, lambda: screen().screenshot(), scale=4,
+                                          fps=cfg.screen_watch_fps).start()
+        return self._watcher
+
+    def take_note(self) -> str:
+        """What changed on screen since Claude last looked (a popup, a page that finished loading)."""
+        w = self.watcher()
+        if w is None:
+            return ""
+        return w.note(w.events_since(self._last_look), time.monotonic())
+
+    def looked(self) -> None:
+        self._last_look = time.monotonic()
+
+    def recent_changes(self, seconds: float = 30.0):
+        """The changes of the last `seconds`, as text, and their key frames side by side (masked as every
+        picture Claude gets)."""
+        from .watch import filmstrip
+
+        w = self.watcher()
+        if w is None:
+            return "Watching the screen is off (dry run, or screen_watch_fps = 0); use screenshot.", None
+        now = time.monotonic()
+        events = w.events_since(now - max(1.0, min(float(seconds), 300.0)))
+        if not events:
+            return f"Nothing changed on screen in the last {seconds:.0f}s.", None
+        lines = []
+        for i, e in enumerate(events[-6:], 1):
+            x0, y0, x1, y1 = e.box
+            done = f"settled after {e.settled_at - e.started_at:.1f}s" if e.settled_at else "still changing"
+            lines.append(f"{i}. {now - e.started_at:.1f}s ago at ({x0}, {y0})-({x1}, {y1}), {done}")
+        geo = self.rt.screen.geometry
+        shown = events[-3:]
+        for e in shown:
+            e.frames = [self._private(f, geo) if f is not None else None for f in e.frames]
+        strip = filmstrip(shown)
+        self.looked()
+        text = "Changes on screen (oldest first):\n" + "\n".join(lines)
+        if strip is not None:
+            text += (f"\nThe picture shows the last {len(shown)}, one row each: the screen when the change "
+                     "started, and when it settled. Small pictures: call screenshot to act on coordinates.")
+        return text, strip
+
+    def wait_until(self, text: str, timeout: float = 15.0) -> str:
+        """Wait until something named `text` appears in the window in front (a button, a message, a
+        "download complete"), then say where; Esc Esc stops the wait."""
+        if self.uia is None:
+            return "Accessibility is not available here; use wait_for_change and screenshot."
+        if self._stopped():
+            return STOPPED
+        rt = self.rt
+        started, deadline = rt.guard.stop_count, time.monotonic() + max(0.5, min(float(timeout), 120.0))
+        g = rt.screen.geometry
+        while True:
+            if rt.guard.stopped or rt.guard.stop_count != started:
+                return STOPPED
+            try:
+                hits = self._matches(text)
+            except Exception:  # noqa: BLE001 - the window is changing: look again
+                hits = []
+            if hits:
+                e = hits[0]
+                return f"{e.name} ({e.kind}) appeared at {g.to_shot(*e.center)}"
+            if time.monotonic() > deadline:
+                return f"Nothing named like {text!r} appeared in {timeout:.0f}s."
+            time.sleep(0.3)
 
     def raw_screenshot(self):
         """The screen as it is, for comparing before and after an action only: never sent to Claude."""
