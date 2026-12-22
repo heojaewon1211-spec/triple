@@ -38,3 +38,13 @@ def test_focus_is_left_alone_when_the_overlay_did_not_take_it():
     u = User32(front=333)  # the user moved on to another app meanwhile
     _return_focus(previous=111, ours={222}, user32=u)
     assert u.set_front == []
+
+
+def test_closing_the_typing_box_gives_the_focus_back():
+    from triple.overlay import _give_focus
+
+    u = User32(front=999)  # the typing box
+    _give_focus(111, u)
+    assert u.set_front == [111]
+    _give_focus(0, u)  # nothing was in front before: nothing to give back
+    assert u.set_front == [111]

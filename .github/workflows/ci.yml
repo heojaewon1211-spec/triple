@@ -147,10 +147,12 @@ jobs:
           & "C:\Program Files\Triple\bin\triple.cmd" config --path; if ($LASTEXITCODE) { throw "triple config" }
           $env:TRIPLE_PYTHON = $py
           cmd /d /c plugins\triple\mcp_launch.cmd --version; if ($LASTEXITCODE) { throw "the plugin's launcher" }
-          foreach ($f in "Triple.cmd", "Triple-Live.cmd", "Triple-Fastest.cmd", "Triple-Check.cmd", "Triple-Settings.cmd", "Getting-Started-ko.txt") {
+          foreach ($f in "Triple.cmd", "Triple-Live.cmd", "Triple-Fastest.cmd", "Triple-Check.cmd", "Triple-Settings.cmd", "Triple-Report.cmd", "Getting-Started-ko.txt") {
             if (-not (Test-Path "C:\Program Files\Triple\$f")) { throw "missing $f" }
           }
           if (-not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Triple\Triple (Preview).lnk")) { throw "no Start menu shortcut" }
+          if (-not (Test-Path "C:\Program Files\Triple\python\pythonw.exe")) { throw "no pythonw.exe for the windowless shortcuts" }
+          & "C:\Program Files\Triple\bin\triple.cmd" report --no-open --no-bench; if ($LASTEXITCODE) { throw "triple report" }
           $p = Start-Process msiexec -ArgumentList "/x `"$msi`" /qn" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "uninstall failed: $($p.ExitCode)" }
           if (Test-Path "C:\Program Files\Triple\python\python.exe") { throw "uninstall left Python behind" }

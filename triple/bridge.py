@@ -347,7 +347,8 @@ def run(cfg) -> int:
             bridge.listener = attach(bridge.on_start, bridge.on_utterance)
         from .live import make_wake_gate
 
-        bridge.listener.gate = make_wake_gate(cfg, bridge.uncalled_counts_now, bridge._back)
+        bridge.listener.gate = make_wake_gate(cfg, bridge.uncalled_counts_now, bridge._back,
+                                              notify=lambda message: emit({"event": "note", "message": message}))
 
         def load():
             from .hearing import load_with_notice

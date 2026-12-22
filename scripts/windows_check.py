@@ -156,7 +156,9 @@ async def drive_notepad(shots: Path) -> None:
             report("find_element (UI Automation)", bool(m), ftxt[:120])
             if m:
                 res = await call("click", {"x": float(m.group(1)), "y": float(m.group(2))})
-                report("click (live) returns the settled screen", kinds(res) == ["text", "image"], text_of(res)[:80])
+                # 0.2.2: the screen that settled, only the part that changed, or words alone when nothing did
+                report("click (live) returns the settled screen", kinds(res) == ["text", "image"]
+                       or "did not change" in text_of(res), text_of(res)[:80].replace("\n", " "))
 
             res = await call("type_text", {"text": "트리플 type_text 테스트 "})
             report("type_text (Korean, live)", not text_of(res).startswith(("Error", "Blocked", "Dry")),
@@ -182,6 +184,15 @@ async def drive_notepad(shots: Path) -> None:
             report("Notepad really has the text", "type_text 테스트" in text or "type_into 테스트" in text,
                    repr(text[:80]))
 
+            import uiautomation as auto
+
+            asking = asyncio.create_task(call("confirm", {"action": "점검: 아무것도 하지 않음"}))
+            await asyncio.sleep(1.5)
+            front = auto.GetForegroundControl().ClassName
+            res = await asking
+            report("confirmation card leaves the focus in the app", front == "Notepad", front)
+            report("confirmation with no click declines", "declined" in text_of(res).lower()
+                   or "not approved" in text_of(res).lower(), text_of(res)[:80])
             res = await call("wait_for_change", {"timeout_seconds": 1})
             report("wait_for_change", "nothing changed" in text_of(res) or "settled" in text_of(res),
                    text_of(res)[:80])
@@ -216,6 +227,8 @@ PAGE = """<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>트�
 <button id="go" onclick="document.title='받음: '+document.getElementById('q').value;
 document.getElementById('out').textContent='받음: '+document.getElementById('q').value">보내기</button>
 <p id="out"></p><a href="#done" onclick="document.title='링크 눌림'">다음 페이지</a>
+<p><label for="pw">비밀번호</label> <input id="pw" type="password" value="secret-1234"
+ style="font-size:28px;width:360px;height:48px;background:#ffffff"></p>
 </body></html>"""
 
 
@@ -281,8 +294,23 @@ async def drive_website(shots: Path) -> None:
             res = await session.call_tool("screenshot", {})
             if kinds(res) == ["image"]:
                 import base64
+                import io
 
-                (shots / "4-website-after.png").write_bytes(base64.b64decode(res.content[0].data))
+                from PIL import Image
+
+                raw = base64.b64decode(res.content[0].data)
+                (shots / "4-website-after.png").write_bytes(raw)
+                pw = await session.call_tool("find_element", {"text": "비밀번호"})
+                spots = [(float(a), float(b)) for a, b in
+                         re.findall(r"\(Edit\) at \((\d+(?:\.\d+)?),\s*(\d+(?:\.\d+)?)\)", text_of(pw))]
+                if spots:
+                    img = Image.open(io.BytesIO(raw)).convert("L")
+                    x, y = spots[0]
+                    dark = max(img.getpixel((int(x) + dx, int(y))) for dx in (-60, -20, 0, 20, 60))
+                    report("web: a password field is blacked out for Claude", dark < 30,
+                           f"brightest of 5 points in the field: {dark}")
+                else:
+                    report("web: a password field is blacked out for Claude", False, text_of(pw)[:100])
     finally:
         proc.kill()
 
@@ -381,6 +409,9 @@ async def drive_apps(shots: Path) -> None:
         try:
             time.sleep(4)
             if bring_to_front("CabinetWClass"):
+                part = await call("find_element", {"text": "Use"})  # before opening it: the list, not the title
+                report("Explorer: find by part of a name further down the list", "Users (ListItem)" in text_of(part),
+                       text_of(part)[:100].replace("\n", "; "), required=False)
                 res = await call("find_element", {"text": "Users"})
                 if missing(res):  # say why: which window is in front, how far the search got
                     import uiautomation as auto
@@ -489,9 +520,32 @@ def check_bridge() -> None:
            ", ".join(f"{e.get('event')}:{e.get('state') or e.get('message', '')}"[:60] for e in events))
 
 
+@guarded("tray icon and start with Windows")
+def check_tray_and_autostart() -> None:
+    from triple import autostart
+    from triple.tray import start_tray
+
+    tray = start_tray(is_live=lambda: False, set_live=lambda on: None, open_settings=lambda: None,
+                      run_check=lambda: None, quit=lambda: None)
+    report("tray icon", tray is not None, "shown in the notification area" if tray else "no tray")
+    if tray is not None:
+        time.sleep(1)
+        tray.stop()
+    was = autostart.is_on()
+    autostart.set_on(True)
+    on = autostart.is_on()
+    autostart.set_on(was)
+    report("start with Windows (Run key on, then back)", on and autostart.is_on() == was, autostart.command())
+
+
 @guarded("CLI")
 def check_cli() -> None:
-    for args in (["--version"], ["config", "--path"], ["doctor"]):
+    from triple.logs import log_path
+
+    log = log_path()
+    text = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
+    report("log file (the MCP server wrote to it)", "started (mcp)" in text, str(log))
+    for args in (["--version"], ["config", "--path"], ["doctor"], ["report", "--no-open", "--no-bench"]):
         r = subprocess.run([sys.executable, "-m", "triple", *args], capture_output=True, text=True,
                            encoding="utf-8", timeout=120)
         out = (r.stdout + r.stderr).strip().splitlines()
@@ -527,6 +581,7 @@ def main() -> int:
     check_mic()
     check_hotkeys()
     check_bridge()
+    check_tray_and_autostart()
     check_cli()
     failed = [r for r in RESULTS if not r[1] and r[2]]
     notes = [r for r in RESULTS if not r[1] and not r[2]]

@@ -99,7 +99,10 @@ def privacy_mask(img: Image.Image, geo, cfg, uia) -> Image.Image:
         img = mask_outside(img, [front[1]], geo)
     if cfg.mask_passwords and uia is not None:
         try:
-            rects = [e.rect for e in uia.elements_in_windows() if looks_like_password(e)]
+            if hasattr(uia, "password_rects"):  # Windows finds every one itself
+                rects = uia.password_rects()
+            else:
+                rects = [e.rect for e in uia.elements_in_windows() if looks_like_password(e)]
         except Exception:  # noqa: BLE001 - cannot see where the passwords are: show nothing
             return black
         img = mask_rects(img, rects, geo)
@@ -203,14 +206,42 @@ class WindowsUIA:
         except Exception:  # noqa: BLE001
             return None
 
+    def _items_containing(self, pattern, want: str, deadline: float, limit: int = 8) -> list:
+        """Walk a list's items from the start (FindItemByProperty with no property: the next item, virtualized
+        ones included) and keep those whose name contains `want`."""
+        import time
+
+        auto = self.auto
+        raw = getattr(pattern, "pattern", None)
+        if raw is None:
+            return []
+        found, prev = [], None
+        while time.monotonic() < deadline and len(found) < limit:
+            try:
+                ele = raw.FindItemByProperty(prev, 0, None)
+            except Exception:  # noqa: BLE001 - this list cannot be walked this way
+                break
+            if not ele:
+                break
+            try:
+                if want in (ele.CurrentName or "").casefold():
+                    found.append(auto.Control.CreateControlFromElement(ele))
+            except Exception:  # noqa: BLE001 - an item that went away
+                pass
+            prev = ele
+        return found
+
     @_com
-    def find_in_lists(self, name: str, max_lists: int = 20) -> list[Element]:
+    def find_in_lists(self, name: str, max_lists: int = 20, partial_budget_s: float = 2.0) -> list[Element]:
         """An item by its exact name inside the lists, trees and grids of the window in front, even when it
         is off screen (Windows lists expose only the items shown): found through the list itself, brought
         into being and scrolled into view, as a person would scroll to it."""
         auto = self.auto
         root = auto.GetForegroundControl()
+        import time
+
         found: list[Element] = []
+        patterns = []
         containers = 0
         for control, _depth in auto.WalkControl(root, includeTop=True, maxDepth=self.max_depth):
             try:
@@ -223,6 +254,7 @@ class WindowsUIA:
             if pattern is None:
                 continue
             containers += 1
+            patterns.append(pattern)
             item = self._find_item(pattern, name)
             if item:
                 for pid, act in ((auto.PatternId.VirtualizedItemPattern, "Realize"),
@@ -238,7 +270,68 @@ class WindowsUIA:
                     found.append(el)
             if containers >= max_lists:
                 break
+        if not found and patterns:  # no exact name: a part of one ("Use" for "Users"), within a time budget
+            deadline = time.monotonic() + partial_budget_s
+            want = name.strip().casefold()
+            for pattern in patterns:
+                for item in self._items_containing(pattern, want, deadline):
+                    try:
+                        p = item.GetPattern(auto.PatternId.VirtualizedItemPattern)
+                        if p is not None:
+                            p.Realize()
+                    except Exception:  # noqa: BLE001 - already realized
+                        pass
+                    el = self._element(item)
+                    if el is not None:
+                        found.append(el)
+                if time.monotonic() > deadline:
+                    break
+            if len(found) == 1:  # one clear match: bring it into view, as for an exact name
+                try:
+                    p = found[0].handle.GetPattern(auto.PatternId.ScrollItemPattern)
+                    if p is not None:
+                        p.ScrollIntoView()
+                        el = self._element(found[0].handle)
+                        if el is not None:
+                            found = [el]
+                except Exception:  # noqa: BLE001 - not scrollable
+                    pass
         return found
+
+    @_com
+    def password_rects(self, max_windows: int = 10) -> list[Rect]:
+        """Every password field (flagged, or a text field labelled like one) in the visible windows, found
+        by UI Automation itself (FindAll): no cap on how many elements a window has, unlike a walk."""
+        auto = self.auto
+        core = auto._AutomationClient.instance().IUIAutomation
+        cond = core.CreateOrCondition(
+            core.CreatePropertyCondition(auto.PropertyId.IsPasswordProperty, True),
+            core.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, auto.ControlType.EditControl))
+        descendants = 4  # TreeScope_Descendants
+        rects: list[Rect] = []
+        for win in self.auto.GetRootControl().GetChildren()[:max_windows * 3]:
+            try:
+                if win.IsOffscreen:
+                    continue
+                found = win.Element.FindAll(descendants, cond)
+            except Exception:  # noqa: BLE001 - a window that went away
+                continue
+            for i in range(found.Length):
+                try:
+                    e = found.GetElement(i)
+                    r = e.CurrentBoundingRectangle
+                    rect = (r.left, r.top, r.right, r.bottom)
+                    if rect[2] <= rect[0] or rect[3] <= rect[1]:
+                        continue
+                    kind = "Edit" if e.CurrentControlType == auto.ControlType.EditControl else ""
+                    if looks_like_password(Element(e.CurrentName or "", kind, rect, bool(e.CurrentIsPassword))):
+                        rects.append(rect)
+                except Exception:  # noqa: BLE001 - an element that vanished meanwhile
+                    continue
+            max_windows -= 1
+            if max_windows <= 0:
+                break
+        return rects
 
     @_com
     def elements_in_windows(self, max_windows: int = 10, per_window: int = 300) -> list[Element]:

@@ -116,10 +116,16 @@ def _server(live, **cfg):
 
 
 def test_live_actions_return_the_screen_after():
-    call = _server(live=True)
+    call = _server(live=True, action_changed_only=False)
     assert call("click", {"x": 1, "y": 1}) == ["text", "image"]
     assert call("press_key", {"keys": "Return"}) == ["text", "image"]
     assert call("type_text", {"text": "안녕"}) == ["text"]  # typing rarely changes the screen
+
+
+def test_a_screen_that_did_not_change_sends_no_picture():
+    """0.2.2 (action_changed_only, the default): the fake screen never changes, so only words go back."""
+    call = _server(live=True)
+    assert call("click", {"x": 1, "y": 1}) == ["text"]
 
 
 def test_dry_run_actions_do_not():

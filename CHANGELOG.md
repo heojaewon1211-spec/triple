@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.2.3
+
+- **A log file:** what Triple says on its console also goes to `%LOCALAPPDATA%\triple\triple.log`, with
+  times (voice, the MCP server, the pane's bridge, run, daemon). It is what tells what happened when
+  Triple runs with no console.
+- **`triple report`** (Start menu: **Triple Report**): one file with the version, Windows and Python, the
+  check, a speed test, the settings and the end of the log, opened in Notepad. Nothing is sent anywhere;
+  share it when asking for help.
+- **Clicks land where Claude points on big screens:** screenshots now stay within what Claude sees
+  unresized (long edge 2576 px and 4784 visual tokens). Before, `screenshot_long_edge` near 2576 on a 16:10
+  screen (5336 tokens) let the API shrink the picture silently, shifting every coordinate Claude gave.
+- **No console window:** the Start menu's Triple (Preview), Triple Live and Triple Fastest start with only
+  the tray icon; **Triple (console)** keeps the window for those who want its messages.
+
+## 0.2.2
+
+- **Every password field masked:** Windows itself finds them (UI Automation FindAll on every visible
+  window) instead of the first 300 elements of each window, so a password box low on a long page is
+  blacked out too. Checked on a real desktop: a password field on a web page is black in Claude's picture.
+- **Send only what changed:** after an action Claude gets just the changed region (with its position)
+  when it is a small part of the screen, and no picture when nothing changed. Measured: typing a word
+  1365 -> 11 image tokens, a menu opening 1365 -> 18. `action_changed_only = false` sends the whole screen.
+- **Tray icon** while `triple voice` runs: live listening, settings, check, start with Windows, quit.
+- **Start with Windows:** `triple autostart on` (or the tray), no admin, no console window.
+- **Focus:** closing the typing box (Ctrl+Alt+T) gives the focus back to the app you were in; the
+  confirmation card is checked on a real desktop to leave the focus in the app.
+- The small wake model's first download is announced like the big one's.
+- **Lists:** an item further down a long list is found by part of its name too ("Use" for "Users").
+
 ## 0.2.1
 
 - **Wake check:** while you speak, a small Whisper model (tiny) checks whether Triple was called; talk not

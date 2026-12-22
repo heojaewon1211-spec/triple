@@ -179,6 +179,20 @@ def _return_focus(previous: int, ours: set[int], user32=None) -> None:
         user32.SetForegroundWindow(previous)
 
 
+def _give_focus(hwnd: int, user32=None) -> None:
+    """Hand the keyboard focus back to a window (the user's app, after Triple's typing box closes)."""
+    if not hwnd or (user32 is None and sys.platform != "win32"):
+        return
+    if user32 is None:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+    try:
+        user32.SetForegroundWindow(hwnd)
+    except Exception:  # noqa: BLE001 - the window closed meanwhile
+        pass
+
+
 def _foreground() -> int:
     if sys.platform != "win32":
         return 0
@@ -693,6 +707,7 @@ class Overlay(BaseOverlay):
 
         def build():
             tk = self._tk
+            previous = _foreground()  # the app the user was in: it gets the focus back when the box closes
             win = self._card(560, self.area[3] // 3, accent=PALETTE["live"])
             tk.Label(win, text="무엇을 할까요?", fg=PALETTE["muted"], bg=PALETTE["ink"],
                      font=_FONT_SMALL_BOLD, anchor="w").pack(fill="x", padx=20, pady=(14, 6))
@@ -709,6 +724,7 @@ class Overlay(BaseOverlay):
                     result["task"] = value
                     done.set()
                     win.destroy()
+                    _give_focus(previous)
                     self._asking = False
                     self._root.after_idle(gc.collect)
 
