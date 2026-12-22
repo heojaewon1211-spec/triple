@@ -486,18 +486,30 @@ async def drive_apps(shots: Path) -> None:
         if calc.Exists(5):
             calc.SetActive()
             said = []
-            for name in ("Seven", "Plus", "Eight", "Equals"):
+            classic = calc.ClassName == "CalcFrame"  # Windows Server: the old calculator names its keys "7", "Add"
+            for name in ("7", "Add", "8", "Equals") if classic else ("Seven", "Plus", "Eight", "Equals"):
                 res = await call("press_element", {"text": name})
                 said.append(f"{name}: {text_of(res).splitlines()[0][:70] if text_of(res) else '(no text)'}")
                 time.sleep(0.3)
-            result = calc.TextControl(AutomationId="CalculatorResults")
-            shown = result.Name if result.Exists(3) else ""
+            shown = ""
+            if classic:
+                for control, _d in auto.WalkControl(calc, includeTop=False, maxDepth=12):
+                    if control.ControlTypeName == "TextControl" and control.AutomationId in ("150", "158"):
+                        try:
+                            value = control.GetLegacyIAccessiblePattern().Value or ""
+                        except Exception:  # noqa: BLE001 - the name alone
+                            value = ""
+                        shown += f" {control.Name} {value}"
+                shown = shown.strip()
+            else:
+                result = calc.TextControl(AutomationId="CalculatorResults")
+                shown = result.Name if result.Exists(3) else ""
             if "15" not in shown:  # say why: what each press answered, and what the window holds
                 front = auto.GetForegroundControl()
                 print(f"    calc window {calc.ClassName!r}; front {front.ClassName!r} {front.Name!r}", flush=True)
-                print(f"    presses: {said}; result control found: {result.Exists(1)}", flush=True)
+                print(f"    presses: {said}; shown: {shown!r}", flush=True)
                 for control, _d in auto.WalkControl(calc, includeTop=False, maxDepth=12):
-                    if control.ControlTypeName == "TextControl" or control.AutomationId.startswith("num"):
+                    if control.ControlTypeName in ("TextControl", "ButtonControl"):
                         print(f"      {control.ControlTypeName} id={control.AutomationId!r} name={control.Name!r}", flush=True)
             report("Calculator: press buttons by name", "15" in shown, shown[:40] or " | ".join(said)[:200], required=False)
             await shot("8-calculator.png")
