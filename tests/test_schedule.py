@@ -24,12 +24,40 @@ NOW = dt.datetime(2026, 12, 22, 10, 0)  # a Tuesday
     ("weekdays 9:00", {"kind": "weekly", "days": ["MON", "TUE", "WED", "THU", "FRI"], "time": "09:00"}),
     ("오후 12시", {"kind": "daily", "time": "12:00"}),
     ("오전 12시", {"kind": "daily", "time": "00:00"}),
+    # 0.3.3: these were quietly taken for another time
+    ("매달 1일 9시", {"kind": "monthly", "day": 1, "time": "09:00"}),
+    ("매월 말일 18:00", {"kind": "monthly", "day": 31, "time": "18:00"}),
+    ("월수금 9시", {"kind": "weekly", "days": ["MON", "WED", "FRI"], "time": "09:00"}),
+    ("매주 화목 오후 2시", {"kind": "weekly", "days": ["TUE", "THU"], "time": "14:00"}),
+    ("월요일부터 금요일까지 9시", {"kind": "weekly", "days": ["MON", "TUE", "WED", "THU", "FRI"], "time": "09:00"}),
+    ("monday 9am", {"kind": "weekly", "days": ["MON"], "time": "09:00"}),
+    ("다음 주 월요일 9시", {"kind": "once", "at": "2026-12-28 09:00"}),
+    ("이번 주 금요일 오후 3시", {"kind": "once", "at": "2026-12-25 15:00"}),
+    ("다음 달 1일 9시", {"kind": "once", "at": "2027-01-01 09:00"}),
+    ("3일 뒤 9시", {"kind": "once", "at": "2026-12-25 09:00"}),
+    ("30분 뒤", {"kind": "once", "at": "2026-12-22 10:30"}),
+    ("한 시간 반 뒤", {"kind": "once", "at": "2026-12-22 11:30"}),
+    ("1시간마다", {"kind": "every", "minutes": 60}),
+    ("한 시간마다", {"kind": "every", "minutes": 60}),
+    ("밤 12시", {"kind": "daily", "time": "00:00"}),
+    ("오늘 밤 12시", {"kind": "once", "at": "2026-12-23 00:00"}),
+    ("오늘 밤 1시", {"kind": "once", "at": "2026-12-23 01:00"}),
+    ("일요일 밤 12시", {"kind": "weekly", "days": ["MON"], "time": "00:00"}),
+    ("낮 2시", {"kind": "daily", "time": "14:00"}),
+    ("점심 1시", {"kind": "daily", "time": "13:00"}),
+    ("정오", {"kind": "daily", "time": "12:00"}),
+    ("오후 3:00", {"kind": "daily", "time": "15:00"}),
+    ("아홉 시", {"kind": "daily", "time": "09:00"}),
+    ("2월 29일 9시", {"kind": "once", "at": "2028-02-29 09:00"}),
 ])
 def test_when(text, want):
     assert parse_when(text, now=NOW) == want
 
 
-@pytest.mark.parametrize("text", ["언젠가", "매일", "25시", "오늘 9시"])  # no time; bad hour; already past
+@pytest.mark.parametrize("text", [
+    "언젠가", "매일", "25시", "오늘 9시",  # no time; bad hour; already past
+    "내일 3시", "30분마다 9시부터", "평일 9시부터 6시", "매일 9시 5분 전", "매일 9시, 18시", "매년 1월 1일 9시",
+    "격주 월요일 9시", "매주 9시", "2월 30일 9시", "1분마다", "매달 32일 9시", "다음 주 9시"])
 def test_unclear_or_past_times_are_refused(text):
     with pytest.raises(ValueError):
         parse_when(text, now=NOW)
@@ -121,3 +149,75 @@ def test_a_billing_risk_stops_the_run(tmp_path):
     assert run_scheduled(sid, store=store, session_factory=lambda i, w: FakeSession("x"), notify=said.append,
                          home=tmp_path) is None
     assert "API" in said[0]
+
+
+# 0.3.3 ---------------------------------------------------------------------------------------------------
+class Bad(FakeSession):
+    def send(self, text):
+        yield TurnEnd(ok=False, text="사용량 한도")
+
+
+def run(store, sid, session, tmp_path, **kw):
+    said, scripts = [], []
+    out = run_scheduled(sid, store=store, session_factory=lambda i, w: session, notify=said.append, home=tmp_path,
+                        runner=scripts.append, **kw)
+    return out, said, scripts
+
+
+def test_a_one_time_schedule_goes_when_done_and_stays_with_the_reason_when_not(tmp_path):
+    from triple.schedule import status
+
+    store = Schedules(tmp_path / "s.json")
+    a = store.add("30분 뒤", "메일 정리")
+    _, _, scripts = run(store, a, FakeSession("했어요"), tmp_path)
+    assert store.get(a) is None and "Unregister" in scripts[0]
+    b = store.add("30분 뒤", "메일 정리")
+    out, said, _ = run(store, b, Bad(""), tmp_path)
+    assert "사용량 한도" in out and "사용량 한도" in said[0] and "사용량 한도" in status(store.get(b))
+
+
+def test_a_run_that_hangs_is_stopped(tmp_path):
+    import threading
+
+    class Stuck(FakeSession):
+        gone = threading.Event()
+
+        def send(self, text):
+            assert self.gone.wait(10)
+            yield TurnEnd(ok=False, text="stopped")
+
+        def close(self):
+            self.gone.set()
+
+    store = Schedules(tmp_path / "s.json")
+    out, _, _ = run(store, store.add("매일 9시", "메일 정리"), Stuck(""), tmp_path, limit_s=0.05)
+    assert "멈췄어요" in out
+
+
+def test_a_monthly_schedule_runs_once_a_month_even_when_the_pc_was_off_that_day(tmp_path):
+    store = Schedules(tmp_path / "s.json")
+    sid = store.add("매달 1일 9시", "월간 보고", now=NOW)
+    ran = [str(day) for day in (dt.date(2026, 12, 23) + dt.timedelta(days=i) for i in range(75))
+           if day != dt.date(2027, 1, 1)  # the PC was off
+           and run(store, sid, FakeSession("했어요"), tmp_path, now=dt.datetime.combine(day, dt.time(9)))[0]]
+    assert ran == ["2027-01-02", "2027-02-01", "2027-03-01"]
+
+
+def test_the_scripts_for_the_new_kinds():
+    every = register_script(1, {"kind": "every", "minutes": 60}, python="p.exe")
+    assert "AddMinutes(60)" in every and "-RepetitionInterval (New-TimeSpan -Minutes 60)" in every
+    assert "-Daily -At '09:00'" in register_script(1, {"kind": "monthly", "day": 1, "time": "09:00"}, python="p.exe")
+
+
+def test_two_processes_adding_at_once_lose_nothing(tmp_path):
+    import subprocess
+    import sys
+
+    code = ("import sys, pathlib; from triple.memory import Memory; m = Memory(pathlib.Path(sys.argv[1]));"
+            "[m.remember(f'{sys.argv[2]} {i}') for i in range(25)]")
+    path = tmp_path / "m.json"
+    both = [subprocess.Popen([sys.executable, "-c", code, str(path), who]) for who in ("가", "나", "다")]
+    assert [p.wait(60) for p in both] == [0, 0, 0]
+    from triple.memory import Memory
+
+    assert len(Memory(path).facts()) == 75

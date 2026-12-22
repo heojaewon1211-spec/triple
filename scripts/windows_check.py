@@ -642,6 +642,46 @@ async def drive_learning() -> None:
             report("learn: run_skill does it again in a new window", text.count(want) > before,
                    f"{text!r} | {text_of(res).splitlines()[-1][:80] if text_of(res) else ''}")
             await session.call_tool("forget_skill", {"name": "점검 배우기"})
+
+            # 0.3.3: right click, double click, drag and wheel; a text changed at its front
+            await session.call_tool("start_learning", {"name": "점검 마우스"})
+            time.sleep(1)
+            x, y = notepad_field_center()
+            mouse.position = (x, y)
+            mouse.click(Button.left)
+            time.sleep(0.8)
+            with keys.pressed(Key.ctrl):
+                keys.tap(Key.home)
+            keys.type("front ")
+            time.sleep(0.5)
+            mouse.click(Button.left, 2)
+            time.sleep(0.8)
+            mouse.press(Button.left)
+            for i in range(1, 7):
+                mouse.position = (x + 10 * i, y + 5 * i)
+                time.sleep(0.03)
+            mouse.release(Button.left)
+            time.sleep(0.8)
+            mouse.scroll(0, -1)
+            mouse.scroll(0, -1)
+            time.sleep(0.5)
+            mouse.click(Button.right)
+            time.sleep(0.8)
+            keys.tap(Key.esc)
+            time.sleep(0.5)
+            with keys.pressed(Key.ctrl, Key.alt):
+                keys.tap("s")
+            res = await session.call_tool("wait_learning", {"timeout": 10})
+            got = text_of(res)
+            for what, sign in (("double click", "double-click"), ("drag", "drag from"), ("wheel", "scroll down 2"),
+                               ("right click", "right-click"), ("text added in front, once", "press ctrl+Home")):
+                report(f"learn: {what}", sign in got, got.replace("\n", " | ")[:400])
+            subprocess.run(["taskkill", "/IM", "notepad.exe", "/F"], capture_output=True)
+            time.sleep(1)
+            res = await session.call_tool("run_skill", {"name": "점검 마우스"})
+            report("learn: stops instead of clicking when the window is gone", "stopped at step 1" in text_of(res),
+                   text_of(res)[:200])
+            await session.call_tool("forget_skill", {"name": "점검 마우스"})
     finally:
         subprocess.run(["taskkill", "/IM", "notepad.exe", "/F"], capture_output=True)
 
@@ -703,6 +743,12 @@ def check_schedule() -> None:
     r = run_powershell(f"(Get-ScheduledTask -TaskName 'Triple {sid}' -TaskPath '\\Triple\\').Triggers[0].DaysOfWeek")
     report("schedule: registered with Task Scheduler", r.returncode == 0 and r.stdout.strip() != "",
            f"{said} | days {r.stdout.strip()}")
+    for when, ask in (("1시간마다", "Repetition.Interval"), ("매달 1일 9시", "DaysInterval"), ("30분 뒤", "StartBoundary")):
+        said = schedule_task(when, "점검용 예약: 아무것도 하지 않음")
+        other = int(re.search(r"#(\d+)", said).group(1))
+        r = run_powershell(f"(Get-ScheduledTask -TaskName 'Triple {other}' -TaskPath '\\Triple\\').Triggers[0].{ask}")
+        report(f"schedule: {when}", r.returncode == 0 and r.stdout.strip() != "", f"{said} | {r.stdout.strip()}")
+        cancel_schedule(other)
     cancel_schedule(sid)
     r = run_powershell(f"Get-ScheduledTask -TaskName 'Triple {sid}' -TaskPath '\\Triple\\' -ErrorAction SilentlyContinue")
     report("schedule: cancelled and gone", r.stdout.strip() == "" and Schedules().get(sid) is None)

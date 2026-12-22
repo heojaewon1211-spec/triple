@@ -6,6 +6,8 @@ import type { Child, EngineInterface, Register } from 'claude-code'
 
 import type { Entry } from '../types'
 
+const VERSION = '0.3.3' // this plugin's own (tests/test_versions.py keeps it equal to plugin.json and Triple)
+const RELEASES = 'https://github.com/heojaewon1211-spec/triple/releases/latest'
 const PANE = 'triple'
 const VOICE = 'triple-voice' // the voice popup: one request, then it closes
 const live = atom({ plugin: 'triple', key: 'live' } as const, false)
@@ -15,6 +17,7 @@ const state = atom({ plugin: 'triple', key: 'state' } as const, 'idle')
 const note = atom({ plugin: 'triple', key: 'note' } as const, '')
 const ready = atom({ plugin: 'triple', key: 'ready' } as const, '')
 const heard = atom({ plugin: 'triple', key: 'heard' } as const, '')
+const old = atom({ plugin: 'triple', key: 'old' } as const, '') // Triple and this plugin differ: what to update
 const popup = atom({ plugin: 'triple', key: 'popup' } as const, false)
 const fast = atom({ plugin: 'triple', key: 'fast' } as const, false) // ⚡ the fastest preset
 const history = atom({ plugin: 'triple', key: 'history' } as const, [] as Entry[], { shape: 'history-1' })
@@ -353,6 +356,37 @@ async function setFast($: $T, on: boolean) {
   await addHistory($, { kind: 'note', text: on ? '⚡ 가장 빠르게 켬' : '⚡ 가장 빠르게 끔' })
 }
 
+// Triple (the MSI or a .venv) and this plugin are updated apart; an old half fails in odd ways, so say so.
+function compare(a: string, b: string): number {
+  const [x, y] = [a, b].map(v => v.split('.').map(Number))
+  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0)
+  return 0
+}
+
+async function checkVersion($: $T, one: Py) {
+  let said = ''
+  try {
+    const r = await $.process.run(runPy(one, '-c', 'import triple; print(triple.__version__)'), { cwd: one.cwd, timeoutMs: 20000 })
+    const version = r.stdout.trim()
+    if (r.exitCode === 0 && /^\d+(\.\d+)+$/.test(version)) {
+      const d = compare(version, VERSION)
+      if (d < 0) said = `트리플 ${version}, 플러그인 ${VERSION}: 트리플이 옛 버전이에요. 새 트리플을 설치하세요.`
+      if (d > 0) said = `트리플 ${version}, 플러그인 ${VERSION}: 플러그인이 옛 버전이에요. Claude 앱의 플러그인 목록에서 triple을 업데이트하세요.`
+    }
+  } catch {
+    // not known: say nothing
+  }
+  await update($, old, () => said)
+}
+
+async function openDownload($: $T) {
+  const one = await findPython($)
+  if (!one) return
+  const code = `import webbrowser; raise SystemExit(0 if webbrowser.open('${RELEASES}') else 1)`
+  const r = await $.process.run(runPy(one, '-c', code), { cwd: one.cwd, timeoutMs: 20000 }).catch(() => undefined)
+  if (!r || r.exitCode !== 0) await update($, note, () => `브라우저를 열지 못했어요: ${RELEASES}`)
+}
+
 async function setLive($: $T, on: boolean) {
   await update($, live, () => on)
   await send($, on ? 'live on' : 'live off')
@@ -386,6 +420,7 @@ async function checkReadiness($: $T) {
     checking = false
     return
   }
+  await checkVersion($, one)
   try {
     const r = await $.process.run(runPy(one, '-m', 'triple', 'doctor', '--json'), { cwd: one.cwd, timeoutMs: 60000 })
     const report = JSON.parse(r.stdout)
@@ -406,12 +441,12 @@ function sentences(text: string): string[] {
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
-    await $.command.register({ name: 'triple', description: 'Open the Triple pane (voice, live listening, mode)' })
-    await $.command.register({ name: 'triple-live', description: 'Turn Triple live listening on or off' })
-    await $.command.register({ name: 'triple-voice', description: 'Say one request to Triple now' })
-    await $.command.register({ name: 'triple-mode', description: 'Choose how Triple acts: preview, drive, background, guide' })
-    await $.command.register({ name: 'triple-python', description: 'Choose the Python Triple runs on: system (default) or venv' })
-    await $.command.register({ name: 'triple-fast', description: 'Turn the fastest preset on or off (Haiku, quick ears, instant mouse)' })
+    await $.command.register({ name: 'triple', description: 'Triple 창 열기 (음성, 라이브, 모드)' })
+    await $.command.register({ name: 'triple-live', description: '라이브(계속 듣기) 켜기·끄기' })
+    await $.command.register({ name: 'triple-voice', description: '지금 한 문장 말하기' })
+    await $.command.register({ name: 'triple-mode', description: '움직이는 방식 고르기: 미리보기, 실행, 백그라운드, 안내' })
+    await $.command.register({ name: 'triple-python', description: 'Triple이 설치된 곳 고르기: 설치된 Python(기본) 또는 venv' })
+    await $.command.register({ name: 'triple-fast', description: '⚡ 가장 빠르게 켜기·끄기' })
     try {
       if ((await $.store.get('fast')) === '1') await update($, fast, () => true) // remembered across sessions
     } catch {
@@ -432,16 +467,18 @@ export const register: Register = on => {
     const r = await $.ui.open({ id: PANE, title: 'Triple', placement: 'widget' }).catch(
       (err: unknown) => ({ isPlaced: false as const, reason: String(err) }))
     const missing = await autoPython($)
-    if (r.isPlaced) return { text: missing ? `Triple pane opened, but: ${missing}` : `Triple pane opened (Python: ${(py?.argv ?? []).join(' ')}).` }
-    const one = await findPython($)
-    return {
-      text: [
-        `Triple pane is open but not drawn here: ${'reason' in r ? r.reason : 'no surface places it'}.`,
-        'Panes show in the desktop app (Code tab) and in a wide terminal; try /triple again after widening the window.',
-        `Python: ${missing || (one ? one.argv.join(' ') : 'not chosen yet')}; live ${(await read($, live)) ? 'on' : 'off'}; mode ${await read($, mode)}.`,
-        'Meanwhile these work from the prompt: /triple-voice, /triple-live, /triple-fast, /triple-mode.',
-      ].join('\n'),
+    if (missing) return { text: missing } // nothing else works without it
+    const lines = [r.isPlaced
+      ? `Triple 창을 열었어요. (${(py?.argv ?? []).join(' ')})`
+      : `여기서는 Triple 창을 보여줄 자리가 없어요(${'reason' in r ? r.reason : '이유 모름'}). 창을 넓히고 /triple을 다시 하세요.`]
+    const update2 = await read($, old)
+    if (update2) lines.push(update2.includes('새 트리플') ? `${update2} ${RELEASES}` : update2)
+    if (!r.isPlaced) {
+      const m = await read($, mode)
+      lines.push(`라이브: ${(await read($, live)) ? '켜짐' : '꺼짐'} · 모드: ${MODES.find(x => x[0] === m)?.[1] ?? m}`)
+      lines.push('창 없이도 돼요: /triple-voice(한 문장 말하기), /triple-live(계속 듣기), /triple-mode(모드), /triple-fast(빠르게)')
     }
+    return { text: lines.join('\n') }
   })
   on('command.run', { command: 'triple-live' }, async $ => {
     const on2 = !(await read($, live))
@@ -450,13 +487,13 @@ export const register: Register = on => {
       if (missing) return { text: missing }
     }
     await setLive($, on2)
-    return { text: on2 ? 'Triple live listening is on: say "트리플, ...".' : 'Triple live listening is off.' }
+    return { text: on2 ? '라이브를 켰어요. "트리플, 메모장 열어줘"처럼 말하세요.' : '라이브를 껐어요.' }
   })
   on('command.run', { command: 'triple-voice' }, async $ => {
     if (!(await voiceCommand($))) {
-      return { text: `${await read($, note)} (/triple-python venv: this folder's .venv)` }
+      return { text: await read($, note) }
     }
-    return { text: 'Triple is listening for one request.' }
+    return { text: '듣고 있어요. 한 문장 말하세요.' }
   })
   // Choosing Python without the pane (it cannot always be drawn): /triple-python [system|venv]
   on('command.run', { command: 'triple-python' }, async ($, e) => {
@@ -464,16 +501,16 @@ export const register: Register = on => {
     const ok = await choosePython($, which)
     return {
       text: ok
-        ? `Triple will use ${which === 'venv' ? "this folder's .venv" : `the installed Python (${(py?.argv ?? []).join(' ')})`}.`
+        ? `이제 ${which === 'venv' ? '이 폴더의 .venv' : '설치된 Python'}으로 Triple을 써요. (${(py?.argv ?? []).join(' ')})`
         : which === 'venv'
-          ? `Triple is not installed in this folder's .venv (${(await $.process.hookEnv()).CLAUDE_PROJECT_DIR ?? 'no project folder'}). In that folder run (Python 3.10 or newer): py -3 -m venv .venv ; .\\.venv\\Scripts\\python -m pip install -e ".[mcp,voice,windows]" ; then /triple-python venv again.`
-          : 'Triple is not installed for py -3, and no Triple MSI was found (TRIPLE_PYTHON). Install the MSI from the latest release, or pip install -e ".[mcp,voice,windows]" for py -3, then run /triple-python again, or use /triple-python venv.',
+          ? `이 폴더(${(await $.process.hookEnv()).CLAUDE_PROJECT_DIR ?? '열린 폴더 없음'})의 .venv에 Triple이 없어요. Triple 폴더에서 Setup-Venv.cmd를 실행한 뒤 /triple-python venv를 다시 하세요.`
+          : `설치된 Triple이 없어요(MSI와 py -3 모두). 설치 프로그램을 받아 설치한 뒤 /triple을 다시 하세요: ${RELEASES}`,
     }
   })
   on('command.run', { command: 'triple-fast' }, async $ => {
     const on2 = !(await read($, fast))
     await setFast($, on2)
-    return { text: on2 ? 'Triple fastest is on: Haiku, quick ears, instant mouse.' : 'Triple fastest is off.' }
+    return { text: on2 ? '⚡ 가장 빠르게 켰어요: Haiku로 답하고, 마우스는 바로 움직여요.' : '⚡ 가장 빠르게를 껐어요.' }
   })
   // While ⚡ is on, the main conversation's model requests go to Haiku thinking little; subagents keep theirs.
   on('turn.step', async function* ($, e, next) {
@@ -483,7 +520,7 @@ export const register: Register = on => {
   on('command.run', { command: 'triple-mode' }, async $ => {
     await askMode($)
     const m = await read($, mode)
-    return { text: `Triple mode: ${MODES.find(x => x[0] === m)?.[1] ?? m}` }
+    return { text: `Triple 모드: ${MODES.find(x => x[0] === m)?.[1] ?? m}` }
   })
 
   // Beside the prompt: 🎤 one voice request (popup), ●/○ live listening, ∴ the Triple pane (hooks/beside.tsx).
@@ -598,6 +635,7 @@ export const register: Register = on => {
     const n = await read($, note)
     const list = await read($, history)
     const readyLine = await read($, ready)
+    const oldLine = await read($, old)
     const isFast = await read($, fast)
     const chosen = await findPython($)
     if (chosen && !checking) void checkReadiness($).then(() => readMode($))
@@ -619,6 +657,12 @@ export const register: Register = on => {
             <Button key="py-auto" onPress={() => autoPython($)}>자동으로 찾기</Button>
             <Button key="py-venv" onPress={() => choosePython($, 'venv')}>이 폴더의 .venv</Button>
             <Button key="py-system" onPress={() => choosePython($, 'system')}>설치된 Python</Button>
+          </Box>
+        )}
+        {oldLine !== '' && (
+          <Box gap="sm">
+            <Text color={C.paused}>{oldLine}</Text>
+            {oldLine.includes('새 트리플') && <Button key="update" onPress={() => openDownload($)}>다운로드 페이지</Button>}
           </Box>
         )}
         {readyLine !== '' && (

@@ -8,6 +8,7 @@ consequential action needs a click on the confirmation card, so with nobody ther
 
 from __future__ import annotations
 
+import calendar
 import datetime as dt
 import json
 import os
@@ -18,9 +19,9 @@ import threading
 from pathlib import Path
 
 from .config import default_config_path
+from .filelock import locked
 from .memory import looks_secret
 
-_LOCK = threading.Lock()
 _DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
 _DAY_NAMES = {"MON": "Monday", "TUE": "Tuesday", "WED": "Wednesday", "THU": "Thursday", "FRI": "Friday",
               "SAT": "Saturday", "SUN": "Sunday"}
@@ -33,72 +34,216 @@ def schedules_path() -> Path:
 
 
 # understanding "when" --------------------------------------------------------------------------------
-def _time(text: str) -> str:
-    m = re.search(r"\b(\d{1,2}):(\d{2})\b", text)
+_PARTS = "오전|오후|아침|점심|낮|저녁|밤|새벽"
+_NUMBERS = {"열두": 12, "열한": 11, "열": 10, "아홉": 9, "여덟": 8, "일곱": 7, "여섯": 6, "다섯": 5, "네": 4,
+            "세": 3, "두": 2, "한": 1}
+_DAY = r"[월화수목금토일]"
+_EXAMPLES = "예: 매일 9시, 평일 오전 8시 30분, 월수금 오후 3시, 매달 1일 9시, 1시간마다, 30분 뒤, 내일 오후 3시"
+
+
+class _Text:
+    """The sentence, piece by piece: what was understood is taken out, so what is left was not understood."""
+
+    def __init__(self, text: str) -> None:
+        self.left = f" {text} "
+
+    def take(self, pattern: str) -> re.Match | None:
+        m = re.search(pattern, self.left)
+        if m:
+            self.left = f"{self.left[:m.start()]} {self.left[m.end():]}"
+        return m
+
+
+def _clock(t: _Text) -> tuple[int, str] | None:
+    """The time of day as (days later, "HH:MM"); None when none is said. 밤 12시 is the end of that day."""
+    if t.take(r"정오"):
+        return 0, "12:00"
+    if t.take(r"자정"):
+        return 1, "00:00"
+    part = None
+    m = t.take(rf"(?:({_PARTS})(?:에)?\s*)?(?<![\d:])(\d{{1,2}}):(\d{{2}})(?![\d:])\s*(am|pm)?")
     if m:
-        h, mi = int(m.group(1)), int(m.group(2))
-    else:
-        m = re.search(r"(오전|오후|아침|저녁|밤|새벽)?\s*(\d{1,2})\s*시\s*(?:(\d{1,2})\s*분|(반))?", text)
-        if not m:
-            raise ValueError("no time of day: say it like 9시, 오후 3시 30분 or 09:00")
+        part, h, mi, half = m.group(1), int(m.group(2)), int(m.group(3)), m.group(4)
+        exact = True
+    elif (m := t.take(rf"(?:({_PARTS})(?:에)?\s*)?(?<!\d)(\d{{1,2}})\s*시(?!간)\s*(?:(\d{{1,2}})\s*분|(반))?")):
         part, h = m.group(1), int(m.group(2))
-        mi = int(m.group(3)) if m.group(3) else (30 if m.group(4) else 0)
-        if part in ("오후", "저녁", "밤") and h < 12:
-            h += 12
-        elif part in ("오전", "새벽") and h == 12:
-            h = 0
+        mi, half, exact = int(m.group(3)) if m.group(3) else 30 if m.group(4) else 0, None, False
+    elif (m := t.take(r"(?<!\d)(\d{1,2})\s*(am|pm)\b")):
+        h, mi, half, exact = int(m.group(1)), 0, m.group(2), False
+    else:
+        return None
+    if half:
+        if not 1 <= h <= 12:
+            raise ValueError("없는 시각이에요.")
+        h = h % 12 + (12 if half == "pm" else 0)
+    elif part is None and not exact and 1 <= h <= 5:
+        raise ValueError(f"오전 {h}시인지 오후 {h}시인지 같이 말해 주세요.")
+    later = 0
+    if part in ("오전", "새벽") and h == 12:
+        h = 0
+    elif part in ("오후", "저녁") and 1 <= h < 12 or part in ("낮", "점심") and 1 <= h <= 6:
+        h += 12
+    elif part == "밤" and (h == 12 or 1 <= h <= 5):
+        h, later = h % 12, 1  # 오늘 밤 12시, 밤 1시: already the next day
+    elif part == "밤" and 6 <= h < 12:
+        h += 12
     if not (0 <= h <= 23 and 0 <= mi <= 59):
-        raise ValueError("that time of day does not exist")
-    return f"{h:02d}:{mi:02d}"
+        raise ValueError("없는 시각이에요.")
+    return later, f"{h:02d}:{mi:02d}"
+
+
+def _days(t: _Text) -> list[str]:
+    """월요일, 월수금, 월·수·금, 월~금, mon, Friday."""
+    names = "월화수목금토일"
+    days: set[str] = set()
+    while m := t.take(rf"(?<=[\s,])({_DAY})(?:요일)?\s*(?:~|-|부터)\s*({_DAY})(?:요일)?(?:까지)?(?=[\s,]|에|마다)"):
+        a, b = names.index(m.group(1)), names.index(m.group(2))
+        days |= {_DAYS[(a + i) % 7] for i in range((b - a) % 7 + 1)}
+    while m := t.take(rf"(?<=[\s,·/])({_DAY}+)(?:요일)?(?:마다|에는|에|과|와|하고|이랑|랑)?(?=[\s,·/])"):
+        days |= {_KO_DAYS[c] for c in m.group(1)}
+    while m := t.take(r"\b(mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?s?\b"):
+        days.add(_EN_DAYS[m.group(1)[:3]])
+    return sorted(days, key=_DAYS.index)
+
+
+def _date(year: int, month: int, day: int) -> dt.date:
+    try:
+        return dt.date(year, month, day)
+    except ValueError:
+        raise ValueError(f"없는 날짜예요: {month}월 {day}일") from None
+
+
+def _on(date: dt.date, later: int, hhmm: str) -> dt.datetime:
+    return dt.datetime.combine(date + dt.timedelta(days=later), dt.time.fromisoformat(hhmm))
+
+
+def _month_day(year: int, month: int, day: int) -> dt.date:
+    """That day of the month, or the month's last day when it is shorter (매달 31일, 매달 말일)."""
+    return dt.date(year, month, min(day, calendar.monthrange(year, month)[1]))
 
 
 def parse_when(text: str, now: dt.datetime | None = None) -> dict:
-    """"매일 9시" -> {"kind": "daily", "time": "09:00"}; also 평일, 주말, 매주 월요일, 내일, 12월 24일,
-    2026-12-24 18:00, daily/weekdays/mon. Raises ValueError when it is unclear or already past."""
+    """"매일 9시" -> {"kind": "daily", "time": "09:00"}; also 평일, 주말, 월수금, 매달 1일, 1시간마다, 30분 뒤, 내일,
+    다음 주 월요일, 12월 24일, 2026-12-24 18:00, weekdays, monday 9am. Raises ValueError (in Korean, for the user) when
+    it is already past or any part of it was not understood: never a guess at another time."""
     now = now or dt.datetime.now()
-    t = " ".join(text.split())
-    low = t.lower()
-    hhmm = _time(t)
-    date = None
-    m = re.search(r"\b(\d{4})-(\d{2})-(\d{2})\b", t)
-    if m:
-        date = dt.date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
-    elif (m := re.search(r"(\d{1,2})\s*월\s*(\d{1,2})\s*일", t)):
-        date = dt.date(now.year, int(m.group(1)), int(m.group(2)))
-        if dt.datetime.combine(date, dt.time.fromisoformat(hhmm)) <= now:
-            date = date.replace(year=now.year + 1)
-    elif "내일" in t or "tomorrow" in low:
-        date = now.date() + dt.timedelta(days=1)
-    elif "모레" in t:
-        date = now.date() + dt.timedelta(days=2)
-    elif "오늘" in t or "today" in low:
-        date = now.date()
-    if date is not None:
-        at = dt.datetime.combine(date, dt.time.fromisoformat(hhmm))
+    said = " ".join(str(text).split())
+    low = said.lower()
+    for word, n in _NUMBERS.items():  # 아홉 시, 한 시간마다
+        low = re.sub(rf"(?<![가-힣]){word}\s*(?=시)", str(n), low)
+    t = _Text(low)
+    today = now.date()
+
+    def rest() -> None:
+        left = re.sub(r"\b(every|at|on)\b|정각|(?<=\s)(에|마다|쯤|에는)(?=\s)", " ", t.left)
+        left = " ".join(re.sub(r"[,·]", " ", left).split())
+        if left:
+            raise ValueError(f"'{said}'에서 '{left}'을(를) 이해하지 못했어요. {_EXAMPLES}")
+
+    def once(at: dt.datetime) -> dict:
+        rest()
         if at <= now:
-            raise ValueError("that time has already passed")
+            raise ValueError(f"이미 지난 시간이에요: {at:%Y-%m-%d %H:%M}")
         return {"kind": "once", "at": at.strftime("%Y-%m-%d %H:%M")}
-    if "평일" in t or "주중" in t or "weekday" in low:
-        return {"kind": "weekly", "days": _DAYS[:5], "time": hhmm}
-    if "주말" in t or "weekend" in low:
-        return {"kind": "weekly", "days": ["SAT", "SUN"], "time": hhmm}
-    rest = " " + t.replace("매일", " ").replace("매주", " ") + " "
-    days = [_KO_DAYS[c] for c in re.findall(r"(?<=[\s,])([월화수목금토일])(?:요일)?(?=[\s,])", rest)]
-    days += [_EN_DAYS[w] for w in re.findall(r"\b(mon|tue|wed|thu|fri|sat|sun)\b", low)]
+
+    span = r"(?:(\d+)\s*시간)?\s*(?:(\d+)\s*분|(반))?\s*"
+    m = t.take(rf"(?<=\s)(?=\d){span}마다(?=\s)")
+    if m:
+        rest()
+        minutes = int(m.group(1) or 0) * 60 + (30 if m.group(3) else int(m.group(2) or 0))
+        if not 10 <= minutes <= 24 * 60:
+            raise ValueError("반복은 10분에서 24시간 사이로 해 주세요.")
+        return {"kind": "every", "minutes": minutes}
+    m = t.take(rf"(?<=\s)(?=\d){span}(?:뒤|후|이따가?)(?:에)?(?=\s)")
+    if m:
+        delta = dt.timedelta(hours=int(m.group(1) or 0), minutes=30 if m.group(3) else int(m.group(2) or 0))
+        at = now + delta
+        if at.second or at.microsecond:
+            at = at.replace(second=0, microsecond=0) + dt.timedelta(minutes=1)
+        return once(at)
+
+    clock = _clock(t)
+    if clock is None:
+        raise ValueError(f"몇 시인지 알 수 없어요. {_EXAMPLES}")
+    later, hhmm = clock
+
+    date = None
+    if (m := t.take(r"(?<!\d)(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)")) or \
+            (m := t.take(r"(?<!\d)(\d{4})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일")):
+        date = _date(*(int(x) for x in m.groups()))
+    elif (m := t.take(r"(?<!\d)(\d{1,2})\s*월\s*(\d{1,2})\s*일")):
+        month, day = int(m.group(1)), int(m.group(2))
+        _date(2028, month, day)  # a leap year: 2월 30일 never exists
+        year = now.year
+        while not (day <= calendar.monthrange(year, month)[1] and _on(dt.date(year, month, day), later, hhmm) > now):
+            year += 1  # the next time that day comes (2월 29일: the next leap year)
+        date = dt.date(year, month, day)
+    elif (m := t.take(r"(매달|매월)\s*(?:(\d{1,2})\s*일|(말일|마지막\s*날))")):
+        rest()
+        day = 31 if m.group(3) else int(m.group(2))
+        if not 1 <= day <= 31:
+            raise ValueError("없는 날짜예요.")
+        if later:
+            raise ValueError("매달 예약은 밤 12시 대신 '매달 2일 0시'처럼 날짜와 시각을 정확히 말해 주세요.")
+        return {"kind": "monthly", "day": day, "time": hhmm}
+    elif (m := t.take(r"(?<=\s)(\d+)\s*(일|주일?)\s*(?:뒤|후)(?:에)?(?=\s)")):
+        date = today + dt.timedelta(days=int(m.group(1)) * (1 if m.group(2) == "일" else 7))
+    elif (m := t.take(r"(이번|다음)\s*달\s*(\d{1,2})\s*일")) or (m := t.take(r"(?<=\s)()(\d{1,2})\s*일(?=\s|에)")):
+        year, month, day = now.year, now.month, int(m.group(2))
+        if m.group(1) == "다음":
+            year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+        elif not m.group(1) and _on(_date(year, month, day), later, hhmm) <= now:
+            year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+        date = _date(year, month, day)
+    elif (m := t.take(r"(이번|다음)\s*주(?!말)")) or (m := t.take(r"(?<=\s)(이번|다음)\s*(?=주말)")):
+        days = _days(t)
+        if len(days) != 1:
+            raise ValueError("그 주의 무슨 요일인지 하나만 말해 주세요. 예: 다음 주 월요일 9시")
+        monday = today - dt.timedelta(days=today.weekday())
+        date = monday + dt.timedelta(days=_DAYS.index(days[0]) + (7 if m.group(1) == "다음" else 0))
+    elif t.take(r"내일\s*모레|모레"):
+        date = today + dt.timedelta(days=2)
+    elif t.take(r"내일|\btomorrow\b"):
+        date = today + dt.timedelta(days=1)
+    elif t.take(r"오늘|\btoday\b"):
+        date = today
+    if date is not None:
+        return once(_on(date, later, hhmm))
+
+    every_week = t.take(r"매주|\bweekly\b")
+    if t.take(r"(평일|주중)(?:마다|에는|에)?|\bweekdays?\b"):
+        days = _DAYS[:5]
+    elif t.take(r"주말(?:마다|에는|에)?|\bweekends?\b"):
+        days = ["SAT", "SUN"]
+    elif not t.take(r"매일\s*매일|매일|날마다|\bdaily\b|\bevery ?day\b"):
+        days = _days(t)
+        if every_week and not days:
+            raise ValueError("매주 무슨 요일인지 말해 주세요. 예: 매주 월요일 9시")
+    else:
+        days = []
+    rest()
     if days:
-        return {"kind": "weekly", "days": sorted(set(days), key=_DAYS.index), "time": hhmm}
+        if later:  # 월요일 밤 12시 is 00:00 on Tuesday
+            days = sorted({_DAYS[(_DAYS.index(d) + 1) % 7] for d in days}, key=_DAYS.index)
+        return {"kind": "weekly", "days": days, "time": hhmm}
     return {"kind": "daily", "time": hhmm}
 
 
 def describe(when: dict) -> str:
-    if when["kind"] == "once":
-        return when["at"]
-    if when["kind"] == "daily":
-        return f"매일 {when['time']}"
     names = "월화수목금토일"
+    kind = when["kind"]
+    if kind == "once":
+        return f"{when['at'][:10]}({names[dt.date.fromisoformat(when['at'][:10]).weekday()]}) {when['at'][11:]}"
+    if kind == "every":
+        h, m = divmod(when["minutes"], 60)
+        return " ".join([f"{h}시간"] * bool(h) + [f"{m}분"] * bool(m)) + "마다"
+    if kind == "monthly":
+        return f"매달 {'말일' if when['day'] == 31 else str(when['day']) + '일'} {when['time']}"
+    if kind == "daily":
+        return f"매일 {when['time']}"
     days = when["days"]
     label = "평일" if days == _DAYS[:5] else "주말" if days == ["SAT", "SUN"] else \
-        ", ".join(names[_DAYS.index(d)] for d in days) + "요일"
+        "매주 " + ", ".join(names[_DAYS.index(d)] for d in days) + "요일"
     return f"{label} {when['time']}"
 
 
@@ -123,15 +268,19 @@ class Schedules:
     def add(self, when_text: str, task: str, live: bool = False, now: dt.datetime | None = None) -> int:
         task = " ".join(str(task).split())[:500]
         if not task:
-            raise ValueError("what should run?")
+            raise ValueError("무엇을 할지 말해 주세요.")
         if looks_secret(task):
-            raise ValueError("the task contains what looks like a password, card or ID number")
+            raise ValueError("할 일에 비밀번호나 카드·계좌·주민번호 같은 것이 있어서 저장하지 않았어요.")
+        now = now or dt.datetime.now()
         when = parse_when(when_text, now=now)
-        with _LOCK:
+        extra = {}
+        if when["kind"] == "monthly" and _on(_month_day(now.year, now.month, when["day"]), 0, when["time"]) <= now:
+            extra["month"] = now.strftime("%Y-%m")  # this month's day has passed: the first run is next month
+        with locked(self.path):
             items = self._load()
             new_id = max((x["id"] for x in items), default=0) + 1
             items.append({"id": new_id, "said": " ".join(when_text.split()), "when": when, "task": task,
-                          "live": bool(live)})
+                          "live": bool(live), **extra})
             self._save(items)
         return new_id
 
@@ -141,8 +290,16 @@ class Schedules:
     def get(self, sid: int) -> dict | None:
         return next((x for x in self._load() if x["id"] == int(sid)), None)
 
+    def update(self, sid: int, **values) -> None:
+        with locked(self.path):
+            items = self._load()
+            for x in items:
+                if x["id"] == int(sid):
+                    x.update(values)
+            self._save(items)
+
     def remove(self, sid: int) -> bool:
-        with _LOCK:
+        with locked(self.path):
             items = self._load()
             kept = [x for x in items if x["id"] != int(sid)]
             if len(kept) == len(items):
@@ -162,10 +319,14 @@ def _trigger(when: dict) -> str:
     if kind == "once":
         at = dt.datetime.strptime(when["at"], "%Y-%m-%d %H:%M")  # raises on anything else
         return f"New-ScheduledTaskTrigger -Once -At {_ps(at.strftime('%Y-%m-%dT%H:%M'))}"
+    if kind == "every":
+        minutes = int(when["minutes"])
+        return (f"New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes({minutes}) "
+                f"-RepetitionInterval (New-TimeSpan -Minutes {minutes})")
     hhmm = when.get("time", "")
     if not re.fullmatch(r"[0-2]\d:[0-5]\d", hhmm):
         raise ValueError(f"bad time {hhmm!r}")
-    if kind == "daily":
+    if kind in ("daily", "monthly"):  # monthly: looked at each day, run_scheduled runs it when it is due
         return f"New-ScheduledTaskTrigger -Daily -At {_ps(hhmm)}"
     if kind == "weekly":
         days = when.get("days") or []
@@ -185,7 +346,8 @@ def register_script(sid: int, when: dict, python: str | None = None) -> str:
     sid = int(sid)
     return (f"$t = {_trigger(when)}; "
             f"$a = New-ScheduledTaskAction -Execute {_ps(_pythonw(python))} -Argument {_ps(f'-I -m triple scheduled {sid}')}; "
-            "$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries; "
+            "$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
+            "-ExecutionTimeLimit (New-TimeSpan -Hours 2); "
             f"Register-ScheduledTask -TaskName {_ps(f'Triple {sid}')} -TaskPath '\\Triple\\' -Action $a -Trigger $t "
             "-Settings $s -Force | Out-Null")
 
@@ -214,6 +376,11 @@ def schedule_task(when_text: str, task: str, live: bool = False, runner=run_powe
             raise RuntimeError(f"Windows Task Scheduler refused it: {(r.stderr or r.stdout).strip()[:200]}")
     mode = "실제로 실행" if live else "미리보기"
     return f"예약 #{sid}: {describe(item['when'])}에 '{task}' ({mode})"
+
+
+def status(item: dict) -> str:
+    """"실제", "미리보기", or that a one-time schedule failed."""
+    return ("실패: " + item["failed"]) if item.get("failed") else "실제" if item.get("live") else "미리보기"
 
 
 def cancel_schedule(sid: int, runner=run_powershell, store: Schedules | None = None) -> bool:
@@ -271,9 +438,22 @@ def _claude_session(item: dict, work: Path):
     return ClaudeSession(lambda resume_id: claude_command(mcp, resume_id, str(prompt)), cwd=str(work))
 
 
+RUN_LIMIT_S = 60 * 60  # a scheduled task that hangs is stopped after an hour
+
+
+def _due(item: dict, now: dt.datetime) -> bool:
+    """A monthly schedule is due once a month, on its day or the first day after it that the PC was on."""
+    when = item["when"]
+    if when["kind"] != "monthly" or item.get("month") == now.strftime("%Y-%m"):
+        return when["kind"] != "monthly"
+    return now.date() >= _month_day(now.year, now.month, when["day"])
+
+
 def run_scheduled(sid: int, store: Schedules | None = None, session_factory=_claude_session, notify=_toast,
-                  home: Path | None = None) -> str | None:
-    """`triple scheduled <id>`: run one schedule now; its result goes to the history and a notification."""
+                  home: Path | None = None, limit_s: float = RUN_LIMIT_S, runner=run_powershell,
+                  now: dt.datetime | None = None) -> str | None:
+    """`triple scheduled <id>`: run one schedule now; its result goes to the history and a notification.
+    A one-time schedule is removed when it worked, and stays in the list with the reason when it did not."""
     from .claude_session import TextDelta, TurnEnd, billing_risks
     from .memory import Memory
 
@@ -282,28 +462,55 @@ def run_scheduled(sid: int, store: Schedules | None = None, session_factory=_cla
     if item is None:
         print(f"[triple] no schedule #{sid}", file=sys.stderr)
         return None
+    now = now or dt.datetime.now()
+    if not _due(item, now):
+        return ""
+    once = item["when"]["kind"] == "once"
     risks = billing_risks(Path(home) if home else Path.home())
     if risks:
-        notify("Claude Code 설정에 API 키 과금 설정이 있어 예약 작업을 실행하지 않았어요: " + "; ".join(risks))
+        why = "Claude Code 설정에 API 키 과금 설정이 있어 예약 작업을 실행하지 않았어요: " + "; ".join(risks)
+        if once:
+            store.update(sid, failed=why[:300])
+        notify(why)
         return None
+    if item["when"]["kind"] == "monthly":
+        store.update(sid, month=now.strftime("%Y-%m"))
     print(f"[triple] scheduled #{sid}: {item['task']}", file=sys.stderr)
     work = default_config_path().parent / "scheduled" / str(sid)
-    session = session_factory(item, work)
+    parts, failed, late = [], "", threading.Event()
+    session = timer = None
     try:
-        parts, failed = [], ""
+        session = session_factory(item, work)
+
+        def stop() -> None:
+            late.set()
+            session.close()
+
+        timer = threading.Timer(limit_s, stop)
+        timer.daemon = True
+        timer.start()
         for event in session.send(item["task"]):
             if isinstance(event, TextDelta):
                 parts.append(event.text)
             elif isinstance(event, TurnEnd) and not event.ok:
                 failed = event.text or "Claude Code stopped"
-        reply = "".join(parts).strip() or (f"실행하지 못했어요: {failed}" if failed else "")
     except Exception as exc:  # noqa: BLE001 - say what went wrong instead of failing silently
-        reply = f"실행하지 못했어요: {exc}"
+        failed = str(exc) or type(exc).__name__
     finally:
-        session.close()
+        if timer is not None:
+            timer.cancel()
+        if session is not None:
+            session.close()
+    if late.is_set():
+        failed = f"{max(1, round(limit_s / 60))}분이 지나도 끝나지 않아 멈췄어요"
+    reply = "".join(parts).strip()
+    if failed:
+        reply = f"끝까지 하지 못했어요: {failed}" + (f" (여기까지: {reply[:200]})" if reply else "")
     Memory().note_task(item["task"], reply[:300])
-    if item.get("when", {}).get("kind") == "once":
-        store.remove(sid)
-    print(f"[triple] scheduled #{sid} done: {reply[:300]}", file=sys.stderr)
+    print(f"[triple] scheduled #{sid} {'failed' if failed else 'done'}: {reply[:300]}", file=sys.stderr)
     notify(reply or "끝났어요.")
+    if once and failed:
+        store.update(sid, failed=failed[:300])
+    elif once:
+        cancel_schedule(sid, runner=runner, store=store)  # Windows' own entry goes too
     return reply

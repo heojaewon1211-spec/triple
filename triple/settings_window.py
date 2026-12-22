@@ -231,12 +231,12 @@ class SettingsWindow:
         self.refresh_schedules()
 
     def refresh_schedules(self) -> None:
-        from .schedule import describe
+        from .schedule import describe, status
 
         self.sched.delete(*self.sched.get_children())
         for x in self.schedules.all():
             self.sched.insert("", "end", iid=str(x["id"]), values=(
-                x["id"], describe(x["when"]), "실제" if x["live"] else "미리보기", x["task"]))
+                x["id"], describe(x["when"]), status(x), x["task"]))
 
     def add_schedule(self) -> None:
         from .schedule import schedule_task

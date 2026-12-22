@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.3.3
+
+- **Scheduled times are never guessed.** "매달 1일", "월수금", "3일 뒤", "다음 주 월요일" were quietly taken for every
+  day or every week, "밤 12시" for noon and "낮 2시" for 2 at night. They now mean what they say, and "매달 말일",
+  "1시간마다", "30분 뒤", "정오", "월~금", "아홉 시" and "monday 9am" work too. Whatever is not understood is refused,
+  naming the part; "3시" asks whether morning or afternoon. **Check schedules made before 0.3.3.**
+- A one-time schedule that failed stays in the list with the reason; one that worked is removed from Windows Task
+  Scheduler too. A run that hangs is stopped after an hour.
+- **Secrets.** Memory now also refuses PINs, account and passport numbers and API keys, and no longer refuses
+  sentences that only talk about them ("비밀번호 칸은 항상 가려줘").
+- **Learning: a password reached with Tab or Enter, not a click, was kept as plain text in `skills.json`.** It is not
+  any more. If you taught Triple a sign-in this way, delete that task in the settings window and change the password.
+- **Learning** also records right and double clicks, drags, the wheel and the Windows key. A text changed at the
+  front or in the middle is no longer typed twice. Doing it again never clicks a place where something else is now:
+  Triple stops, says which step, and goes on from there (`run_skill` with `start`).
+- **The Claude app pane says when Triple and the plugin have different versions**, with a button for the download page.
+  `/triple` and its sisters answer in Korean, the important part first.
+- Two Triple processes that save at the same moment no longer lose one change.
+
 ## 0.3.2
 
 - **The settings window did not open** when `config.toml` had a mistake in it, or was saved with a BOM (some
