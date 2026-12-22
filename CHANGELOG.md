@@ -1,11 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.3.2
 
 - **The settings window did not open** when `config.toml` had a mistake in it, or was saved with a BOM (some
   versions of Notepad): it ended without a word. Now a BOM is fine, and with a mistake the window opens, says
   which line is wrong, and 저장 keeps the old file as `config-old.toml` and makes a new one.
 - Started without a console (Start menu, tray), Triple shows an error in a message box instead of vanishing.
+- The Claude app pane's 설정 button finds Triple first, and says why when the window does not open. With a Triple
+  older than 0.3.0 it opens the settings file and asks to update.
 - CI opens the settings window six ways on the installed MSI.
 
 ## 0.3.1
