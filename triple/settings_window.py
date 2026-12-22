@@ -8,10 +8,11 @@ file itself for everything else.
 
 from __future__ import annotations
 
+import os
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from .config import default_config_path, load_config, open_config, save_settings
+from .config import Config, default_config_path, load_config, open_config, save_settings
 from .overlay import PALETTE
 
 FONT = ("Malgun Gothic", 10)
@@ -51,7 +52,11 @@ class SettingsWindow:
         from .memory import Memory
 
         self.memory = Memory()
-        self.cfg = load_config()
+        self.problem = ""  # what is wrong with config.toml: the window opens anyway and says so
+        try:
+            self.cfg = load_config()
+        except Exception as exc:  # noqa: BLE001 - a mistake in the file must not keep the window shut
+            self.cfg, self.problem = Config(), str(exc)
         self.root = root or tk.Tk()
         self.root.title("Triple 설정")
         self.root.geometry("700x540")
@@ -59,6 +64,11 @@ class SettingsWindow:
         self._style()
         tk.Label(self.root, text="Triple 설정", font=FONT_TITLE, bg=PALETTE["ink"], fg=PALETTE["paper"]
                  ).pack(anchor="w", padx=18, pady=(14, 6))
+        if self.problem:
+            tk.Label(self.root, text=f"설정 파일에 잘못된 곳이 있어 기본값을 보여줘요: {self.problem}\n"
+                     "저장을 누르면 지금 파일을 config-old.toml로 남기고 새로 만들어요. 직접 고치려면 '설정 파일 열기'.",
+                     font=("Malgun Gothic", 9), bg=PALETTE["ink"], fg=PALETTE["error"], justify="left",
+                     wraplength=660).pack(anchor="w", padx=18, pady=(0, 6))
         self.tabs = ttk.Notebook(self.root)
         self.tabs.pack(fill="both", expand=True, padx=12, pady=(0, 12))
         self._basic_tab()
@@ -139,7 +149,14 @@ class SettingsWindow:
         values = {k: v.get() for k, v in self.vars.items()}
         changes = to_settings(values, self.cfg)
         try:
-            if changes:
+            if self.problem:
+                path = default_config_path()
+                os.replace(path, path.with_name("config-old.toml"))
+                self.problem = ""
+                save_settings(changes)
+                self.cfg = load_config()
+                changes = changes or {"repaired": True}
+            elif changes:
                 save_settings(changes)
                 self.cfg = load_config()
             if self.autostart is not None:
@@ -282,6 +299,10 @@ class SettingsWindow:
             self.refresh_history()
 
     def run(self) -> None:
+        self.root.lift()  # opened from the tray or the Claude app: not behind their window
+        self.root.attributes("-topmost", True)
+        self.root.after(400, lambda: self.root.attributes("-topmost", False))
+        self.root.focus_force()
         self.root.mainloop()
 
 

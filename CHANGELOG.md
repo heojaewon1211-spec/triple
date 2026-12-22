@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **The settings window did not open** when `config.toml` had a mistake in it, or was saved with a BOM (some
+  versions of Notepad): it ended without a word. Now a BOM is fine, and with a mistake the window opens, says
+  which line is wrong, and 저장 keeps the old file as `config-old.toml` and makes a new one.
+- Started without a console (Start menu, tray), Triple shows an error in a message box instead of vanishing.
+- CI opens the settings window six ways on the installed MSI.
+
 ## 0.3.1
 
 - **`/triple` finds Triple by itself.** Triple notes the Python it runs on in `%APPDATA%\triple\python.txt`, so

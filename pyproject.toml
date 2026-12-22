@@ -55,4 +55,5 @@ triple = ["config.example.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["broken: the settings window starts with a mistake in config.toml"]
 pythonpath = ["."]

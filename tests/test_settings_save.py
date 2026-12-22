@@ -34,3 +34,32 @@ def test_a_bad_value_changes_nothing(tmp_path):
     assert p.read_text(encoding="utf-8") == "live = false\n"
     with pytest.raises(ValueError):
         save_settings({"no_such_setting": 1}, p)
+
+
+def test_a_file_saved_with_a_bom_is_read_and_changed(tmp_path):
+    p = tmp_path / "config.toml"
+    p.write_bytes(b"\xef\xbb\xbflive = true\n")
+    assert load_config(p).live
+    save_settings({"live": False}, p)
+    assert not load_config(p).live
+
+
+def test_a_mistake_names_the_file_and_line(tmp_path):
+    p = tmp_path / "config.toml"
+    p.write_text("live = maybe\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="config.toml.*line 1"):
+        load_config(p)
+
+
+def test_without_a_console_an_error_is_shown(tmp_path, monkeypatch):
+    import sys
+
+    from triple import cli
+
+    shown = []
+    monkeypatch.setattr(cli, "_error_box", shown.append)
+    monkeypatch.setattr(cli, "cmd_schedule", lambda args: 1 / 0)
+    monkeypatch.setattr(sys, "stderr", None)
+    with pytest.raises(ZeroDivisionError):
+        cli.main(["schedule"])
+    assert "ZeroDivisionError" in shown[0]
