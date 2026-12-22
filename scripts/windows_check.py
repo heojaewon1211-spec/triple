@@ -651,6 +651,19 @@ def check_learning() -> None:
     asyncio.run(drive_learning())
 
 
+@guarded("/triple finds the Python that has Triple")
+def check_where(shots: Path) -> None:
+    from triple.where import remember_python
+
+    base = (shots / "내 폴더 with space").resolve()  # a user name can have both
+    remember_python(sys.executable, base / "triple" / "python.txt")
+    # the very command the Claude app pane runs (plugins/triple/hooks/register.tsx)
+    r = subprocess.run(["cmd", "/d", "/c", "cd /d %APPDATA%\\triple&& type python.txt"], capture_output=True,
+                       env={**os.environ, "APPDATA": str(base)}, timeout=30)
+    said = r.stdout.decode("utf-8", "replace").strip()
+    report("/triple reads where Triple is installed", said.lower() == sys.executable.lower(), said[:120])
+
+
 @guarded("settings window")
 def check_settings_window(shots: Path) -> None:
     import tkinter as tk
@@ -741,6 +754,7 @@ def main() -> int:
     check_tray_and_autostart()
     check_schedule()
     check_settings_window(shots)
+    check_where(shots)
     check_learning()
     check_cli()
     failed = [r for r in RESULTS if not r[1] and r[2]]

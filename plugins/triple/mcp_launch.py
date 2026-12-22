@@ -6,7 +6,8 @@ The plugin's `.mcp.json` runs this file with `py -3 -I`. Triple is often install
 1. TRIPLE_PYTHON, if it is set (a path to a python executable);
 2. `.venv` in the project folder (CLAUDE_PROJECT_DIR, then the current folder);
 3. `.venv` in the repository this plugin came from (two folders above this file);
-4. the Python running this file.
+4. the Pythons that ran Triple before, last used first (%APPDATA%\\triple\\python.txt, see triple/where.py);
+5. the Python running this file.
 
 The first one that can `import triple` runs `python -I -m triple <args>`, with this process's stdin and
 stdout, so the MCP client talks to it directly. Only the standard library is used here.
@@ -28,6 +29,17 @@ def venv_python(folder: str | Path) -> Path | None:
     return None
 
 
+def known_pythons() -> list[str]:
+    base = os.environ.get("APPDATA")
+    if not base:
+        return []
+    try:
+        lines = (Path(base) / "triple" / "python.txt").read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return []
+    return [line.strip() for line in lines if line.strip() and Path(line.strip()).is_file()]
+
+
 def candidates() -> list[str]:
     found: list[str] = []
     chosen = os.environ.get("TRIPLE_PYTHON", "").strip()
@@ -38,6 +50,7 @@ def candidates() -> list[str]:
         exe = venv_python(folder) if folder else None
         if exe:
             found.append(str(exe))
+    found += known_pythons()
     found.append(sys.executable)
     unique: list[str] = []
     for one in found:
