@@ -452,7 +452,8 @@ def open_settings_window() -> None:
 
     exe = Path(sys.executable)
     w = exe.with_name("pythonw.exe")
-    subprocess.Popen([str(w if w.exists() else exe), "-m", "triple", "config"],
+    isolated = ["-I"] if sys.flags.isolated else []  # as this process: never the current folder's code
+    subprocess.Popen([str(w if w.exists() else exe), *isolated, "-m", "triple", "config"],
                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
@@ -657,11 +658,29 @@ def main(argv: list[str] | None = None) -> int:
     from .where import remember_python
 
     remember_python()  # so /triple in the Claude app finds this install by itself
-    if name in ("cmd_voice", "cmd_mcp", "cmd_bridge", "cmd_daemon", "cmd_run", "cmd_scheduled"):
+    windowless = sys.stderr is None  # pythonw (Start menu, tray): nobody would see an error
+    if name in ("cmd_voice", "cmd_mcp", "cmd_bridge", "cmd_daemon", "cmd_run", "cmd_scheduled", "cmd_config"):
         from .logs import start_log
 
         start_log(name[4:])  # what it says on the console also goes to the log file
-    return args.fn(args)
+    try:
+        return args.fn(args)
+    except Exception as exc:  # noqa: BLE001 - shown, then raised for the log
+        if windowless and name != "cmd_scheduled":  # a scheduled run has nobody there to click it away
+            _error_box(f"{type(exc).__name__}: {exc}")
+        raise
+
+
+def _error_box(text: str) -> None:
+    from .logs import log_path
+
+    try:
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(None, f"Triple을 켜지 못했어요.\n\n{text}\n\n자세한 기록: {log_path()}",
+                                         "Triple", 0x10 | 0x10000)  # error icon, in front
+    except (AttributeError, OSError):
+        pass
 
 
 if __name__ == "__main__":

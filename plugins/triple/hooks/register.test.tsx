@@ -410,3 +410,26 @@ test('/triple says so in a cloud session, and when Triple is not installed', asy
     runFor = undefined
   }
 })
+
+test('설정 says why it did not open, and opens the file of a Triple too old for the window', async ($, on) => {
+  let answer = { exitCode: 2, stdout: '', stderr: 'usage: triple\r\ntriple: error: unrecognized arguments: --detach\r\n' }
+  runFor = argv => (argv.includes('--detach') ? { value: answer } : undefined)
+  try {
+    engine(on, [], [], [])
+    await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    const press = async () => {
+      await ui.press({ key: 'settings' })
+      for (let i = 0; i < 100; i++) await settle()
+    }
+    await press()
+    expect(runs[runs.length - 1]?.slice(-1)).toEqual(['config'])
+    expect(await ui.find({ type: 'Text', text: /옛 버전/ } as any)).toBeDefined()
+    answer = { exitCode: 1, stdout: '', stderr: 'Traceback\nValueError: config.toml: line 3\n' }
+    await press()
+    expect(await ui.find({ type: 'Text', text: /config.toml: line 3/ } as any)).toBeDefined()
+    await ui.unmount()
+  } finally {
+    runFor = undefined
+  }
+})

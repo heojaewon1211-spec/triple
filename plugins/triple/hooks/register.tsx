@@ -168,18 +168,28 @@ async function choosePython($: $T, which: 'venv' | 'system'): Promise<boolean> {
   return true
 }
 
-// 설정: Triple's settings file in Notepad, made the first time with every setting explained and off.
+// 설정: Triple's settings window, in its own process (--detach), so it stays when this command ends.
 async function openSettings($: $T) {
-  const one = await findPython($)
-  if (!one) {
-    await update($, note, () => '먼저 Triple이 쓸 Python을 고르세요 (/triple-python).')
-    return
-  }
+  await update($, note, () => '설정 창을 여는 중…')
+  if (await autoPython($)) return // the note says what is missing
+  const one = py as Py
+  const run = (...args: string[]) =>
+    $.process.run(runPy(one, '-m', 'triple', 'config', ...args), { cwd: one.cwd, timeoutMs: 20000 })
   try {
-    const r = await $.process.run(runPy(one, '-m', 'triple', 'config', '--detach'), { cwd: one.cwd, timeoutMs: 20000 })
-    await update($, note, () => (r.exitCode === 0 ? '설정 창을 열었어요. 저장한 뒤 라이브를 껐다 켜세요.' : '설정 창을 열지 못했어요.'))
-  } catch {
-    await update($, note, () => '설정 창을 열지 못했어요.')
+    const r = await run('--detach')
+    if (r.exitCode === 0) {
+      await update($, note, () => '설정 창을 열었어요. 저장한 뒤 라이브를 껐다 켜세요.')
+      return
+    }
+    if (r.stderr.includes('unrecognized arguments')) { // Triple before 0.3.0: its settings are a file in Notepad
+      await run()
+      await update($, note, () => `이 Triple은 옛 버전이라 설정 창이 없어서 설정 파일을 열었어요. Triple을 업데이트하세요: ${one.argv.join(' ')}`)
+      return
+    }
+    const last = r.stderr.trim().split(/\r?\n/).pop() ?? ''
+    await update($, note, () => `설정 창을 열지 못했어요: ${last.slice(0, 300) || `종료 코드 ${r.exitCode}`} (${one.argv.join(' ')})`)
+  } catch (err) {
+    await update($, note, () => `설정 창을 열지 못했어요: ${String(err).slice(0, 300)} (${one.argv.join(' ')})`)
   }
 }
 

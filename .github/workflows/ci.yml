@@ -152,6 +152,7 @@ jobs:
           }
           if (-not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Triple\Triple (Preview).lnk")) { throw "no Start menu shortcut" }
           if (-not (Test-Path "C:\Program Files\Triple\python\pythonw.exe")) { throw "no pythonw.exe for the windowless shortcuts" }
+          & $py -I scripts\settings_check.py $py "C:\Program Files\Triple\Triple-Settings.cmd"; if ($LASTEXITCODE) { throw "the settings window" }
           & "C:\Program Files\Triple\bin\triple.cmd" report --no-open --no-bench; if ($LASTEXITCODE) { throw "triple report" }
           $p = Start-Process msiexec -ArgumentList "/x `"$msi`" /qn" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "uninstall failed: $($p.ExitCode)" }

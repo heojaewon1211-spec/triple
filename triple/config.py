@@ -157,8 +157,10 @@ def load_config(path: Path | None = None) -> Config:
     cfg = Config()
     if not path.exists():
         return cfg
-    with path.open("rb") as fh:
-        data = tomllib.load(fh)
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8-sig"))  # Notepad may put a BOM first
+    except ValueError as exc:  # a mistake in the file, or not UTF-8: name the file
+        raise ValueError(f"{path}: {exc}") from exc
     known = {f.name for f in fields(Config)}
     unknown = sorted(set(data) - known)
     if unknown:
@@ -283,7 +285,7 @@ def save_settings(values: dict, path: Path | None = None) -> Path:
     bad = sorted(set(values) - known)
     if bad:
         raise ValueError(f"unknown settings: {', '.join(bad)}")
-    old = path.read_text(encoding="utf-8") if path.exists() else _commented(settings_template())
+    old = path.read_text(encoding="utf-8-sig") if path.exists() else _commented(settings_template())
     lines = old.splitlines()
     table = next((i for i, line in enumerate(lines) if line.strip().startswith("[")), len(lines))
     for key, value in values.items():
