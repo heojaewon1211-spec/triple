@@ -416,6 +416,37 @@ def cmd_report(args) -> int:
     return 0
 
 
+def cmd_schedule(args) -> int:
+    from .schedule import Schedules, cancel_schedule, describe, schedule_task
+
+    if args.action == "add":
+        if not args.when or not args.task:
+            print('usage: triple schedule add "매일 9시" "메일 정리해줘" [--live]')
+            return 2
+        try:
+            print(schedule_task(args.when, " ".join(args.task), live=args.live))
+        except (ValueError, RuntimeError) as exc:
+            print(f"[triple] {exc}")
+            return 1
+        return 0
+    if args.action == "remove":
+        ok = args.when and args.when.isdigit() and cancel_schedule(int(args.when))
+        print(f"removed #{args.when}" if ok else f"no schedule #{args.when}")
+        return 0 if ok else 1
+    items = Schedules().all()
+    for x in items:
+        print(f"#{x['id']}  {describe(x['when'])}  {'live' if x['live'] else 'preview'}  {x['task']}")
+    if not items:
+        print('no schedules: triple schedule add "매일 9시" "메일 정리해줘"')
+    return 0
+
+
+def cmd_scheduled(args) -> int:
+    from .schedule import run_scheduled
+
+    return 0 if run_scheduled(args.id) is not None else 1
+
+
 def cmd_config(args) -> int:
     from .config import open_config
 
@@ -574,6 +605,17 @@ def main(argv: list[str] | None = None) -> int:
     p_auto.add_argument("--live", action="store_true", help="start acting (default: preview)")
     p_auto.set_defaults(fn=cmd_autostart)
 
+    p_sch = sub.add_parser("schedule", help='run a task by itself at a time: add "매일 9시" "메일 정리해줘", list, remove N')
+    p_sch.add_argument("action", nargs="?", choices=["add", "list", "remove"], default="list")
+    p_sch.add_argument("when", nargs="?", help='when (add): "매일 9시", "평일 오전 8시 30분", "내일 15:00"; the number (remove)')
+    p_sch.add_argument("task", nargs="*", help="what to do (add)")
+    p_sch.add_argument("--live", action="store_true", help="really act (default: preview)")
+    p_sch.set_defaults(fn=cmd_schedule)
+
+    p_run = sub.add_parser("scheduled", help="run schedule N now (Windows Task Scheduler calls this)")
+    p_run.add_argument("id", type=int)
+    p_run.set_defaults(fn=cmd_scheduled)
+
     p_rep = sub.add_parser("report", help="one file with the check, speeds, settings and log, to share when asking for help")
     p_rep.add_argument("--no-open", action="store_true", help="do not open it in Notepad")
     p_rep.add_argument("--no-bench", action="store_true", help="leave out the speed test (it loads the speech model)")
@@ -590,7 +632,7 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     name = getattr(args.fn, "__name__", "")
-    if name in ("cmd_voice", "cmd_mcp", "cmd_bridge", "cmd_daemon", "cmd_run"):
+    if name in ("cmd_voice", "cmd_mcp", "cmd_bridge", "cmd_daemon", "cmd_run", "cmd_scheduled"):
         from .logs import start_log
 
         start_log(name[4:])  # what it says on the console also goes to the log file

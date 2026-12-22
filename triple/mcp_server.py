@@ -271,6 +271,35 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         return "\n".join(f"{t['at']}: {t['request']}" + (f" -> {t['result']}" if t["result"] else "")
                          for t in found) or "No past tasks" + (f" about {query!r}." if query else ".")
 
+    # scheduled tasks ---------------------------------------------------------------------------
+    @server.tool()
+    def schedule_task(when: str, task: str, live: bool = False) -> str:
+        """Run a task by itself at a time, e.g. when="매일 9시" / "평일 오전 8시 30분" / "내일 15:00", task="받은
+        메일 정리해줘". Registered with Windows Task Scheduler; it runs on the user's Claude plan. A preview
+        unless live=true; even live, consequential steps need a click on the confirmation card."""
+        from .schedule import schedule_task as add
+
+        try:
+            return add(when, task, live=live)
+        except (ValueError, RuntimeError) as exc:
+            return f"Not scheduled: {exc}"
+
+    @server.tool()
+    def list_schedules() -> str:
+        """The scheduled tasks, with their numbers."""
+        from .schedule import Schedules, describe
+
+        items = Schedules().all()
+        return "\n".join(f"#{x['id']} {describe(x['when'])} {'live' if x['live'] else 'preview'}: {x['task']}"
+                         for x in items) or "No scheduled tasks."
+
+    @server.tool()
+    def cancel_schedule(schedule_id: int) -> str:
+        """Remove a scheduled task by its number (from list_schedules)."""
+        from .schedule import cancel_schedule as cancel
+
+        return "cancelled" if cancel(schedule_id) else f"No schedule #{schedule_id}."
+
     @server.tool()
     def recent_changes(seconds: float = 30):
         """What changed on screen in the last seconds (up to 300), like a short video: when and where, and

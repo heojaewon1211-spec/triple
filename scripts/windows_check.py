@@ -562,6 +562,20 @@ def check_tray_and_autostart() -> None:
     report("start with Windows (Run key on, then back)", on and autostart.is_on() == was, autostart.command())
 
 
+@guarded("scheduled tasks (Windows Task Scheduler)")
+def check_schedule() -> None:
+    from triple.schedule import Schedules, cancel_schedule, run_powershell, schedule_task
+
+    said = schedule_task("평일 오전 8시 30분", "점검용 예약: 아무것도 하지 않음")
+    sid = int(re.search(r"#(\d+)", said).group(1))
+    r = run_powershell(f"(Get-ScheduledTask -TaskName 'Triple {sid}' -TaskPath '\\Triple\\').Triggers[0].DaysOfWeek")
+    report("schedule: registered with Task Scheduler", r.returncode == 0 and r.stdout.strip() != "",
+           f"{said} | days {r.stdout.strip()}")
+    cancel_schedule(sid)
+    r = run_powershell(f"Get-ScheduledTask -TaskName 'Triple {sid}' -TaskPath '\\Triple\\' -ErrorAction SilentlyContinue")
+    report("schedule: cancelled and gone", r.stdout.strip() == "" and Schedules().get(sid) is None)
+
+
 @guarded("CLI")
 def check_cli() -> None:
     from triple.logs import log_path
@@ -606,6 +620,7 @@ def main() -> int:
     check_hotkeys()
     check_bridge()
     check_tray_and_autostart()
+    check_schedule()
     check_cli()
     failed = [r for r in RESULTS if not r[1] and r[2]]
     notes = [r for r in RESULTS if not r[1] and not r[2]]
