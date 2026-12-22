@@ -8,6 +8,9 @@
 - **`triple report`** (Start menu: **Triple Report**): one file with the version, Windows and Python, the
   check, a speed test, the settings and the end of the log, opened in Notepad. Nothing is sent anywhere;
   share it when asking for help.
+- **Clicks land where Claude points on big screens:** screenshots now stay within what Claude sees
+  unresized (long edge 2576 px and 4784 visual tokens). Before, `screenshot_long_edge` near 2576 on a 16:10
+  screen (5336 tokens) let the API shrink the picture silently, shifting every coordinate Claude gave.
 - **No console window:** the Start menu's Triple (Preview), Triple Live and Triple Fastest start with only
   the tray icon; **Triple (console)** keeps the window for those who want its messages.
 

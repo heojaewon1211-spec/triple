@@ -59,9 +59,20 @@ def open_mss():
     return mss.MSS() if hasattr(mss, "MSS") else mss.mss()
 
 
+# What Claude 4.7 and later models see without resizing: a long edge up to 2576 px and at most 4784
+# visual tokens (a token per 28x28 tile). Beyond either, the API shrinks the picture silently and Claude's
+# coordinates no longer match Triple's pixels.
+MAX_EDGE, MAX_TOKENS, TILE = 2576, 4784, 28
+
+
 def compute_scale(width: int, height: int, long_edge: int) -> float:
-    longest = max(width, height)
-    return 1.0 if longest <= long_edge else long_edge / longest
+    """The scale for screenshots: within the configured long edge and Claude's own limits."""
+    import math
+
+    scale = min(1.0, min(long_edge, MAX_EDGE) / max(width, height))
+    while math.ceil(width * scale / TILE) * math.ceil(height * scale / TILE) > MAX_TOKENS:
+        scale *= 0.99
+    return scale
 
 
 class Screen:
