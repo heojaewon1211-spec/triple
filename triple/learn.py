@@ -80,15 +80,6 @@ class StepBuilder:
         keys = "+".join(_KEY_NAMES.get(p, p) for p in name.split("+"))
         self.steps.append({"action": "key", "keys": keys})
 
-    def replace_typing(self, text: str) -> None:
-        """What the field really holds now replaces what the keyboard hook saw (IME, paste, autocomplete)."""
-        if self._secret:
-            return
-        last = self.steps[-1] if self.steps else None
-        if not self._typing and last and last == {"action": "key", "keys": "Return"}:
-            text = text.lstrip("\r\n")  # the line break that Enter made is that step already
-        self._typing = list(text)
-
     def finish(self) -> list[dict]:
         self._flush()
         return list(self.steps)
@@ -184,9 +175,13 @@ def replay(steps: list[dict], direct) -> str:
 
 
 class LiveRecorder:
-    """Watches the user while Triple learns. The keyboard and mouse hooks call on_click and on_key; a text
-    field's new content is read from the field itself when the user leaves it (Korean typed through the IME
-    never reaches a keyboard hook as characters). Ctrl+Alt+S ends learning."""
+    """Watches the user while Triple learns. The keyboard and mouse hooks call on_click, on_char and on_key.
+
+    What a text field ends up holding is read from the field itself when the user leaves it (a click
+    elsewhere, Tab, the end): Korean typed through the IME never reaches a keyboard hook as characters, and
+    at the moment a key is pressed the window has not yet taken the keys before it. Line breaks typed with
+    Enter are part of that text; in a one-line field Enter stays a key after the text (it submits).
+    Ctrl+Alt+S ends learning."""
 
     STOP = "ctrl+alt+s"
     _TYPED = ("Edit", "Document", "ComboBox")
@@ -194,23 +189,36 @@ class LiveRecorder:
     def __init__(self, uia, on_stop=lambda: None) -> None:
         self.uia, self._on_stop = uia, on_stop
         self.builder = StepBuilder()
-        self._field = None  # (element, value when the user went into it)
+        self._field = None  # (element, its value when the user went into it, where its steps start)
 
-    def _leave_field(self):
-        """Read what the field holds now; returns the field (or None)."""
+    def _leave_field(self) -> None:
         if self._field is None:
-            return None
-        element, before = self._field
+            return
+        element, before, mark = self._field
         self._field = None
+        b = self.builder
+        b._flush()
+        if getattr(element, "is_password", False):
+            return  # what was typed is already a secret step
         try:
             after = self.uia.value_of(element)
         except Exception:  # noqa: BLE001 - keep what the keyboard hook saw
             after = None
-        if after is None or after == before or getattr(element, "is_password", False):
-            return element
+        if after is None:
+            return
         added = after[len(before):] if before and after.startswith(before) else after
-        self.builder.replace_typing(added)
-        return element
+        text = added.replace("\r\n", "\n").replace("\r", "\n")
+        multiline = "\n" in text
+        if multiline:
+            text = text.lstrip("\n") if not before else text
+        in_field = b.steps[mark:]
+        enters = [s for s in in_field if s == {"action": "key", "keys": "Return"}]
+        others = [s for s in in_field if s["action"] == "key" and s not in enters]
+        typed = []
+        if text:
+            typed = [{"action": "type", "secret": True} if looks_secret(text) or _digits(text)
+                     else {"action": "type", "text": text}]
+        b.steps[mark:] = others + typed + ([] if multiline else enters)
 
     def on_click(self, x: int, y: int) -> None:
         self._leave_field()
@@ -221,7 +229,7 @@ class LiveRecorder:
         self.builder.click(x, y, element)
         if element is not None and getattr(element, "kind", "") in self._TYPED:
             try:
-                self._field = (element, self.uia.value_of(element) or "")
+                self._field = (element, self.uia.value_of(element) or "", len(self.builder.steps))
             except Exception:  # noqa: BLE001
                 self._field = None
 
@@ -233,15 +241,8 @@ class LiveRecorder:
         if name.lower() == self.STOP:
             self._on_stop()
             return
-        if name.lower() in ("enter", "return", "tab"):
-            field = self._leave_field()
-            self.builder.key(name)
-            if field is not None and name.lower() != "tab":  # Enter in a multi-line field: still typing there
-                try:
-                    self._field = (field, self.uia.value_of(field) or "")
-                except Exception:  # noqa: BLE001
-                    pass
-            return
+        if name.lower() == "tab":
+            self._leave_field()
         self.builder.key(name)
 
     def finish(self) -> list[dict]:

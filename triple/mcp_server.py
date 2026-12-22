@@ -125,6 +125,11 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         + "\nMemory: when the user states something lasting (\"기억해\", \"앞으로는\", a preference, their usual "
           "app, site or file), call remember with one short sentence; never store passwords or card/ID numbers. "
           "When a task is done, call note_task once with the request and a few words on the result. "
+        "\nLearning: when the user offers to show you a task (\"보여줄게\", \"배워\", \"가르쳐줄게\"), call start_learning "
+        "with a short name, tell them to do it once and press Ctrl+Alt+S, then call wait_learning. When they ask for "
+        "a learned task by name, run_skill, then look at the screen and fix what differs. list_skills shows them. "
+        "\nScheduling: \"매일 9시에 ...\", \"평일 아침마다 ...\", \"내일 3시에 ...\" -> schedule_task (a preview unless "
+        "they say to really do it); list_schedules, cancel_schedule. "
         + ("\n" + _memory_summary() if _memory_summary() else "")
     ))
     server._triple_direct = direct  # for tests
@@ -291,7 +296,7 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         return direct.stop_learning()
 
     @server.tool()
-    def run_skill(name: str) -> str:
+    def run_skill(name: str):
         """Do a learned task again ("아까 배운 주간 보고 해줘"). Look at the screen after; fix what differs."""
         return with_screen(lambda: direct.run_skill(name))
 

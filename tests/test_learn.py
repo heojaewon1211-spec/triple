@@ -174,14 +174,27 @@ def test_keys_from_the_hook_become_names_or_characters():
     assert key_event(char=None, vk=None, special="ctrl_l", mods={"ctrl"}) is None  # a modifier alone
 
 
-def test_typing_after_enter_in_the_same_field_is_kept_line_by_line():
+def test_lines_typed_with_enter_are_one_text_read_from_the_field():
+    """At the moment Enter is pressed the window has not taken the keys before it yet (found on Windows):
+    the text is read once, when the user leaves the field, line breaks included."""
     uia = UIA()
     rec = LiveRecorder(uia)
     rec.on_click(100, 100)
-    uia.value = "첫 줄"
+    for ch in "learn":
+        rec.on_char(ch)
     rec.on_key("enter")
-    uia.value = "첫 줄\r둘째 줄"  # typed through the IME or injected: no characters reached the hook
+    uia.value = "learned by watching\r\nsecond line"
     rec.on_click(600, 50)
     steps = rec.finish()
-    assert steps[1:4] == [{"action": "type", "text": "첫 줄"}, {"action": "key", "keys": "Return"},
-                          {"action": "type", "text": "둘째 줄"}]
+    assert steps[1] == {"action": "type", "text": "learned by watching\nsecond line"}
+    assert steps[2]["name"] == "저장" and len(steps) == 3
+
+
+def test_enter_in_a_one_line_field_stays_a_key_after_the_text():
+    uia = UIA()
+    rec = LiveRecorder(uia)
+    rec.on_click(100, 100)
+    rec.on_key("enter")  # search: Enter submits
+    uia.value = "트리플"
+    steps = rec.finish()
+    assert steps[1:] == [{"action": "type", "text": "트리플"}, {"action": "key", "keys": "Return"}]
