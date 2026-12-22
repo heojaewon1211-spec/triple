@@ -26,7 +26,10 @@ def test_the_same_fact_twice_is_kept_once(mem):
 
 
 @pytest.mark.parametrize("secret", ["비밀번호는 hunter2", "password: abc123", "카드 4111 1111 1111 1111",
-                                    "주민번호 900101-1234567", "my pw is qwerty"])
+                                    "주민번호 900101-1234567", "my pw is qwerty",
+                                    "내 핀은 1234", "계좌 110-123-456789", "여권번호 M12345678", "비번 abcd",
+                                    "api key sk-ant-abcdefghijklmnopqrstuvwxyz", "카드번호는4111111111111111이야",
+                                    "인증번호 482913", "비밀번호: 사과나무"])
 def test_secrets_are_refused(mem, secret):
     with pytest.raises(ValueError):
         mem.remember(secret)
@@ -56,3 +59,15 @@ def test_a_broken_file_does_not_stop_triple(tmp_path):
     assert m.facts() == []
     m.remember("새로 시작")
     assert [f["text"] for f in Memory(p).facts()] == ["새로 시작"]
+
+
+@pytest.mark.parametrize("fact", ["비밀번호 칸은 항상 가려줘", "비밀번호 저장하지 마", "암호 화폐 시세는 업비트에서 봐",
+                                  "PIN tumbler 키보드 좋아함", "전화번호 010-1234-5678", "캠핑은 2026-12-25 10:00",
+                                  "쇼핑은 1234마트에서", "비밀번호 관리는 Bitwarden"])
+def test_talking_about_secrets_is_not_a_secret(mem, fact):
+    assert mem.remember(fact)
+
+
+def test_a_secret_in_a_result_is_not_kept(mem):
+    mem.note_task("로그인 정보 찾기", "비밀번호는 hunter2 였어요")
+    assert mem.tasks()[-1]["result"] == ""

@@ -128,7 +128,7 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         "\nLearning: when the user offers to show you a task (\"보여줄게\", \"배워\", \"가르쳐줄게\"), call start_learning "
         "with a short name, tell them to do it once and press Ctrl+Alt+S, then call wait_learning. When they ask for "
         "a learned task by name, run_skill, then look at the screen and fix what differs. list_skills shows them. "
-        "\nScheduling: \"매일 9시에 ...\", \"평일 아침마다 ...\", \"내일 3시에 ...\" -> schedule_task (a preview unless "
+        "\nScheduling: \"매일 9시에 ...\", \"평일 아침마다 ...\", \"내일 오후 3시에 ...\" -> schedule_task (a preview unless "
         "they say to really do it); list_schedules, cancel_schedule. "
         + ("\n" + _memory_summary() if _memory_summary() else "")
     ))
@@ -296,9 +296,11 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         return direct.stop_learning()
 
     @server.tool()
-    def run_skill(name: str):
-        """Do a learned task again ("아까 배운 주간 보고 해줘"). Look at the screen after; fix what differs."""
-        return with_screen(lambda: direct.run_skill(name))
+    def run_skill(name: str, start: int = 1):
+        """Do a learned task again ("아까 배운 주간 보고 해줘"). It never clicks blindly: when something is not where
+        it was, it stops and names the step. Do that step yourself (or ask the user), then call run_skill again
+        with start=the next step. Look at the screen after; fix what differs."""
+        return with_screen(lambda: direct.run_skill(name, start))
 
     @server.tool()
     def list_skills() -> str:
@@ -319,8 +321,9 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
     # scheduled tasks ---------------------------------------------------------------------------
     @server.tool()
     def schedule_task(when: str, task: str, live: bool = False) -> str:
-        """Run a task by itself at a time, e.g. when="매일 9시" / "평일 오전 8시 30분" / "내일 15:00", task="받은
-        메일 정리해줘". Registered with Windows Task Scheduler; it runs on the user's Claude plan. A preview
+        """Run a task by itself at a time, e.g. when="매일 9시" / "평일 오전 8시 30분" / "월수금 15:00" /
+        "매달 1일 9시" / "1시간마다" / "30분 뒤" / "내일 15:00", task="받은 메일 정리해줘". Tell the user the time in
+        the answer. When it says the time is unclear, ask the user; do not guess. Registered with Windows Task Scheduler; it runs on the user's Claude plan. A preview
         unless live=true; even live, consequential steps need a click on the confirmation card."""
         from .schedule import schedule_task as add
 
@@ -332,10 +335,10 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
     @server.tool()
     def list_schedules() -> str:
         """The scheduled tasks, with their numbers."""
-        from .schedule import Schedules, describe
+        from .schedule import Schedules, describe, status
 
         items = Schedules().all()
-        return "\n".join(f"#{x['id']} {describe(x['when'])} {'live' if x['live'] else 'preview'}: {x['task']}"
+        return "\n".join(f"#{x['id']} {describe(x['when'])} {status(x)}: {x['task']}"
                          for x in items) or "No scheduled tasks."
 
     @server.tool()

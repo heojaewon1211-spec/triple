@@ -263,7 +263,7 @@ test('/triple says so when the pane cannot be drawn', async ($, on) => {
   engine(on, [], [], [], true, [], false, false)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const r: any = await $.command.run({ command: 'triple', args: '' } as any)
-  expect(r.text).toContain('not drawn here')
+  expect(r.text).toContain('자리가 없어요')
   expect(r.text).toContain('/triple-voice')
 })
 
@@ -274,14 +274,14 @@ test('/triple-voice does not claim to listen without Python, and /triple-python 
   engine(on, [], sent, [], false, [], true) // the bridge stays open, as a real one does
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const none: any = await $.command.run({ command: 'triple-voice', args: '' } as any)
-  expect(none.text).toContain('/triple-python')
+  expect(none.text).toContain('찾지 못했어요')
   expect(sent).toEqual([])
   installed = true
   const set: any = await $.command.run({ command: 'triple-python', args: '' } as any)
   runFor = undefined
-  expect(set.text).toContain('installed Python')
+  expect(set.text).toContain('설치된 Python')
   const ok: any = await $.command.run({ command: 'triple-voice', args: '' } as any)
-  expect(ok.text).toContain('listening')
+  expect(ok.text).toContain('듣고 있어요')
 })
 
 test('/triple-python says which Python lacks Triple', async ($, on) => {
@@ -304,7 +304,7 @@ test('설치된 Python finds the Python the MSI installed, through TRIPLE_PYTHON
     engine(on, [], [], [], false, [], true)
     await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
     const set: any = await $.command.run({ command: 'triple-python', args: '' } as any)
-    expect(set.text).toContain('Triple will use')
+    expect(set.text).toContain('설치된 Python으로 Triple을 써요')
     await $.command.run({ command: 'triple-voice', args: '' } as any)
     await settle()
     expect(opens.some(argv => argv[0] === MSI)).toBe(true)
@@ -372,7 +372,7 @@ test('/triple finds the .venv that ran Triple before, in any folder, without ask
     expect(r.text).toContain(VENV)
     expect(runs.slice(from).some(argv => argv[0] === 'not a path')).toBe(false)
     const v: any = await $.command.run({ command: 'triple-voice', args: '' } as any)
-    expect(v.text).toContain('listening')
+    expect(v.text).toContain('듣고 있어요')
     await settle()
     expect(opens[opens.length - 1]?.[0]).toBe(VENV)
   } finally {
@@ -428,6 +428,36 @@ test('설정 says why it did not open, and opens the file of a Triple too old fo
     answer = { exitCode: 1, stdout: '', stderr: 'Traceback\nValueError: config.toml: line 3\n' }
     await press()
     expect(await ui.find({ type: 'Text', text: /config.toml: line 3/ } as any)).toBeDefined()
+    await ui.unmount()
+  } finally {
+    runFor = undefined
+  }
+})
+
+test('an old Triple or an old plugin is named in the pane and in /triple, with the download page', async ($, on) => {
+  let version = '0.3.0'
+  runFor = argv => (argv.some(a => a.includes('__version__')) ? ok(`${version}\r\n`) : undefined)
+  try {
+    engine(on, [], [], [])
+    await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    const line = async (text: RegExp) => {
+      for (let i = 0; i < 200; i++) {
+        await settle()
+        const found = await ui.find({ type: 'Text', text } as any)
+        if (found) return found
+      }
+    }
+    expect((await line(/트리플 0\.3\.0/))?.text).toContain('새 트리플을 설치하세요')
+    await ui.press({ key: 'update' })
+    for (let i = 0; i < 50; i++) await settle()
+    expect(runs[runs.length - 1]?.slice(-1)[0]).toContain('releases/latest')
+    expect(((await $.command.run({ command: 'triple', args: '' } as any)) as any).text).toContain('releases/latest')
+    version = '9.0.0'
+    await ui.press({ key: 'settings' }) // any press; then Triple is looked for again
+    await $.command.run({ command: 'triple-python', args: '' } as any)
+    expect((await line(/트리플 9\.0\.0/))?.text).toContain('플러그인이 옛 버전')
+    expect(await ui.find({ type: 'Button', key: 'update' })).toBeUndefined()
     await ui.unmount()
   } finally {
     runFor = undefined

@@ -212,7 +212,7 @@ class DirectTools:
         return self.rt.screen.geometry.to_shot(x, y)
 
     def start_learning(self, name: str) -> str:
-        """Watch the user do a task (clicks, typing, keys) until stop_learning or Ctrl+Alt+S."""
+        """Watch the user do a task (clicks, drags, scrolling, typing, keys) until stop_learning or Ctrl+Alt+S."""
         from .learn import LiveRecorder, hook
 
         if self.uia is None:
@@ -223,7 +223,8 @@ class DirectTools:
         if not name:
             return "Give the task a name, e.g. 주간 보고."
         self._learning = {"name": name, "done": threading.Event()}
-        recorder = LiveRecorder(self.uia, on_stop=lambda: self._learning and self._learning["done"].set())
+        recorder = LiveRecorder(self.uia, on_stop=lambda: self._learning and self._learning["done"].set(),
+                                pause=0.06)
         self._learning["recorder"] = recorder
         self._learning["unhook"] = hook(recorder)
         self.rt.overlay.status(f"배우는 중: {name} · 끝내려면 Ctrl+Alt+S")
@@ -253,7 +254,28 @@ class DirectTools:
         learning = getattr(self, "_learning", None)
         return bool(learning and learning["done"].wait(timeout))
 
-    def run_skill(self, name: str) -> str:
+    # where a learned step's target is now (triple/learn.py asks) --------------------------------
+    def what_is_at(self, x: int, y: int):
+        try:
+            return self.uia.describe_at(x, y) if self.uia is not None else None
+        except Exception:  # noqa: BLE001 - nothing known there
+            return None
+
+    def window_in_front(self) -> str:
+        try:
+            return self.uia.foreground_title() if self.uia is not None else ""
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def place_of(self, name: str, kind: str = ""):
+        """The centre (screen pixels) of the one element of the window in front with that name, else None."""
+        if self.uia is None:
+            return None
+        hits = [e for e in self._matches(name) if e.name.strip() == name.strip()]
+        hits = [e for e in hits if e.kind == kind] or hits
+        return hits[0].center if len(hits) == 1 else None
+
+    def run_skill(self, name: str, start: int = 1) -> str:
         from .learn import Skills, replay
 
         skill = Skills().get(name)
@@ -261,7 +283,9 @@ class DirectTools:
             return f"No learned task named {name!r}; list_skills shows them."
         if self._stopped():
             return STOPPED
-        return replay(skill["steps"], self)
+        if not 1 <= int(start) <= len(skill["steps"]):
+            return f"Error: start must be between 1 and {len(skill['steps'])}"
+        return replay(skill["steps"], self, start=int(start))
 
     # watching the screen, like video ------------------------------------------------------------
     def watcher(self):

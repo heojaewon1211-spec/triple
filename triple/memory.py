@@ -2,8 +2,8 @@
 ("메일은 지메일을 쓴다") and the tasks it did. Claude gets a short summary when it starts, so later requests
 can be short. Anything that looks like a secret (a password, a card or ID number) is refused.
 
-Several processes may use it (the MCP server, `triple voice`, a scheduled run): every change reads the
-file again and replaces it whole, so none overwrites another's work.
+Several processes may use it (the MCP server, `triple voice`, a scheduled run): every change holds the
+file's lock, reads it again and replaces it whole, so none overwrites another's work.
 """
 
 from __future__ import annotations
@@ -11,18 +11,31 @@ from __future__ import annotations
 import json
 import os
 import re
-import threading
 import time
 from pathlib import Path
 
 from .config import default_config_path
+from .filelock import locked
 
+# A label with a value right after it ("비밀번호는 hunter2", "내 핀은 1234", "my pw is x"), or a value that shows what
+# it is by its own form. The label alone is fine to keep ("비밀번호 칸은 항상 가려줘").
+_IS = r"\s*(?:는|은|가|이|:|=)?\s*"
 _SECRET = re.compile(
-    r"(비밀\s*번호|패스워드|비번|암호|password|passwd|\bpw\b|\bpin\b)\s*(는|은|:|=|is)?\s*\S+"  # a password with a value
-    r"|\b(?:\d[ -]?){13,19}\b"  # a card number
-    r"|\b\d{6}\s*-\s*[1-4]\d{6}\b",  # a Korean resident number
+    rf"(?:비밀\s*번호|패스워드|비번|암호){_IS}[\x21-\x7e]{{3,}}"
+    r"|(?:비밀\s*번호|패스워드|비번|암호)\s*[:=]\s*\S+"
+    r"|\b(?:password|passwd|passcode|pw|pin)\b\s*(?:는|은|:|=|is\b)\s*\S+"
+    r"|\b(?:password|passwd|passcode|pw|pin)\s+(?=\S*\d)\S{3,}"
+    rf"|(?<![가-힣])핀(?:\s*번호)?{_IS}\d{{3,}}"
+    rf"|(?:인증\s*번호|보안\s*코드|\botp\b|\bcvc\b|\bcvv\b){_IS}\d{{3,}}"
+    r"|(?:api[ _-]?key|api\s*키|토큰|\btoken|\bsecret)\s*(?:는|은|:|=|is\b)\s*[\x21-\x7e]{8,}"
+    r"|\b(?:sk-[\w-]{16,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|AKIA[0-9A-Z]{16}|AIza[\w-]{30,}"
+    r"|xox[abprs]-[\w-]{10,}|eyJ[\w-]{10,}\.[\w-]{10,})"  # keys of well-known services
+    r"|(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)"  # a card number, or a resident number without its dash
+    r"|(?<!\d)\d{6}\s*-\s*[1-8]\d{6}(?!\d)"  # a Korean resident (or foreigner) number
+    r"|(?:계좌|\baccount)\D{0,15}\d[\d -]{7,}\d"  # an account number
+    r"|(?<![\d-])\d{2,6}-\d{2,6}-\d{6,7}(?![\d-])"  # the same without the word (a phone number ends in four)
+    r"|(?:여권|passport)[^A-Za-z\d]{0,15}(?:number\s*(?:is\s*)?)?[A-Z]\d{3}[A-Z\d]\d{4}",
     re.IGNORECASE)
-_LOCK = threading.Lock()
 MAX_TASKS = 200
 MAX_FACT = 300
 
@@ -64,7 +77,7 @@ class Memory:
             raise ValueError("nothing to remember")
         if looks_secret(text):
             raise ValueError("that looks like a password, card or ID number: Triple does not keep those")
-        with _LOCK:
+        with locked(self.path):
             data = self._load()
             for fact in data["facts"]:
                 if fact["text"] == text:
@@ -79,7 +92,7 @@ class Memory:
         return [f for f in self._load()["facts"] if q in f["text"].casefold()]
 
     def forget(self, fact_id: int) -> bool:
-        with _LOCK:
+        with locked(self.path):
             data = self._load()
             kept = [f for f in data["facts"] if f["id"] != int(fact_id)]
             if len(kept) == len(data["facts"]):
@@ -93,7 +106,9 @@ class Memory:
         request = " ".join(str(request).split())[:300]
         if not request or looks_secret(request):
             return
-        with _LOCK:
+        if looks_secret(str(result)):
+            result = ""
+        with locked(self.path):
             data = self._load()
             data["tasks"].append({"at": time.strftime("%Y-%m-%d %H:%M"), "request": request,
                                   "result": " ".join(str(result).split())[:300]})
@@ -106,7 +121,7 @@ class Memory:
         return found[-limit:]
 
     def clear_tasks(self) -> None:
-        with _LOCK:
+        with locked(self.path):
             data = self._load()
             data["tasks"] = []
             self._save(data)

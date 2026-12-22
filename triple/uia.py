@@ -27,6 +27,7 @@ class Element:
     is_password: bool = False
     handle: Any = field(default=None, repr=False, compare=False)
     window: str = field(default="", compare=False)  # the top-level window's title, when asked for
+    own: bool = field(default=False, compare=False)  # Triple's own window (its overlay)
 
     @property
     def center(self) -> tuple[int, int]:
@@ -398,14 +399,30 @@ class WindowsUIA:
     @_com
     def describe_at(self, x: int, y: int) -> Element | None:
         """The element at a screen point, with the title of its window (for learning by being shown)."""
-        control = self.auto.ControlFromPoint(x, y)
+        return self._described(self.auto.ControlFromPoint(x, y))
+
+    @_com
+    def describe_focused(self) -> Element | None:
+        """The element that has the keyboard focus, with the title of its window."""
+        return self._described(self.auto.GetFocusedControl())
+
+    def _described(self, control) -> Element | None:
+        import os
+
         el = self._element(control)
         if el is not None:
             try:
                 el.window = (control.GetTopLevelControl() or control).Name or ""
+                el.own = control.ProcessId == os.getpid()
             except Exception:  # noqa: BLE001 - the element alone is enough
                 pass
         return el
+
+    @_com
+    def foreground_title(self) -> str:
+        """The title of the window in front ("" when there is none)."""
+        control = self.auto.GetForegroundControl()
+        return ((control.GetTopLevelControl() or control).Name or "") if control else ""
 
     @_com
     def value_of(self, element: Element) -> str | None:

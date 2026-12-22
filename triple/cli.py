@@ -416,7 +416,7 @@ def cmd_report(args) -> int:
 
 
 def cmd_schedule(args) -> int:
-    from .schedule import Schedules, cancel_schedule, describe, schedule_task
+    from .schedule import Schedules, cancel_schedule, describe, schedule_task, status
 
     if args.action == "add":
         if not args.when or not args.task:
@@ -434,7 +434,7 @@ def cmd_schedule(args) -> int:
         return 0 if ok else 1
     items = Schedules().all()
     for x in items:
-        print(f"#{x['id']}  {describe(x['when'])}  {'live' if x['live'] else 'preview'}  {x['task']}")
+        print(f"#{x['id']}  {describe(x['when'])}  {status(x)}  {x['task']}")
     if not items:
         print('no schedules: triple schedule add "매일 9시" "메일 정리해줘"')
     return 0

@@ -4,22 +4,24 @@ While learning, Triple records each click with the name of what was clicked (Win
 window, and the place; typing is gathered into one step until a key such as Enter; keys and shortcuts are
 steps of their own. Nothing typed into a password field is kept (the step only says a secret goes there),
 nor anything that looks like a card or ID number. Skills are kept on this PC in
-%APPDATA%\\triple\\skills.json. Replaying presses by name where it can (the window may have moved), clicks
-the place otherwise, and goes through the same safety gate and Esc Esc as anything else.
+%APPDATA%\\triple\\skills.json. Replaying finds what was clicked by its name (the window may have moved), or at
+the old place when the same thing is still there. When neither is so it stops and says which step is next,
+and never clicks blindly. It goes through the same safety gate and Esc Esc as anything else.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import threading
+import re
 import time
 from pathlib import Path
 
 from .config import default_config_path
+from .filelock import locked
 from .memory import looks_secret
+from .uia import looks_like_password
 
-_LOCK = threading.Lock()
 _KEY_NAMES = {"enter": "Return", "return": "Return", "tab": "Tab", "esc": "Escape", "escape": "Escape",
               "delete": "Delete", "up": "Up", "down": "Down", "left": "Left", "right": "Right",
               "home": "Home", "end": "End", "page_up": "Page_Up", "page_down": "Page_Down"}
@@ -46,9 +48,25 @@ class StepBuilder:
             self.steps.append({"action": "type", "secret": True} if private else {"action": "type", "text": text})
         self._typing, self._secret = [], False
 
-    def click(self, x: int, y: int, element=None) -> None:
+    def click(self, x: int, y: int, element=None, button: str = "left") -> None:
         self._flush()
-        step = {"action": "click", "x": int(x), "y": int(y)}
+        self.steps.append(self._place("click", x, y, element, **({} if button == "left" else {"button": button})))
+
+    def scroll(self, x: int, y: int, direction: str, amount: int, element=None) -> None:
+        """Turns of the wheel in one direction are one step."""
+        self._flush()
+        last = self.steps[-1] if self.steps else {}
+        if last.get("action") == "scroll" and last["direction"] == direction and _near(last, x, y, 40):
+            last["amount"] += amount
+            return
+        step = self._place("scroll", x, y, element, direction=direction, amount=amount)
+        for key in ("name", "kind"):  # what is under the pointer while scrolling is by chance
+            step.pop(key, None)
+        self.steps.append(step)
+
+    @staticmethod
+    def _place(action: str, x: int, y: int, element, **more) -> dict:
+        step = {"action": action, "x": int(x), "y": int(y)}
         if element is not None:
             if getattr(element, "name", ""):
                 step["name"] = element.name
@@ -56,7 +74,7 @@ class StepBuilder:
                 step["kind"] = element.kind
             if getattr(element, "window", ""):
                 step["window"] = element.window
-        self.steps.append({k: step[k] for k in ("action", "name", "kind", "window", "x", "y") if k in step})
+        return {k: step[k] for k in ("action", "name", "kind", "window", "x", "y") if k in step} | more
 
     def char(self, ch: str, password: bool = False) -> None:
         if password:
@@ -83,6 +101,10 @@ class StepBuilder:
     def finish(self) -> list[dict]:
         self._flush()
         return list(self.steps)
+
+
+def _near(step: dict, x: int, y: int, within: int) -> bool:
+    return abs(step["x"] - x) <= within and abs(step["y"] - y) <= within
 
 
 def _digits(text: str) -> bool:
@@ -112,7 +134,7 @@ class Skills:
         name = " ".join(name.split())[:80]
         if not name:
             raise ValueError("a skill needs a name")
-        with _LOCK:
+        with locked(self.path):
             items = [x for x in self._load() if x["name"] != name]
             items.append({"name": name, "at": time.strftime("%Y-%m-%d %H:%M"), "steps": steps})
             self._save(items)
@@ -125,7 +147,7 @@ class Skills:
         return next((x for x in self._load() if x["name"].casefold() == want), None)
 
     def remove(self, name: str) -> bool:
-        with _LOCK:
+        with locked(self.path):
             items = self._load()
             kept = [x for x in items if x["name"].casefold() != " ".join(name.split()).casefold()]
             if len(kept) == len(items):
@@ -135,70 +157,202 @@ class Skills:
 
 
 def describe_steps(steps: list[dict]) -> str:
-    lines = []
-    for i, s in enumerate(steps, 1):
-        if s["action"] == "click":
-            what = f"'{s['name']}' ({s.get('kind', '')})" if s.get("name") else "a place"
-            lines.append(f"{i}. click {what} at screen ({s['x']}, {s['y']})" +
-                         (f" in {s['window']}" if s.get("window") else ""))
-        elif s["action"] == "type":
-            lines.append(f"{i}. type " + ("a password or number (ask the user)" if s.get("secret") else repr(s["text"])))
-        else:
-            lines.append(f"{i}. press {s['keys']}")
-    return "\n".join(lines)
+    return "\n".join(f"{i}. {_describe(s)}" for i, s in enumerate(steps, 1))
 
 
-_STOPS = ("Blocked", "Error", "The user", "Dry run")
+def _describe(s: dict) -> str:
+    action = s["action"]
+    where = f" in {s['window']}" if s.get("window") else ""
+    what = f"'{s['name']}' ({s.get('kind', '')})" if s.get("name") else "a place"
+    if action == "click":
+        how = {2: "double-click", 3: "triple-click"}.get(s.get("clicks", 1), "click")
+        button = f"{s['button']}-" if s.get("button") else ""
+        return f"{button}{how} {what} at screen ({s['x']}, {s['y']}){where}"
+    if action == "drag":
+        return f"drag from {what} at screen ({s['x']}, {s['y']}) to ({s['x2']}, {s['y2']}){where}"
+    if action == "scroll":
+        return f"scroll {s['direction']} {s['amount']} at screen ({s['x']}, {s['y']}){where}"
+    if action == "type":
+        return "type " + ("a password or number (ask the user)" if s.get("secret") else repr(s["text"]))
+    if action == "edit":
+        after = f" after {s['after']!r}" if s.get("after") else ""
+        removed = f", in place of {s['removed']!r}" if s.get("removed") else ""
+        return f"in the text of {what}, put {s['text']!r}{after}{removed}"
+    return f"press {s['keys']}"
 
 
-def replay(steps: list[dict], direct) -> str:
-    """Do the steps again through Triple's own tools (safety gate, Esc Esc, the overlay)."""
+_STOPS = ("Blocked", "Error", "The user", "Dry run", "Guide mode", "Stopped", "Background mode")
+
+
+def _app(title: str) -> str:
+    """'주간보고.txt - 메모장' -> '메모장': the part of a window's title that stays when the document changes."""
+    return re.split(r"\s+[-–—]\s+", title.strip())[-1].casefold()
+
+
+def _same_window(a: str, b: str) -> bool:
+    return not a or not b or _app(a) == _app(b)
+
+
+def _find(s: dict, direct):
+    """Where a recorded step's target is now: ("name", None), ("at", (x, y)) or ("", why not)."""
+    want = s.get("window", "")
+    at = direct.what_is_at(s["x"], s["y"])
+    here = at is not None and _same_window(want, at.window)
+    if s.get("name"):
+        if here and at.kind == s.get("kind", at.kind) and (at.name == s["name"] or at.kind == "Document"):
+            return "at", (s["x"], s["y"])  # (a document is named after its title, which changes)
+        if not _same_window(want, direct.window_in_front()):
+            return "", f"the window '{want}' is not in front"
+        spot = direct.place_of(s["name"], s.get("kind", ""))
+        return ("at", spot) if spot else ("", f"'{s['name']}' was not found, or several match")
+    if here and (s["action"] == "scroll" or not at.name) or (at is None and _same_window(want, direct.window_in_front())):
+        return "at", (s["x"], s["y"])
+    return "", f"something else is there now ('{at.name or at.window if at else ''}')"
+
+
+def replay(steps: list[dict], direct, start: int = 1, wait_s: float = 3.0) -> str:
+    """Do the steps again, from step `start`, through Triple's own tools (safety gate, Esc Esc, the overlay).
+    Stops at a step it cannot do for certain and says how to go on."""
     done = []
+    total = len(steps)
+
+    def stop(i: int, resume: bool = False) -> str:
+        more = ""
+        if resume:
+            more = (f": look at the screen and do step {i} yourself"
+                    + (f", then run_skill with start={i + 1} for the rest" if i < total else "")
+                    + ". If it is not clear what to do, ask the user.")
+        return "\n".join(done) + f"\nstopped at step {i}/{total}{more}"
+
     for i, s in enumerate(steps, 1):
-        if s["action"] == "type" and s.get("secret"):
+        if i < start:
+            continue
+        action = s["action"]
+        if s.get("secret"):
             done.append(f"{i}. a password or private number goes here: ask the user, Triple did not keep it")
-            return "\n".join(done) + f"\nstopped at step {i}/{len(steps)}"
-        if s["action"] == "click":
-            result = direct.press_element(s["name"]) if s.get("name") else "No name"
-            if result.startswith(("No ", "More than one", "Accessibility")):
-                result = direct.click(*direct.screen_to_shot(s["x"], s["y"]))
-        elif s["action"] == "type":
+            return stop(i) + (f"; after the user has typed it, run_skill with start={i + 1}" if i < total else "")
+        if action == "edit":
+            done.append(f"{i}. {_describe(s)}")
+            return stop(i, resume=True)
+        if action in ("click", "drag", "scroll"):
+            deadline = time.monotonic() + wait_s
+            while True:  # a window or a menu may still be opening
+                how, spot = _find(s, direct)
+                if how or time.monotonic() > deadline:
+                    break
+                time.sleep(0.3)
+            if not how:
+                done.append(f"{i}. {_describe(s)}: not done, {spot}")
+                return stop(i, resume=True)
+            if action == "click":
+                simple = s.get("name") and not s.get("button") and s.get("clicks", 1) == 1 \
+                    and _same_window(s.get("window", ""), direct.window_in_front())
+                result = direct.press_element(s["name"]) if simple else "No name"
+                if result.startswith(("No ", "More than one", "Accessibility", "Error")):
+                    result = direct.click(*direct.screen_to_shot(*spot), button=s.get("button", "left"),
+                                          clicks=s.get("clicks", 1))
+            elif action == "drag":
+                x2, y2 = s["x2"] + spot[0] - s["x"], s["y2"] + spot[1] - s["y"]
+                result = direct.drag(*direct.screen_to_shot(*spot), *direct.screen_to_shot(x2, y2))
+            else:
+                result = direct.scroll(*direct.screen_to_shot(*spot), direction=s["direction"], amount=s["amount"])
+        elif action == "type":
             result = direct.type_text(s["text"])
         else:
             result = direct.press_key(s["keys"])
-        done.append(f"{i}. {s['action']}: {result}")
+        done.append(f"{i}. {action}: {result}")
         if result.startswith(_STOPS):
-            return "\n".join(done) + f"\nstopped at step {i}/{len(steps)}"
-        if s["action"] in ("click", "key"):
+            return stop(i)
+        if action != "type":
             direct.settle()
-    return "\n".join(done) + f"\ndone: {len(steps)}/{len(steps)} steps"
+    return "\n".join(done) + f"\ndone: {total}/{total} steps"
+
+
+# Keys that only move about in a text or change it: what the field ends up holding already has their effect.
+_EDITING = {"backspace", "delete", "left", "right", "up", "down", "home", "end", "page_up", "page_down"}
+_EDITING_SHORTCUTS = {"ctrl+a", "ctrl+v", "ctrl+x", "ctrl+z", "ctrl+y"}
+
+
+def _edits(keys: str) -> bool:
+    keys = keys.lower()
+    return keys in _EDITING_SHORTCUTS or keys.split("+")[-1] in _EDITING and "alt" not in keys
 
 
 class LiveRecorder:
-    """Watches the user while Triple learns. The keyboard and mouse hooks call on_click, on_char and on_key.
+    """Watches the user while Triple learns. The keyboard and mouse hooks call on_click, on_release, on_scroll,
+    on_char and on_key, in order, on one thread.
 
     What a text field ends up holding is read from the field itself when the user leaves it (a click
-    elsewhere, Tab, the end): Korean typed through the IME never reaches a keyboard hook as characters, and
-    at the moment a key is pressed the window has not yet taken the keys before it. Line breaks typed with
-    Enter are part of that text; in a one-line field Enter stays a key after the text (it submits).
-    Ctrl+Alt+S ends learning."""
+    elsewhere, Tab, a shortcut, the end): Korean typed through the IME never reaches a keyboard hook as
+    characters, and at the moment a key is pressed the window has not yet taken the keys before it. Line
+    breaks typed with Enter are part of that text; in a one-line field Enter stays a key after the text (it
+    submits). When the user goes on typing after Tab or a shortcut, the field is the one that has the focus,
+    so a password reached with Tab is known as one. Ctrl+Alt+S ends learning."""
 
     STOP = "ctrl+alt+s"
     _TYPED = ("Edit", "Document", "ComboBox")
+    DOUBLE_S = 0.5  # Windows' own default for a double-click
+    DRAG_PX = 8
 
-    def __init__(self, uia, on_stop=lambda: None) -> None:
+    def __init__(self, uia, on_stop=lambda: None, pause: float = 0.0) -> None:
         self.uia, self._on_stop = uia, on_stop
+        self.pause = pause  # seconds given to the window to take a key before its field is read
         self.builder = StepBuilder()
         self._field = None  # (element, its value when the user went into it, where its steps start)
+        self._chars = 0  # characters the keyboard hook saw in this field
+        self._known = False  # the element that has the focus has been looked up
+        self._secret = False  # what is typed now is a password, or it is not known not to be one
+        self._pressed = None  # the click step of the mouse button that is down, or was last
+        self._pressed_at = None
+        self._ended = False
+        self._look = False  # the focus may have moved by itself (Enter in a sign-in page)
+        self._last_char = 0.0
+
+    # text fields -------------------------------------------------------------------------------
+    def _enter(self, element) -> None:
+        self._known, self._chars, self._field = True, 0, None
+        self._secret = element is not None and looks_like_password(element)
+        if element is None or getattr(element, "kind", "") not in self._TYPED:
+            return
+        try:
+            before = "" if self._secret else self.uia.value_of(element) or ""
+        except Exception:  # noqa: BLE001
+            return
+        self._field = (element, before, len(self.builder.steps))
+
+    def _enter_focused(self) -> None:
+        """Typing goes on without a click first: into whatever has the focus."""
+        find = getattr(self.uia, "describe_focused", None)
+        if find is None:
+            self._known = True
+            return
+        try:
+            element = find()
+        except Exception:  # noqa: BLE001
+            element = None
+        self._enter(element)
+        self._secret = self._secret or element is None  # not known: it could be a password, so it is not kept
+
+    def _check_password(self) -> None:
+        """Pages move the focus by themselves, from the name to the password for one."""
+        if self._secret or not hasattr(self.uia, "describe_focused"):
+            return
+        try:
+            element = self.uia.describe_focused()
+        except Exception:  # noqa: BLE001 - as it was
+            return
+        if element is not None and looks_like_password(element):
+            self._leave_field()
+            self._enter(element)
 
     def _leave_field(self) -> None:
-        if self._field is None:
-            return
-        element, before, mark = self._field
-        self._field = None
+        field, self._field, self._known, self._secret = self._field, None, False, False
         b = self.builder
         b._flush()
-        if getattr(element, "is_password", False):
+        if field is None:
+            return
+        element, before, mark = field
+        if looks_like_password(element):
             return  # what was typed is already a secret step
         try:
             after = self.uia.value_of(element)
@@ -206,48 +360,146 @@ class LiveRecorder:
             after = None
         if after is None:
             return
-        added = after[len(before):] if before and after.startswith(before) else after
-        text = added.replace("\r\n", "\n").replace("\r", "\n")
-        multiline = "\n" in text
-        if multiline:
-            text = text.lstrip("\n") if not before else text
+        before, after = (v.replace("\r\n", "\n").replace("\r", "\n") for v in (before, after))
         in_field = b.steps[mark:]
         enters = [s for s in in_field if s == {"action": "key", "keys": "Return"}]
-        others = [s for s in in_field if s["action"] == "key" and s not in enters]
-        typed = []
-        if text:
-            typed = [{"action": "type", "secret": True} if looks_secret(text) or _digits(text)
-                     else {"action": "type", "text": text}]
-        b.steps[mark:] = others + typed + ([] if multiline else enters)
+        others = [s for s in in_field if s["action"] == "key" and s not in enters and not _edits(s["keys"])]
+        pasted = [s for s in in_field if s == {"action": "key", "keys": "ctrl+v"}]
+        if pasted and not self._chars:  # only pasted: what the clipboard holds then, not what it held today
+            b.steps[mark:] = [s for s in in_field if s["action"] == "key"]
+            return
+        wrote, multiline = _written(before, after, element)
+        b.steps[mark:] = wrote + ([] if multiline else enters) + others
 
-    def on_click(self, x: int, y: int) -> None:
-        self._leave_field()
+    # the mouse ---------------------------------------------------------------------------------
+    def _at(self, x: int, y: int):
         try:
-            element = self.uia.describe_at(x, y)
-        except Exception:  # noqa: BLE001 - the place alone still replays
-            element = None
-        self.builder.click(x, y, element)
-        if element is not None and getattr(element, "kind", "") in self._TYPED:
-            try:
-                self._field = (element, self.uia.value_of(element) or "", len(self.builder.steps))
-            except Exception:  # noqa: BLE001
-                self._field = None
+            return self.uia.describe_at(x, y)
+        except Exception:  # noqa: BLE001 - the place alone can still be replayed
+            return None
 
+    def on_click(self, x: int, y: int, button: str = "left", at: float | None = None) -> None:
+        if self._ended:
+            return
+        last, before = self._pressed, self._pressed_at
+        self._pressed_at = at
+        if (last is not None and button == "left" and at is not None and before is not None
+                and at - before <= self.DOUBLE_S and self.builder.steps and self.builder.steps[-1] is last
+                and not self.builder._typing and _near(last, x, y, 4) and last.get("clicks", 1) < 3):
+            last["clicks"] = last.get("clicks", 1) + 1
+            return
+        self._leave_field()
+        element = self._at(x, y)
+        self._pressed = None
+        if getattr(element, "own", False):  # Triple's own window is not part of the task
+            return
+        self.builder.click(x, y, element, button)
+        if button == "left":
+            self._pressed = self.builder.steps[-1]
+            self._enter(element)
+        if self._field is None and not self._secret:
+            self._known = False  # a button can open a dialog with a field of its own
+
+    def on_release(self, x: int, y: int) -> None:
+        """The left button came up: somewhere else than it went down, it was a drag."""
+        step = self._pressed
+        if self._ended or step is None or step["action"] != "click" or _near(step, x, y, self.DRAG_PX):
+            return
+        step.pop("clicks", None)
+        step.update(action="drag", x2=int(x), y2=int(y))
+
+    def on_scroll(self, x: int, y: int, dx: int, dy: int) -> None:
+        if self._ended or not (dx or dy):
+            return
+        direction = ("up" if dy > 0 else "down") if dy else ("right" if dx > 0 else "left")
+        last = self.builder.steps[-1] if self.builder.steps else {}
+        element = None
+        if not (last.get("action") == "scroll" and last["direction"] == direction and _near(last, x, y, 40)):
+            self._leave_field()
+            element = self._at(x, y)
+            if getattr(element, "own", False):
+                return
+        self.builder.scroll(x, y, direction, abs(int(dy or dx)), element)
+
+    # the keyboard ------------------------------------------------------------------------------
     def on_char(self, ch: str) -> None:
-        password = bool(self._field and getattr(self._field[0], "is_password", False))
-        self.builder.char(ch, password=password)
+        if self._ended:
+            return
+        now = time.monotonic()
+        if not self._known:
+            self._enter_focused()
+        elif self._look or now - self._last_char > 0.7:
+            self._check_password()
+        self._look, self._last_char = False, now
+        self._chars += 1
+        self.builder.char(ch, password=self._secret)
 
     def on_key(self, name: str) -> None:
-        if name.lower() == self.STOP:
+        if self._ended:
+            return
+        low = name.lower()
+        if low == self.STOP:
+            self._wait()
+            self._leave_field()
+            self._ended = True
             self._on_stop()
             return
-        if name.lower() == "tab":
-            self._leave_field()
+        if low == "space":
+            self.on_char(" ")
+            return
+        if low in ("tab", "shift+tab", "esc") or ("ctrl" in low or "alt" in low or "super" in low) and not _edits(low) \
+                and low not in ("ctrl+c", "ctrl+b", "ctrl+i", "ctrl+u"):
+            self._wait()
+            self._leave_field()  # the key can move the focus: a dialog, the next field
+        elif low == "enter":
+            self._look = True
+            self._known = self._known and self._field is not None
+        elif not self._known and _edits(low):
+            self._enter_focused()
         self.builder.key(name)
+
+    def _wait(self) -> None:
+        if self.pause:
+            time.sleep(self.pause)
 
     def finish(self) -> list[dict]:
         self._leave_field()
         return self.builder.finish()
+
+
+def _written(before: str, after: str, element) -> tuple[list[dict], bool]:
+    """The steps that turn a field's text `before` into `after`, and whether what was written has lines."""
+    if before == after:
+        return [], False
+    head = len(os.path.commonprefix([before, after]))
+    tail = len(os.path.commonprefix([before[head:][::-1], after[head:][::-1]]))
+    text, removed = after[head:len(after) - tail], before[head:len(before) - tail]
+    if not before:
+        text = after.lstrip("\n") if "\n" in after else after
+    keys = []
+    if before and not removed and not tail:
+        keys = ["ctrl+End"]  # added at the end
+    elif before and not removed and not head:
+        keys = ["ctrl+Home"]
+    elif before and not head and not tail:
+        keys, text = ["ctrl+a"], after  # all of it replaced
+        if not after:
+            keys = ["ctrl+a", "Delete"]
+    multiline = "\n" in text
+    if looks_secret(text) or _digits(text) or looks_secret(after) and not looks_secret(before):
+        return [{"action": "type", "secret": True}], multiline
+    if before and not keys:  # in the middle: the next text will differ, so Claude puts it in, not a blind replay
+        near = before[max(0, head - 30):head]
+        step = {"action": "edit", "text": text}
+        if near and not looks_secret(near) and not _digits(near):
+            step["after"] = near
+        if removed and not looks_secret(removed) and not _digits(removed):
+            step["removed"] = removed[:200]
+        for key in ("name", "kind", "window"):
+            if getattr(element, key, ""):
+                step[key] = getattr(element, key)
+        return [step], multiline
+    return [{"action": "key", "keys": k} for k in keys] + ([{"action": "type", "text": text}] if text else []), multiline
 
 
 _MODIFIER_KEYS = {"ctrl", "ctrl_l", "ctrl_r", "alt", "alt_l", "alt_r", "alt_gr", "shift", "shift_l", "shift_r",
@@ -257,7 +509,7 @@ _MODIFIER_KEYS = {"ctrl", "ctrl_l", "ctrl_r", "alt", "alt_l", "alt_r", "alt_gr",
 def key_event(char: str | None, vk: int | None, special: str | None, mods: set[str]):
     """One key from the hook: ("char", "a"), ("key", "ctrl+s") or None for a modifier alone. With Ctrl or
     Alt held, Windows hands over a control character, so the letter comes from the virtual-key code."""
-    held = [m for m in ("ctrl", "alt") if m in mods]
+    held = [name for m, name in (("ctrl", "ctrl"), ("alt", "alt"), ("cmd", "super")) if m in mods]
     if special is not None:
         if special in _MODIFIER_KEYS:
             return None
@@ -270,36 +522,62 @@ def key_event(char: str | None, vk: int | None, special: str | None, mods: set[s
 
 
 def hook(recorder: "LiveRecorder"):
-    """Start the Windows (pynput) mouse and keyboard hooks for a recorder; returns a function that stops them."""
+    """Start the Windows (pynput) mouse and keyboard hooks for a recorder; returns a function that stops them.
+
+    Windows drops a hook that answers slowly, and asking an app what is under the pointer can be slow. So one
+    thread of its own does that, in order; a click waits for it only briefly, to have the window as it was
+    before the click reached it."""
+    from concurrent.futures import ThreadPoolExecutor
+
     from pynput import keyboard, mouse
 
     mods: set[str] = set()
+    alone = [False]  # the Windows key went down and nothing else since: it opens Start when it comes up
+    worker = ThreadPoolExecutor(1, thread_name_prefix="triple-learn")
+
+    def later(fn, *args, wait: float = 0.0) -> None:
+        try:
+            job = worker.submit(fn, *args)
+            if wait:
+                job.result(wait)
+        except Exception:  # noqa: BLE001 - slow (it goes on in its thread), failed or stopped: never hold up the PC
+            pass
 
     def on_click(x, y, button, pressed):
-        if pressed and button == mouse.Button.left:
-            recorder.on_click(int(x), int(y))
+        if pressed and button in (mouse.Button.left, mouse.Button.right, mouse.Button.middle):
+            later(recorder.on_click, int(x), int(y), button.name, time.monotonic(), wait=0.2)
+        elif not pressed and button == mouse.Button.left:
+            later(recorder.on_release, int(x), int(y))
+
+    def on_scroll(x, y, dx, dy):
+        later(recorder.on_scroll, int(x), int(y), int(dx), int(dy))
 
     def base(name: str) -> str:
         return {"ctrl_l": "ctrl", "ctrl_r": "ctrl", "alt_l": "alt", "alt_r": "alt", "alt_gr": "alt",
-                "shift_l": "shift", "shift_r": "shift"}.get(name, name)
+                "shift_l": "shift", "shift_r": "shift", "cmd_l": "cmd", "cmd_r": "cmd"}.get(name, name)
 
     def on_press(key):
         special = getattr(key, "name", None)
         if special in _MODIFIER_KEYS:
+            alone[0] = base(special) == "cmd"
             mods.add(base(special))
             return
+        alone[0] = False
         event = key_event(getattr(key, "char", None), getattr(key, "vk", None), special, mods)
         if event is None:
             return
         kind, value = event
-        recorder.on_char(value) if kind == "char" else recorder.on_key(value)
+        later(recorder.on_char if kind == "char" else recorder.on_key, value)
 
     def on_release(key):
         special = getattr(key, "name", None)
         if special in _MODIFIER_KEYS:
             mods.discard(base(special))
+            if base(special) == "cmd" and alone[0]:
+                alone[0] = False
+                later(recorder.on_key, "super")
 
-    m = mouse.Listener(on_click=on_click)
+    m = mouse.Listener(on_click=on_click, on_scroll=on_scroll)
     k = keyboard.Listener(on_press=on_press, on_release=on_release)
     m.start()
     k.start()
@@ -307,5 +585,7 @@ def hook(recorder: "LiveRecorder"):
     def stop() -> None:
         m.stop()
         k.stop()
+        later(lambda: None, wait=5.0)  # what was done just before is still being looked at
+        worker.shutdown(wait=False)
 
     return stop
