@@ -6,25 +6,26 @@ reads it, changes it and writes it back while holding `<file>.lock`, so none los
 
 from __future__ import annotations
 
-import sys
 import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
+
+try:
+    import msvcrt
+except ImportError:  # not Windows
+    msvcrt = None
+    import fcntl
 
 _THREADS = threading.RLock()
 
 
 def _try_lock(f) -> bool:
     try:
-        if sys.platform == "win32":
-            import msvcrt
-
+        if msvcrt is not None:
             f.seek(0)
             msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
         else:
-            import fcntl
-
             fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         return True
     except OSError:
@@ -32,14 +33,10 @@ def _try_lock(f) -> bool:
 
 
 def _unlock(f) -> None:
-    if sys.platform == "win32":
-        import msvcrt
-
+    if msvcrt is not None:
         f.seek(0)
         msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
     else:
-        import fcntl
-
         fcntl.flock(f.fileno(), fcntl.LOCK_UN)
 
 
