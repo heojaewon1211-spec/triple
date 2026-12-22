@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.1
 
 - **`/triple` finds Triple by itself.** Triple notes the Python it runs on in `%APPDATA%\triple\python.txt`, so
   `/triple` (and `/triple-voice`, `/triple-live`) uses that `.venv` from any folder without asking, and looks
