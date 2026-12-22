@@ -345,6 +345,6 @@ test('설정 opens the settings file through Triple', async ($, on) => {
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await ui.press({ key: 'settings' })
   await settle()
-  expect(runs.some(argv => argv.includes('triple') && argv[argv.length - 1] === 'config')).toBe(true)
+  expect(runs.some(argv => argv.includes('triple') && argv.includes('config') && argv[argv.length - 1] === '--detach')).toBe(true)
   await ui.unmount()
 })

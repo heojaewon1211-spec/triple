@@ -562,6 +562,117 @@ def check_tray_and_autostart() -> None:
     report("start with Windows (Run key on, then back)", on and autostart.is_on() == was, autostart.command())
 
 
+def notepad_field_center() -> tuple[int, int]:
+    import uiautomation as auto
+
+    win = auto.WindowControl(searchDepth=1, ClassName="Notepad")
+    for ctrl in (win.EditControl(searchDepth=6), win.DocumentControl(searchDepth=6)):
+        if ctrl.Exists(1):
+            r = ctrl.BoundingRectangle
+            return (r.left + r.right) // 2, (r.top + r.bottom) // 2
+    raise RuntimeError("Notepad's text control was not found")
+
+
+async def drive_learning() -> None:
+    from mcp import ClientSession
+    from mcp.client.stdio import StdioServerParameters, stdio_client
+    from pynput.keyboard import Controller as Keys, Key
+    from pynput.mouse import Button, Controller as Mouse
+
+    subprocess.run(["taskkill", "/IM", "notepad.exe", "/F"], capture_output=True)
+    proc = subprocess.Popen(["notepad.exe"])
+    time.sleep(2.5)
+    bring_to_front("Notepad")
+    params = StdioServerParameters(command=sys.executable, args=["-m", "triple", "mcp", "--live"],
+                                   env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    try:
+        async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+            await session.initialize()
+            res = await session.call_tool("start_learning", {"name": "점검 배우기"})
+            report("learn: start watching the user", "Learning" in text_of(res), text_of(res)[:80])
+            time.sleep(1)
+            mouse, keys = Mouse(), Keys()
+            mouse.position = notepad_field_center()  # the "user" does the task with the real mouse and keyboard
+            mouse.click(Button.left)
+            time.sleep(0.5)
+            keys.type("learned by watching")
+            keys.tap(Key.enter)
+            time.sleep(0.3)
+            keys.type("second line")
+            time.sleep(0.3)
+            with keys.pressed(Key.ctrl, Key.alt):
+                keys.tap("s")
+            res = await session.call_tool("wait_learning", {"timeout": 10})
+            got = text_of(res)
+            report("learn: Ctrl+Alt+S saves what the user did", "Saved" in got and "learned by watching" in got
+                   and "second line" in got, got.replace("\n", " | ")[:220])
+        subprocess.run(["taskkill", "/IM", "notepad.exe", "/F"], capture_output=True)
+        proc = subprocess.Popen(["notepad.exe"])
+        time.sleep(2.5)
+        bring_to_front("Notepad")
+        async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+            await session.initialize()
+            want = "learned by watching\nsecond line"
+            before = notepad_text().replace("\r\n", "\n").replace("\r", "\n").count(want)  # Notepad may restore text
+            res = await session.call_tool("run_skill", {"name": "점검 배우기"})
+            time.sleep(1)
+            text = notepad_text().replace("\r\n", "\n").replace("\r", "\n")
+            report("learn: run_skill does it again in a new window", text.count(want) > before,
+                   f"{text!r} | {text_of(res).splitlines()[-1][:80] if text_of(res) else ''}")
+            await session.call_tool("forget_skill", {"name": "점검 배우기"})
+    finally:
+        subprocess.run(["taskkill", "/IM", "notepad.exe", "/F"], capture_output=True)
+
+
+@guarded("learning by being shown (real mouse and keyboard)")
+def check_learning() -> None:
+    asyncio.run(drive_learning())
+
+
+@guarded("settings window")
+def check_settings_window(shots: Path) -> None:
+    import tkinter as tk
+
+    from triple.settings_window import SettingsWindow
+
+    root = tk.Tk()
+    try:
+        w = SettingsWindow(root)
+        root.geometry("700x540+40+40")
+        for i in range(5):
+            w.tabs.select(i)
+            root.update()
+        w.tabs.select(0)
+        root.update()
+        time.sleep(0.5)
+        root.update()
+        from mss import tools
+
+        from triple.screen import open_mss
+
+        with open_mss() as s:
+            img = s.grab({"left": 40, "top": 40, "width": 700, "height": 540})
+            tools.to_png(img.rgb, img.size, output=str(shots / "settings-window.png"))
+        report("settings window: five tabs and the start-with-Windows switch",
+               len(w.tabs.tabs()) == 5 and w.autostart is not None)
+    finally:
+        root.destroy()
+
+
+@guarded("scheduled tasks (Windows Task Scheduler)")
+def check_schedule() -> None:
+    from triple.schedule import Schedules, cancel_schedule, run_powershell, schedule_task
+
+    said = schedule_task("평일 오전 8시 30분", "점검용 예약: 아무것도 하지 않음")
+    sid = int(re.search(r"#(\d+)", said).group(1))
+    r = run_powershell(f"(Get-ScheduledTask -TaskName 'Triple {sid}' -TaskPath '\\Triple\\').Triggers[0].DaysOfWeek")
+    report("schedule: registered with Task Scheduler", r.returncode == 0 and r.stdout.strip() != "",
+           f"{said} | days {r.stdout.strip()}")
+    cancel_schedule(sid)
+    r = run_powershell(f"Get-ScheduledTask -TaskName 'Triple {sid}' -TaskPath '\\Triple\\' -ErrorAction SilentlyContinue")
+    report("schedule: cancelled and gone", r.stdout.strip() == "" and Schedules().get(sid) is None)
+
+
 @guarded("CLI")
 def check_cli() -> None:
     from triple.logs import log_path
@@ -606,6 +717,9 @@ def main() -> int:
     check_hotkeys()
     check_bridge()
     check_tray_and_autostart()
+    check_schedule()
+    check_settings_window(shots)
+    check_learning()
     check_cli()
     failed = [r for r in RESULTS if not r[1] and r[2]]
     notes = [r for r in RESULTS if not r[1] and not r[2]]

@@ -115,10 +115,10 @@ async function openSettings($: $T) {
     return
   }
   try {
-    const r = await $.process.run(runPy(one, '-m', 'triple', 'config'), { cwd: one.cwd, timeoutMs: 20000 })
-    await update($, note, () => (r.exitCode === 0 ? '설정 파일을 열었어요. 저장한 뒤 라이브를 껐다 켜세요.' : '설정 파일을 열지 못했어요.'))
+    const r = await $.process.run(runPy(one, '-m', 'triple', 'config', '--detach'), { cwd: one.cwd, timeoutMs: 20000 })
+    await update($, note, () => (r.exitCode === 0 ? '설정 창을 열었어요. 저장한 뒤 라이브를 껐다 켜세요.' : '설정 창을 열지 못했어요.'))
   } catch {
-    await update($, note, () => '설정 파일을 열지 못했어요.')
+    await update($, note, () => '설정 창을 열지 못했어요.')
   }
 }
 

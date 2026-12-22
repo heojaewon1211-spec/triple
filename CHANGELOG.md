@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.3.0
+
+Everything Skydive does, plus four things it does not.
+
+- **Learning by being shown.** Say "트리플, 보여줄게 배워" and do the task once; Ctrl+Alt+S ends it. Triple
+  records each click with the name and window of what was clicked (so it still works when the window
+  moves), the text each field ended up holding (Korean through the IME included), and keys and shortcuts.
+  "트리플, 주간 보고 해줘" does it again. Nothing typed into a password field is kept, nor anything that looks
+  like a card, account or ID number; replay stops there and asks you. On a real Windows desktop it learned
+  a Notepad task from real mouse and keyboard input and did it again in a new window.
+- **Scheduled tasks.** "매일 9시에 받은 메일 정리해줘", "평일 오전 8시 30분", "매주 월, 수, 금", "내일 15:00",
+  "12월 24일 오후 3시". Registered with Windows Task Scheduler (tested on a real Windows desktop) and run on
+  your Claude plan. A preview unless you say to really do it; even then, sending, deleting or buying still
+  needs a click. When it finishes you get a Windows notification. Also `triple schedule add/list/remove`.
+- **Memory, on this PC only.** "트리플, 앞으로 메일은 지메일로 해" is kept in `%APPDATA%\triple\memory.json`.
+  Claude gets it at the start, so later requests can be short. Your recent 200 requests are kept too, for
+  "아까 그거 다시 해줘". Passwords, card and ID numbers are refused.
+- **A settings window** in place of Notepad: switches for the common settings, your memory (add and
+  delete), schedules (add and remove), learned tasks and history. Comments in `config.toml` are kept;
+  `triple config --file` still opens the file.
+- MCP tools: `remember`, `recall`, `forget`, `note_task`, `past_tasks`, `schedule_task`, `list_schedules`,
+  `cancel_schedule`, `start_learning`, `wait_learning`, `stop_learning`, `run_skill`, `list_skills` and
+  `forget_skill` (40 in all).
+- Fixed: a tool that may return the screen promised text only, and the MCP library refused its answer
+  (found on Windows, now caught by a test).
+
 ## 0.2.4
 
 - **Watching the screen like video** (Claude reads pictures, not video, so this is the closest it can

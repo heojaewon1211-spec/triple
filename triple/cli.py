@@ -186,8 +186,13 @@ def cmd_voice(args) -> int:
 
     from .duplex import worker_prompt
 
-    prompt = prompt_file("prompt.txt", worker_prompt(cfg.live) if cfg.voice_duplex
+    from .memory import Memory
+
+    remembered = Memory().summary()
+    remembered = f"\n\n{remembered}" if remembered else ""
+    prompt = prompt_file("prompt.txt", (worker_prompt(cfg.live) if cfg.voice_duplex
                          else VOICE_PROMPT + ("\nMode: LIVE." if cfg.live else "\nMode: DRY RUN: nothing really runs."))
+                         + remembered)
     worker_model = cfg.duplex_worker_model if cfg.voice_duplex else cfg.voice_claude_model
     worker_effort = cfg.duplex_worker_effort if cfg.voice_duplex else cfg.voice_effort
     # A private working folder: no project CLAUDE.md, hooks or settings, and no other conversation to resume.
@@ -195,7 +200,7 @@ def cmd_voice(args) -> int:
                                                              model=worker_model, effort=worker_effort), cwd=work)
     talker = None
     if cfg.voice_duplex:  # a second, tool-free session that only talks
-        talk_prompt = prompt_file("talker.txt", TALKER_PROMPT)
+        talk_prompt = prompt_file("talker.txt", TALKER_PROMPT + remembered)
         talk_dir = os.path.join(work, "talker")
         os.makedirs(talk_dir, exist_ok=True)
         talker = ClaudeSession(lambda resume_id: claude_command(None, resume_id, talk_prompt, claude=claude,
@@ -321,7 +326,6 @@ def cmd_voice(args) -> int:
     leave = threading.Event()
     tray = None
     if cfg.tray and sys.platform == "win32":
-        from .config import open_config
         from .tray import start_tray
 
         def run_check() -> None:
@@ -333,7 +337,7 @@ def cmd_voice(args) -> int:
         from . import autostart
 
         tray = start_tray(is_live=lambda: bool(loop.live), set_live=loop.set_live,
-                          open_settings=lambda: open_config(), run_check=run_check, quit=leave.set,
+                          open_settings=open_settings_window, run_check=run_check, quit=leave.set,
                           starts_with_windows=autostart.is_on,
                           set_starts_with_windows=lambda on: autostart.set_on(on, live=cfg.live))
     shown_live = bool(loop.live)
@@ -411,15 +415,67 @@ def cmd_report(args) -> int:
     return 0
 
 
+def cmd_schedule(args) -> int:
+    from .schedule import Schedules, cancel_schedule, describe, schedule_task
+
+    if args.action == "add":
+        if not args.when or not args.task:
+            print('usage: triple schedule add "매일 9시" "메일 정리해줘" [--live]')
+            return 2
+        try:
+            print(schedule_task(args.when, " ".join(args.task), live=args.live))
+        except (ValueError, RuntimeError) as exc:
+            print(f"[triple] {exc}")
+            return 1
+        return 0
+    if args.action == "remove":
+        ok = args.when and args.when.isdigit() and cancel_schedule(int(args.when))
+        print(f"removed #{args.when}" if ok else f"no schedule #{args.when}")
+        return 0 if ok else 1
+    items = Schedules().all()
+    for x in items:
+        print(f"#{x['id']}  {describe(x['when'])}  {'live' if x['live'] else 'preview'}  {x['task']}")
+    if not items:
+        print('no schedules: triple schedule add "매일 9시" "메일 정리해줘"')
+    return 0
+
+
+def cmd_scheduled(args) -> int:
+    from .schedule import run_scheduled
+
+    return 0 if run_scheduled(args.id) is not None else 1
+
+
+def open_settings_window() -> None:
+    """The settings window in its own process (the voice process has the overlay's Tk already)."""
+    import subprocess
+
+    exe = Path(sys.executable)
+    w = exe.with_name("pythonw.exe")
+    subprocess.Popen([str(w if w.exists() else exe), "-m", "triple", "config"],
+                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
 def cmd_config(args) -> int:
     from .config import open_config
 
     if args.path:
         print(default_config_path())
         return 0
-    path = open_config()
-    print(f"[triple] settings: {path} (restart Triple after saving)")
-    return 0
+    if getattr(args, "detach", False):
+        open_settings_window()
+        return 0
+    if getattr(args, "file", False):
+        path = open_config()
+        print(f"[triple] settings: {path} (restart Triple after saving)")
+        return 0
+    try:
+        from .settings_window import open_window
+    except ImportError:  # Python without tkinter: the file
+        path = open_config()
+        print(f"[triple] settings: {path} (restart Triple after saving)")
+        return 0
+    return open_window()
 
 
 def cmd_doctor(args) -> int:
@@ -569,13 +625,26 @@ def main(argv: list[str] | None = None) -> int:
     p_auto.add_argument("--live", action="store_true", help="start acting (default: preview)")
     p_auto.set_defaults(fn=cmd_autostart)
 
+    p_sch = sub.add_parser("schedule", help='run a task by itself at a time: add "매일 9시" "메일 정리해줘", list, remove N')
+    p_sch.add_argument("action", nargs="?", choices=["add", "list", "remove"], default="list")
+    p_sch.add_argument("when", nargs="?", help='when (add): "매일 9시", "평일 오전 8시 30분", "내일 15:00"; the number (remove)')
+    p_sch.add_argument("task", nargs="*", help="what to do (add)")
+    p_sch.add_argument("--live", action="store_true", help="really act (default: preview)")
+    p_sch.set_defaults(fn=cmd_schedule)
+
+    p_run = sub.add_parser("scheduled", help="run schedule N now (Windows Task Scheduler calls this)")
+    p_run.add_argument("id", type=int)
+    p_run.set_defaults(fn=cmd_scheduled)
+
     p_rep = sub.add_parser("report", help="one file with the check, speeds, settings and log, to share when asking for help")
     p_rep.add_argument("--no-open", action="store_true", help="do not open it in Notepad")
     p_rep.add_argument("--no-bench", action="store_true", help="leave out the speed test (it loads the speech model)")
     p_rep.set_defaults(fn=cmd_report)
 
-    p_cfg = sub.add_parser("config", help="open the settings file (made with every setting explained, all off)")
+    p_cfg = sub.add_parser("config", help="open the settings window (memory, schedules, learned tasks, history too)")
     p_cfg.add_argument("--path", action="store_true", help="only print where the settings file is")
+    p_cfg.add_argument("--file", action="store_true", help="open the settings file itself (every setting explained)")
+    p_cfg.add_argument("--detach", action="store_true", help="open the window in its own process and return at once")
     p_cfg.set_defaults(fn=cmd_config)
 
     p_doc = sub.add_parser("doctor", help="check this machine")
@@ -585,7 +654,7 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     name = getattr(args.fn, "__name__", "")
-    if name in ("cmd_voice", "cmd_mcp", "cmd_bridge", "cmd_daemon", "cmd_run"):
+    if name in ("cmd_voice", "cmd_mcp", "cmd_bridge", "cmd_daemon", "cmd_run", "cmd_scheduled"):
         from .logs import start_log
 
         start_log(name[4:])  # what it says on the console also goes to the log file

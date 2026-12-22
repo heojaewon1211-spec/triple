@@ -19,3 +19,18 @@ def test_the_new_tools_are_listed():
     server = create_server(Config())
     names = {t.name for t in asyncio.run(server.list_tools())}
     assert {"recent_changes", "wait_until"} <= names
+
+
+def test_tools_that_may_return_a_picture_do_not_promise_only_text():
+    """run_skill said `-> str` but returns the screen too: the MCP library refused the answer on Windows."""
+    import inspect
+
+    from triple.mcp_server import create_server
+    from triple.config import Config
+
+    src = inspect.getsource(create_server)
+    blocks = src.split("    @server.tool()")[1:]
+    wrong = [b.split("(")[0].split()[-1] for b in blocks
+             if ("with_screen(" in b or "return [" in b) and b.split("\n", 2)[1].rstrip().endswith("-> str:")]
+    assert wrong == []
+    assert create_server(Config()) is not None

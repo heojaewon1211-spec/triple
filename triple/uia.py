@@ -26,6 +26,7 @@ class Element:
     rect: Rect
     is_password: bool = False
     handle: Any = field(default=None, repr=False, compare=False)
+    window: str = field(default="", compare=False)  # the top-level window's title, when asked for
 
     @property
     def center(self) -> tuple[int, int]:
@@ -393,6 +394,30 @@ class WindowsUIA:
             return True
         except Exception:  # noqa: BLE001
             return False
+
+    @_com
+    def describe_at(self, x: int, y: int) -> Element | None:
+        """The element at a screen point, with the title of its window (for learning by being shown)."""
+        control = self.auto.ControlFromPoint(x, y)
+        el = self._element(control)
+        if el is not None:
+            try:
+                el.window = (control.GetTopLevelControl() or control).Name or ""
+            except Exception:  # noqa: BLE001 - the element alone is enough
+                pass
+        return el
+
+    @_com
+    def value_of(self, element: Element) -> str | None:
+        """What a text field holds now (None when it cannot be read)."""
+        c = element.handle
+        try:
+            return c.GetValuePattern().Value
+        except Exception:  # noqa: BLE001 - a document: its text instead
+            try:
+                return c.GetTextPattern().DocumentRange.GetText(-1)
+            except Exception:  # noqa: BLE001
+                return None
 
     @_com
     def element_at(self, x: int, y: int) -> Element | None:

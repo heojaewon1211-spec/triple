@@ -80,6 +80,15 @@ def encode_image(img, fmt: str = "jpeg", quality: int = 80) -> "Image":
     return Image(data=buf.getvalue(), format=fmt)
 
 
+def _memory_summary() -> str:
+    try:
+        from .memory import Memory
+
+        return Memory().summary()
+    except Exception:  # noqa: BLE001 - no memory is no reason not to start
+        return ""
+
+
 def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_tools: bool = True):
     if runtime_factory is None:
         from .cli import build_runtime
@@ -113,6 +122,15 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
            if cfg.voice else "")
         + ("triple_run_task runs a whole task with Triple's own Claude API agent instead (needs API credentials)."
            if task_tools else "")
+        + "\nMemory: when the user states something lasting (\"기억해\", \"앞으로는\", a preference, their usual "
+          "app, site or file), call remember with one short sentence; never store passwords or card/ID numbers. "
+          "When a task is done, call note_task once with the request and a few words on the result. "
+        "\nLearning: when the user offers to show you a task (\"보여줄게\", \"배워\", \"가르쳐줄게\"), call start_learning "
+        "with a short name, tell them to do it once and press Ctrl+Alt+S, then call wait_learning. When they ask for "
+        "a learned task by name, run_skill, then look at the screen and fix what differs. list_skills shows them. "
+        "\nScheduling: \"매일 9시에 ...\", \"평일 아침마다 ...\", \"내일 3시에 ...\" -> schedule_task (a preview unless "
+        "they say to really do it); list_schedules, cancel_schedule. "
+        + ("\n" + _memory_summary() if _memory_summary() else "")
     ))
     server._triple_direct = direct  # for tests
 
@@ -212,6 +230,120 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         after. Use it when you already know the next few steps; call confirm on its own first for anything
         consequential."""
         return with_screen(lambda: direct.do_steps(steps))
+
+    # memory -------------------------------------------------------------------------------------
+    @server.tool()
+    def remember(fact: str) -> str:
+        """Keep a lasting fact about the user on this PC, e.g. "메일은 지메일을 쓴다" (one short sentence).
+        Never passwords, card or ID numbers."""
+        from .memory import Memory
+
+        try:
+            return f"remembered (#{Memory().remember(fact)})"
+        except ValueError as exc:
+            return f"Not kept: {exc}"
+
+    @server.tool()
+    def recall(query: str = "") -> str:
+        """What Triple remembers about the user (all, or those containing `query`), with their numbers."""
+        from .memory import Memory
+
+        facts = Memory().facts(query)
+        return "\n".join(f"#{f['id']} {f['text']}" for f in facts) or "Nothing remembered" + (
+            f" about {query!r}." if query else ".")
+
+    @server.tool()
+    def forget(fact_id: int) -> str:
+        """Forget a remembered fact by its number (from recall)."""
+        from .memory import Memory
+
+        return "forgotten" if Memory().forget(fact_id) else f"No fact #{fact_id}."
+
+    @server.tool()
+    def note_task(request: str, result: str = "") -> str:
+        """Record a finished task (what the user asked, and a few words on the result) in Triple's history."""
+        from .memory import Memory
+
+        Memory().note_task(request, result)
+        return "noted"
+
+    @server.tool()
+    def past_tasks(query: str = "", limit: int = 10) -> str:
+        """Tasks done before (most recent last), all or those mentioning `query`: for "아까 그거 다시 해줘"."""
+        from .memory import Memory
+
+        found = Memory().tasks(query, limit=max(1, min(int(limit), 50)))
+        return "\n".join(f"{t['at']}: {t['request']}" + (f" -> {t['result']}" if t["result"] else "")
+                         for t in found) or "No past tasks" + (f" about {query!r}." if query else ".")
+
+    # learning by being shown -------------------------------------------------------------------
+    @server.tool()
+    def start_learning(name: str) -> str:
+        """Watch the user do a task once ("보여줄게", "배워") so it can be done again by name. Tell the user to
+        do it now and press Ctrl+Alt+S when finished, then call stop_learning (or wait_learning)."""
+        return direct.start_learning(name)
+
+    @server.tool()
+    def wait_learning(timeout: float = 120) -> str:
+        """Wait until the user presses Ctrl+Alt+S (at most `timeout` seconds), then save what was learned."""
+        if direct.wait_learning(max(1.0, min(float(timeout), 600.0))):
+            return direct.stop_learning()
+        return "Still learning (the user has not pressed Ctrl+Alt+S yet)."
+
+    @server.tool()
+    def stop_learning() -> str:
+        """Stop watching and save the learned task; returns its steps."""
+        return direct.stop_learning()
+
+    @server.tool()
+    def run_skill(name: str):
+        """Do a learned task again ("아까 배운 주간 보고 해줘"). Look at the screen after; fix what differs."""
+        return with_screen(lambda: direct.run_skill(name))
+
+    @server.tool()
+    def list_skills() -> str:
+        """The tasks Triple has learned, with their steps."""
+        from .learn import Skills, describe_steps
+
+        items = Skills().all()
+        return "\n\n".join(f"{x['name']} ({x['at']}):\n{describe_steps(x['steps'])}" for x in items) or \
+            "Nothing learned yet: start_learning watches the user do a task once."
+
+    @server.tool()
+    def forget_skill(name: str) -> str:
+        """Forget a learned task."""
+        from .learn import Skills
+
+        return "forgotten" if Skills().remove(name) else f"No learned task named {name!r}."
+
+    # scheduled tasks ---------------------------------------------------------------------------
+    @server.tool()
+    def schedule_task(when: str, task: str, live: bool = False) -> str:
+        """Run a task by itself at a time, e.g. when="매일 9시" / "평일 오전 8시 30분" / "내일 15:00", task="받은
+        메일 정리해줘". Registered with Windows Task Scheduler; it runs on the user's Claude plan. A preview
+        unless live=true; even live, consequential steps need a click on the confirmation card."""
+        from .schedule import schedule_task as add
+
+        try:
+            return add(when, task, live=live)
+        except (ValueError, RuntimeError) as exc:
+            return f"Not scheduled: {exc}"
+
+    @server.tool()
+    def list_schedules() -> str:
+        """The scheduled tasks, with their numbers."""
+        from .schedule import Schedules, describe
+
+        items = Schedules().all()
+        return "\n".join(f"#{x['id']} {describe(x['when'])} {'live' if x['live'] else 'preview'}: {x['task']}"
+                         for x in items) or "No scheduled tasks."
+
+    @server.tool()
+    def cancel_schedule(schedule_id: int) -> str:
+        """Remove a scheduled task by its number (from list_schedules)."""
+        from .schedule import cancel_schedule as cancel
+
+        return "cancelled" if cancel(schedule_id) else f"No schedule #{schedule_id}."
 
     @server.tool()
     def recent_changes(seconds: float = 30):

@@ -275,6 +275,12 @@ class Bridge:
                 self._back()
                 return
         self.emit({"event": "heard", "text": request})
+        try:  # the user's request, in Triple's history (on this PC)
+            from .memory import Memory
+
+            Memory().note_task(request)
+        except Exception:  # noqa: BLE001 - history is a convenience
+            pass
         self._back()
 
 
