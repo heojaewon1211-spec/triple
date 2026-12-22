@@ -269,12 +269,16 @@ test('/triple says so when the pane cannot be drawn', async ($, on) => {
 
 test('/triple-voice does not claim to listen without Python, and /triple-python chooses one', async ($, on) => {
   const sent: string[] = []
+  let installed = false
+  runFor = () => (installed ? undefined : { value: { exitCode: 1, stderr: '', stdout: '' } })
   engine(on, [], sent, [], false, [], true) // the bridge stays open, as a real one does
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const none: any = await $.command.run({ command: 'triple-voice', args: '' } as any)
   expect(none.text).toContain('/triple-python')
   expect(sent).toEqual([])
+  installed = true
   const set: any = await $.command.run({ command: 'triple-python', args: '' } as any)
+  runFor = undefined
   expect(set.text).toContain('installed Python')
   const ok: any = await $.command.run({ command: 'triple-voice', args: '' } as any)
   expect(ok.text).toContain('listening')
@@ -347,4 +351,62 @@ test('설정 opens the settings file through Triple', async ($, on) => {
   await settle()
   expect(runs.some(argv => argv.includes('triple') && argv.includes('config') && argv[argv.length - 1] === '--detach')).toBe(true)
   await ui.unmount()
+})
+
+const VENV = 'D:\\내 작업\\triple\\.venv\\Scripts\\python.exe'
+const GONE = 'C:\\old\\.venv\\Scripts\\python.exe'
+const ok = (stdout = '') => ({ value: { exitCode: 0, stderr: '', stdout } })
+const no = { value: { exitCode: 1, stderr: '', stdout: '' } }
+
+test('/triple finds the .venv that ran Triple before, in any folder, without asking', async ($, on) => {
+  runFor = argv => {
+    if (argv[0] === 'cmd') return argv[3]?.includes('python.txt') ? ok(`${GONE}\r\n${VENV}\r\nnot a path\r\n`) : ok('%TRIPLE_PYTHON%')
+    if (argv[0] === GONE || argv[0] === 'py') return no
+    return undefined
+  }
+  try {
+    engine(on, [], [], [], false, [], true)
+    await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+    const from = runs.length
+    const r: any = await $.command.run({ command: 'triple', args: '' } as any)
+    expect(r.text).toContain(VENV)
+    expect(runs.slice(from).some(argv => argv[0] === 'not a path')).toBe(false)
+    const v: any = await $.command.run({ command: 'triple-voice', args: '' } as any)
+    expect(v.text).toContain('listening')
+    await settle()
+    expect(opens[opens.length - 1]?.[0]).toBe(VENV)
+  } finally {
+    runFor = undefined
+  }
+})
+
+test('/triple looks again when the remembered Python is gone', async ($, on) => {
+  runFor = argv => {
+    if (argv[0] === 'py') return no // remembered by the engine, but Triple is no longer there
+    if (argv[0] === 'cmd') return argv[3]?.includes('python.txt') ? ok(`${VENV}\n`) : no
+    return undefined
+  }
+  try {
+    engine(on, [], [], [])
+    await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+    const r: any = await $.command.run({ command: 'triple', args: '' } as any)
+    expect(r.text).toContain(VENV)
+  } finally {
+    runFor = undefined
+  }
+})
+
+test('/triple says so in a cloud session, and when Triple is not installed', async ($, on) => {
+  let cloud = true
+  runFor = argv => (argv[0] === 'uname' && cloud ? ok('Linux\n') : no)
+  try {
+    engine(on, [], [], [], false)
+    await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+    expect(((await $.command.run({ command: 'triple', args: '' } as any)) as any).text).toContain('클라우드')
+    expect(((await $.command.run({ command: 'triple-live', args: '' } as any)) as any).text).toContain('클라우드')
+    cloud = false
+    expect(((await $.command.run({ command: 'triple', args: '' } as any)) as any).text).toContain('찾지 못했어요')
+  } finally {
+    runFor = undefined
+  }
 })

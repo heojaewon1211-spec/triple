@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.1
+
+- **`/triple` finds Triple by itself.** Triple notes the Python it runs on in `%APPDATA%\triple\python.txt`, so
+  `/triple` (and `/triple-voice`, `/triple-live`) uses that `.venv` from any folder without asking, and looks
+  again when it was moved or deleted. Then the MSI's Python, then `py -3`. The plugin's MCP server reads the
+  same list. In a cloud session it says why it cannot work there: Triple needs the PC whose screen it uses.
+- The Windows check knows the old calculator's key names too.
+
 ## 0.3.0
 
 Everything Skydive does, plus four things it does not.

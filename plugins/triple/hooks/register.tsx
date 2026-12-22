@@ -42,8 +42,9 @@ let checking = false // the readiness check has been started
 
 type $T = EngineInterface
 
-// Triple's Python is chosen by the person once (a button in the pane) and remembered: the pane never runs
-// a project's interpreter on its own. Every run is isolated (-I), so the current folder's code is not loaded.
+// Triple's Python is found when the person asks for Triple (/triple, a button) and remembered: a Python that
+// ran Triple before on this PC (a .venv in any folder), the MSI's, or py -3. The open folder's own .venv is
+// used only when chosen. Every run is isolated (-I), so the current folder's code is not loaded.
 type Py = { argv: string[]; cwd?: string }
 let py: Py | undefined
 
@@ -73,6 +74,76 @@ async function msiPython($: $T): Promise<string | undefined> {
   }
 }
 
+// The Pythons that ran Triple on this PC, last used first (triple/where.py writes the list).
+// `cd` takes a path with spaces without quotes, which would not survive the trip through cmd /c.
+async function knownPythons($: $T): Promise<string[]> {
+  try {
+    const r = await $.process.run(['cmd', '/d', '/c', 'cd /d %APPDATA%\\triple&& type python.txt'], { timeoutMs: 10000 })
+    if (r.exitCode !== 0) return []
+    return r.stdout.split(/\r?\n/).map(s => s.trim()).filter(s => /^[A-Za-z]:\\.*python[^\\]*\.exe$/i.test(s))
+  } catch {
+    return []
+  }
+}
+
+async function hasTriple($: $T, one: Py): Promise<boolean> {
+  try {
+    const r = await $.process.run(runPy(one, '-c', 'import triple'), { cwd: one.cwd, timeoutMs: 20000 })
+    return r.exitCode === 0
+  } catch {
+    return false
+  }
+}
+
+// A cloud session runs on a Linux machine: Triple there could not see or touch the person's screen.
+async function notWindows($: $T): Promise<boolean> {
+  try {
+    const r = await $.process.run(['uname', '-s'], { timeoutMs: 10000 })
+    return r.exitCode === 0 && /^(Linux|Darwin)/.test(r.stdout.trim())
+  } catch {
+    return false
+  }
+}
+
+const CLOUD = '이 세션은 내 Windows PC가 아니라 클라우드(또는 다른 컴퓨터)에서 돌고 있어서 Triple이 내 화면을 볼 수 없어요. 새 세션을 만들 때 "로컬(Local)"을 고르고 /triple을 다시 하세요.'
+const NOT_FOUND = '이 PC에서 Triple을 찾지 못했어요. 설치 프로그램(MSI)이나 Setup-Venv.cmd로 설치한 뒤 다시 /triple을 하세요.'
+
+// Find Triple without asking. The remembered Python is checked too: its .venv may have been moved or deleted.
+let finding: Promise<string> | undefined
+function autoPython($: $T): Promise<string> {
+  finding ??= findAuto($).finally(() => {
+    finding = undefined
+  })
+  return finding
+}
+
+// '' when a Python is ready, else what to tell the person.
+async function findAuto($: $T): Promise<string> {
+  const before = await findPython($)
+  if (before && (await hasTriple($, before))) return ''
+  const paths = await knownPythons($)
+  const msi = await msiPython($)
+  if (msi) paths.push(msi)
+  for (const one of [...paths.map((path): Py => ({ argv: [path] })), { argv: ['py', '-3'] }]) {
+    if (await hasTriple($, one)) {
+      await usePython($, one)
+      return ''
+    }
+  }
+  const why = (await notWindows($)) ? CLOUD : NOT_FOUND
+  await update($, note, () => why)
+  return why
+}
+
+async function usePython($: $T, one: Py) {
+  py = one
+  await $.store.set('python', JSON.stringify(one))
+  await update($, note, () => '')
+  checking = false
+  await checkReadiness($)
+  await readMode($)
+}
+
 async function choosePython($: $T, which: 'venv' | 'system'): Promise<boolean> {
   const env = await $.process.hookEnv()
   const root = env.CLAUDE_PROJECT_DIR ?? ''
@@ -82,14 +153,9 @@ async function choosePython($: $T, which: 'venv' | 'system'): Promise<boolean> {
     : [...(msi ? [{ argv: [msi] }] : []), { argv: ['py', '-3'] }]
   let one: Py | undefined
   for (const option of options) {
-    try {
-      const r = await $.process.run(runPy(option, '-c', 'import triple'), { cwd: option.cwd, timeoutMs: 20000 })
-      if (r.exitCode === 0) {
-        one = option
-        break
-      }
-    } catch {
-      // the next one
+    if (await hasTriple($, option)) {
+      one = option
+      break
     }
   }
   if (!one) {
@@ -98,12 +164,7 @@ async function choosePython($: $T, which: 'venv' | 'system'): Promise<boolean> {
       : '설치된 Python에 Triple이 없어요. Triple 설치 프로그램(MSI)을 설치하거나 py -3에 설치하세요.'))
     return false
   }
-  py = one
-  await $.store.set('python', JSON.stringify(one))
-  await update($, note, () => '')
-  checking = false
-  await checkReadiness($)
-  await readMode($)
+  await usePython($, one)
   return true
 }
 
@@ -231,10 +292,7 @@ async function onBridge($: $T, line: string) {
 // The 🎙 button: a small popup listens for one sentence, shows it, sends it to the chat as the user's own
 // words, and closes. Escape closes it at any time.
 async function voiceCommand($: $T): Promise<boolean> {
-  if (!(await findPython($))) {
-    await update($, note, () => '먼저 Triple이 쓸 Python을 고르세요 (/triple-python).')
-    return false
-  }
+  if (!(await findPython($)) && (await autoPython($))) return false
   await update($, heard, () => '')
   await update($, popup, () => true)
   await update($, state, () => 'listening')
@@ -363,25 +421,30 @@ export const register: Register = on => {
     // Say what really happened: a pane can be open but undrawn (no surface that seats panes, a narrow window).
     const r = await $.ui.open({ id: PANE, title: 'Triple', placement: 'widget' }).catch(
       (err: unknown) => ({ isPlaced: false as const, reason: String(err) }))
-    if (r.isPlaced) return { text: 'Triple pane opened.' }
+    const missing = await autoPython($)
+    if (r.isPlaced) return { text: missing ? `Triple pane opened, but: ${missing}` : `Triple pane opened (Python: ${(py?.argv ?? []).join(' ')}).` }
     const one = await findPython($)
     return {
       text: [
         `Triple pane is open but not drawn here: ${'reason' in r ? r.reason : 'no surface places it'}.`,
         'Panes show in the desktop app (Code tab) and in a wide terminal; try /triple again after widening the window.',
-        `Python: ${one ? one.argv.join(' ') : 'not chosen yet'}; live ${(await read($, live)) ? 'on' : 'off'}; mode ${await read($, mode)}.`,
+        `Python: ${missing || (one ? one.argv.join(' ') : 'not chosen yet')}; live ${(await read($, live)) ? 'on' : 'off'}; mode ${await read($, mode)}.`,
         'Meanwhile these work from the prompt: /triple-voice, /triple-live, /triple-fast, /triple-mode.',
       ].join('\n'),
     }
   })
   on('command.run', { command: 'triple-live' }, async $ => {
     const on2 = !(await read($, live))
+    if (on2 && !(await findPython($))) {
+      const missing = await autoPython($)
+      if (missing) return { text: missing }
+    }
     await setLive($, on2)
     return { text: on2 ? 'Triple live listening is on: say "트리플, ...".' : 'Triple live listening is off.' }
   })
   on('command.run', { command: 'triple-voice' }, async $ => {
     if (!(await voiceCommand($))) {
-      return { text: 'Triple has no Python yet: run /triple-python (or /triple-python venv for this folder\'s .venv) first.' }
+      return { text: `${await read($, note)} (/triple-python venv: this folder's .venv)` }
     }
     return { text: 'Triple is listening for one request.' }
   })
@@ -542,7 +605,8 @@ export const register: Register = on => {
 
         {!chosen && (
           <Box gap="sm">
-            <Text color={C.paused}>Triple이 쓸 Python을 고르세요</Text>
+            <Text color={C.paused}>Triple이 설치된 곳</Text>
+            <Button key="py-auto" onPress={() => autoPython($)}>자동으로 찾기</Button>
             <Button key="py-venv" onPress={() => choosePython($, 'venv')}>이 폴더의 .venv</Button>
             <Button key="py-system" onPress={() => choosePython($, 'system')}>설치된 Python</Button>
           </Box>

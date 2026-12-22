@@ -7,3 +7,11 @@ def _private_memory(tmp_path, monkeypatch):
     import triple.memory as memory
 
     monkeypatch.setattr(memory, "memory_path", lambda: tmp_path / "memory.json")
+
+
+@pytest.fixture(autouse=True)
+def _private_pythons(tmp_path, monkeypatch):
+    """Nor to the list of Pythons that have Triple (%APPDATA%\\triple\\python.txt)."""
+    import triple.where as where
+
+    monkeypatch.setattr(where, "pythons_path", lambda: tmp_path / "python.txt")

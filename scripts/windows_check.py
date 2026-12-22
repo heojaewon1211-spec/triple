@@ -485,11 +485,33 @@ async def drive_apps(shots: Path) -> None:
         calc = auto.WindowControl(searchDepth=1, Name="Calculator")
         if calc.Exists(5):
             calc.SetActive()
-            for name in ("Seven", "Plus", "Eight", "Equals"):
+            said = []
+            classic = calc.ClassName == "CalcFrame"  # Windows Server: the old calculator names its keys "7", "Add"
+            for name in ("7", "Add", "8", "Equals") if classic else ("Seven", "Plus", "Eight", "Equals"):
                 res = await call("press_element", {"text": name})
-            result = calc.TextControl(AutomationId="CalculatorResults")
-            shown = result.Name if result.Exists(3) else ""
-            report("Calculator: press buttons by name", "15" in shown, shown[:40], required=False)
+                said.append(f"{name}: {text_of(res).splitlines()[0][:70] if text_of(res) else '(no text)'}")
+                time.sleep(0.3)
+            shown = ""
+            if classic:
+                for control, _d in auto.WalkControl(calc, includeTop=False, maxDepth=12):
+                    if control.ControlTypeName == "TextControl" and control.AutomationId in ("150", "158"):
+                        try:
+                            value = control.GetLegacyIAccessiblePattern().Value or ""
+                        except Exception:  # noqa: BLE001 - the name alone
+                            value = ""
+                        shown += f" {control.Name} {value}"
+                shown = shown.strip()
+            else:
+                result = calc.TextControl(AutomationId="CalculatorResults")
+                shown = result.Name if result.Exists(3) else ""
+            if "15" not in shown:  # say why: what each press answered, and what the window holds
+                front = auto.GetForegroundControl()
+                print(f"    calc window {calc.ClassName!r}; front {front.ClassName!r} {front.Name!r}", flush=True)
+                print(f"    presses: {said}; shown: {shown!r}", flush=True)
+                for control, _d in auto.WalkControl(calc, includeTop=False, maxDepth=12):
+                    if control.ControlTypeName in ("TextControl", "ButtonControl"):
+                        print(f"      {control.ControlTypeName} id={control.AutomationId!r} name={control.Name!r}", flush=True)
+            report("Calculator: press buttons by name", "15" in shown, shown[:40] or " | ".join(said)[:200], required=False)
             await shot("8-calculator.png")
             subprocess.run(["taskkill", "/f", "/im", "CalculatorApp.exe"], capture_output=True)
         else:
@@ -629,6 +651,19 @@ def check_learning() -> None:
     asyncio.run(drive_learning())
 
 
+@guarded("/triple finds the Python that has Triple")
+def check_where(shots: Path) -> None:
+    from triple.where import remember_python
+
+    base = (shots / "내 폴더 with space").resolve()  # a user name can have both
+    remember_python(sys.executable, base / "triple" / "python.txt")
+    # the very command the Claude app pane runs (plugins/triple/hooks/register.tsx)
+    r = subprocess.run(["cmd", "/d", "/c", "cd /d %APPDATA%\\triple&& type python.txt"], capture_output=True,
+                       env={**os.environ, "APPDATA": str(base)}, timeout=30)
+    said = r.stdout.decode("utf-8", "replace").strip()
+    report("/triple reads where Triple is installed", said.lower() == sys.executable.lower(), said[:120])
+
+
 @guarded("settings window")
 def check_settings_window(shots: Path) -> None:
     import tkinter as tk
@@ -719,6 +754,7 @@ def main() -> int:
     check_tray_and_autostart()
     check_schedule()
     check_settings_window(shots)
+    check_where(shots)
     check_learning()
     check_cli()
     failed = [r for r in RESULTS if not r[1] and r[2]]

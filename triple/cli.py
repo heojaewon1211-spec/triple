@@ -654,6 +654,9 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     name = getattr(args.fn, "__name__", "")
+    from .where import remember_python
+
+    remember_python()  # so /triple in the Claude app finds this install by itself
     if name in ("cmd_voice", "cmd_mcp", "cmd_bridge", "cmd_daemon", "cmd_run", "cmd_scheduled"):
         from .logs import start_log
 
