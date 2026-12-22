@@ -261,3 +261,47 @@ def open_config(path: Path | None = None, opener=_open_in_editor) -> Path:
         path.write_text(_commented(settings_template()), encoding="utf-8")
     opener(path)
     return path
+
+
+def _toml_value(value) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return repr(value)
+    if isinstance(value, str):
+        return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
+    raise ValueError(f"cannot save {value!r} from the settings window")
+
+
+def save_settings(values: dict, path: Path | None = None) -> Path:
+    """Change settings in config.toml in place (the settings window): a line `key = ...` or `# key = ...` gets
+    the new value and keeps its comment; others go above the first [table]. Checked before it is written."""
+    import re
+
+    path = Path(path) if path else default_config_path()
+    known = {f.name for f in fields(Config)}
+    bad = sorted(set(values) - known)
+    if bad:
+        raise ValueError(f"unknown settings: {', '.join(bad)}")
+    old = path.read_text(encoding="utf-8") if path.exists() else _commented(settings_template())
+    lines = old.splitlines()
+    table = next((i for i, line in enumerate(lines) if line.strip().startswith("[")), len(lines))
+    for key, value in values.items():
+        new = f"{key} = {_toml_value(value)}"
+        pattern = re.compile(rf"^#?\s*{re.escape(key)}\s*=\s*(\"(?:[^\"\\\\]|\\\\.)*\"|[^#]*?)(\s*#.*)?$")
+        for i, line in enumerate(lines[:table]):
+            m = pattern.match(line.strip())
+            if m:
+                comment = m.group(2) or ""
+                lines[i] = new + comment
+                break
+        else:
+            lines.insert(table, new)
+            table += 1
+    text = "\n".join(lines) + "\n"
+    data = tomllib.loads(text)  # raises on broken TOML
+    cfg = replace(Config(), **{k: v for k, v in data.items() if k in known and k not in ("shortcuts", "allowed_apps")})
+    validate(cfg)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path

@@ -326,7 +326,6 @@ def cmd_voice(args) -> int:
     leave = threading.Event()
     tray = None
     if cfg.tray and sys.platform == "win32":
-        from .config import open_config
         from .tray import start_tray
 
         def run_check() -> None:
@@ -338,7 +337,7 @@ def cmd_voice(args) -> int:
         from . import autostart
 
         tray = start_tray(is_live=lambda: bool(loop.live), set_live=loop.set_live,
-                          open_settings=lambda: open_config(), run_check=run_check, quit=leave.set,
+                          open_settings=open_settings_window, run_check=run_check, quit=leave.set,
                           starts_with_windows=autostart.is_on,
                           set_starts_with_windows=lambda on: autostart.set_on(on, live=cfg.live))
     shown_live = bool(loop.live)
@@ -447,15 +446,33 @@ def cmd_scheduled(args) -> int:
     return 0 if run_scheduled(args.id) is not None else 1
 
 
+def open_settings_window() -> None:
+    """The settings window in its own process (the voice process has the overlay's Tk already)."""
+    import subprocess
+
+    exe = Path(sys.executable)
+    w = exe.with_name("pythonw.exe")
+    subprocess.Popen([str(w if w.exists() else exe), "-m", "triple", "config"],
+                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
 def cmd_config(args) -> int:
     from .config import open_config
 
     if args.path:
         print(default_config_path())
         return 0
-    path = open_config()
-    print(f"[triple] settings: {path} (restart Triple after saving)")
-    return 0
+    if getattr(args, "file", False):
+        path = open_config()
+        print(f"[triple] settings: {path} (restart Triple after saving)")
+        return 0
+    try:
+        from .settings_window import open_window
+    except ImportError:  # Python without tkinter: the file
+        path = open_config()
+        print(f"[triple] settings: {path} (restart Triple after saving)")
+        return 0
+    return open_window()
 
 
 def cmd_doctor(args) -> int:
@@ -621,8 +638,9 @@ def main(argv: list[str] | None = None) -> int:
     p_rep.add_argument("--no-bench", action="store_true", help="leave out the speed test (it loads the speech model)")
     p_rep.set_defaults(fn=cmd_report)
 
-    p_cfg = sub.add_parser("config", help="open the settings file (made with every setting explained, all off)")
+    p_cfg = sub.add_parser("config", help="open the settings window (memory, schedules, learned tasks, history too)")
     p_cfg.add_argument("--path", action="store_true", help="only print where the settings file is")
+    p_cfg.add_argument("--file", action="store_true", help="open the settings file itself (every setting explained)")
     p_cfg.set_defaults(fn=cmd_config)
 
     p_doc = sub.add_parser("doctor", help="check this machine")

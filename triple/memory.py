@@ -105,6 +105,12 @@ class Memory:
         found = [t for t in self._load()["tasks"] if q in t["request"].casefold() or q in t["result"].casefold()]
         return found[-limit:]
 
+    def clear_tasks(self) -> None:
+        with _LOCK:
+            data = self._load()
+            data["tasks"] = []
+            self._save(data)
+
     # for Claude --------------------------------------------------------------------------------
     def summary(self, max_facts: int = 30, max_tasks: int = 8) -> str:
         data = self._load()
