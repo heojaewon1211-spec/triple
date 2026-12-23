@@ -136,6 +136,14 @@ class MaskedScreen:
 _COM = threading.local()
 
 
+def _at_once(act, *args):
+    """The uiautomation package sleeps half a second after every press; Triple watches the screen instead."""
+    try:
+        return act(*args, waitTime=0)
+    except TypeError:  # a version, or a stand-in, without that argument
+        return act(*args)
+
+
 class _Later:
     """A control made only when it is used: most of a window's elements are only looked at."""
 
@@ -212,7 +220,8 @@ class WindowsUIA:
                 if len(out) >= limit:
                     break
             return out
-        except Exception:  # noqa: BLE001 - walk instead
+        except Exception as exc:  # noqa: BLE001 - walk instead
+            self.last_quick_error = f"{type(exc).__name__}: {exc}"
             return None
 
     @_com
@@ -319,7 +328,7 @@ class WindowsUIA:
                     try:
                         p = item.GetPattern(pid)
                         if p is not None:
-                            getattr(p, act)()
+                            _at_once(getattr(p, act))
                     except Exception:  # noqa: BLE001 - already realized, or not scrollable
                         pass
                 el = self._element(item)
@@ -335,7 +344,7 @@ class WindowsUIA:
                     try:
                         p = item.GetPattern(auto.PatternId.VirtualizedItemPattern)
                         if p is not None:
-                            p.Realize()
+                            _at_once(p.Realize)
                     except Exception:  # noqa: BLE001 - already realized
                         pass
                     el = self._element(item)
@@ -347,7 +356,7 @@ class WindowsUIA:
                 try:
                     p = found[0].handle.GetPattern(auto.PatternId.ScrollItemPattern)
                     if p is not None:
-                        p.ScrollIntoView()
+                        _at_once(p.ScrollIntoView)
                         el = self._element(found[0].handle)
                         if el is not None:
                             found = [el]
@@ -439,7 +448,7 @@ class WindowsUIA:
     @_com
     def set_value(self, element: Element, text: str) -> bool:
         try:
-            element.handle.GetValuePattern().SetValue(text)
+            _at_once(element.handle.GetValuePattern().SetValue, text)
             return True
         except Exception:  # noqa: BLE001
             return False
@@ -497,7 +506,7 @@ class WindowsUIA:
             try:
                 p = getattr(c, pattern)()
                 if p is not None:
-                    getattr(p, action)()
+                    _at_once(getattr(p, action))
                     return True
             except Exception:  # noqa: BLE001 - try the next pattern
                 continue

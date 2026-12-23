@@ -33,6 +33,10 @@ def _check_params(name: str, params: dict) -> str | None:
     return None
 
 
+def _within(inner, outer) -> bool:
+    return (outer[0] <= inner[0] and outer[1] <= inner[1] and inner[2] <= outer[2] and inner[3] <= outer[3])
+
+
 STOPPED = ("The user pressed Esc twice to stop. Stop now: do not take further actions, "
            "and ask the user what to do next.")
 
@@ -464,6 +468,11 @@ class DirectTools:
         fitting = [e for e in hits if e.kind in kinds] or hits
         exact = [e for e in fitting if e.name.strip().casefold() == text.strip().casefold()]
         pool = exact or fitting
+        if len(pool) > 1 and len({e.name for e in pool}) == 1:
+            # One field seen twice: "File name:" is a combo box with an edit of the same name inside it.
+            inner = [e for e in pool if e.kind == "Edit"]
+            if len(inner) == 1 and all(_within(inner[0].rect, e.rect) for e in pool):
+                pool = inner
         if len(pool) == 1:
             return pool[0], []
         return None, [f"{e.name} ({e.kind})" for e in pool[:8]]

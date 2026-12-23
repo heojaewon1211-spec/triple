@@ -409,3 +409,26 @@ def test_the_map_keeps_ways_not_secrets(tmp_path):
     assert not any("설정" in w for w in m.ways("app.exe"))
     (tmp_path / "m.json").write_text("broken")
     assert m.ways("app.exe") == []
+
+
+def test_one_field_seen_twice_is_one_field(desk):
+    t, uia, _, _ = desk(E("파일 이름:", "ComboBox", (0, 0, 200, 30)), E("파일 이름:", "Edit", (5, 5, 150, 25)))
+    assert t.type_into("파일 이름:", "점검") == "typed into 파일 이름:"
+    uia.elements.append(E("파일 이름:", "Edit", (0, 90, 200, 120)))
+    assert t.type_into("파일 이름:", "점검").startswith("More than one")
+
+
+def test_a_press_does_not_sleep_after_it():
+    from triple.uia import WindowsUIA
+
+    slept = []
+
+    class Pattern:
+        def Invoke(self, waitTime=0.5):
+            slept.append(waitTime)
+
+    class Handle:
+        def GetInvokePattern(self):
+            return Pattern()
+
+    assert WindowsUIA(auto=object()).invoke(E("x", handle=Handle())) and slept == [0]

@@ -176,7 +176,12 @@ def run(out: str) -> int:
     time.sleep(3)
     front_now = in_front("CabinetWClass")
     card.job("큰 창에서 찾기 (탐색기, 보이는 것)", None, lambda: front_now and ok(t.find_element("Name")))
-    card.job("큰 창에서 찾기 (목록 아래 notepad.exe)", None, lambda: front_now and ok(t.find_element("notepad.exe")))
+    t0 = time.perf_counter()
+    found = t.uia.elements_in_foreground()
+    print(f"  ({len(found)} elements in {(time.perf_counter() - t0) * 1000:.0f} ms; "
+          f"{getattr(t.uia, 'last_quick_error', 'no error')})")
+    # Explorer may hide the .exe
+    card.job("큰 창에서 찾기 (목록 아래 notepad)", None, lambda: front_now and ok(t.find_element("notepad")))
     for w in windows_of("CabinetWClass"):
         w.GetWindowPattern().Close()
 
@@ -193,7 +198,10 @@ def run(out: str) -> int:
             (base / f"a{i:02}.txt").write_text(str(i))
 
     def renamed():
-        return all((base / f"b{i:02}.txt").exists() for i in range(n))
+        return count() == n
+
+    def count():  # b00.txt, or b00.txt.txt when Explorer hides the .txt being typed
+        return sum(any((base / f"b{i:02}.txt{x}").exists() for x in ("", ".txt")) for i in range(n))
 
     if new:
         def rename():
@@ -207,7 +215,6 @@ def run(out: str) -> int:
             wait_for(lambda: in_front("CabinetWClass"), 10)
             time.sleep(2)
             t.press_key("Home")
-            t.press_key("ctrl+space")
 
         def rename():  # F2, the name, Tab goes on to the next file: the quickest way by keyboard
             steps = [{"action": "press_key", "keys": "F2"}]
@@ -216,7 +223,7 @@ def run(out: str) -> int:
                           {"action": "press_key", "keys": "Tab" if i < n - 1 else "Return"}]
             for i in range(0, len(steps), 20):
                 t.do_steps(steps[i:i + 20])
-            return wait_for(renamed, 3) or f"{sum((base / f'b{i:02}.txt').exists() for i in range(n))} of {n} renamed"
+            return wait_for(renamed, 3) or f"{count()} of {n} renamed"
 
         def shut():
             for w in windows_of("CabinetWClass"):
