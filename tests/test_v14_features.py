@@ -1,0 +1,232 @@
+"""1.4 part 2: records and going on, blanks, offers, "~하면", the phone, windows behind the user's own."""
+import pytest
+
+from triple import apps, phone, watchfor
+from triple.learn import Skills, fill
+from triple.memory import Memory
+from triple.schedule import Schedules, describe, register_script, run_scheduled, schedule_task
+from triple.steps import StepLog
+from triple.watchfor import FileWatch, TextWatch, parse_watch, wait_and_run
+
+from test_fast_paths import E, desk, home  # noqa: F401 - fixtures
+
+
+# the record -------------------------------------------------------------------------------------------
+def test_steps_are_recorded_without_the_text(desk):
+    t, _, _, _ = desk(E("저장"))
+    t.type_text("비밀 이야기")
+    t.press_element("저장")
+    t.press_element("없는 것")
+    rows = t.steplog.all()[-3:]
+    assert [r["action"] for r in rows] == ["type_text", "press_element", "press_element"]
+    assert rows[0]["what"] == "(6자)" and [r["ok"] for r in rows] == [True, True, False]
+    assert "비밀 이야기" not in t.steplog.path.read_text(encoding="utf-8")
+    assert "do not do it again" in t.steplog.recent()
+
+
+def test_a_dry_run_is_not_recorded(desk):
+    t, _, _, _ = desk(live=False)
+    before = len(t.steplog.all())
+    t.click(1, 1)
+    assert len(t.steplog.all()) == before
+
+
+def test_the_record_stays_small_and_survives_a_broken_line(tmp_path, monkeypatch):
+    import triple.steps as steps
+
+    monkeypatch.setattr(steps, "TRIM_AT", 2000)
+    monkeypatch.setattr(steps, "KEEP", 5)
+    log = StepLog(tmp_path / "s.jsonl")
+    for i in range(60):
+        log.add("click", str(i), "OK")
+    assert len(log.all()) < 30 and log.all()[-1]["what"] == "59"
+    with open(log.path, "a", encoding="utf-8") as f:
+        f.write("{broken\n")
+    assert log.all()[-1]["what"] == "59"
+
+
+def test_undo_only_what_can_be_undone(desk):
+    t, uia, ex, _ = desk(E("제목", "Edit"), E("저장", rect=(200, 0, 300, 30)))
+    t.type_text("안녕")
+    assert "the typed text: OK" == t.undo_last() and ex.calls[-1] == ("key", {"text": "BackSpace", "repeat": 2})
+    assert t.undo_last().startswith("The last step cannot")
+    t.type_text("안녕")
+    uia.title = "다른 창"
+    assert "Error" in t.undo_last()
+    uia.value_of = lambda e: "옛 제목"
+    t.type_into("제목", "새 제목")
+    assert t.undo_last().endswith("OK") and uia.invoked[-1] == ("제목", "옛 제목")
+    t.type_text("안녕\n")
+    assert t.undo_last().startswith("The last step cannot")
+    t.type_text("안녕")
+    t.press_element("저장")
+    assert t.undo_last().startswith("The last step cannot")  # not the typing before the press
+
+
+def test_an_expected_result_that_does_not_come_stops_the_steps(desk, monkeypatch):
+    t, uia, ex, _ = desk(E("저장"))
+    monkeypatch.setattr(t, "_expected", lambda text: text == "저장됨")
+    said = t.do_steps([{"action": "press_element", "text": "저장", "expect": "저장됨"},
+                       {"action": "press_element", "text": "저장", "expect": "보냄"}, {"action": "press_key", "keys": "Tab"}])
+    assert "'보냄' did not come up" in said and "steps 3-3 were not done" in said and ex.calls == []
+
+
+# blanks -----------------------------------------------------------------------------------------------
+def test_a_learned_task_with_a_blank(desk):
+    Skills().save("주간 보고", [{"action": "type", "text": "12월 16일 보고"}, {"action": "key", "keys": "Return"}])
+    assert Skills().set_blank("주간 보고", "12월 16일", "날짜") == 1 and Skills().set_blank("주간 보고", "없음", "x") == 0
+    skill = Skills().get("주간 보고")
+    assert fill(skill, {"날짜": "오늘"})[0]["text"] == "오늘 보고"
+    t, _, ex, _ = desk()
+    assert "날짜" in t.run_skill("주간 보고") and ex.calls == []
+    t.run_skill("주간 보고", values={"날짜": "12월 23일"})
+    assert ex.calls[0] == ("type", {"text": "12월 23일 보고"})
+    from triple.reflex import Reflex
+
+    assert Reflex(t, (0, 0))("주간 보고 해줘") is None  # Claude asks for the date
+
+
+# memory -----------------------------------------------------------------------------------------------
+def test_facts_closest_to_the_task(tmp_path):
+    m = Memory(tmp_path / "m.json")
+    for f in ("메일은 지메일을 쓴다", "보고서는 바탕화면에 저장한다", "커피를 좋아한다"):
+        m.remember(f)
+    assert m.relevant("보고서 저장해줘")[0]["text"].startswith("보고서")
+    assert m.relevant("xyz") == []
+
+
+def test_a_request_on_three_days_is_offered_three_times(tmp_path):
+    import json
+
+    m = Memory(tmp_path / "m.json")
+    tasks = [{"at": f"2026-12-{d} 09:00", "request": r, "result": ""} for d, r in
+             ((20, "메일 정리해줘"), (20, "날씨 알려줘"), (20, "날씨 알려줘"), (21, "메일 정리 해줘."), (22, "메일 정리해줘"))]
+    m.path.write_text(json.dumps({"facts": [], "tasks": tasks}), encoding="utf-8")
+    assert m.suggestion(["메일 정리해줘"]) == ""  # already scheduled
+    assert [m.suggestion() for _ in range(4)] == ["메일 정리해줘"] * 3 + [""]
+
+
+# "~하면 해줘" ---------------------------------------------------------------------------------------------
+def test_conditions_are_understood_or_refused(home):
+    w = parse_watch("다운로드 폴더에 PDF가 생기면", home)
+    assert w["folder"].endswith("Downloads") and w["endings"] == [".pdf"] and "생기면" in describe(w)
+    assert parse_watch("다운로드에 새 사진이 들어오면", home)["endings"][0] == ".jpg"
+    assert parse_watch("화면에 '완료'가 뜨면")["text"] == "완료" and parse_watch("화면에 설치 완료라고 나오면")["text"] == "설치 완료"
+    assert parse_watch("매일 9시") is None
+    for bad in ("비가 오면", "다운로드에 꽃이 생기면", "없는곳에 파일이 생기면", "화면에 a가 뜨면"):
+        with pytest.raises(ValueError):
+            parse_watch(bad, home)
+
+
+def test_a_new_file_counts_once_it_is_whole(home):
+    d = home / "Downloads"
+    w = FileWatch(parse_watch("다운로드에 PDF가 생기면", home))
+    assert w.look() == ""
+    (d / "new.pdf.crdownload").write_text("x")
+    (d / "new.pdf").write_text("x")
+    assert w.look() == ""
+    (d / "new.pdf").write_text("xx")
+    assert w.look() == "" and w.look() == "new.pdf" and w.look() == ""
+
+
+def test_text_counts_when_there_is_more_of_it_than_before():
+    seen = ["완료 목록"]
+    w = TextWatch({"text": "완료"}, lambda: seen)
+    assert not w.look()
+    seen.append("설치 완 료")
+    assert w.look() and not w.look()
+
+
+def test_waiting_ends_with_the_schedule_and_does_not_run_away(home):
+    store = Schedules(home / "s.json")
+    store._save([{"id": 1, "when": {"kind": "watch", "what": "file"}, "task": "정리", "live": False}])
+
+    class Always:
+        def look(self):
+            return "x.pdf"
+
+        def again(self):
+            pass
+
+    turns = []
+
+    def sleep(_):
+        turns.append(1)
+        if len(turns) > 50:
+            store.remove(1)
+
+    assert wait_and_run(1, store, lambda item, what: None, watch=Always(), sleep=sleep, clock=lambda: 0.0) \
+        == watchfor.MAX_RUNS_AN_HOUR
+
+
+def test_only_telling_asks_nobody_and_is_done_once(home):
+    store, said, ran = Schedules(home / "s.json"), [], []
+    runner = lambda script: ran.append(script) or type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})  # noqa: E731
+    schedule_task("화면에 '완료'가 뜨면", "알려줘", runner=runner, store=store)
+    assert "IgnoreNew" in ran[0] and "-Hours 0" in ran[0]
+    run_scheduled(1, store=store, notify=said.append, runner=runner, home=home, what="완료",
+                  session_factory=lambda *a: pytest.fail("Claude is not needed"))
+    assert said == ["화면에 '완료' 떴어요."] and store.all() == []
+    assert "-Hours 2" in register_script(1, {"kind": "daily", "time": "09:00"})
+
+
+# the phone ----------------------------------------------------------------------------------------------
+def test_the_phone_is_off_until_paired_and_gets_no_secrets():
+    calls = []
+
+    def call(token, method, **params):
+        calls.append((method, params))
+        return {"result": [{"message": {"chat": {"id": 7, "type": "private", "first_name": "나"}}}]}
+
+    assert phone.send("끝", call) is False and calls == []
+    with pytest.raises(ValueError):
+        phone.set_up("아무거나", call)
+    assert phone.set_up("123456789:" + "A" * 35, call) == "나" and phone.is_on()
+    calls.clear()
+    phone.send("비밀번호: hunter2", call)
+    assert "hunter2" not in str(calls) and calls[0][1]["chat_id"] == 7
+    phone.turn_off()
+    assert not phone.is_on()
+
+
+def test_an_error_never_shows_the_key(monkeypatch):
+    token = "123456789:" + "A" * 35
+    monkeypatch.setattr(phone.urllib.request, "urlopen", lambda *a, **k: (_ for _ in ()).throw(OSError(token)))
+    with pytest.raises(RuntimeError) as err:
+        phone._call(token, "getUpdates")
+    assert token not in str(err.value) and err.value.__suppress_context__
+
+
+# windows --------------------------------------------------------------------------------------------------
+@pytest.fixture
+def two(desk, monkeypatch):
+    import triple.screen
+
+    monkeypatch.setattr(apps, "visible_windows", lambda: {11: "보고서 - Word", 22: "메모장"})
+    monkeypatch.setattr(apps, "window_center", lambda h: (100, 100) if h == 11 else (2500, 100))
+    monkeypatch.setattr(apps, "bring_forward", lambda h: True)
+    monkeypatch.setattr(triple.screen, "list_monitors", lambda: [
+        {"left": 0, "top": 0, "width": 1920, "height": 1080}, {"left": 1920, "top": 0, "width": 1920, "height": 1080}])
+    return desk
+
+
+def test_a_window_on_another_monitor(two):
+    t, uia, _, _ = two()
+    used = []
+    t._use_monitor = used.append
+    assert "메모장 (monitor 2)" in t.use_window()
+    assert "monitor 2" in t.use_window("메모장") and used == [2]
+    t.use_window("word")
+    assert used == [2] and t.use_window("없음").startswith("No window")
+
+
+def test_background_work_does_not_wait_for_the_user_or_take_the_front(two, tmp_path, monkeypatch):
+    from triple.runtime import write_mode
+
+    t, uia, _, _ = two(E("저장"))
+    monkeypatch.setattr(apps, "bring_forward", lambda h: pytest.fail("the user's window stays in front"))
+    t._mode_file, t._approved = tmp_path / "mode.json", "background"
+    write_mode("background", t._mode_file)
+    assert "behind the user's own" in t.use_window("메모장") and uia.target == 22
+    t.rt.guard.wait_while_user_active = lambda on_pause=None: pytest.fail("waited for the user")
+    assert t.press_element("저장").startswith("pressed")

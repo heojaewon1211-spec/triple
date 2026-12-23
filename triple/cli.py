@@ -440,6 +440,29 @@ def cmd_schedule(args) -> int:
     return 0
 
 
+def cmd_phone(args) -> int:
+    from . import phone
+
+    if args.state == "off":
+        phone.turn_off()
+        print("휴대폰 알림을 껐어요.")
+        return 0
+    if args.state == "test":
+        print("보냈어요." if phone.send("Triple 시험 알림이에요.") else "보내지 못했어요 (triple phone 으로 먼저 연결하세요).")
+        return 0
+    from getpass import getpass
+
+    print("1) 휴대폰 텔레그램에서 @BotFather 에게 /newbot 을 보내 봇을 만들어요.\n"
+          "2) 만든 봇과의 대화를 열고 아무 말이나 보내요.\n"
+          "3) BotFather가 준 키를 여기에 붙여 넣어요 (화면에 보이지 않아요. 이 PC에만 저장돼요).")
+    try:
+        print(f"연결됐어요: {phone.set_up(getpass('키: '))}. 끄려면 triple phone off")
+    except (ValueError, RuntimeError) as exc:
+        print(f"연결하지 못했어요: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def cmd_scheduled(args) -> int:
     from .schedule import run_scheduled
 
@@ -632,6 +655,10 @@ def main(argv: list[str] | None = None) -> int:
     p_sch.add_argument("task", nargs="*", help="what to do (add)")
     p_sch.add_argument("--live", action="store_true", help="really act (default: preview)")
     p_sch.set_defaults(fn=cmd_schedule)
+
+    p_ph = sub.add_parser("phone", help="results of scheduled tasks on your phone (your own Telegram bot): on, off, test")
+    p_ph.add_argument("state", nargs="?", default="on", choices=["on", "off", "test"])
+    p_ph.set_defaults(fn=cmd_phone)
 
     p_run = sub.add_parser("scheduled", help="run schedule N now (Windows Task Scheduler calls this)")
     p_run.add_argument("id", type=int)

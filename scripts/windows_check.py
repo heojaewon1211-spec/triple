@@ -121,9 +121,58 @@ def check_fast_paths(shots: Path) -> None:
             said = tools.press_number(int(m.group(1)))
             report("press_number", said.startswith("pressed File"), said[:80])
             tools.press_key("Escape", 2)
+        said = tools.type_text("지울 글")
+        typed = notepad_text()
+        undone = tools.undo_last()
+        report("undo_last takes typed text back", "지울 글" in typed and "지울 글" not in notepad_text(), f"{said}; {undone}")
+        report("task_steps keeps the length, not the text", "(4자)" in tools.steplog.recent()
+               and "지울 글" not in tools.steplog.recent(), tools.steplog.recent(3).replace("\n", " | ")[:200])
+
+        import uiautomation as auto
+
+        subprocess.Popen(["mspaint.exe"])
+        time.sleep(4)
+        behind = tools.use_window("Notepad")
+        report("use_window brings a window to the front", "is in front" in behind
+               and auto.GetForegroundControl().ClassName == "Notepad", behind[:100])
+        tools.use_window("Paint")
+        tools._mode_file, tools._approved = shots / "mode.json", "background"
+        from triple.runtime import write_mode
+
+        write_mode("background", tools._mode_file)
+        said = tools.use_window("Notepad")
+        field = tools.type_into("Text Editor", "뒤에서 쓴 글")
+        front = auto.GetForegroundControl().Name
+        report("works in a window behind the user's own", "뒤에서 쓴 글" in notepad_text() and "Paint" in front,
+               f"{said[:60]}; {field}; in front: {front}")
     finally:
-        subprocess.run(["taskkill", "/f", "/im", "notepad.exe"], capture_output=True)
+        for exe in ("notepad.exe", "mspaint.exe"):
+            subprocess.run(["taskkill", "/f", "/im", exe], capture_output=True)
         tools.close()
+
+    from triple.schedule import Schedules, cancel_schedule, run_powershell, schedule_task
+
+    store = Schedules(shots / "watch.json")
+    said = schedule_task("다운로드 폴더에 파일이 생기면", "알려줘", store=store)
+    state = run_powershell("(Get-ScheduledTask -TaskPath '\\Triple\\').Settings | "
+                           "ForEach-Object { $_.ExecutionTimeLimit + ' ' + $_.MultipleInstances }").stdout.strip()
+    cancel_schedule(1, store=store)
+    report("a schedule that waits for a file is registered, without a time limit", "PT0S IgnoreNew" in state, f"{said} | {state}")
+
+    from triple.watchfor import TextWatch, screen_texts
+
+    page = shots / "wait.html"
+    page.write_text("<meta charset=utf-8><title>기다림</title><p id=p>대기</p><script>setTimeout(()=>{p.textContent="
+                    "'내려받기 완료됨'},9000)</script>", encoding="utf-8")
+    watch = TextWatch({"text": "내려받기 완료"}, screen_texts)
+    browser = subprocess.Popen([find_browser(), "--no-first-run", "--new-window", "--force-renderer-accessibility",
+                                f"--user-data-dir={shots / 'wait-profile'}", page.resolve().as_uri()])
+    came, t = "", time.perf_counter()
+    while not came and time.perf_counter() - t < 25:
+        time.sleep(1)
+        came = watch.look()
+    browser.kill()
+    report("words that come up on the screen are noticed", bool(came), f"after {time.perf_counter() - t:.0f}s")
 
     folder = files.resolve("다운로드") / "triple-check"
     folder.mkdir(parents=True, exist_ok=True)
@@ -803,8 +852,8 @@ def check_settings_window(shots: Path) -> None:
         with open_mss() as s:
             img = s.grab({"left": 40, "top": 40, "width": 700, "height": 540})
             tools.to_png(img.rgb, img.size, output=str(shots / "settings-window.png"))
-        report("settings window: five tabs and the start-with-Windows switch",
-               len(w.tabs.tabs()) == 5 and w.autostart is not None)
+        report("settings window: six tabs and the start-with-Windows switch",
+               len(w.tabs.tabs()) == 6 and w.autostart is not None)
     finally:
         root.destroy()
 

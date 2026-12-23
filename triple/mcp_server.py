@@ -80,6 +80,20 @@ def encode_image(img, fmt: str = "jpeg", quality: int = 80) -> "Image":
     return Image(data=buf.getvalue(), format=fmt)
 
 
+def _suggestion() -> str:
+    """One thing the user keeps asking for, to offer to do by itself."""
+    try:
+        from .learn import Skills
+        from .memory import Memory
+        from .schedule import Schedules
+
+        said = Memory().suggestion([x["task"] for x in Schedules().all()] + [x["name"] for x in Skills().all()])
+        return (f"\nThe user asked for {said!r} on several days: once, after their next request is done, offer to do it by "
+                "itself (\"이거 자동으로 할까요?\"); schedule it only if they say yes. " if said else "")
+    except Exception:  # noqa: BLE001 - only an offer
+        return ""
+
+
 def _memory_summary() -> str:
     try:
         from .memory import Memory
@@ -134,6 +148,11 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         "a learned task by name, run_skill, then look at the screen and fix what differs. list_skills shows them. "
         "\nScheduling: \"매일 9시에 ...\", \"평일 아침마다 ...\", \"내일 오후 3시에 ...\" -> schedule_task (a preview unless "
         "they say to really do it); list_schedules, cancel_schedule. "
+        + "\nBefore keeping a habit you only noticed (not said by the user), ask them. When a way of doing something "
+          "failed and another worked, remember that in one sentence. In a longer task call recall first with a few "
+          "words of it. When something failed, task_steps shows what is already done: go on from there, do not start "
+          "over; undo_last takes back typed text or moved files, nothing else can be taken back. "
+        + _suggestion()
         + ("\n" + _memory_summary() if _memory_summary() else "")
     ))
     server._triple_direct = direct  # for tests
@@ -232,7 +251,7 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         open_app, with the
         same arguments as those tools. Up to 20; the first blocked, failed or stopped step ends the run.
         Between steps the screen is let settle. Returns each step's result and, in live mode, the screen
-        after. Use it when you already know the next few steps; call confirm on its own first for anything
+        after. A step may have "expect": "text that should come up"; when it does not, the run stops there. Use it when you already know the next few steps; call confirm on its own first for anything
         consequential."""
         return with_screen(lambda: direct.do_steps(steps))
 
@@ -250,10 +269,10 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
 
     @server.tool()
     def recall(query: str = "") -> str:
-        """What Triple remembers about the user (all, or those containing `query`), with their numbers."""
+        """What Triple remembers about the user (all, or those closest to `query`, e.g. the task), with their numbers."""
         from .memory import Memory
 
-        facts = Memory().facts(query)
+        facts = Memory().facts(query) or Memory().relevant(query)
         return "\n".join(f"#{f['id']} {f['text']}" for f in facts) or "Nothing remembered" + (
             f" about {query!r}." if query else ".")
 
@@ -301,11 +320,54 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         return direct.stop_learning()
 
     @server.tool()
-    def run_skill(name: str, start: int = 1):
+    def run_skill(name: str, start: int = 1, values: dict | None = None):
         """Do a learned task again ("아까 배운 주간 보고 해줘"). It never clicks blindly: when something is not where
         it was, it stops and names the step. Do that step yourself (or ask the user), then call run_skill again
-        with start=the next step. Look at the screen after; fix what differs."""
-        return with_screen(lambda: direct.run_skill(name, start))
+        with start=the next step. Look at the screen after; fix what differs. values fills its blanks:
+        {"날짜": "12월 23일"}."""
+        return with_screen(lambda: direct.run_skill(name, start, values))
+
+    @server.tool()
+    def set_blank(name: str, text: str, blank: str) -> str:
+        """Make a part of what a learned task types a blank to fill in each time: set_blank("주간 보고", "12월 16일",
+        "날짜"). Offer it when something typed will differ next time (a date, a name, an amount)."""
+        from .learn import Skills
+
+        try:
+            n = Skills().set_blank(name, text, blank)
+        except ValueError as exc:
+            return f"Error: {exc}"
+        return f"{{{blank}}} in {n} step(s); run_skill needs values for it now" if n else \
+            f"No learned task {name!r} types {text!r}."
+
+    @server.tool()
+    def task_steps(limit: int = 15) -> str:
+        """The last steps Triple did, with which failed and why: to go on after a failure or an interruption."""
+        return direct.steplog.recent(max(1, min(int(limit), 100)))
+
+    @server.tool()
+    def undo_last():
+        """Take back the last step, if it was typed text, a filled field or moved files. Nothing else."""
+        return with_screen(direct.undo_last)
+
+    @server.tool()
+    def use_window(title: str = ""):
+        """Go to an open window by its title, also on another monitor (coordinates then belong to that monitor).
+        Empty: the open windows and their monitors. In background mode Triple works in it behind the window the
+        user is using."""
+        return with_screen(lambda: direct.use_window(title)) if title.strip() else direct.use_window()
+
+    @server.tool()
+    def notify_user(text: str) -> str:
+        """Tell the user something when they are not looking: a Windows notification, and their phone when they
+        have set that up. Only when they asked to be told."""
+        from .phone import is_on
+        from .schedule import tell
+
+        if not direct.is_live():
+            return "Dry run: not sent."
+        tell(text)
+        return "told on this PC" + (" and sent to their phone" if is_on() else " (no phone set up: `triple phone`)")
 
     @server.tool()
     def list_skills() -> str:
@@ -327,7 +389,8 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
     @server.tool()
     def schedule_task(when: str, task: str, live: bool = False) -> str:
         """Run a task by itself at a time, e.g. when="매일 9시" / "평일 오전 8시 30분" / "월수금 15:00" /
-        "매달 1일 9시" / "1시간마다" / "30분 뒤" / "내일 15:00", task="받은 메일 정리해줘". Tell the user the time in
+        "매달 1일 9시" / "1시간마다" / "30분 뒤" / "내일 15:00", or when something happens: "다운로드 폴더에 PDF가 생기면" /
+        "화면에 '완료'가 뜨면" (task "알려줘" only notifies), task="받은 메일 정리해줘". Tell the user the time in
         the answer. When it says the time is unclear, ask the user; do not guess. Registered with Windows Task Scheduler; it runs on the user's Claude plan. A preview
         unless live=true; even live, consequential steps need a click on the confirmation card."""
         from .schedule import schedule_task as add

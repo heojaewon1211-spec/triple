@@ -202,6 +202,15 @@ claude                                  # once: sign in with your Claude plan, t
 | Talk while it answers or works | The reply goes quiet while you hold the key; a new request replaces the running one |
 | Say "멈춰" / "그만", or press Esc twice | Stops the request and the speech |
 
+### At once, without Claude
+
+Everyday commands are done on this PC in a fraction of a second: opening a program ("메모장 열어줘"), pressing a button by
+its name ("저장 버튼 눌러줘"), scrolling, tabs, volume, a learned task by its name, or several in one sentence ("크롬 열고 새 탭
+열어줘"). When any part is not certain, Claude gets the whole sentence.
+
+Tell Triple to wait for something: "다운로드 폴더에 PDF가 생기면 정리해줘", "화면에 '완료'가 뜨면 알려줘". For the results on your
+phone, run `triple phone` once (your own Telegram bot; the texts go through Telegram).
+
 ### Live mode: no key to hold
 
 `triple voice` keeps the microphone open from the start (`--push-to-talk` starts without it; **Ctrl+Alt+L** toggles it). Triple answers only
@@ -326,6 +335,11 @@ triple daemon --live
 Computer use acts with your account's permissions. Anthropic recommends running it in a dedicated
 virtual machine or a user account with minimal privileges.
 
+Since 1.4 Triple also reads the name of what is about to be pressed. Buttons that pay, delete, send or publish put a card on
+the screen even when Claude did not ask, and no answer within 10 seconds means no (`confirm_final_presses`,
+`confirm_final_seconds`). It goes by names: a button without a name, or one whose name does not say what it does, is
+not caught, so keep an eye on anything that matters.
+
 ## Configuration
 
 `%APPDATA%\triple\config.toml` (`triple config` creates it with every setting explained and opens it; template: [`triple/config.example.toml`](triple/config.example.toml)). CLI flags override it.
@@ -335,6 +349,9 @@ virtual machine or a user account with minimal privileges.
 ```powershell
 claude mcp add triple -- triple mcp
 ```
+
+Fast tools (1.4): `open_app`, `list_elements`, `press_number`, `use_window`, `list_files`, `move_files`, `undo_files`,
+`read_sheet`, `write_sheet`, `task_steps`, `undo_last`, `set_blank`, `notify_user`.
 
 Direct tools (Claude is the brain): `screenshot`, `zoom`, `click`, `move`, `drag`, `scroll`,
 `type_text`, `press_key`, `wait`, `wait_for_change`, `do_steps` (several actions in one call), `recent_changes` (what changed, with key frames), `wait_until` (until something appears), `annotate`, `highlight`, `arrow`, `confirm`, `show_status`, `speak`,

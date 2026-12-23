@@ -7,6 +7,7 @@ stop/takeover guard and overlay, and runs as a dry run unless the server was sta
 
 from __future__ import annotations
 
+import functools
 import threading
 import time
 import webbrowser
@@ -73,6 +74,33 @@ def build_default_runtime(cfg: Config) -> Runtime:
     return Runtime(screen, executor, overlay, guard)
 
 
+def _recorded(fn):
+    """Keep the step in Triple's record (triple/steps.py): only the outermost, a press is not also a click."""
+    @functools.wraps(fn)
+    def wrapper(self, *args, **kwargs):
+        if getattr(self._depth, "n", 0):
+            return fn(self, *args, **kwargs)
+        self._depth.n = 1
+        self._undo_next = None
+        try:
+            result = fn(self, *args, **kwargs)
+        finally:
+            self._depth.n = 0
+        if not str(result).startswith("Dry run"):
+            self._undo = self._undo_next
+            name = fn.__name__
+            if name in ("type_text", "type_into"):
+                said = [args[0]] if name == "type_into" and args else []
+                what = " ".join([*map(str, said), f"({len(str(args[-1] if args else ''))}자)"])
+            elif name in ("move_files", "write_sheet"):
+                what = str(args[0])[:80] if name == "write_sheet" and args else ""
+            else:
+                what = ", ".join(map(str, [*args, *(v for k, v in kwargs.items() if k != "wait_s")]))
+            self.steplog.add(name, what, str(result))
+        return result
+    return wrapper
+
+
 class DirectTools:
     def __init__(self, cfg: Config, runtime_factory=build_default_runtime,
                  speaker_factory=None, opener=webbrowser.open, stream_factory=None, transcriber=None,
@@ -95,6 +123,10 @@ class DirectTools:
         self._numbered: dict | None = None  # the last list_elements: number -> what it stands for
         self._appmap = None
         self._apps = None
+        self._undo = None  # (what, how) for the last step, when it can be taken back
+        self._steplog = None
+        self._depth = threading.local()
+        self._background_now = False
 
     @property
     def rt(self) -> Runtime:
@@ -166,6 +198,116 @@ class DirectTools:
     _STEP_SETTLES = {"click", "press_key", "press_element", "press_number", "drag", "scroll"}  # the screen answers these
     _STOP_ANSWERS = ("Blocked", "Error", "The user declined", "No ", "More than one", "Guide mode")
 
+    @property
+    def steplog(self):
+        if self._steplog is None:
+            from .steps import StepLog
+
+            self._steplog = StepLog()
+        return self._steplog
+
+    def undo_last(self) -> str:
+        """Take the last step back when that is possible: typed text, a filled field, moved files."""
+        if self._stopped():
+            return STOPPED
+        if self._undo is None:
+            last = self.steplog.all()[-1:]
+            return "The last step cannot be taken back" + (f" ({last[0]['action']} {last[0]['what']})" if last else "") + "."
+        if not self.is_live():
+            return "Dry run: nothing was taken back."
+        what, how = self._undo
+        self._undo = None
+        return f"{what}: {how()}"
+
+    # another window, another monitor, behind the user's own ------------------------------------------
+    def use_window(self, title: str = "") -> str:
+        """Work in the window whose title has `title`, on whichever monitor it is. In background mode it stays
+        where it is, behind the user's own; otherwise it comes to the front."""
+        from . import apps
+        from .screen import list_monitors
+
+        windows = {h: t for h, t in apps.visible_windows().items() if t != "Program Manager"}
+        if self.cfg.private_app:
+            return "Private mode: only the chosen app is shown."
+        monitors = list_monitors()
+        if not title.strip():
+            if self.uia is not None:
+                self.uia.target = 0
+            return "Windows:\n" + "\n".join(f"{t} (monitor {self._monitor_of(h, monitors)})" for h, t in windows.items())
+        want = title.strip().casefold()
+        hits = [h for h, t in windows.items() if t.casefold() == want] or \
+            [h for h, t in windows.items() if want in t.casefold()]
+        if len(hits) != 1:
+            return (f"No window titled like {title!r}." if not hits else "More than one matches; use the exact title: "
+                    + "; ".join(windows[h] for h in hits[:8]))
+        if self._stopped():
+            return STOPPED
+        hwnd, mode = hits[0], self.mode()
+        number = self._monitor_of(hwnd, monitors)
+        if mode == "background":
+            if self.uia is None:
+                return "Error: accessibility is needed for working in the background"
+            self.uia.target = hwnd
+            return (f"working in {windows[hwnd]!r} behind the user's own window: use list_elements, press_element, "
+                    "press_number and type_into; pictures show the user's window, not this one")
+        if mode != "drive":
+            return f"Dry run: would switch to {windows[hwnd]!r} on monitor {number}."
+        if self.uia is not None:
+            self.uia.target = 0
+        if self._wait_then_stopped(self.rt, self.rt.guard.stop_count):
+            return STOPPED
+        front = apps.bring_forward(hwnd)
+        if number != self.cfg.monitor:
+            self._use_monitor(number)
+        return (f"{windows[hwnd]!r} is in front" if front else f"Error: {windows[hwnd]!r} did not come to the front") + (
+            f" (monitor {number}; coordinates are of this monitor now, take a screenshot)" if len(monitors) > 1 else "")
+
+    @staticmethod
+    def _monitor_of(hwnd: int, monitors: list[dict]) -> int:
+        from .apps import window_center
+
+        x, y = window_center(hwnd)
+        for i, m in enumerate(monitors, 1):
+            if m["left"] <= x < m["left"] + m["width"] and m["top"] <= y < m["top"] + m["height"]:
+                return i
+        return 1
+
+    def _use_monitor(self, number: int) -> None:
+        """Pictures, coordinates and the overlay follow to another monitor."""
+        from dataclasses import replace
+
+        from .actions import MOUSE_SPEEDS
+        from .overlay import make_overlay
+        from .screen import Screen
+
+        rt = self.rt
+        self.cfg = replace(self.cfg, monitor=number)
+        rt.screen = Screen(long_edge=self.cfg.screenshot_long_edge, monitor_index=number)
+        g = rt.executor.geo = rt.screen.geometry
+        watcher, self._watcher = self._watcher, None
+        if watcher is not None:
+            watcher.stop()
+        old, rt.overlay = rt.overlay, make_overlay(self.cfg.overlay, g.left, g.top, g.width, g.height, interactive=False,
+                                                   flight_seconds=MOUSE_SPEEDS[self.cfg.mouse_speed])
+        old.close()
+        rt.overlay.set_mode(True)
+        rt.overlay.set_state("working")
+        self._numbered = None
+
+    def _expected(self, text: str, seconds: float = 6.0) -> bool:
+        """Did what the step was for come up?"""
+        deadline = time.monotonic() + seconds
+        while self.uia is not None and not self.rt.guard.stopped:
+            try:
+                if self._matches(text, deep=False):
+                    return True
+            except Exception:  # noqa: BLE001 - the window is changing
+                pass
+            if time.monotonic() > deadline:
+                break
+            time.sleep(0.1)
+        return bool(self._read(text))
+
     def do_steps(self, steps: list) -> str:
         """Several actions in one call ("click the box, type, press Enter"): one model turn instead of one
         per action. Each step goes through the same safety gate and Esc Esc as on its own; the first step
@@ -185,6 +327,7 @@ class DirectTools:
         for i, step in enumerate(steps, 1):
             step = dict(step) if isinstance(step, dict) else {}
             name = step.pop("action", None)
+            expect = str(step.pop("expect", "") or "")
             fn = actions.get(name)
             if fn is None:
                 lines.append(f"{i}. {name}: Error: unknown action (use one of {', '.join(actions)})")
@@ -200,6 +343,10 @@ class DirectTools:
             except TypeError as exc:
                 result = f"Error: {exc}"
             lines.append(f"{i}. {name}: {result}")
+            if expect and self.is_live() and not str(result).startswith(self._STOP_ANSWERS) and result != STOPPED \
+                    and not self._expected(expect):
+                result = f"Error: {expect!r} did not come up after it: look before going on"
+                lines.append(f"   {result}")
             if result == STOPPED or str(result).startswith(self._STOP_ANSWERS):
                 if i < len(steps):
                     lines.append(f"steps {i + 1}-{len(steps)} were not done")
@@ -292,8 +439,8 @@ class DirectTools:
         hits = [e for e in hits if e.kind == kind] or hits
         return hits[0].center if len(hits) == 1 else None
 
-    def run_skill(self, name: str, start: int = 1) -> str:
-        from .learn import Skills, replay
+    def run_skill(self, name: str, start: int = 1, values: dict | None = None) -> str:
+        from .learn import Skills, fill, replay
 
         skill = Skills().get(name)
         if skill is None:
@@ -302,7 +449,11 @@ class DirectTools:
             return STOPPED
         if not 1 <= int(start) <= len(skill["steps"]):
             return f"Error: start must be between 1 and {len(skill['steps'])}"
-        return replay(skill["steps"], self, start=int(start))
+        missing = [b for b in skill.get("blanks", {}) if not str((values or {}).get(b, "")).strip()]
+        if missing:
+            return "Error: this task has blanks; ask the user, then call again with values: " + ", ".join(
+                f"{b} (when shown: {skill['blanks'][b]!r})" for b in missing)
+        return replay(fill(skill, values or {}), self, start=int(start))
 
     # watching the screen, like video ------------------------------------------------------------
     def watcher(self):
@@ -599,6 +750,7 @@ class DirectTools:
         known = self.known_ways(app)
         return f"{self._numbered['window'] or 'window'}\n" + "\n".join(rows) + (f"\n{known}" if known else "")
 
+    @_recorded
     def press_number(self, number: int) -> str:
         """Press number `number` of the last list_elements, if it is still what it was."""
         listed = self._numbered
@@ -646,6 +798,7 @@ class DirectTools:
             self._apps = Apps()
         return self._apps
 
+    @_recorded
     def open_app(self, name: str) -> str:
         """Start a program by its name and return once its window is in front."""
         from .apps import open_and_wait
@@ -702,6 +855,7 @@ class DirectTools:
             return "The user declined. Do not do this; ask the user instead."
         return STOPPED if rt.guard.stopped or rt.guard.stop_count != started else None
 
+    @_recorded
     def move_files(self, moves: list) -> str:
         """Move or rename many files at once: checked as a whole, one card, never over a file, undoable."""
         from . import files
@@ -721,6 +875,7 @@ class DirectTools:
         guard = self.rt.guard
         started = guard.stop_count
         self.log.append("move_files")
+        self._undo_next = ("the moved files", files.undo)
         return files.carry_out(todo, should_stop=lambda: guard.stopped or guard.stop_count != started)
 
     def undo_files(self) -> str:
@@ -739,6 +894,7 @@ class DirectTools:
         except (ValueError, OSError, KeyError) as exc:
             return f"Error: {exc}"
 
+    @_recorded
     def write_sheet(self, file: str, start: str, rows: list, sheet: str = "") -> str:
         from . import sheets
 
@@ -755,6 +911,7 @@ class DirectTools:
         except (ValueError, OSError, KeyError) as exc:
             return f"Error: {exc}"
 
+    @_recorded
     def press_element(self, text: str, wait_s: float = 0.0) -> str:
         """Press a named element through UI Automation: the pointer does not move."""
         if self.uia is None:
@@ -800,6 +957,7 @@ class DirectTools:
         self.appmap.pressed(app, el.name)
         return f"pressed {el.name} ({el.kind})"
 
+    @_recorded
     def type_into(self, field: str, text: str, wait_s: float = 0.0) -> str:
         """Fill a named text field through UI Automation: the user's keyboard focus is not touched."""
         if self.uia is None:
@@ -830,6 +988,10 @@ class DirectTools:
             return f"Dry run: would type into {el.name}; nothing was typed."
         if self._wait_then_stopped(rt, rt.guard.stop_count):
             return STOPPED
+        before = self.uia.value_of(el) if hasattr(self.uia, "value_of") else None
+        if before is not None:
+            self._undo_next = (f"{el.name} as it was", lambda: "OK" if self.uia.set_value(el, before) else
+                               "Error: it could not be put back")
         return f"typed into {el.name}" if self.uia.set_value(el, text) else f"Error: {el.name} takes no text"
 
     def mode(self) -> str:
@@ -940,6 +1102,7 @@ class DirectTools:
         return ("Background mode keeps the user's pointer where it is: use press_element or type_into, or "
                 "ask the user to switch to 실행 (drive).")
 
+    @_recorded
     def click(self, x: float, y: float, button: str = "left", clicks: int = 1, modifiers: str = "") -> str:
         name = _BUTTONS.get((button, clicks))
         if name is None:
@@ -952,15 +1115,28 @@ class DirectTools:
     def move(self, x: float, y: float) -> str:
         return self._act("mouse_move", {"coordinate": [x, y]})
 
+    @_recorded
     def drag(self, x0: float, y0: float, x1: float, y1: float) -> str:
         return self._act("left_click_drag", {"start_coordinate": [x0, y0], "coordinate": [x1, y1]})
 
+    @_recorded
     def scroll(self, x: float, y: float, direction: str = "down", amount: int = 3) -> str:
         return self._act("scroll", {"coordinate": [x, y], "scroll_direction": direction, "scroll_amount": amount})
 
+    @_recorded
     def type_text(self, text: str) -> str:
-        return self._act("type", {"text": text})
+        result = self._act("type", {"text": text})
+        if result == "OK" and "\n" not in text and "\t" not in text and len(text) <= 100:
+            window = self.window_in_front()
 
+            def back() -> str:
+                if self.window_in_front() != window and self.window_in_front().lstrip("*") != window.lstrip("*"):
+                    return "Error: another window is in front now"
+                return self._act("key", {"text": "BackSpace", "repeat": len(text)})
+            self._undo_next = ("the typed text", back)
+        return result
+
+    @_recorded
     def press_key(self, keys: str, repeat: int = 1) -> str:
         return self._act("key", {"text": keys, "repeat": repeat})
 
@@ -996,12 +1172,17 @@ class DirectTools:
         self.rt.overlay.status(text[:90])
         return "shown"
 
+    def _approved_mode(self) -> str:
+        return getattr(self, "_approved", "")
+
     def _wait_for_user(self, rt) -> None:
         """Hold the action while the user is using the mouse or keyboard; show that on the pill."""
         def paused():
             rt.overlay.set_state("paused")
             rt.overlay.status("직접 조작 중 - 손을 떼면 2초 뒤 이어서 해요")
 
+        if self._approved_mode() == "background":
+            return  # working behind the user's own window: they go on using the PC
         rt.guard.wait_while_user_active(on_pause=paused)
         if rt.overlay.state == "paused":
             rt.overlay.set_state("working")
@@ -1099,6 +1280,7 @@ class DirectTools:
         rt.overlay.status(f"“{text[:60]}”" if text else "못 알아들었어요")
         return text or "(못 알아들었어요. 다시 말해 달라고 하세요.)"
 
+    @_recorded
     def open_shortcut(self, name: str) -> str:
         if self._stopped():
             return STOPPED

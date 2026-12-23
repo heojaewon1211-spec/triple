@@ -170,6 +170,15 @@ def visible_windows() -> dict[int, str]:
     return found
 
 
+def window_center(hwnd: int) -> tuple[int, int]:
+    import ctypes
+    from ctypes import wintypes
+
+    r = wintypes.RECT()
+    ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(r))
+    return (r.left + r.right) // 2, (r.top + r.bottom) // 2
+
+
 def front_window() -> int:
     if sys.platform != "win32":
         return 0

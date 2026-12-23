@@ -1,4 +1,5 @@
 """0.2.3: `triple report` puts what is needed to fix a problem on someone's PC into one file."""
+from triple import __version__
 from triple.report import build_report
 
 
@@ -14,7 +15,7 @@ def test_the_report_has_version_check_speed_settings_and_log(tmp_path):
         return f"output of {' '.join(args)}"
 
     text = build_report(run=run, log=log, config=cfg)
-    for part in ("Triple 0.", "Python", "triple doctor", "output of doctor", "triple bench", 'voice_model = "base"',
+    for part in (f"Triple {__version__}", "Python", "triple doctor", "output of doctor", "triple bench", 'voice_model = "base"',
                  "오류: 마이크"):
         assert part in text, part
     assert ["doctor"] in ran and ["bench", "--repeat", "3"] in ran

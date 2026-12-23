@@ -180,6 +180,35 @@ class WindowsUIA:
         self.auto = auto
         self.max_elements, self.max_depth = max_elements, max_depth
 
+    target: int = 0  # the window worked in while the user uses another one (background mode)
+
+    def _front(self):
+        """The window in front, or the one chosen to work in behind it."""
+        if self.target:
+            try:
+                control = self.auto.ControlFromHandle(self.target)
+                if control and control.Exists(0, 0):
+                    return control
+            except Exception:  # noqa: BLE001 - it was closed
+                pass
+            raise RuntimeError("the window Triple was working in is gone")
+        return self.auto.GetForegroundControl()
+
+    @_com
+    def texts_on_screen(self, skip=("claude.exe", "pythonw.exe", "python.exe")) -> list[str]:
+        """The names of everything in the visible windows, but not in the chat with Claude, where the words
+        being waited for are written too."""
+        found: list[str] = []
+        for win in self.auto.GetRootControl().GetChildren()[:30]:
+            try:
+                if win.IsOffscreen or re.split(r"[\\/]", self._process_path(win.ProcessId))[-1].lower() in skip:
+                    continue
+                rows = self._all_at_once(win, 3000) or []
+            except Exception:  # noqa: BLE001 - a window that went away
+                continue
+            found += [e.name for e in rows if e.name and not e.hidden and not looks_like_password(e)]
+        return found
+
     def _element(self, control) -> Element | None:
         try:
             r = control.BoundingRectangle
@@ -194,12 +223,17 @@ class WindowsUIA:
         except Exception:  # noqa: BLE001 - elements vanish while walking
             return None
 
+    def _core(self):
+        """UI Automation itself, under the uiautomation package (which does not export it at its top)."""
+        inner = getattr(self.auto, "uiautomation", self.auto)
+        return getattr(inner, "_AutomationClient").instance().IUIAutomation
+
     def _all_at_once(self, root, limit: int) -> list[Element] | None:
         """Every element under `root` with its name, kind and place in ONE call to the app (a walk asks the app
         five times per element). None when this Windows or this app cannot."""
         try:
             auto = self.auto
-            core = auto._AutomationClient.instance().IUIAutomation
+            core = self._core()
             ids = auto.PropertyId
             want = core.CreateCacheRequest()
             for pid in (ids.NameProperty, ids.ControlTypeProperty, ids.BoundingRectangleProperty, ids.IsPasswordProperty,
@@ -232,7 +266,7 @@ class WindowsUIA:
 
         limit = max_elements or self.max_elements
         deadline = time.monotonic() + budget_s if budget_s else None
-        root = self.auto.GetForegroundControl()
+        root = self._front()
         quick = self._all_at_once(root, limit) if root is not None else None
         if quick:
             return quick
@@ -300,7 +334,7 @@ class WindowsUIA:
         is off screen (Windows lists expose only the items shown): found through the list itself, brought
         into being and scrolled into view, as a person would scroll to it."""
         auto = self.auto
-        root = auto.GetForegroundControl()
+        root = self._front()
         import time
 
         found: list[Element] = []
@@ -369,7 +403,7 @@ class WindowsUIA:
         """Every password field (flagged, or a text field labelled like one) in the visible windows, found
         by UI Automation itself (FindAll): no cap on how many elements a window has, unlike a walk."""
         auto = self.auto
-        core = auto._AutomationClient.instance().IUIAutomation
+        core = self._core()
         cond = core.CreateOrCondition(
             core.CreatePropertyCondition(auto.PropertyId.IsPasswordProperty, True),
             core.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, auto.ControlType.EditControl))
@@ -437,7 +471,7 @@ class WindowsUIA:
 
     @_com
     def foreground_app(self) -> tuple[str, Rect] | None:
-        win = self.auto.GetForegroundControl()
+        win = self._front()
         try:
             top = win.GetTopLevelControl() or win
             r = top.BoundingRectangle
@@ -478,7 +512,7 @@ class WindowsUIA:
     @_com
     def foreground_title(self) -> str:
         """The title of the window in front ("" when there is none)."""
-        control = self.auto.GetForegroundControl()
+        control = self._front()
         return ((control.GetTopLevelControl() or control).Name or "") if control else ""
 
     @_com

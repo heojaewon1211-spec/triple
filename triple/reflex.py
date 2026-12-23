@@ -65,7 +65,7 @@ class Reflex:
                 from .learn import Skills
 
                 self._skills = Skills
-            names = [s["name"] for s in self._skills().all()]
+            names = [s["name"] for s in self._skills().all() if not s.get("blanks")]  # a blank: Claude asks
         except Exception:  # noqa: BLE001 - nothing learned that can be read
             return None
         said = _squash(piece)

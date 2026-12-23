@@ -77,6 +77,7 @@ class SettingsWindow:
         self._schedule_tab()
         self._skills_tab()
         self._history_tab()
+        self._steps_tab()
 
     # look ------------------------------------------------------------------------------------------
     def _style(self) -> None:
@@ -288,6 +289,29 @@ class SettingsWindow:
         self.history = self._table(f, [("at", "언제", 120), ("request", "시킨 일", 260), ("result", "결과", 190)])
         ttk.Button(f, text="기록 모두 지우기", command=self.clear_history).pack(anchor="w", pady=(8, 0))
         self.refresh_history()
+
+    def _steps_tab(self) -> None:
+        from .steps import StepLog
+
+        self.steplog = StepLog()
+        f = self._frame("단계")
+        self._note(f, "Triple이 실제로 한 일 하나하나 (이 PC에만 저장). 입력한 글은 글자 수만 남겨요. "
+                      "중간에 실패했으면 \"아까 하던 거 이어서 해줘\"라고 하세요.")
+        self.steps = self._table(f, [("at", "언제", 140), ("ok", "", 50), ("action", "동작", 100), ("what", "무엇", 170),
+                                     ("result", "결과", 170)])
+        ttk.Button(f, text="모두 지우기", command=self.clear_steps).pack(anchor="w", pady=(8, 0))
+        self.refresh_steps()
+
+    def refresh_steps(self) -> None:
+        self.steps.delete(*self.steps.get_children())
+        for i, r in enumerate(reversed(self.steplog.all()[-300:])):
+            self.steps.insert("", "end", iid=str(i), values=(r["at"], "됨" if r["ok"] else "실패", r["action"], r["what"],
+                                                            r["result"]))
+
+    def clear_steps(self) -> None:
+        if messagebox.askyesno("Triple", "단계 기록을 모두 지울까요?", parent=self.root):
+            self.steplog.clear()
+            self.refresh_steps()
 
     def refresh_history(self) -> None:
         self.history.delete(*self.history.get_children())

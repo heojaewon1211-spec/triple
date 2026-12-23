@@ -214,7 +214,11 @@ def run(out: str) -> int:
             subprocess.Popen(["explorer.exe", str(base)])
             wait_for(lambda: in_front("CabinetWClass"), 10)
             time.sleep(2)
-            t.press_key("Home")
+            for name in ("a00.txt", "a00"):
+                spot = t.place_of(name)
+                if spot:
+                    t.click(*t.screen_to_shot(*spot))
+                    break
 
         def rename():  # F2, the name, Tab goes on to the next file: the quickest way by keyboard
             steps = [{"action": "press_key", "keys": "F2"}]
