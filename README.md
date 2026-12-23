@@ -1,5 +1,5 @@
 # Triple
-
+잠시 쉬겠습니다 좌송합니다
 [![CI](https://github.com/heojaewon1211-spec/triple/actions/workflows/ci.yml/badge.svg)](https://github.com/heojaewon1211-spec/triple/actions/workflows/ci.yml)
 
 **처음이라면:** [트리플 처음 시작하기 (한국어)](docs/시작하기.md) · [최신 릴리스 받기](https://github.com/heojaewon1211-spec/triple/releases/latest)
