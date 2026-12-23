@@ -120,7 +120,9 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         "Fastest ways first: open_app starts a program; list_elements gives the numbered buttons and fields of the "
         "window in front as text (quicker to read than a picture), then press_number or press_element, several in "
         "one do_steps: a step waits by itself until the button it names appears. For many files use list_files and "
-        "move_files, for spreadsheets read_sheet and write_sheet, rather than clicking. "
+        "move_files, for spreadsheets read_sheet and write_sheet, "
+        "for PowerPoint files read_slides and edit_slides, rather than clicking. In design programs (Figma, Canva) use "
+        "their keys, and zoom then click with in_zoom=true for small things. open_code shows a code file at a line. "
         "Take a screenshot when names are not enough. All coordinates are pixels in the latest screenshot (origin top-left). "
         "Use zoom to read small text. In live mode click, press_key, scroll and drag return the "
         "screen once it has stopped changing after the action (a loading page is waited for): use it instead of "
@@ -167,8 +169,9 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
 
     @server.tool()
     def zoom(x0: float, y0: float, x1: float, y1: float) -> Image:
-        """Capture a region (screenshot coordinates, top-left to bottom-right) at full resolution."""
-        return encode_image(direct.zoom(x0, y0, x1, y1), cfg.screenshot_format, cfg.jpeg_quality)
+        """Capture a region (screenshot coordinates, top-left to bottom-right) at full resolution. For something small
+        (a handle, an icon, a shape on a canvas) zoom, then click or drag with in_zoom=true and this picture's points."""
+        return encode_image(direct.show_zoom(x0, y0, x1, y1), cfg.screenshot_format, cfg.jpeg_quality)
 
     def with_screen(action):
         """Run the action; when it really ran, add the screen once it has settled (one turn less). Only what
@@ -207,10 +210,11 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
             return result
 
     @server.tool()
-    def click(x: float, y: float, button: str = "left", clicks: int = 1, modifiers: str = ""):
+    def click(x: float, y: float, button: str = "left", clicks: int = 1, modifiers: str = "", in_zoom: bool = False):
         """Click at (x, y). button: left | right | middle. clicks: 1-3. modifiers: e.g. "ctrl" or "ctrl+shift".
+        in_zoom: (x, y) are pixels of the last zoom picture.
         In live mode the screen right after comes back with the result."""
-        return with_screen(lambda: direct.click(x, y, button, clicks, modifiers))
+        return with_screen(lambda: direct.click(x, y, button, clicks, modifiers, in_zoom))
 
     @server.tool()
     def move(x: float, y: float) -> str:
@@ -218,9 +222,9 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         return direct.move(x, y)
 
     @server.tool()
-    def drag(x0: float, y0: float, x1: float, y1: float):
-        """Press at (x0, y0), drag to (x1, y1) and release. Returns the screen after, in live mode."""
-        return with_screen(lambda: direct.drag(x0, y0, x1, y1))
+    def drag(x0: float, y0: float, x1: float, y1: float, in_zoom: bool = False):
+        """Press at (x0, y0), drag to (x1, y1) and release. in_zoom: pixels of the last zoom picture. Returns the screen after, in live mode."""
+        return with_screen(lambda: direct.drag(x0, y0, x1, y1, in_zoom))
 
     @server.tool()
     def scroll(x: float, y: float, direction: str = "down", amount: int = 3):
@@ -505,6 +509,30 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         new file is made when there is none. Text starting with = is a formula. Asks the user once and keeps a
         copy of the file as it was."""
         return direct.write_sheet(file, start, rows, sheet)
+
+    @server.tool()
+    def read_slides(file: str, slides: str = "") -> str:
+        """Read a PowerPoint file (.pptx) without opening it: every shape with its number, place (% of the slide) and
+        words. slides: "3" or "2-5" (all when empty)."""
+        return direct.read_slides(file, slides)
+
+    @server.tool()
+    def edit_slides(file: str, changes: list[dict]) -> str:
+        """Change a PowerPoint file (.pptx) in one go, or make a new one. Each change is one of:
+        {"add": "title"|"content"|"section"|"two"|"title only"|"blank", "title": "..", "body": ["..", ".."], "notes": ".."},
+        {"slide": 2, "shape": 3, "text": "..", "size": 28, "bold": true, "color": "1F6FEB"} (new words, same look),
+        {"replace": "2025", "with": "2026"} (all slides, or with "slide"), {"slide": 2, "shape": 4, "cell": [1, 2], "text": ".."},
+        {"slide": 2, "shape": 3, "x": 10, "y": 20, "w": 40, "h": 15} (move, in % of the slide),
+        {"slide": 2, "textbox": "..", "x": 5, "y": 80, "w": 90, "h": 10}, {"slide": 2, "picture": "다운로드/a.png", "x": 60,
+        "y": 20, "w": 30}, {"slide": 2, "notes": ".."}. Asks the user once; a copy of the file as it was is kept. The file
+        must not be open in PowerPoint."""
+        return direct.edit_slides(file, changes)
+
+    @server.tool()
+    def open_code(file: str, line: int = 1, editor: str = "") -> str:
+        """Open a code file at a line (or a project folder) in the user's editor: VS Code, Cursor, a JetBrains program,
+        Visual Studio, Notepad++ (editor: which one; else the first there is). There type_text puts code in whole."""
+        return direct.open_code(file, line, editor)
 
     @server.tool()
     def highlight(x0: float, y0: float, x1: float, y1: float, text: str = "") -> str:

@@ -59,6 +59,21 @@ def check_keys(text: str) -> None:
             raise ActionError(f"unknown key: {part!r}")
 
 
+def key_number(char: str, scan=None) -> int | None:
+    """The number of the key that has this character without shift. Given only the character, pynput sends a letter
+    pressed together with shift as text, and no program takes ctrl+shift+p for a shortcut then."""
+    if char.isascii() and char.isalnum():
+        return ord(char.upper())
+    if scan is None:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        user32.VkKeyScanW.restype, user32.VkKeyScanW.argtypes = ctypes.c_short, [ctypes.c_wchar]
+        scan = user32.VkKeyScanW
+    found = scan(char)
+    return found & 0xFF if found >= 0 and not found >> 8 else None
+
+
 def resolve_key(name: str):
     from pynput.keyboard import Key, KeyCode
 
@@ -66,10 +81,10 @@ def resolve_key(name: str):
     low = raw.lower()
     if low in _SPECIAL_KEYS:
         return getattr(Key, _SPECIAL_KEYS[low])
-    if low in _CHAR_ALIASES:
-        return KeyCode.from_char(_CHAR_ALIASES[low])
-    if len(raw) == 1:
-        return KeyCode.from_char(raw.lower() if raw.isalpha() else raw)
+    char = _CHAR_ALIASES.get(low) or (raw.lower() if raw.isalpha() else raw)
+    if len(char) == 1:
+        number = key_number(char) if sys.platform == "win32" else None
+        return KeyCode(vk=number, char=char) if number else KeyCode.from_char(char)
     raise ActionError(f"unknown key: {name!r}")
 
 

@@ -78,12 +78,16 @@ jobs:
     # Every Windows feature on a real desktop: Claude's tools in LIVE mode really click and type in
     # Notepad, the text is read back through UI Automation, plus overlay, voice, hotkeys, pane bridge, CLI.
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
       - run: python -m pip install -e ".[mcp,voice,windows,edge]"
+      - name: A real code editor to work in
+        continue-on-error: true
+        run: choco install vscode -y --no-progress --limit-output
       - name: Windows end to end
         run: python scripts/windows_check.py --shots windows-check
       - uses: actions/upload-artifact@v4
@@ -164,7 +168,7 @@ jobs:
           $py = [Environment]::GetEnvironmentVariable("TRIPLE_PYTHON", "Machine")
           if ($py -ne "C:\Program Files\Triple\python\python.exe") { throw "TRIPLE_PYTHON is '$py'" }
           & $py -I -m triple --version; if ($LASTEXITCODE) { throw "python -m triple" }
-          & $py -I -c "import faster_whisper, sounddevice, mcp, tkinter, uiautomation, edge_tts; print('extras ok')"; if ($LASTEXITCODE) { throw "extras" }
+          & $py -I -c "import faster_whisper, sounddevice, mcp, tkinter, uiautomation, edge_tts, openpyxl, pptx; print('extras ok')"; if ($LASTEXITCODE) { throw "extras" }
           & "C:\Program Files\Triple\bin\triple.cmd" --version; if ($LASTEXITCODE) { throw "bin\triple.cmd" }
           & "C:\Program Files\Triple\bin\triple.cmd" config --path; if ($LASTEXITCODE) { throw "triple config" }
           $env:TRIPLE_PYTHON = $py

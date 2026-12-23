@@ -19,6 +19,7 @@ from .actions import ActionError
 from .config import Config
 from .safety import SafetyGate, Verdict, approved_by, final_press, normalize_combo, says_final
 from .speech import MAX_SPEAK_CHARS, make_speaker
+from .workapps import CODE, exe_of, goes_in_whole
 
 _POINTER_ACTIONS = {"left_click", "double_click", "triple_click", "right_click", "middle_click", "mouse_move",
                     "left_click_drag", "scroll", "left_mouse_down", "left_mouse_up"}
@@ -100,8 +101,8 @@ def _recorded(fn):
             if name in ("type_text", "type_into"):
                 said = [args[0]] if name == "type_into" and args else []
                 what = " ".join([*map(str, said), f"({len(str(args[-1] if args else ''))}자)"])
-            elif name in ("move_files", "write_sheet"):
-                what = str(args[0])[:80] if name == "write_sheet" and args else ""
+            elif name in ("move_files", "write_sheet", "edit_slides"):
+                what = str(args[0])[:80] if name != "move_files" and args else ""
             else:
                 what = ", ".join(map(str, [*args, *(v for k, v in kwargs.items() if k != "wait_s")]))
             self.steplog.add(name, what, str(result), app)
@@ -134,6 +135,9 @@ class DirectTools:
         self._undo = None  # (what, how) for the last step, when it can be taken back
         self._steplog = None
         self._depth = threading.local()
+        self._keys_told: dict[str, float] = {}  # which program's keys Claude was told, and when
+        self._clipboard = None
+        self._palette: str | None = None  # what stands in a code editor's list of commands, while it is open
         self._background_now = False
 
     @property
@@ -632,6 +636,33 @@ class DirectTools:
         width = max(1, sx1 - sx0)
         return self._private(img, Geometry(sx0, sy0, width, max(1, sy1 - sy0), img.width / width))
 
+    # a picture of a part of the screen, and points in it ---------------------------------------------
+    _zoomed = None  # (left, top, width, height) of the part on the screen, the picture's size, monitor, window
+
+    def show_zoom(self, x0: float, y0: float, x1: float, y1: float):
+        """zoom for Claude: the points in this picture can be clicked with in_zoom."""
+        img = self.zoom(x0, y0, x1, y1)
+        g = self.rt.screen.geometry
+        sx0, sy0 = g.to_screen(min(x0, x1), min(y0, y1))
+        sx1, sy1 = g.to_screen(max(x0, x1), max(y0, y1))
+        self._zoomed = ((sx0, sy0, max(1, sx1 - sx0), max(1, sy1 - sy0)), img.size, self.cfg.monitor,
+                        self._window_id() if self.uia is not None else None)
+        return img
+
+    def _from_zoom(self, *points) -> list[tuple[float, float]]:
+        """Points of the last zoomed picture as (unrounded) screenshot points: small things are hit exactly."""
+        if self._zoomed is None:
+            raise ValueError("there is no zoomed picture yet: call zoom first")
+        (left, top, width, height), (w, h), monitor, window = self._zoomed
+        if monitor != self.cfg.monitor or (window is not None and window != self._window_id()):
+            raise ValueError("another window or monitor is in front since zoom: call zoom again")
+        g, out = self.rt.screen.geometry, []
+        for x, y in points:
+            if not (0 <= x <= w and 0 <= y <= h):
+                raise ValueError(f"({x:.0f}, {y:.0f}) is outside the zoomed picture ({w}x{h})")
+            out.append(((left + x * width / w - g.left) * g.scale, (top + y * height / h - g.top) * g.scale))
+        return out
+
     def _may_see(self) -> bool:
         """Private mode: only the chosen app, not even the names in another one."""
         from .uia import same_app
@@ -1022,8 +1053,21 @@ class DirectTools:
         return self._appmap
 
     def known_ways(self, app: str = "") -> str:
-        """The ways through the program in front that worked before, for one do_steps."""
-        ways = self.appmap.ways(app or self._front_app())
+        """The keys of a design or coding program (told once in a while), and the ways that worked before."""
+        from .workapps import which
+
+        app = app or self._front_app()
+        ways = self.appmap.ways(app)
+        work, keys = which(app, self.window_in_front()) if self._may_see() else None, ""
+        if work is not None and time.monotonic() - self._keys_told.get(work.name, float("-inf")) > self.TELL_KEYS_AGAIN:
+            self._keys_told[work.name] = time.monotonic()
+            keys = f"{work.name} keys (surer than its small icons): {work.keys}"
+        return "\n".join(t for t in (keys, self._ways_said(ways)) if t)
+
+    TELL_KEYS_AGAIN = 1200.0
+
+    @staticmethod
+    def _ways_said(ways: list[str]) -> str:
         return ("Ways that worked here before (send them in one do_steps): " + "; ".join(ways)) if ways else ""
 
     # programs ------------------------------------------------------------------------------------------
@@ -1073,6 +1117,50 @@ class DirectTools:
             self._use_monitor(number)
             shown += f" on monitor {number} (coordinates are of this monitor now, take a screenshot)"
         return f"opened {shown}: {title!r} is in front" + (f"\n{known}" if known else "")
+
+    @_recorded
+    def open_code(self, file: str, line: int = 1, editor: str = "") -> str:
+        """Open a file (or a folder) in the user's code editor, at a line."""
+        import subprocess
+
+        from . import apps, workapps
+
+        try:
+            path, line = workapps.code_file(file), max(1, int(line))
+            found = workapps.find_editor(editor)
+            if found is None:
+                return f"Error: {editor or 'a code editor'} is not on this PC"
+            command = workapps.open_command(*found, path, line)
+        except (ValueError, OSError) as exc:
+            return f"Error: {exc}"
+        if self._stopped():
+            return STOPPED
+        mode = self.mode()
+        if mode == "guide":
+            return "Guide mode: show the user where to open it instead."
+        rt = self.rt
+        rt.overlay.status(f"열기: {path.name}")
+        self.log.append("open_code")
+        if mode == "dry":
+            return f"Dry run: would open {path.name} in {found[0]}; nothing was opened."
+        started = rt.guard.stop_count
+        if self._wait_then_stopped(rt, started):
+            return STOPPED
+        try:
+            subprocess.Popen(command, close_fds=True)
+        except OSError as exc:
+            return f"Error: {found[0]} did not open: {exc}"
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            if rt.guard.stopped or rt.guard.stop_count != started:
+                return STOPPED
+            hwnd = next((h for h, title in apps.visible_windows().items() if path.name.casefold() in title.casefold()), None)
+            if hwnd is not None and apps.bring_forward(hwnd):
+                at = f" at line {line}" if path.is_file() and found[0] != "visual studio" else ""
+                known = self.known_ways()
+                return f"opened {path.name}{at} in {found[0]}: it is in front" + (f"\n{known}" if known else "")
+            time.sleep(0.1)
+        return f"started {found[0]}; {path.name} has not come up yet (wait_until or screenshot)"
 
     # files, without clicking ------------------------------------------------------------------------
     def list_files(self, folder: str, pattern: str = "*") -> str:
@@ -1155,6 +1243,32 @@ class DirectTools:
         self.log.append("write_sheet")
         try:
             return sheets.write(job)
+        except (ValueError, OSError, KeyError) as exc:
+            return f"Error: {exc}"
+
+    # slides, without clicking ------------------------------------------------------------------------
+    def read_slides(self, file: str, slides: str = "") -> str:
+        from . import slides as deck
+
+        try:
+            return deck.read(file, slides)
+        except (ValueError, OSError, KeyError) as exc:
+            return f"Error: {exc}"
+
+    @_recorded
+    def edit_slides(self, file: str, changes: list) -> str:
+        from . import slides as deck
+
+        try:
+            job = deck.plan(file, changes)
+        except (ValueError, OSError, KeyError) as exc:
+            return f"Error: {exc}"
+        refused = self._ask_for_batch(job.card, f"Dry run: would make {len(changes)} change(s); nothing was saved.")
+        if refused:
+            return refused
+        self.log.append("edit_slides")
+        try:
+            return deck.write(job)
         except (ValueError, OSError, KeyError) as exc:
             return f"Error: {exc}"
 
@@ -1326,6 +1440,16 @@ class DirectTools:
                     "Continue planning the next steps.")
         if self._wait_then_stopped(rt, started):
             return STOPPED
+        if mode == "drive" and name in ("type", "key"):
+            refused = self._palette_refused(name, str(params.get("text", "")))
+            if refused:
+                return refused
+            if self._wait_then_stopped(rt, started):
+                return STOPPED
+        if name == "type" and mode == "drive" and self.uia is not None and exe_of(app := self._front_app()) in CODE:
+            el = self._focused()
+            if goes_in_whole(app, params["text"], *((el.name, el.kind) if el is not None else ())):
+                return self._put_in_whole(rt, params["text"], started)
         if name == "type" and mode == "drive" and self._needs_care(params["text"]):
             return self._type_with_care(rt, params["text"])
         refused = self._final_at(name, params) if mode == "drive" or name != "type" else None
@@ -1336,13 +1460,91 @@ class DirectTools:
         if mode == "background" and (name in _POINTER_ACTIONS or name in ("type", "key", "hold_key")):
             return self._background(name, params)
         self._apply_speed(rt)
+        opens_list = name == "key" and any(normalize_combo(str(params.get("text", ""))) == k for k in self._BOX_KEYS) \
+            and exe_of(self._front_app()) in CODE  # a list or box to type in comes up
+        was = self._look_of(rt) if opens_list else None
         try:
-            return rt.executor.run(name, params)
+            result = rt.executor.run(name, params)
+            if opens_list:
+                self._list_came(rt, was)
+            return result
         except ActionError as exc:
             if rt.guard.stopped:
                 self._stop_seen(rt)
                 return STOPPED
             return f"Error: {exc}"
+
+    def _put_in_whole(self, rt, text: str, started: int) -> str:
+        """Code in a code editor, by the clipboard: typed, its brackets and indents would come out twice."""
+        from .clipboard import Busy, paste
+
+        refused = self._typing_refused(text)
+        if refused:
+            return refused
+        if self._wait_then_stopped(rt, started):
+            return STOPPED
+        self._apply_speed(rt)
+        try:
+            paste(text, lambda: rt.executor.run("key", {"text": "ctrl+v"}), self._clipboard)
+        except Busy as exc:
+            return (f"Error: {exc}, so the code did not go in (typing it would double brackets and indents). Ask the "
+                    "user, or change the file itself")
+        except ActionError as exc:
+            if rt.guard.stopped:
+                self._stop_seen(rt)
+                return STOPPED
+            return f"Error: {exc}"
+        return "OK"
+
+    @staticmethod
+    def _look_of(rt):
+        try:
+            return rt.screen.signature()
+        except Exception:  # noqa: BLE001 - no way to look: the plain wait then
+            return None
+
+    LIST_COMES = 2.0
+
+    def _list_came(self, rt, was) -> None:
+        """Until the list of commands is there: what is typed before that lands in the user's file."""
+        begun = time.monotonic()
+        while time.monotonic() - begun < self.LIST_COMES and not rt.guard.stopped:
+            time.sleep(0.05)
+            if was is not None and self._look_of(rt) != was:
+                break
+        time.sleep(0.25)  # it takes the keys a moment after it is drawn
+
+    _PALETTE_KEYS = ({"ctrl", "shift", "p"}, {"f1"}, {"ctrl", "shift", "a"}, {"ctrl", "q"})
+    _EDITS_CODE = re.compile(r"^>?\s*(delete|remove)\s+(\w+\s+)?(line|lines|word|selection|left|right|part|brackets|"
+                             r"comments?|whitespace)\b", re.I)
+    _BOX_KEYS = (*_PALETTE_KEYS, {"ctrl", "p"}, {"ctrl", "g"}, {"ctrl", "t"}, {"ctrl", "f"}, {"ctrl", "h"}, {"f2"},
+                 {"ctrl", "shift", "n"}, {"ctrl", "shift", "f"}, {"shift", "f6"})
+    _SENDS_CODE = re.compile(r"\b(push|sync|deploy|publish)\b|푸시|배포", re.I)
+
+    def _palette_refused(self, name: str, text: str) -> str | None:
+        """A command picked by its name in a code editor ("Git: Push") is a button too: asked about on Enter."""
+        combo = normalize_combo(text) if name == "key" else frozenset()
+        if name == "key" and any(combo == k for k in self._PALETTE_KEYS):
+            self._palette = "" if exe_of(self._front_app()) in CODE else None
+            return None
+        if self._palette is None:
+            return None
+        if name == "type":
+            self._palette += text.split("\n")[0]
+            enter = "\n" in text
+        else:
+            enter = bool(combo & {"enter", "kp_enter"})
+        if not enter:
+            if "escape" in combo or "esc" in combo:
+                self._palette = None
+            return None
+        command, self._palette = self._palette.strip(), None
+        if not self.cfg.confirm_final_presses:
+            return None
+        if self._EDITS_CODE.search(command):  # ctrl+z takes it back
+            return None
+        what = final_press(command) or ("보내기" if self._SENDS_CODE.search(command) else None)
+        return self._approve_final(command, "", what) if what else None
 
     def _outside(self, params: dict) -> str | None:
         """A point that is not in the picture is not moved to its edge: something else is there."""
@@ -1412,10 +1614,16 @@ class DirectTools:
                 "ask the user to switch to 실행 (drive).")
 
     @_recorded
-    def click(self, x: float, y: float, button: str = "left", clicks: int = 1, modifiers: str = "") -> str:
+    def click(self, x: float, y: float, button: str = "left", clicks: int = 1, modifiers: str = "",
+              in_zoom: bool = False) -> str:
         name = _BUTTONS.get((button, clicks))
         if name is None:
             return f"Error: unsupported button/clicks combination: {button} x{clicks}"
+        if in_zoom:
+            try:
+                (x, y), = self._from_zoom((x, y))
+            except ValueError as exc:
+                return f"Error: {exc}"
         params = {"coordinate": [x, y]}
         if modifiers:
             params["text"] = modifiers
@@ -1425,7 +1633,12 @@ class DirectTools:
         return self._act("mouse_move", {"coordinate": [x, y]})
 
     @_recorded
-    def drag(self, x0: float, y0: float, x1: float, y1: float) -> str:
+    def drag(self, x0: float, y0: float, x1: float, y1: float, in_zoom: bool = False) -> str:
+        if in_zoom:
+            try:
+                (x0, y0), (x1, y1) = self._from_zoom((x0, y0), (x1, y1))
+            except ValueError as exc:
+                return f"Error: {exc}"
         return self._act("left_click_drag", {"start_coordinate": [x0, y0], "coordinate": [x1, y1]})
 
     @_recorded
