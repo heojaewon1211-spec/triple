@@ -328,9 +328,15 @@ def check_code(shots: Path) -> None:
         steps = tools.do_steps([{"action": "press_key", "keys": "ctrl+shift+p"}, {"action": "type_text", "text": "Delete Line"}])
         time.sleep(0.5)
         print("        on the screen:", [ln.text for ln, _ in tools._read()][:12], steps.replace("\n", " | "))
-        tools.do_steps([{"action": "press_key", "keys": "Return"}, {"action": "press_key", "keys": "ctrl+s"}])
-        time.sleep(2)
-        got = file.read_text(encoding="utf-8")
+        steps = tools.press_key("Return")
+        time.sleep(1.5)
+        print("        after Return:", steps, [ln.text for ln, _ in tools._read()][:12])
+        steps = tools.press_key("ctrl+s")
+        got, until = "", time.perf_counter() + 6
+        while not got.startswith("# two") and time.perf_counter() < until:
+            time.sleep(0.2)
+            got = file.read_text(encoding="utf-8")
+        print("        after saving:", steps, [ln.text for ln, _ in tools._read()][:12])
         report("code: a command by its name", got.startswith("# two"), f"{again[:60]!r}; {got[:30]!r}")
     finally:
         subprocess.run(["taskkill", "/f", "/im", "Code.exe"], capture_output=True)

@@ -187,7 +187,7 @@ def editor(desk, monkeypatch):
         t, uia, ex, ov = desk(**kw)
         uia.foreground_app = lambda: (CODE_EXE, (0, 0, 9, 9))
         uia.focused = E(name, kind)
-        t._clipboard = Board()
+        t._clipboard, t.LIST_COMES = Board(), 0.0
         return t, uia, ex, ov
     return make
 
@@ -241,6 +241,9 @@ def test_a_push_picked_by_its_name_is_asked_about(editor):
     t.press_key("ctrl+shift+p")
     t.type_text("Format Document")
     assert t.press_key("Return") == "OK" and len(ov.confirms) == 2
+    for command in ("Delete Line", ">Delete All Left"):
+        t.press_key("ctrl+shift+p")
+        assert t.type_text(command + "\n") == "OK" and len(ov.confirms) == 2
     t.type_text("push the button")
     assert t.press_key("Return") == "OK"  # only words in the file
 
@@ -287,6 +290,7 @@ def test_nothing_is_typed_before_the_list_of_commands_is_there(editor, monkeypat
     import triple.direct as direct
 
     t, _, ex, _ = editor()
+    t.LIST_COMES = 2.0
     looks, order = iter([b"a", b"a", b"a", b"b"]), []
     t.rt.screen.signature = lambda: order.append("look") or next(looks, b"b")
     t.rt.executor.run = lambda name, params: order.append(name) or "OK"

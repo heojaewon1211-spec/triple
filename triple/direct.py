@@ -1515,6 +1515,8 @@ class DirectTools:
         time.sleep(0.25)  # it takes the keys a moment after it is drawn
 
     _PALETTE_KEYS = ({"ctrl", "shift", "p"}, {"f1"}, {"ctrl", "shift", "a"}, {"ctrl", "q"})
+    _EDITS_CODE = re.compile(r"^>?\s*(delete|remove)\s+(\w+\s+)?(line|lines|word|selection|left|right|part|brackets|"
+                             r"comments?|whitespace)\b", re.I)
     _BOX_KEYS = (*_PALETTE_KEYS, {"ctrl", "p"}, {"ctrl", "g"}, {"ctrl", "t"}, {"ctrl", "f"}, {"ctrl", "h"}, {"f2"},
                  {"ctrl", "shift", "n"}, {"ctrl", "shift", "f"}, {"shift", "f6"})
     _SENDS_CODE = re.compile(r"\b(push|sync|deploy|publish)\b|푸시|배포", re.I)
@@ -1538,6 +1540,8 @@ class DirectTools:
             return None
         command, self._palette = self._palette.strip(), None
         if not self.cfg.confirm_final_presses:
+            return None
+        if self._EDITS_CODE.search(command):  # ctrl+z takes it back
             return None
         what = final_press(command) or ("보내기" if self._SENDS_CODE.search(command) else None)
         return self._approve_final(command, "", what) if what else None
