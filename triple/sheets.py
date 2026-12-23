@@ -47,16 +47,23 @@ def _sheet_file(file: str, home: Path | None) -> Path:
     return path
 
 
-def _read_csv(path: Path) -> list[list[str]]:
+def _csv_kind(path: Path) -> tuple[str, str, str]:
+    """(text, encoding, what stands between the columns): Korean Excel saves cp949, some programs ; or tabs."""
     raw = path.read_bytes()
-    for enc in ("utf-8-sig", "cp949"):  # Korean Excel saves .csv in cp949
+    for enc in ("utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8", "cp949"):
         try:
-            return [list(r) for r in csv.reader(io.StringIO(raw.decode(enc), newline=""))]
+            text = raw.decode(enc)
         except UnicodeDecodeError:
             continue
+        first = re.sub(r'"[^"]*"', "", next((ln for ln in text.splitlines() if ln.strip()), ""))
+        between = max(",;\t", key=lambda c: (first.count(c), c == ","))
+        return text, enc, between
     raise ValueError(f"{path.name}: unknown text encoding")
 
 
+def _read_csv(path: Path) -> list[list[str]]:
+    text, _, between = _csv_kind(path)
+    return [list(r) for r in csv.reader(io.StringIO(text, newline=""), delimiter=between)]
 
 
 def _not_worked_out(path: Path, part: str) -> set[str]:
@@ -100,6 +107,11 @@ def read(file: str, cells: str = "", sheet: str = "", home: Path | None = None) 
         raise ValueError(f"no such file: {path}")
     if path.suffix.lower() == ".csv":
         head, rows = path.name, _read_csv(path)
+        if cells:
+            from openpyxl.utils import range_boundaries
+
+            x0, y0, x1, y1 = range_boundaries(cells)
+            rows = [r[(x0 or 1) - 1:x1] for r in rows[(y0 or 1) - 1:y1]]
     else:
         try:
             book = _openpyxl().load_workbook(path, read_only=True, data_only=True)
@@ -131,7 +143,11 @@ def read(file: str, cells: str = "", sheet: str = "", home: Path | None = None) 
     for r in rows:
         seen += max(1, len(r))
         if seen > MAX_READ:
-            out.append(f"... more; read a part with cells, e.g. A{len(out) + 1}:Z{len(out) + 200}")
+            from openpyxl.utils import get_column_letter, range_boundaries
+
+            left, top = (n or 1 for n in (range_boundaries(cells)[:2] if cells else (1, 1)))
+            last = get_column_letter(left + max(1, max(map(len, rows))) - 1)
+            out.append(f"... more; go on with cells {get_column_letter(left)}{top + len(out)}:{last}{top + 2 * len(out) - 1}")
             break
         out.append("\t".join(v.replace("\t", " ").replace("\n", " ") for v in r))
     return head + "\n" + "\n".join(out)
@@ -240,7 +256,7 @@ def write(job: Job) -> str:
         lost = _would_lose(path)
         if lost:
             raise ValueError(f"{path.name} has {lost}, which would be lost: open it in Excel, then call this again")
-        wb = openpyxl.load_workbook(path)
+        wb = openpyxl.load_workbook(path, rich_text=True)  # words in bold or red inside a cell stay so
         if job.sheet and job.sheet not in wb.sheetnames:
             wb.create_sheet(job.sheet)
         ws = wb[job.sheet] if job.sheet else wb.worksheets[0]
@@ -271,6 +287,7 @@ def write(job: Job) -> str:
 def _write_csv(job: Job) -> str:
     path = job.path
     rows = _read_csv(path) if path.exists() else []
+    _, enc, between = _csv_kind(path) if path.exists() and path.stat().st_size else ("", "utf-8-sig", ",")
     letters, number = re.match(r"([A-Z]+)(\d+)", job.start).groups()
     column = 0
     for ch in letters:
@@ -284,6 +301,16 @@ def _write_csv(job: Job) -> str:
         line[column:column + len(r)] = ["" if v is None else str(v) for v in r]
     copy = _copy_beside(path) if path.exists() else None
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8-sig", newline="") as f:
-        csv.writer(f).writerows(rows)
+    out = io.StringIO(newline="")
+    csv.writer(out, delimiter=between).writerows(rows)
+    try:
+        raw = out.getvalue().encode(enc)
+    except UnicodeEncodeError:  # an emoji in a cp949 file
+        raw = out.getvalue().encode("utf-8-sig")
+    tmp = path.with_name(f"~{path.stem}.triple{path.suffix}")
+    try:
+        tmp.write_bytes(raw)
+        tmp.replace(path)  # whole or not at all
+    finally:
+        tmp.unlink(missing_ok=True)
     return f"wrote {job.cells} cell(s) into {path.name}" + (f"; the file as it was: {copy.name}" if copy else "")

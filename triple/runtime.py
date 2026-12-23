@@ -11,12 +11,11 @@ the server's actions stop as they do on Esc Esc.
 
 from __future__ import annotations
 
-import json
-import os
 import time
 from pathlib import Path
 
 from .config import default_config_path
+from .filelock import locked, read_json, write_json
 
 MODES = ("dry", "drive", "guide", "background")
 
@@ -26,25 +25,14 @@ def default_mode_path() -> Path:
 
 
 def _load(path: str | Path | None) -> dict:
-    try:
-        data = json.loads(Path(path or default_mode_path()).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
+    return read_json(Path(path or default_mode_path()), {})
 
 
-def _save(data: dict, path: str | Path | None) -> None:
+def _change(path: str | Path | None, **values) -> None:
+    """The pane, the voice bridge and the MCP server all write here: one change at a time, none lost."""
     path = Path(path or default_mode_path())
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(f".{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(data), encoding="utf-8")
-    for _ in range(20):  # Windows refuses a replace while another process reads the file: retry briefly
-        try:
-            os.replace(tmp, path)
-            return
-        except PermissionError:
-            time.sleep(0.02)
-    os.replace(tmp, path)
+    with locked(path):
+        write_json(path, {**_load(path), **values}, None)
 
 
 def read_mode(path: str | Path | None = None) -> str | None:
@@ -55,9 +43,7 @@ def read_mode(path: str | Path | None = None) -> str | None:
 def write_mode(mode: str, path: str | Path | None = None) -> None:
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
-    data = _load(path)
-    data["mode"] = mode
-    _save(data, path)
+    _change(path, mode=mode)
 
 
 def read_fast(path: str | Path | None = None) -> bool:
@@ -66,20 +52,36 @@ def read_fast(path: str | Path | None = None) -> bool:
 
 
 def write_fast(on: bool, path: str | Path | None = None) -> None:
-    data = _load(path)
-    data["fast"] = bool(on)
-    _save(data, path)
+    _change(path, fast=bool(on))
 
 
 def reset_mode(live: bool, path: str | Path | None = None) -> None:
     """At server start: the server's own flag decides, not a file left from an earlier session."""
-    write_mode("drive" if live else "dry", path)
+    _change(path, mode="drive" if live else "dry", monitor=None)
 
 
 def request_stop(path: str | Path | None = None) -> None:
-    data = _load(path)
-    data["stop_at"] = time.time()
-    _save(data, path)
+    _change(path, stop_at=time.time())
+
+
+def note_request(path: str | Path | None = None) -> None:
+    """The user asked for something new: a stop from before it is over, in every process."""
+    _change(path, asked_at=time.time())
+
+
+def asked_after(t: float, path: str | Path | None = None) -> bool:
+    at = _load(path).get("asked_at")
+    return isinstance(at, (int, float)) and at > t
+
+
+def write_monitor(number: int | None, path: str | Path | None = None) -> None:
+    """The monitor the MCP server works on now, so `triple voice` sends the picture of the same one."""
+    _change(path, monitor=number)
+
+
+def read_monitor(path: str | Path | None = None) -> int | None:
+    n = _load(path).get("monitor")
+    return n if isinstance(n, int) and n > 0 else None
 
 
 def stop_requested_after(t: float, path: str | Path | None = None) -> bool:

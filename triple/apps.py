@@ -69,6 +69,11 @@ def only_opens(text: str, name: str) -> bool:
     return bare != plain and bare == squash(name)
 
 
+def finished_opening(text: str) -> bool:
+    """Has the verb been said to its end ("메모장 열어줘")? "크롬 실행" may go on as "실행 중인지 봐줘"."""
+    return squash(text).endswith(("줘", "요", "주세요"))
+
+
 class Apps:
     def __init__(self, path: Path | None = None, scan=_start_apps) -> None:
         self.path = Path(path) if path else apps_path()
@@ -170,6 +175,15 @@ def visible_windows() -> dict[int, str]:
     return found
 
 
+def window_rect(hwnd: int) -> tuple[int, int, int, int]:
+    import ctypes
+    from ctypes import wintypes
+
+    r = wintypes.RECT()
+    ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(r))
+    return r.left, r.top, r.right, r.bottom
+
+
 def window_center(hwnd: int) -> tuple[int, int]:
     import ctypes
     from ctypes import wintypes
@@ -222,8 +236,11 @@ def open_and_wait(target: str, timeout: float = 6.0, should_stop=lambda: False, 
         if new:
             front = front_window()
             hwnd = front if front in new else new[0]
-            bring_forward(hwnd)
-            return visible_windows().get(hwnd, now[hwnd])
+            for _ in range(5):
+                if bring_forward(hwnd) or front_window() == hwnd:
+                    return visible_windows().get(hwnd, now[hwnd])
+                time.sleep(0.1)
+            return ""  # there, but behind another window: nothing may be typed as if it were in front
         front = front_window()
         if front != first and front in now:  # it was running: its window came forward
             return now[front]

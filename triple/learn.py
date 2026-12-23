@@ -11,14 +11,13 @@ and never clicks blindly. It goes through the same safety gate and Esc Esc as an
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import time
 from pathlib import Path
 
 from .config import default_config_path
-from .filelock import locked
+from .filelock import locked, read_json, write_json
 from .memory import looks_secret
 from .uia import looks_like_password
 
@@ -118,17 +117,10 @@ class Skills:
         self.path = Path(path) if path else skills_path()
 
     def _load(self) -> list[dict]:
-        try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-            return data if isinstance(data, list) else []
-        except (OSError, ValueError):
-            return []
+        return read_json(self.path, [])
 
     def _save(self, items: list[dict]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(f".{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
-        os.replace(tmp, self.path)
+        write_json(self.path, items)
 
     def save(self, name: str, steps: list[dict]) -> None:
         name = " ".join(name.split())[:80]
@@ -336,6 +328,7 @@ class LiveRecorder:
         self._ended = False
         self._look = False  # the focus may have moved by itself (Enter in a sign-in page)
         self._last_char = 0.0
+        self._sent: str | None = None  # what the field held when Enter was pressed: a chat empties it then
 
     # text fields -------------------------------------------------------------------------------
     def _enter(self, element) -> None:
@@ -376,6 +369,7 @@ class LiveRecorder:
 
     def _leave_field(self) -> None:
         field, self._field, self._known, self._secret = self._field, None, False, False
+        sent, self._sent = self._sent, None
         b = self.builder
         b._flush()
         if field is None:
@@ -389,6 +383,8 @@ class LiveRecorder:
             after = None
         if after is None:
             return
+        if not after and sent:
+            after = sent
         before, after = (v.replace("\r\n", "\n").replace("\r", "\n") for v in (before, after))
         in_field = b.steps[mark:]
         enters = [s for s in in_field if s == {"action": "key", "keys": "Return"}]
@@ -458,6 +454,12 @@ class LiveRecorder:
         if not self._known:
             self._enter_focused()
         elif self._look or now - self._last_char > 0.7:
+            if self._look and self._sent and self._emptied():  # the next message in the same box
+                element = self._field[0]
+                self._leave_field()
+                self._enter(element)
+                if self._field is not None:  # empty before this letter, which may be in it by now
+                    self._field = (element, "", self._field[2])
             self._check_password()
         self._look, self._last_char = False, now
         self._chars += 1
@@ -482,10 +484,24 @@ class LiveRecorder:
             self._leave_field()  # the key can move the focus: a dialog, the next field
         elif low == "enter":
             self._look = True
+            if self._field is not None and not self._secret:
+                try:
+                    self._sent = self.uia.value_of(self._field[0]) or None
+                except Exception:  # noqa: BLE001 - it does not say
+                    self._sent = None
             self._known = self._known and self._field is not None
         elif not self._known and _edits(low):
             self._enter_focused()
         self.builder.key(name)
+
+    def _emptied(self) -> bool:
+        try:
+            if self._field is None:
+                return False
+            now = self.uia.value_of(self._field[0])
+            return now is not None and len(now) < min(2, len(self._sent))
+        except Exception:  # noqa: BLE001 - it does not say
+            return False
 
     def _wait(self) -> None:
         if self.pause:

@@ -140,7 +140,7 @@ def test_a_line_break_on_a_send_button_asks(desk):
     assert t.type_text("내용\n").startswith("The user declined") and ex.calls == []
     assert t.type_text("내용\t\n").startswith("The user declined")
     assert t.type_text("내용\t\r\n").startswith("The user declined") and t.type_text("내용\r").startswith("The user")
-    assert ex.calls == [("type", {"text": "내용\t"})] * 2
+    assert ex.calls == [("type", {"text": "내용"}), ("type", {"text": "\t"})] * 2
 
 
 def test_private_mode_tells_nothing_about_other_apps(desk):
@@ -356,8 +356,9 @@ def test_a_program_opens_mid_sentence_only_once(tmp_path, reflex):
     b, out = bridge(tmp_path, r)
     b.on_start()
     b.on_partial_text("트리플 메모장")
+    b.on_partial_text("트리플 메모장 실행")
     assert t.opened == []
-    b.on_partial_text("트리플 메모장 열어")
+    b.on_partial_text("트리플 메모장 열어줘")
     b._decide("트리플 메모장 열고 안녕하세요라고 써줘", called_already=False)
     assert t.opened == ["메모장"] and ex.calls[-1] == ("type", {"text": "안녕하세요"})
 
@@ -369,7 +370,7 @@ def test_a_program_stopped_while_opening_ends_the_sentence(tmp_path, reflex):
     b, out = bridge(tmp_path, r)
     t.open_app = lambda name: STOPPED
     b.on_start()
-    b.on_partial_text("트리플 메모장 열어")
+    b.on_partial_text("트리플 메모장 열어줘")
     b._decide("트리플 메모장 열고 안녕하세요라고 써줘", called_already=False)
     assert ex.calls == [] and not any(e["event"] in ("heard", "acted") for e in out)
 

@@ -252,15 +252,11 @@ class Agent:
         return self._direct
 
     def _needs_care(self, name: str, params: dict) -> bool:
-        text = str(params.get("text", ""))
-        return (name == "type" and "\n" in text and "\t" in text and self.cfg.confirm_final_presses
-                and self._checks().uia is not None)
+        return name == "type" and self._checks()._needs_care(str(params.get("text", "")))
 
     def _final_check(self, name: str, params: dict) -> str | None:
-        if name == "type" and "\n" in str(params.get("text", "")):
-            if self._needs_care(name, params):
-                return None  # looked at before each line break, while typing
-            name, params = "key", {"text": "Return"}
+        if self._needs_care(name, params):
+            return None  # looked at place by place, while typing
         return self._checks()._final_at(name, params)
 
     def _custom(self, name: str, params: dict) -> list[dict]:

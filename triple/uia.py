@@ -503,6 +503,21 @@ class WindowsUIA:
         """The element at a screen point, with the title of its window (for learning by being shown)."""
         return self._described(self.auto.ControlFromPoint(x, y))
 
+    _PRESSES = ("Button", "SplitButton", "MenuItem", "Hyperlink")
+
+    @_com
+    def pressed_at(self, x: int, y: int) -> Element | None:
+        """What a click at a point presses: the button around an icon or a word, else what is there."""
+        control = self.auto.ControlFromPoint(x, y)
+        first = self._described(control)
+        at = first
+        for _ in range(5):
+            if at is None or (at.kind in self._PRESSES and at.name.strip()):
+                break
+            control = control.GetParentControl()
+            at = self._element(control) if control else None
+        return at if at is not None and at.kind in self._PRESSES and at.name.strip() else first
+
     @_com
     def describe_focused(self) -> Element | None:
         """The element that has the keyboard focus, with the title of its window."""

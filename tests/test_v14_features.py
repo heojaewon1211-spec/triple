@@ -55,7 +55,13 @@ def test_undo_only_what_can_be_undone(desk):
     uia.before = "사용자가 쓴 글"
     keys = len(ex.calls)
     assert "Error" in t.undo_last() and len(ex.calls) == keys  # never the user's own words
-    uia.value_of = lambda e: "옛 제목"
+    held = {"now": "옛 제목"}
+    uia.value_of = lambda e: held["now"]
+    uia.set_value = lambda e, text: uia.invoked.append((e.name, text)) or held.update(now=text) or True
+    t.type_into("제목", "새 제목")
+    held["now"] = "새 제목 그리고 내 글"
+    assert "Error" in t.undo_last() and held["now"] == "새 제목 그리고 내 글"
+    held["now"] = "옛 제목"
     t.type_into("제목", "새 제목")
     assert t.undo_last().endswith("OK") and uia.invoked[-1] == ("제목", "옛 제목")
     t.type_text("안녕\n")
@@ -193,7 +199,7 @@ def test_undo_touches_only_its_own_batch(desk, home, monkeypatch):
     monkeypatch.setattr(files, "_known", lambda n: home / files._KOREAN.get(n, n) if n in files._KOREAN or n in files._KOREAN.values() else None)
     t, _, _, _ = desk()
     files.carry_out(files.plan([{"from": "다운로드/a.pdf", "to": "문서/a.pdf"}], home))  # yesterday
-    monkeypatch.setattr(files.shutil, "move", lambda *a: (_ for _ in ()).throw(OSError("in use")))
+    monkeypatch.setattr(files, "_move", lambda *a: (_ for _ in ()).throw(OSError("in use")))
     t.move_files([{"from": "다운로드/b.pdf", "to": "문서/b.pdf"}])
     monkeypatch.undo()
     assert t.undo_last().startswith("The last step cannot") and (home / "Documents/a.pdf").exists()

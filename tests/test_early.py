@@ -167,7 +167,7 @@ def test_the_voice_loop_uses_the_words_from_the_pause():
     words = Words()
     loop = VoiceLoop(Config(), Session(), None, words, Speech(), Pill(), Guard(), run_async=lambda fn: fn())
     decided = []
-    loop._decide_live = decided.append
+    loop._decide_live = lambda text, early=None: decided.append(text)
     early = EarlyEnd(lambda a: "트리플 메모장 열어줘", Vad(), run_async=lambda fn: fn())
     loop.listener = type("L", (), {"early": early})()
     early.pause(b"abc", 1)

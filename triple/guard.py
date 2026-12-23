@@ -31,9 +31,12 @@ class Guard:
         with self._lock:
             self._last_injected = time.monotonic()
 
+    stopped_at = 0.0  # when the last stop came (clock time, the same in every process)
+
     def request_stop(self) -> None:
         with self._lock:
             self._stop_count += 1
+            self.stopped_at = time.time()
         self._stop.set()
 
     @property

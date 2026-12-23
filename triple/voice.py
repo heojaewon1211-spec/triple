@@ -14,6 +14,7 @@ from typing import Callable
 
 from .claude_session import TextDelta, ToolUse, TurnEnd
 from .hearing import is_stop
+from .instant import Early
 from .live import is_echo, wake
 from .reflex import Handoff
 from .speech import SentenceSplitter
@@ -76,8 +77,10 @@ class VoiceLoop:
         self.listener = None  # LiveListener, when live mode is available
         self.preopen: Callable[..., str | None] | None = None  # opens a registered site named mid-sentence
         self._opening = threading.Lock()
+        self.on_request: Callable[[], None] | None = None  # a new request: a stop before it is over
+        self._instant_now = False
         self._opened_early: str | None = None
-        self._preopened: str | None = None  # the site opened while this utterance was still being spoken
+        self._early = Early()  # what was opened while the sentence being spoken now was still going on
         self.instant: Callable[[str], str | None] | None = None  # quick commands that skip Claude
         self.screen_jpeg: Callable[[], bytes] | None = None  # the screen, sent along with each request
         self.conductor = None  # duplex: talker + worker (triple.duplex.Conductor)
@@ -149,6 +152,8 @@ class VoiceLoop:
     def stop(self) -> None:
         self._active_at = float("-inf")  # after a stop, nothing is a follow-up
         self.speech.cut()
+        if self._instant_now:  # steps done here, without Claude: they look at the guard
+            self.guard.request_stop()
         self.session.interrupt()
         if self.conductor is not None:
             self.conductor.stop_all()
@@ -189,6 +194,8 @@ class VoiceLoop:
         if is_stop(text):
             self.stop()
             return
+        if self.on_request is not None:
+            self.on_request()
         with self._lock:
             running = self._turn_running
         if running:  # speaking over a running request replaces it
@@ -204,7 +211,11 @@ class VoiceLoop:
         try:
             opened, self._opened_early = self._opened_early, None
             if use_instant:
-                done = self.instant(text, opened=opened) if opened else self.instant(text)
+                self._instant_now = True
+                try:
+                    done = self.instant(text, opened=opened) if opened else self.instant(text)
+                finally:
+                    self._instant_now = False
                 if isinstance(done, Handoff):  # begun here, and Claude goes on from there
                     text = str(done)
                 elif done is not None:
@@ -329,14 +340,15 @@ class VoiceLoop:
     def on_live_start(self) -> None:
         """The voice detector heard speech start: if Triple is talking, it stops (barge-in)."""
         self.speech.cut()
-        self._preopened = None
+        self._early = Early()
         self.overlay.set_state("listening")
         self.overlay.status("듣는 중")
 
     def on_partial_text(self, text: str) -> None:
         """The words so far of the sentence being spoken. A registered site named after "트리플" opens at
         once (only opening: everything else waits for the whole sentence)."""
-        if self.preopen is None or self._preopened is not None:
+        early = self._early
+        if self.preopen is None or early.name is not None:
             return
         request = wake(text)
         if not request or is_echo(text, self.recent_spoken()) or is_stop(text) or is_stop(request):
@@ -352,7 +364,9 @@ class VoiceLoop:
             opened = self.preopen(request, mentioned=True)
             if opened is None:
                 return
-            self._preopened = getattr(self.preopen, "opened", site)
+            early.name = getattr(self.preopen, "opened", site)
+            early.stopped = getattr(self.preopen, "stopped", False)
+            early.waiting = getattr(self.preopen, "waiting", False)
         self.overlay.set_state("working")
         self.overlay.status(opened)
 
@@ -364,9 +378,10 @@ class VoiceLoop:
             from .live import OneAtATime
 
             self._transcribing = OneAtATime(self._run_async)
-        self._transcribing.submit(lambda: self._after_live(audio))
+        early = self._early
+        self._transcribing.submit(lambda: self._after_live(audio, early))
 
-    def _after_live(self, audio: bytes) -> None:
+    def _after_live(self, audio: bytes, opened: Early | None = None) -> None:
         """Queued work is only the transcription; deciding and running the request happen on their own
         thread, so a long request never holds back the next words (멈춰 above all)."""
         early = getattr(self.listener, "early", None)
@@ -378,9 +393,10 @@ class VoiceLoop:
                 self._fail(f"음성 인식 오류: {exc}")
                 return
         self.latency.mark("words")
-        self._run_async(lambda: self._decide_live(text))
+        self._run_async(lambda: self._decide_live(text, opened))
 
-    def _decide_live(self, text: str) -> None:
+    def _decide_live(self, text: str, early: Early | None = None) -> None:
+        early = early or self._early
         if not text or is_echo(text, self.recent_spoken()):
             self._show_live_idle()
             return
@@ -404,12 +420,12 @@ class VoiceLoop:
             called = True
         with self._opening:  # a program still starting: whether it did decides what is left
             pass
-        if self._preopened is not None and called:
+        if early.name is not None and called:
             from .apps import only_opens
             from .instant import find_shortcut
 
-            opened, self._preopened = self._preopened, None
-            if getattr(self.preopen, "stopped", False):  # Esc Esc while it was opening: the sentence is over
+            opened, early.name = early.name, None
+            if early.stopped:  # Esc Esc while it was opening: the sentence is over
                 self._show_live_idle()
                 return
             self._opened_early = opened  # "메모장 열어서 ...": the reflex does not open it again
@@ -417,6 +433,11 @@ class VoiceLoop:
                 self.touch()
                 self.overlay.set_state("done")
                 self.overlay.status(f"{request} (이미 열었어요)")
+                return
+            if early.waiting:
+                self._opened_early = None
+                self.handle(f"{request}\n(Triple already started {opened}; its window had not come yet. "
+                            "Do only what is left.)", called=False)
                 return
         if request == "":
             self._say("네?")

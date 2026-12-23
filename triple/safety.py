@@ -71,13 +71,13 @@ _DANGEROUS_TEXT = [
 
 # Buttons whose press cannot be taken back: (what it does, the names that say so).
 _FINAL = [
-    ("결제", re.compile(r"결제|구매|주문\s*(하기|완료|확정)|바로\s*주문|송금|이체|입찰|구독\s*(하기|시작)|충전하기"
-                      r"|\b(pay|purchase|buy|checkout|subscribe|transfer|place\s+(your\s+)?order|order\s+now|donate)\b", re.I)),
-    ("삭제", re.compile(r"삭제|지우기|비우기|탈퇴|초기화|포맷|제거"
+    ("결제", re.compile(r"결제|구매|주문\s*(하기|완료|확정)|바로\s*주문|송금|이체|입찰|구독\s*(하기|시작)|충전하기|지불|납부|^주문$"
+                      r"|\b(pay|purchase|buy|checkout|subscribe|transfer|place\s+(your\s+)?order|confirm\s+order|check\s+out|order\s+now|donate)\b", re.I)),
+    ("삭제", re.compile(r"삭제|지우기|비우기|탈퇴|초기화|포맷|제거|휴지통(으로|에)"
                       r"|\b(delete|remove|erase|uninstall|empty\s+(the\s+)?(recycle|trash)|format|factory\s+reset|wipe"
-                      r"|close\s+account|discard)\b", re.I)),
+                      r"|close\s+account|discard|move\s+to\s+(the\s+)?(trash|bin|recycle\s+bin))\b", re.I)),
     ("보내기", re.compile(r"보내기|전송|발송|답장\s*보내|회신\s*보내|제출|신청\s*(하기|완료)|\b(send|submit)\b", re.I)),
-    ("게시", re.compile(r"게시|발행|올리기|업로드\s*하기|\b(publish|post|tweet|go\s+live)\b", re.I)),
+    ("게시", re.compile(r"게시|발행|올리기|업로드\s*하기|^공유(하기)?$|^댓글\s*달기$|^share$|\b(publish|post|tweet|go\s+live)\b", re.I)),
 ]
 # The same words where nothing final happens yet: a folder, a key that rubs out one character, an option.
 _HARMLESS = re.compile(r"보낸\s*(편지|메일|메시지)|결제\s*(내역|수단|방법|정보)|구매\s*(내역|후기)|주문\s*내역|게시판|게시물|게시글|삭제된|삭제한"
@@ -89,7 +89,7 @@ _PRESSED = {"Button", "SplitButton", "MenuItem", "Hyperlink", "ListItem", "Image
 def final_press(name: str, kind: str = "Button") -> str | None:
     """What pressing something called `name` does that cannot be taken back ("결제", "삭제", ...), else None."""
     name = " ".join(name.split())
-    if not name or len(name) > 60 or kind not in _PRESSED:
+    if not name or kind not in _PRESSED:
         return None
     name = _HARMLESS.sub(" ", name).strip()  # "게시글 삭제" still deletes
     if kind in ("Text", "Custom", "Pane", "ListItem", "Hyperlink") and len(name) > 25:
@@ -110,6 +110,7 @@ def says_final(said: str) -> bool:
 
 def approved_by(what: str, said: str) -> bool:
     """Did an approval card that said `said` cover this press?"""
+    said = _HARMLESS.sub(" ", said)  # "게시글을 삭제할까요?" is no yes to 게시
     return any(w == what and words.search(said) for w, words in _FINAL)
 
 
@@ -138,7 +139,7 @@ class SafetyGate:
             if any(blocked <= combo for blocked in _BLOCKED_COMBOS):
                 return Decision(Verdict.BLOCK, f"'{params.get('text')}' is never sent")
             if any(risky <= combo for risky in _CONFIRM_COMBOS):
-                return Decision(Verdict.CONFIRM, f"press {params.get('text')}")
+                return Decision(Verdict.CONFIRM, f"press {params.get('text')}", grave="delete" in combo)
         if name == "type":
             text = str(params.get("text", ""))
             if len(text) > self.max_type_chars:
