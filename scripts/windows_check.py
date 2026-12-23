@@ -80,6 +80,70 @@ def check_overlay(shots: Path) -> None:
     report("overlay draws and closes", True, "the screenshot above should NOT show it (excluded from capture)")
 
 
+@guarded("fast paths: programs, numbers, reading, files, sheets")
+def check_fast_paths(shots: Path) -> None:
+    from PIL import Image, ImageDraw, ImageFont
+
+    from triple import files, ocr, sheets
+    from triple.apps import Apps
+    from triple.config import Config
+    from triple.direct import DirectTools, build_default_runtime
+
+    apps = Apps(shots / "apps.json")
+    apps.refresh()
+    names = [n for n, _ in (apps._names or {}).values()]
+    report("programs listed from the Start menu", len(names) > 5, f"{len(names)}: {', '.join(names[:6])}")
+
+    img = Image.new("RGB", (700, 160), "white")
+    ImageDraw.Draw(img).text((40, 50), "Start Game", fill="black", font=ImageFont.truetype("arial.ttf", 40))
+    t = time.perf_counter()
+    lines = ocr.read(img)
+    report("reading words from a picture (Windows OCR)", bool(ocr.matching(lines, "Start Game")),
+           f"available: {ocr.available()}, {(time.perf_counter() - t) * 1000:.0f} ms, {lines}")
+    if not lines and ocr._worker is not None:
+        try:
+            ocr._worker.submit(ocr._recognize, img).result(10)
+        except Exception as exc:  # noqa: BLE001 - say why
+            print(f"        {type(exc).__name__}: {exc}")
+
+    tools = DirectTools(Config(live=True, overlay=False), build_default_runtime)
+    tools.rt.overlay.confirm = lambda *a, **k: True
+    try:
+        t = time.perf_counter()
+        said = tools.open_app("메모장")
+        report("open_app: a program by its Korean name", said.startswith("opened") and "otepad" in said,
+               f"{said[:80]} in {time.perf_counter() - t:.2f}s")
+        said = tools.list_elements()
+        report("list_elements numbers the window", re.search(r"^\d+ File \(MenuItem\)", said, re.M) is not None,
+               said[:120].replace("\n", " | "))
+        m = re.search(r"^(\d+) File \(MenuItem\)", said, re.M)
+        if m:
+            said = tools.press_number(int(m.group(1)))
+            report("press_number", said.startswith("pressed File"), said[:80])
+            tools.press_key("Escape", 2)
+    finally:
+        subprocess.run(["taskkill", "/f", "/im", "notepad.exe"], capture_output=True)
+        tools.close()
+
+    folder = files.resolve("다운로드") / "triple-check"
+    folder.mkdir(parents=True, exist_ok=True)
+    for i in range(100):
+        (folder / f"{i}.txt").write_text(str(i))
+    t = time.perf_counter()
+    said = files.carry_out(files.plan([{"from": f"다운로드/triple-check/{i}.txt", "to": f"다운로드/triple-check/모음/{i}.txt"}
+                                       for i in range(100)]))
+    took = time.perf_counter() - t
+    back = files.undo()
+    report("100 files moved and put back", said.startswith("moved 100") and back == "put back 100 file(s)",
+           f"{took * 1000:.0f} ms; {back}")
+    book = folder / "표.xlsx"
+    said = sheets.write(sheets.plan(str(book), "A1", [["이름", 1]]))
+    report("a spreadsheet written and read without Excel", "이름\t1" in sheets.read(str(book)), said)
+    import shutil
+
+    shutil.rmtree(folder)
+
+
 # the MCP server in LIVE mode on Notepad ------------------------------------------------------------
 def notepad_text() -> str:
     import uiautomation as auto
@@ -275,16 +339,27 @@ async def drive_website(shots: Path) -> None:
     report("browser in front", bring_to_front("Chrome_WidgetWin_1"))
     params = StdioServerParameters(command=sys.executable, args=["-m", "triple", "mcp", "--live"],
                                    env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    config = shots / "no-cards.toml"  # a second server for the press itself: nobody is here to click the card
+    config.write_text("confirm_final_presses = false\n", encoding="utf-8")
+    second = StdioServerParameters(command=sys.executable, args=["-m", "triple", "mcp", "--live", "--no-overlay",
+                                                                 "--config", str(config.resolve())], env=params.env)
     try:
-        async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+        async with stdio_client(params) as (read, write), ClientSession(read, write) as session, \
+                stdio_client(second) as (read2, write2), ClientSession(read2, write2) as free:
             await session.initialize()
+            await free.initialize()
             report("browser opened the page", "트리플 웹 점검" in browser_title(), browser_title()[:60])
             res = await session.call_tool("find_element", {"text": "보내기"})
             report("web: find_element finds a button", "보내기" in text_of(res) and "(" in text_of(res),
                    text_of(res)[:100])
             res = await session.call_tool("type_into", {"field": "검색어", "text": "트리플"})
             report("web: type_into a text field (Korean)", not missing(res), text_of(res)[:100])
+            t0 = time.perf_counter()
             res = await session.call_tool("press_element", {"text": "보내기"})
+            report("web: a send button asks first, and no answer means no",
+                   "declined" in text_of(res) and time.perf_counter() - t0 > 5 and "받음" not in browser_title(),
+                   f"{text_of(res)[:80]} after {time.perf_counter() - t0:.0f}s")
+            res = await free.call_tool("press_element", {"text": "보내기"})
             report("web: press_element presses a button", not missing(res), text_of(res)[:100])
             await session.call_tool("wait_for_change", {"timeout_seconds": 3})
             title = browser_title()
@@ -788,6 +863,8 @@ def main() -> int:
     check_overlay(shots)
     print("\n[Claude's tools, live, on Notepad]")
     check_mcp(shots)
+    print("\n[fast paths: programs, numbers, reading, files, sheets]")
+    check_fast_paths(shots)
     print("\n[a website in a real browser]")
     check_website(shots)
     print("\n[other apps: WordPad, Paint, File Explorer, Calculator]")

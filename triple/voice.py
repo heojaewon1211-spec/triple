@@ -15,6 +15,7 @@ from typing import Callable
 from .claude_session import TextDelta, ToolUse, TurnEnd
 from .hearing import is_stop
 from .live import is_echo, wake
+from .reflex import Handoff
 from .speech import SentenceSplitter
 
 ECHO_MEMORY_SECONDS = 30
@@ -72,6 +73,7 @@ class VoiceLoop:
         self.live = False
         self.listener = None  # LiveListener, when live mode is available
         self.preopen: Callable[..., str | None] | None = None  # opens a registered site named mid-sentence
+        self._opened_early: str | None = None
         self._preopened: str | None = None  # the site opened while this utterance was still being spoken
         self.instant: Callable[[str], str | None] | None = None  # quick commands that skip Claude
         self.screen_jpeg: Callable[[], bytes] | None = None  # the screen, sent along with each request
@@ -197,9 +199,13 @@ class VoiceLoop:
             self._turn_running = True  # an instant command counts too: one actor at a time
             self._turn_done.clear()
         try:
+            opened, self._opened_early = self._opened_early, None
             if use_instant:
-                done = self.instant(text)
-                if done is not None:
+                done = self.instant(text, opened=opened) if opened else self.instant(text)
+                if isinstance(done, Handoff):  # begun here, and Claude goes on from there
+                    text = str(done)
+                elif done is not None:
+                    self.latency.mark("acted")
                     self.overlay.set_state("done")
                     self.overlay.status(done)
                     return  # no touch(): a key press does not open a follow-up window
@@ -339,7 +345,7 @@ class VoiceLoop:
             return
         from .instant import mentions_shortcut
 
-        self._preopened = mentions_shortcut(request, self.cfg.shortcuts)
+        self._preopened = getattr(self.preopen, "opened", None) or mentions_shortcut(request, self.cfg.shortcuts)
         self.overlay.set_state("working")
         self.overlay.status(opened)
 
@@ -390,10 +396,12 @@ class VoiceLoop:
         else:
             called = True
         if self._preopened is not None and called:
+            from .apps import only_opens
             from .instant import find_shortcut
 
-            done, self._preopened = find_shortcut(request, self.cfg.shortcuts) == self._preopened, None
-            if done:  # "이메일 열어줘": it is open already, nothing more to do
+            opened, self._preopened = self._preopened, None
+            self._opened_early = opened  # "메모장 열어서 ...": the reflex does not open it again
+            if find_shortcut(request, self.cfg.shortcuts) == opened or only_opens(request, opened):  # "이메일 열어줘": it is open already, nothing more to do
                 self.touch()
                 self.overlay.set_state("done")
                 self.overlay.status(f"{request} (이미 열었어요)")

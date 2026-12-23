@@ -27,6 +27,16 @@ _COMMANDS: dict[str, tuple[str, dict, str]] = {
     "붙여넣기": ("key", {"keys": "ctrl+v"}, "붙여넣기"),
     "전체선택": ("key", {"keys": "ctrl+a"}, "전체 선택"),
     "되돌리기": ("key", {"keys": "ctrl+z"}, "되돌리기"), "실행취소": ("key", {"keys": "ctrl+z"}, "되돌리기"),
+    "탭닫아": ("key", {"keys": "ctrl+w"}, "탭 닫기"), "닫은탭다시열어": ("key", {"keys": "ctrl+shift+t"}, "닫은 탭 열기"),
+    "확대": ("key", {"keys": "ctrl+plus"}, "확대"), "축소": ("key", {"keys": "ctrl+minus"}, "축소"),
+    "맨위로": ("key", {"keys": "ctrl+Home"}, "맨 위로"), "맨아래로": ("key", {"keys": "ctrl+End"}, "맨 아래로"),
+    "바탕화면보여": ("key", {"keys": "super+d"}, "바탕 화면"), "창최대화": ("key", {"keys": "super+Up"}, "창 최대화"),
+    "화면캡처": ("key", {"keys": "super+shift+s"}, "화면 캡처"), "화면캡쳐": ("key", {"keys": "super+shift+s"}, "화면 캡처"),
+    "소리키워": ("key", {"keys": "audiovolumeup", "repeat": 5}, "소리 크게"),
+    "볼륨올려": ("key", {"keys": "audiovolumeup", "repeat": 5}, "소리 크게"),
+    "소리줄여": ("key", {"keys": "audiovolumedown", "repeat": 5}, "소리 작게"),
+    "볼륨내려": ("key", {"keys": "audiovolumedown", "repeat": 5}, "소리 작게"),
+    "음소거": ("key", {"keys": "audiomute"}, "음소거"), "소리꺼": ("key", {"keys": "audiomute"}, "음소거"),
     "엔터": ("key", {"keys": "Return"}, "엔터"), "엔터쳐": ("key", {"keys": "Return"}, "엔터"),
 }
 
@@ -85,30 +95,27 @@ def make_open_runner(direct):
         shortcuts = direct.cfg.shortcuts
         name = mentions_shortcut(text, shortcuts) if mentioned else find_shortcut(text, shortcuts)
         if name is None:
-            return None
+            app = direct.apps.asked(text)  # a program needs its verb too: "메모장 열어"
+            if app is None:
+                return None
+            name, result = app[0], direct.open_app(app[0])
+            run.opened = name
+            if result.startswith("Dry run"):
+                return f"{name} 열기 (미리보기)"
+            return f"{name} 열었어요" if result.startswith(("opened", "started")) else f"{name}: 열지 않았어요"
+        run.opened = name
         result = direct.open_shortcut(name)
         if result.startswith("Dry run"):
             return f"{name} 열기 (미리보기)"
         if result == STOPPED or result.startswith(("Blocked", "The user declined", "Error", "No ")):
             return f"{name}: 열지 않았어요"
         return f"{name} 열었어요"
+    run.opened = None
     return run
 
 
 def make_instant_runner(direct, center: tuple[float, float]):
-    """A callable for VoiceLoop.instant: runs a matched command through DirectTools, returns a short label."""
-    def run(text: str) -> str | None:
-        hit = match_instant(text)
-        if hit is None:
-            return None
-        action, params, label = hit
-        if action == "scroll":
-            result = direct.scroll(center[0], center[1], params["direction"], 5)
-        else:
-            result = direct.press_key(params["keys"])
-        if result.startswith("Dry run"):
-            return f"{label} (미리보기)"
-        if result == STOPPED or result.startswith(("Blocked", "The user declined", "Error")):
-            return f"{label}: 하지 않았어요"
-        return label
-    return run
+    """A callable for VoiceLoop.instant and the bridge: does a simple command at once (see triple.reflex)."""
+    from .reflex import Reflex
+
+    return Reflex(direct, center)

@@ -1,0 +1,234 @@
+"""Spreadsheets without clicking: reading and writing cells of .xlsx and .csv files in one step.
+
+A file open in Excel is written through Excel itself (the user sees it at once and saves it themselves).
+Otherwise the file is written directly and a copy of how it was stays beside it. A file with things that
+direct writing would lose (charts, pictures, macros) is left alone: open it in Excel first.
+"""
+
+from __future__ import annotations
+
+import csv
+import re
+import shutil
+import sys
+import zipfile
+from dataclasses import dataclass
+from pathlib import Path
+
+from .files import resolve
+
+MAX_CELLS, MAX_READ = 200_000, 5000
+_START = re.compile(r"^[A-Za-z]{1,3}[1-9]\d{0,6}$")
+
+
+@dataclass
+class Job:
+    path: Path
+    start: str
+    rows: list
+    sheet: str
+    cells: int
+    card: str
+
+
+def _openpyxl():
+    try:
+        import openpyxl
+    except ImportError:
+        raise ValueError('spreadsheets need the windows extra: pip install -e ".[windows]"') from None
+    return openpyxl
+
+
+def _sheet_file(file: str, home: Path | None) -> Path:
+    path = resolve(file, home)
+    if path.suffix.lower() not in (".xlsx", ".xlsm", ".csv"):
+        raise ValueError(f"{path.name}: only .xlsx, .xlsm and .csv files")
+    return path
+
+
+def _read_csv(path: Path) -> list[list[str]]:
+    raw = path.read_bytes()
+    for enc in ("utf-8-sig", "cp949"):  # Korean Excel saves .csv in cp949
+        try:
+            return [list(r) for r in csv.reader(raw.decode(enc).splitlines())]
+        except UnicodeDecodeError:
+            continue
+    raise ValueError(f"{path.name}: unknown text encoding")
+
+
+def read(file: str, cells: str = "", sheet: str = "", home: Path | None = None) -> str:
+    path = _sheet_file(file, home)
+    if not path.is_file():
+        raise ValueError(f"no such file: {path}")
+    if path.suffix.lower() == ".csv":
+        head, rows = path.name, _read_csv(path)
+    else:
+        try:
+            book = _openpyxl().load_workbook(path, read_only=not cells, data_only=True)
+        except (zipfile.BadZipFile, KeyError) as exc:
+            raise ValueError(f"{path.name} cannot be read: {exc}") from None
+        try:
+            if sheet and sheet not in book.sheetnames:
+                raise ValueError(f"no sheet {sheet!r}; there are {', '.join(book.sheetnames)}")
+            ws = book[sheet] if sheet else book.worksheets[0]
+            head = f"{path.name} [{ws.title}] (sheets: {', '.join(book.sheetnames)})"
+            found = ws[cells] if cells else ws.iter_rows()
+            if cells and not isinstance(found, tuple):
+                found = ((found,),)
+            elif cells and found and not isinstance(found[0], tuple):
+                found = (found,)
+            rows, seen = [], 0
+            for r in found:
+                rows.append(["" if c.value is None else str(c.value) for c in r])
+                seen += len(rows[-1])
+                if seen > MAX_READ:
+                    break
+        finally:
+            book.close()
+    out, seen = [], 0
+    for r in rows:
+        seen += len(r)
+        if seen > MAX_READ:
+            out.append(f"... more; read a part with cells, e.g. A{len(out) + 1}:Z{len(out) + 200}")
+            break
+        out.append("\t".join(v.replace("\t", " ").replace("\n", " ") for v in r))
+    return head + "\n" + "\n".join(out)
+
+
+def _would_lose(path: Path) -> str:
+    """What writing the file directly would throw away."""
+    try:
+        names = zipfile.ZipFile(path).namelist()
+    except zipfile.BadZipFile:
+        raise ValueError(f"{path.name} is not an Excel file, or it has a password") from None
+    for part, what in (("xl/charts/", "charts"), ("xl/media/", "pictures"), ("xl/vbaProject", "macros"),
+                       ("xl/pivotTables/", "pivot tables"), ("xl/drawings/drawing", "drawings"),
+                       ("xl/slicers/", "slicers"), ("xl/activeX/", "controls")):
+        if any(n.startswith(part) for n in names):
+            return what
+    return ""
+
+
+def plan(file: str, start: str, rows: list, sheet: str = "", home: Path | None = None) -> Job:
+    path = _sheet_file(file, home)
+    if not _START.match(str(start)):
+        raise ValueError(f"start must be a cell like B2, not {start!r}")
+    if not isinstance(rows, list) or not rows or not all(isinstance(r, list) for r in rows):
+        raise ValueError('rows must be a list of rows: [["이름", "금액"], ["김", 3000]]')
+    for r in rows:
+        for v in r:
+            if v is not None and not isinstance(v, (str, int, float, bool)):
+                raise ValueError(f"a cell holds text or a number, not {v!r}")
+    cells = sum(len(r) for r in rows)
+    if not 0 < cells <= MAX_CELLS:
+        raise ValueError(f"from 1 to {MAX_CELLS} cells at once")
+    where = f"{path.name}" + (f" [{sheet}]" if sheet else "")
+    new = "" if path.exists() else " (새 파일)"
+    return Job(path, start.upper(), rows, sheet, cells, f"{where}{new}\n{start.upper()}부터 {cells}칸을 쓸까요?")
+
+
+def _open_in_excel(path: Path):
+    """The workbook, when the user has it open in Excel right now."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import comtypes.client
+
+        comtypes.CoInitialize()
+        excel = comtypes.client.GetActiveObject("Excel.Application", dynamic=True)
+        for i in range(1, excel.Workbooks.Count + 1):
+            book = excel.Workbooks.Item(i)
+            if str(book.FullName).casefold() == str(path).casefold():
+                return book
+    except Exception:  # noqa: BLE001 - no Excel, or it is busy with a dialog
+        return None
+    return None
+
+
+def _write_in_excel(book, job: Job) -> str:
+    try:
+        ws = book.Worksheets.Item(job.sheet) if job.sheet else book.ActiveSheet
+        width = max(len(r) for r in job.rows)
+        first = ws.Range(job.start)
+        row, column = first.Row, first.Column
+        if all(len(r) == width for r in job.rows):
+            target = ws.Range(ws.Cells.Item(row, column), ws.Cells.Item(row + len(job.rows) - 1, column + width - 1))
+            target.Value = tuple(tuple(r) for r in job.rows)
+        else:
+            for i, r in enumerate(job.rows):
+                for j, v in enumerate(r):
+                    ws.Cells.Item(row + i, column + j).Value = v
+    except Exception as exc:  # noqa: BLE001 - Excel said no (a protected sheet, a cell being edited)
+        raise ValueError(f"Excel did not take it: {exc}") from None
+    return f"wrote {job.cells} cell(s) into the open {job.path.name}; not saved yet (the user, or ctrl+s)"
+
+
+def _copy_beside(path: Path) -> Path:
+    n = 1
+    while True:
+        copy = path.with_name(f"{path.stem} (이전{'' if n == 1 else f' {n}'}){path.suffix}")
+        if not copy.exists():
+            shutil.copy2(path, copy)
+            return copy
+        n += 1
+
+
+def write(job: Job) -> str:
+    path = job.path
+    if path.suffix.lower() == ".csv":
+        return _write_csv(job)
+    book = _open_in_excel(path) if path.exists() else None
+    if book is not None:
+        return _write_in_excel(book, job)
+    openpyxl = _openpyxl()
+    copy = None
+    if path.exists():
+        lost = _would_lose(path)
+        if lost:
+            raise ValueError(f"{path.name} has {lost}, which would be lost: open it in Excel, then call this again")
+        wb = openpyxl.load_workbook(path)
+        if job.sheet and job.sheet not in wb.sheetnames:
+            wb.create_sheet(job.sheet)
+        ws = wb[job.sheet] if job.sheet else wb.worksheets[0]
+    else:
+        if path.suffix.lower() == ".xlsm":
+            raise ValueError("a new file must be .xlsx")
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        if job.sheet:
+            ws.title = job.sheet
+    first = ws[job.start]
+    for i, r in enumerate(job.rows):
+        for j, v in enumerate(r):
+            ws.cell(row=first.row + i, column=first.column + j).value = v
+    if path.exists():
+        copy = _copy_beside(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"~{path.stem}.triple{path.suffix}")
+    try:
+        wb.save(tmp)
+        tmp.replace(path)  # whole or not at all
+    finally:
+        tmp.unlink(missing_ok=True)
+    return f"wrote {job.cells} cell(s) into {path.name}" + (f"; the file as it was: {copy.name}" if copy else "")
+
+
+def _write_csv(job: Job) -> str:
+    path = job.path
+    rows = _read_csv(path) if path.exists() else []
+    letters, number = re.match(r"([A-Z]+)(\d+)", job.start).groups()
+    column = 0
+    for ch in letters:
+        column = column * 26 + ord(ch) - 64
+    column, top = column - 1, int(number) - 1
+    for i, r in enumerate(job.rows):
+        while len(rows) <= top + i:
+            rows.append([])
+        line = rows[top + i]
+        line.extend([""] * (column + len(r) - len(line)))
+        line[column:column + len(r)] = ["" if v is None else str(v) for v in r]
+    copy = _copy_beside(path) if path.exists() else None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8-sig", newline="") as f:
+        csv.writer(f).writerows(rows)
+    return f"wrote {job.cells} cell(s) into {path.name}" + (f"; the file as it was: {copy.name}" if copy else "")

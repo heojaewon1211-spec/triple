@@ -8,6 +8,7 @@ The pane starts `python -m triple bridge` and talks to it on stdin/stdout:
     say <sentence>                  {"event": "stop"}                   the user said 멈춰 / 그만
     cut                             {"event": "error", "message": "..."}
     touch                           {"event": "ready"}
+    busy on | busy off              {"event": "acted", "text": "...", "label": "..."}  done here, without Claude
     quit
 
 Everything stays on this PC: the microphone, speech-to-text and the voice. Only the text of a request that
@@ -69,7 +70,8 @@ class Bridge:
     def __init__(self, cfg, emit: Callable[[dict], None], transcriber, speech, listener_factory,
                  run_async: Callable[[Callable[[], None]], None] = _spawn, clock: Callable[[], float] = time.monotonic,
                  capture: Callable[[float], bytes | None] | None = None, overlay=None,
-                 mode_path=None, opener=None) -> None:
+                 mode_path=None, opener=None, reflex=None) -> None:
+        self.reflex = reflex  # simple commands done here, without Claude (triple.reflex)
         self._opener = opener
         self._preopened: str | None = None  # the site opened while this sentence was still being spoken
         self.cfg = cfg
@@ -88,6 +90,8 @@ class Bridge:
         self._called_at = float("-inf")  # a bare "트리플" just now: its answer is for Triple, even while acting
         self._spoken: deque[tuple[float, str]] = deque(maxlen=50)
         self._lock = threading.Lock()
+        self.busy = False
+        self._acting = threading.Lock()  # one simple command at a time
 
     # commands from the pane -------------------------------------------------------------
     def command(self, line: str) -> bool:
@@ -106,6 +110,8 @@ class Bridge:
             self.set_fast(arg.strip() == "on")
         elif cmd == "cut":
             self.speech.cut()
+        elif cmd == "busy":  # Claude is at work: one actor at a time, so every sentence goes to Claude
+            self.busy = arg.strip() == "on"
         elif cmd == "touch":
             self.touch()
         elif cmd == "once":
@@ -170,9 +176,16 @@ class Bridge:
         from .instant import mentions_shortcut
 
         name = mentions_shortcut(request, self.cfg.shortcuts)
-        if name is None:
-            return
         acting = self.mode_path is not None and read_mode(self.mode_path) in ("drive", "background")
+        if name is None:
+            app = self.reflex.direct.apps.asked(request) if self.reflex is not None and acting else None
+            if app is None:
+                return
+            self._preopened = app[0]
+            begun = threading.Event()
+            self._run_async(lambda: self._open_early(app[0], begun))
+            begun.wait(1)  # the end of the sentence must not overtake it
+            return
         self._preopened = name
         if acting:
             try:
@@ -181,6 +194,15 @@ class Bridge:
                 self.emit({"event": "error", "message": f"open {name}: {exc}"})
                 return
         self.emit({"event": "opened", "name": name, "dry": not acting})
+
+    def _open_early(self, name: str, begun: threading.Event) -> None:
+        with self._acting:
+            begun.set()
+            self.reflex.direct.rt.guard.reset()
+            if self.reflex.direct.open_app(name).startswith(("opened", "started")):
+                self.emit({"event": "opened", "name": name, "dry": False})
+            else:
+                self._preopened = None
 
     def on_start(self) -> None:
         self._preopened = None
@@ -268,20 +290,74 @@ class Bridge:
             self._back()
             return
         if self._preopened is not None:
+            from .apps import only_opens
             from .instant import find_shortcut
 
-            done, self._preopened = find_shortcut(request, self.cfg.shortcuts) == self._preopened, None
-            if done:  # "이메일 열어줘": it is open already
+            with self._acting:  # a program still opening: whether it did decides what is left
+                opened, self._preopened = self._preopened, None
+            if opened and (find_shortcut(request, self.cfg.shortcuts) == opened or only_opens(request, opened)):
+                self._back()  # "이메일 열어줘": it is open already
+                return
+        else:
+            opened = None
+        if self.reflex is not None and not self.busy and self._called_by_name(text, called_already) and \
+                self.mode_path is not None and read_mode(self.mode_path) in ("drive", "background"):
+            from .reflex import Handoff
+
+            try:
+                with self._acting:
+                    self.reflex.direct.rt.guard.reset()  # an Esc Esc from before this command is over
+                    done = self.reflex(request, opened=opened)
+            except Exception as exc:  # noqa: BLE001 - Claude gets the sentence instead
+                print(f"[triple] reflex: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+                done = None
+            if isinstance(done, Handoff):
+                request = str(done)
+            elif done is not None:
+                self.emit({"event": "acted", "text": request.split("\n")[0], "label": done})
+                self._note(request)
                 self._back()
                 return
         self.emit({"event": "heard", "text": request})
+        self._note(request.split("\n")[0])
+        self._back()
+
+    @staticmethod
+    def _called_by_name(text: str, called_already: bool) -> bool:
+        """Only a sentence that called Triple acts at once; a follow-up goes to Claude, who knows the talk."""
+        return called_already or wake(text) is not None
+
+    @staticmethod
+    def _note(request: str) -> None:
         try:  # the user's request, in Triple's history (on this PC)
             from .memory import Memory
 
             Memory().note_task(request)
         except Exception:  # noqa: BLE001 - history is a convenience
             pass
-        self._back()
+
+
+def make_reflex(cfg, overlay):
+    """Simple commands done here at once, with this process's own overlay, guard and safety gate."""
+    if sys.platform != "win32":
+        return None
+    try:
+        from .direct import DirectTools, build_default_runtime
+        from .reflex import Reflex
+
+        def runtime(c):
+            rt = build_default_runtime(c.with_overrides(overlay=c.overlay and overlay is None))
+            if overlay is not None:
+                rt.overlay = overlay
+            return rt
+
+        direct = DirectTools(cfg, runtime, mode_file=default_mode_path())
+        w, h = direct.rt.screen.geometry.shot_size
+        direct.apps.load()
+        return Reflex(direct, (w / 2, h / 2))
+    except Exception as exc:  # noqa: BLE001 - every sentence goes to Claude then, as before
+        print(f"[triple] no reflexes: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+        return None
 
 
 def run(cfg) -> int:
@@ -333,7 +409,7 @@ def run(cfg) -> int:
                 print(f"[triple] no overlay: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
         bridge = Bridge(cfg, emit, transcriber, speech, listener,
                         capture=capture, overlay=overlay,
-                        mode_path=default_mode_path())
+                        mode_path=default_mode_path(), reflex=make_reflex(cfg, overlay))
         if overlay is not None:
             def levels():
                 while True:
@@ -344,7 +420,7 @@ def run(cfg) -> int:
             threading.Thread(target=levels, daemon=True).start()
         from .live import Partials, tune_partials
 
-        if cfg.live_partial_ms and cfg.shortcuts:
+        if cfg.live_partial_ms and (cfg.shortcuts or bridge.reflex is not None):
             def attach(on_start, on_utterance):
                 li = listener(on_start, on_utterance)
                 li.partials = Partials(transcriber.transcribe, lambda t: bridge.on_partial_text(t))

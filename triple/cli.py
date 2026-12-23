@@ -225,7 +225,7 @@ def cmd_voice(args) -> int:
     # Live mode: the mic stays open; Triple's own speech raises the bar for barging in.
     loop.listener = make_live_listener(cfg, transcriber.transcribe, loop.on_live_start, loop.on_live_utterance,
                                        echo=lambda: not speech.idle())
-    if cfg.live_partial_ms and cfg.shortcuts:
+    if cfg.live_partial_ms:
         from .live import Partials
 
         loop.listener.partials = Partials(transcriber.transcribe, loop.on_partial_text)

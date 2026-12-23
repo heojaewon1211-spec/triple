@@ -25,6 +25,7 @@ def test_open_runner_uses_triples_tool():
 
     class Direct:
         cfg = Config(shortcuts=SITES)
+        apps = type("NoApps", (), {"asked": staticmethod(lambda text: None)})
 
         def open_shortcut(self, name):
             calls.append(name)
@@ -79,7 +80,7 @@ def loop(live=True, sites=SITES):
         return "이메일 열었어요"
 
     lp.preopen = preopen
-    lp.instant = lambda t: None
+    lp.instant = lambda t, opened=None: None
     lp.conductor = type("C", (), {"busy": False, "hear": lambda self, t: opened.append(("hear", t)),
                                   "stop_all": lambda self: None})()
     return lp, opened

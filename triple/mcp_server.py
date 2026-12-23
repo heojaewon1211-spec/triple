@@ -103,7 +103,11 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
     server = _Server("triple", instructions=(
         "Triple lets you see and operate this Windows desktop while the user watches. "
         f"Mode: {mode}.\n"
-        "Start with screenshot. All coordinates are pixels in the latest screenshot (origin top-left). "
+        "Fastest ways first: open_app starts a program; list_elements gives the numbered buttons and fields of the "
+        "window in front as text (quicker to read than a picture), then press_number or press_element, several in "
+        "one do_steps: a step waits by itself until the button it names appears. For many files use list_files and "
+        "move_files, for spreadsheets read_sheet and write_sheet, rather than clicking. "
+        "Take a screenshot when names are not enough. All coordinates are pixels in the latest screenshot (origin top-left). "
         "Use zoom to read small text. In live mode click, press_key, scroll and drag return the "
         "screen once it has stopped changing after the action (a loading page is waited for): use it instead of "
         "calling screenshot again. To wait for something to happen, use wait_for_change rather than wait. "
@@ -224,7 +228,8 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
     def do_steps(steps: list[dict]):
         """Several actions in one call, for speed: e.g. [{"action": "click", "x": 410, "y": 120},
         {"action": "type_text", "text": "날씨"}, {"action": "press_key", "keys": "Return"}]. Actions: click,
-        move, drag, scroll, type_text, press_key, wait, wait_for_change, press_element, type_into, with the
+        move, drag, scroll, type_text, press_key, wait, wait_for_change, press_element, press_number, type_into,
+        open_app, with the
         same arguments as those tools. Up to 20; the first blocked, failed or stopped step ends the run.
         Between steps the screen is let settle. Returns each step's result and, in live mode, the screen
         after. Use it when you already know the next few steps; call confirm on its own first for anything
@@ -386,8 +391,57 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
 
     @server.tool()
     def press_element(text: str) -> str:
-        """Press a named button, link, checkbox or menu item without moving the user's pointer."""
+        """Press a named button, link, checkbox or menu item without moving the user's pointer. Where nothing has
+        a name (a game, a picture) the words drawn on the screen count."""
         return direct.press_element(text)
+
+    @server.tool()
+    def list_elements(read_text: bool = False) -> str:
+        """The buttons, links, menus and fields of the window in front, numbered, with their places: quicker than
+        a picture. read_text=true adds the words drawn on the screen (read on this PC). Press one with
+        press_number, also inside do_steps."""
+        return direct.list_elements(read_text)
+
+    @server.tool()
+    def press_number(number: int):
+        """Press a number of the last list_elements. A field gets the keyboard focus, so type_text can follow."""
+        return with_screen(lambda: direct.press_number(number))
+
+    @server.tool()
+    def open_app(name: str) -> str:
+        """Start a program by its name ("메모장", "엑셀", "Chrome") and return as soon as its window is in front."""
+        return direct.open_app(name)
+
+    # files and spreadsheets, without clicking ----------------------------------------------------
+    @server.tool()
+    def list_files(folder: str, pattern: str = "*") -> str:
+        """Names, sizes and dates in one of the user's folders: "다운로드", "바탕화면/사진" or a full path.
+        pattern: e.g. "*.pdf"."""
+        return direct.list_files(folder, pattern)
+
+    @server.tool()
+    def move_files(moves: list[dict]) -> str:
+        """Move or rename many files in one go: [{"from": "다운로드/a.pdf", "to": "문서/PDF/a.pdf"}, ...] (up to
+        2000; folders are made as needed). Asks the user once, never replaces a file, never deletes;
+        undo_files puts the last batch back."""
+        return direct.move_files(moves)
+
+    @server.tool()
+    def undo_files() -> str:
+        """Put the files of the last move_files back where they were."""
+        return direct.undo_files()
+
+    @server.tool()
+    def read_sheet(file: str, cells: str = "", sheet: str = "") -> str:
+        """Read an Excel file (.xlsx) or .csv without opening it: cells like "A1:D20" (all when empty)."""
+        return direct.read_sheet(file, cells, sheet)
+
+    @server.tool()
+    def write_sheet(file: str, start: str, rows: list[list], sheet: str = "") -> str:
+        """Write rows into an Excel file from the cell `start` ("B2") in one go: [["이름", "금액"], ["김", 3000]]. A
+        new file is made when there is none. Text starting with = is a formula. Asks the user once and keeps a
+        copy of the file as it was."""
+        return direct.write_sheet(file, start, rows, sheet)
 
     @server.tool()
     def highlight(x0: float, y0: float, x1: float, y1: float, text: str = "") -> str:

@@ -27,6 +27,7 @@ class Element:
     is_password: bool = False
     handle: Any = field(default=None, repr=False, compare=False)
     window: str = field(default="", compare=False)  # the top-level window's title, when asked for
+    hidden: bool = field(default=False, compare=False)  # scrolled out of view, or behind a closed tab
     own: bool = field(default=False, compare=False)  # Triple's own window (its overlay)
 
     @property
@@ -135,6 +136,18 @@ class MaskedScreen:
 _COM = threading.local()
 
 
+class _Later:
+    """A control made only when it is used: most of a window's elements are only looked at."""
+
+    def __init__(self, auto, element) -> None:
+        self._auto, self._raw, self._control = auto, element, None
+
+    def __getattr__(self, name):
+        if self._control is None:
+            self._control = self._auto.Control.CreateControlFromElement(self._raw)
+        return getattr(self._control, name)
+
+
 def _com(fn):
     """UI Automation is COM: each thread that calls it needs COM set up, and the elements it returns are
     used later on the same thread, so COM is set up once per thread and left up for the thread's life."""
@@ -173,6 +186,35 @@ class WindowsUIA:
         except Exception:  # noqa: BLE001 - elements vanish while walking
             return None
 
+    def _all_at_once(self, root, limit: int) -> list[Element] | None:
+        """Every element under `root` with its name, kind and place in ONE call to the app (a walk asks the app
+        five times per element). None when this Windows or this app cannot."""
+        try:
+            auto = self.auto
+            core = auto._AutomationClient.instance().IUIAutomation
+            ids = auto.PropertyId
+            want = core.CreateCacheRequest()
+            for pid in (ids.NameProperty, ids.ControlTypeProperty, ids.BoundingRectangleProperty, ids.IsPasswordProperty,
+                        ids.IsOffscreenProperty):
+                want.AddProperty(pid)
+            found = root.Element.FindAllBuildCache(7, core.CreateTrueCondition(), want)  # TreeScope_Subtree
+            names = auto.ControlTypeNames
+            out: list[Element] = []
+            for i in range(found.Length):
+                e = found.GetElement(i)
+                r = e.CachedBoundingRectangle
+                rect = (r.left, r.top, r.right, r.bottom)
+                if rect[2] <= rect[0] or rect[3] <= rect[1]:
+                    continue
+                kind = names.get(e.CachedControlType, "")
+                out.append(Element(e.CachedName or "", kind[:-7] if kind.endswith("Control") else kind, rect,
+                                   bool(e.CachedIsPassword), _Later(auto, e), hidden=bool(e.CachedIsOffscreen)))
+                if len(out) >= limit:
+                    break
+            return out
+        except Exception:  # noqa: BLE001 - walk instead
+            return None
+
     @_com
     def elements_in_foreground(self, max_elements: int | None = None, budget_s: float | None = None) -> list[Element]:
         """Elements of the window in front. A search by name looks further (File Explorer's folder tree and
@@ -182,6 +224,9 @@ class WindowsUIA:
         limit = max_elements or self.max_elements
         deadline = time.monotonic() + budget_s if budget_s else None
         root = self.auto.GetForegroundControl()
+        quick = self._all_at_once(root, limit) if root is not None else None
+        if quick:
+            return quick
         found: list[Element] = []
         for control, _depth in self.auto.WalkControl(root, includeTop=True, maxDepth=self.max_depth):
             el = self._element(control)
@@ -252,7 +297,10 @@ class WindowsUIA:
         found: list[Element] = []
         patterns = []
         containers = 0
-        for control, _depth in auto.WalkControl(root, includeTop=True, maxDepth=self.max_depth):
+        quick = self._all_at_once(root, 100000) if root is not None else None
+        controls = ((e.handle, 0) for e in quick if e.kind in ("List", "Tree", "DataGrid", "Table")) if quick else \
+            auto.WalkControl(root, includeTop=True, maxDepth=self.max_depth)
+        for control, _depth in controls:
             try:
                 if control.ControlTypeName not in ("ListControl", "TreeControl", "DataGridControl", "TableControl"):
                     continue

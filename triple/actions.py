@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+import sys
 import time
 from typing import Callable
 
@@ -87,6 +89,7 @@ class Executor:
                  type_delay: float = 0.008, should_stop: Callable[[], bool] | None = None,
                  mouse=None, keyboard=None, move_seconds: float = 0.0,
                  should_yield: Callable[[], bool] | None = None) -> None:
+        self.batch_typing = keyboard is None and sys.platform == "win32"
         if mouse is None or keyboard is None:
             from pynput.keyboard import Controller as KController
             from pynput.mouse import Controller as MController
@@ -247,8 +250,50 @@ class Executor:
 
         self._with_modifiers(p.get("text"), do)
 
+    def _send_chars(self, chars: str) -> None:
+        """Characters straight to Windows in one call: they arrive in order and whole, without a key each."""
+        import ctypes
+        from ctypes import wintypes
+
+        class Key(ctypes.Structure):
+            _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
+                        ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+        class Union(ctypes.Union):
+            _fields_ = [("ki", Key), ("pad", ctypes.c_byte * (32 if ctypes.sizeof(ctypes.c_void_p) == 8 else 24))]
+
+        class Input(ctypes.Structure):
+            _anonymous_ = ("u",)
+            _fields_ = [("type", wintypes.DWORD), ("u", Union)]
+
+        raw = chars.encode("utf-16-le")
+        units = [int.from_bytes(raw[i:i + 2], "little") for i in range(0, len(raw), 2)]
+        events = (Input * (2 * len(units)))()
+        for i, unit in enumerate(units):
+            for up in (0, 1):
+                e = events[2 * i + up]
+                e.type = 1  # INPUT_KEYBOARD
+                e.ki = Key(0, unit, 0x0004 | (0x0002 if up else 0), 0, 0)  # KEYEVENTF_UNICODE, KEYEVENTF_KEYUP
+        sent = ctypes.windll.user32.SendInput(len(events), events, ctypes.sizeof(Input))
+        if sent != len(events):
+            raise ActionError("Windows did not take the text (a window of an administrator program is in front?)")
+
     def do_type(self, p):
         text = str(p.get("text", ""))
+        if self.batch_typing and len(text) > 1:
+            for piece in re.findall(r"[\n\r\t]|[^\n\r\t]{1,24}", text.replace("\r\n", "\n")):
+                self._check_stop()
+                if self.should_yield():
+                    raise ActionError("the user is typing; look at the screen again before going on")
+                self._mark()
+                if piece in "\n\r\t":
+                    from pynput.keyboard import Key
+
+                    self.kb.tap(Key.tab if piece == "\t" else Key.enter)
+                else:
+                    self._send_chars(piece)
+                time.sleep(self.type_delay)
+            return
         for ch in text:
             self._check_stop()
             self._mark()

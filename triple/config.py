@@ -137,6 +137,10 @@ class Config:
     jpeg_quality: int = 80
     # How the real mouse moves to a target: instant | fast | normal | slow (visible, like a person).
     mouse_speed: str = "fast"
+    # 1.4: before a click or press, read what is there; paying, deleting, sending and publishing ask on screen
+    # even when Claude forgot to. The card waits this long (confirm_seconds when that is longer).
+    confirm_final_presses: bool = True
+    confirm_final_seconds: float = 10.0
     # Black out password fields in every screenshot Claude gets (Windows UI Automation).
     mask_passwords: bool = True
     # Private mode: when set (e.g. "notepad.exe"), Claude sees only that app's windows; the rest is black.
@@ -187,6 +191,8 @@ def validate(cfg: Config) -> None:
         raise ValueError("max_steps must be >= 1")
     if not 0 <= cfg.confirm_seconds <= 60:
         raise ValueError("confirm_seconds must be between 0 and 60")
+    if not 0 <= cfg.confirm_final_seconds <= 60:
+        raise ValueError("confirm_final_seconds must be between 0 and 60")
     if cfg.confirm_timeout_action not in ("cancel", "proceed"):
         raise ValueError('confirm_timeout_action must be "cancel" or "proceed"')
     if cfg.monitor < 1:

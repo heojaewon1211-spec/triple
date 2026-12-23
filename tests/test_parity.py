@@ -4,6 +4,8 @@ import time
 import pytest
 
 from triple.claude_session import ClaudeSession
+from types import SimpleNamespace
+
 from triple.instant import match_instant
 from triple.speech import PersistentSpeaker
 
@@ -143,6 +145,9 @@ def test_instant_runner_goes_through_triples_tools():
     calls = []
 
     class Direct:
+        cfg = SimpleNamespace(shortcuts={})
+        apps = SimpleNamespace(asked=lambda text: None)
+
         def __init__(self, reply):
             self.reply = reply
 
@@ -150,7 +155,7 @@ def test_instant_runner_goes_through_triples_tools():
             calls.append(("scroll", x, y, direction, amount))
             return self.reply
 
-        def press_key(self, keys):
+        def press_key(self, keys, repeat=1):
             calls.append(("key", keys))
             return self.reply
 
