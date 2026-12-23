@@ -76,7 +76,7 @@ class Bridge:
         self._opener = opener
         self._early = Early()  # what was opened while the sentence being spoken now was still going on
         self._once_lock = threading.Lock()
-        self._once_off = False
+        self._once_turn = 0  # goes up when the popup is closed: what was heard before is for nobody
         self.cfg = cfg
         self._base_cfg = cfg  # the ⚡ switch turns the fastest preset on over this and back
         self._raw_emit = emit
@@ -121,9 +121,8 @@ class Bridge:
             self.touch()
         elif cmd == "once":
             if arg.strip() == "off":  # the popup was closed: what is heard now is for nobody
-                self._once_off = True
+                self._once_turn += 1
             else:
-                self._once_off = False
                 self._run_async(self._once)
         elif cmd == "quit":
             return False
@@ -218,6 +217,7 @@ class Bridge:
             self.reflex.direct.rt.guard.reset()
             from .direct import STOPPED
 
+            getattr(self.reflex.direct, "new_request", lambda: None)()  # a stop from before is over
             result = self.reflex.direct.open_app(name)
             if result.startswith(("opened", "started")):
                 early.waiting = result.startswith("started")
@@ -248,33 +248,34 @@ class Bridge:
 
     def _once(self) -> None:
         """The pane's voice-command popup: one sentence, no wake word needed."""
+        turn = self._once_turn
         if not self._once_lock.acquire(blocking=False):
             return  # it is listening already: one sentence is done once
         try:
-            self._listen_once()
+            audio = self._listen_once()
         finally:
             self._once_lock.release()
+        if not audio or audio == "stopped" or turn != self._once_turn:
+            self.emit({"event": "state", "state": "idle"})
+            return
+        self.emit({"event": "state", "state": "transcribing"})
+        text = self._text(audio)
+        if turn != self._once_turn:
+            self.emit({"event": "state", "state": "idle"})
+            return
+        self._decide(text, called_already=True, early=Early())
 
-    def _listen_once(self) -> None:
+    def _listen_once(self):
         self.speech.cut()
         was_live = getattr(self.listener, "running", False)
         if was_live:  # one microphone stream at a time: live listening pauses meanwhile
             self.listener.stop()
         self.emit({"event": "state", "state": "listening"})
         try:
-            audio = self._capture(15.0) if self._capture else None
+            return self._capture(15.0) if self._capture else None
         finally:
             if was_live:
                 self.listener.start()
-        if not audio or audio == "stopped" or self._once_off:
-            self.emit({"event": "state", "state": "idle"})
-            return
-        self.emit({"event": "state", "state": "transcribing"})
-        text = self._text(audio)
-        if self._once_off:
-            self.emit({"event": "state", "state": "idle"})
-            return
-        self._decide(text, called_already=True, early=Early())
 
     def _new_request(self) -> None:
         if self.mode_path is not None:

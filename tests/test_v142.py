@@ -283,3 +283,52 @@ def test_a_list_that_cannot_be_read_does_not_cancel(tmp_path, monkeypatch):
     assert store.get(1) is None and not store.gone(1, 5)
     monkeypatch.undo()
     assert not store.gone(1, 5) and store.gone(1, 6)
+
+
+def test_a_drawn_button_is_asked_about_once_and_only_on_its_words(desk, monkeypatch):
+    import triple.ocr
+    from triple.ocr import Line
+
+    t, uia, ex, ov = desk()
+    asked = []
+    t.rt.overlay.confirm = lambda *a, **k: asked.append(a) or True
+    monkeypatch.setattr(t, "_read", lambda want=None: [(Line("결제하기", (0, 0, 9, 9)), (300, 300))])
+    monkeypatch.setattr(triple.ocr, "read", lambda img: [Line("결제하기", (0, 0, img.width, img.height))])
+    t.press_element("결제하기")
+    assert len(asked) == 1 and len(ex.calls) == 1
+    t.click(300, 300)
+    assert len(asked) == 2
+    monkeypatch.setattr(triple.ocr, "read", lambda img: [Line("삭제", (900, 0, 990, 9))])
+    t.click(300, 300)  # beside it
+    assert len(asked) == 2
+
+
+def test_names_that_do_nothing_final_are_not_asked_about():
+    from triple.safety import approved_by, final_press
+
+    for name in ("공유", "Share", "지불 방법", "납부 내역", "Check out what's new",
+                 "John Smith: did you see the post about the new office layout and tell me, Unread, 3:05 PM"):
+        assert final_press(name) is None, name
+    assert final_press("Check out") == final_press("주문") == "결제" and final_press("댓글 달기") == "게시"
+    assert final_press("Send " + "a very long message to everyone in the group " * 2) == "보내기"
+    assert approved_by("결제", "치킨 2마리 주문") and approved_by("게시", "블로그에 댓글 달기")
+
+
+def test_a_request_right_after_a_stop_is_done(tmp_path, reflex):
+    r, t, _, _ = reflex()
+    asked = []
+    t.new_request = lambda: asked.append(1)
+    b, out = bridge(tmp_path, r)
+    b.on_partial_text("트리플 메모장 열어줘")
+    assert asked and t.opened == ["메모장"]
+
+
+def test_listening_again_works_while_the_last_command_runs(tmp_path, reflex):
+    r, t, _, _ = reflex()
+    b, out = bridge(tmp_path, r)
+    heard = []
+    b._capture = lambda s: heard.append(1) or b"x"
+    b._text = lambda audio: "메모장 열어줘"
+    b._decide = lambda *a, **k: b.command("once") if len(heard) < 2 else None
+    b.command("once")
+    assert len(heard) == 2

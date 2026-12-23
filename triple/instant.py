@@ -107,6 +107,7 @@ def make_open_runner(direct):
     """A callable that opens a registered site through DirectTools (its dry run, gate and stop apply)."""
     def run(text: str, mentioned: bool = False) -> str | None:
         run.stopped = run.waiting = False
+        getattr(direct, "new_request", lambda: None)()  # a stop from before this sentence is over
         shortcuts = direct.cfg.shortcuts
         name = mentions_shortcut(text, shortcuts) if mentioned else find_shortcut(text, shortcuts)
         if name is None:

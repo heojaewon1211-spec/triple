@@ -390,6 +390,7 @@ class DirectTools:
             # A named target that is not there yet shows by appearing that this step is done: no other wait.
             appears = bool(target and name in self._STEP_SETTLES and self.uia is not None
                            and not self._there(str(target)))
+            monitor = getattr(self.cfg, "monitor", 0)
             try:
                 result = fn(**step)
             except TypeError as exc:
@@ -403,7 +404,11 @@ class DirectTools:
                     and not self._expected(expect):
                 result = f"Error: {expect!r} did not come up after it: look before going on"
                 lines.append(f"   {result}")
-            if result == STOPPED or str(result).startswith(self._STOP_ANSWERS):
+            moved = getattr(self.cfg, "monitor", 0) != monitor and any(
+                isinstance(s, dict) and s.get("action") in ("click", "move", "drag", "scroll") for s in steps[i:])
+            if moved:
+                lines.append("   the window is on another monitor: the points of the next steps are not its own")
+            if moved or result == STOPPED or str(result).startswith(self._STOP_ANSWERS):
                 if i < len(steps):
                     lines.append(f"steps {i + 1}-{len(steps)} were not done")
                 break
@@ -799,8 +804,21 @@ class DirectTools:
     _POINTS = ("left_click", "double_click", "triple_click", "left_mouse_down")
     _PRESSING = ("Button", "SplitButton", "MenuItem", "Hyperlink")
     _ROWS = ("ListItem", "TreeItem", "List", "Tree")
-    # Where Ctrl+Enter breaks a page or fills cells; elsewhere it sends the mail or the message.
-    _OFFICE = ("winword.exe", "excel.exe", "powerpnt.exe", "hwp.exe", "soffice.bin")
+    # Where Ctrl+Enter breaks a page, fills cells or runs what was written; elsewhere it sends the mail or the message.
+    _OFFICE = ("winword.exe", "excel.exe", "powerpnt.exe", "hwp.exe", "soffice.bin", "code.exe", "cursor.exe",
+               "devenv.exe", "pycharm64.exe", "idea64.exe", "ssms.exe", "dbeaver.exe", "notepad.exe", "notepad++.exe")
+    _asked_already = False  # the words on it were just asked about
+
+    def _click_read(self, text: str, x: float, y: float) -> str:
+        """Click a drawn button by the words read on it: asked about once."""
+        refused = self._approve_final(text, "Text") if self.is_live() else None
+        if refused:
+            return refused
+        self._asked_already = True
+        try:
+            return self.click(x, y)
+        finally:
+            self._asked_already = False
 
     def _final_at(self, name: str, params: dict) -> str | None:
         """The last look before input: a password field is never typed into, and what a click, a drag or a key
@@ -812,13 +830,15 @@ class DirectTools:
         if not self.cfg.confirm_final_presses:
             return None
         g = self.rt.screen.geometry
+        if name in self._POINTS and self._asked_already:
+            return None
         if name in self._POINTS:  # no place given: where the pointer is
             el = self._pressed_at(*(g.to_screen(*params["coordinate"]) if params.get("coordinate")
                                     else self.rt.executor.mouse.position))
             return self._approve_final(el.name, el.kind) if el is not None else None
         if name == "left_click_drag" and params.get("start_coordinate") and params.get("coordinate"):
-            a = self._pressed_at(*g.to_screen(*params["start_coordinate"]))
-            b = self._pressed_at(*g.to_screen(*params["coordinate"]))
+            a = self._pressed_at(*g.to_screen(*params["start_coordinate"]), read=False)
+            b = self._pressed_at(*g.to_screen(*params["coordinate"]), read=False)
             if b is not None and re.search(r"^(휴지통|recycle bin|trash)", b.name.strip(), re.I):
                 return self._approve_final(b.name, b.kind, "삭제")
             same = a is not None and b is not None and (a.name, a.rect) == (b.name, b.rect)
@@ -861,13 +881,13 @@ class DirectTools:
             return self._approve_final(el.name, el.kind)
         return None
 
-    def _pressed_at(self, x: int, y: int):
+    def _pressed_at(self, x: int, y: int, read: bool = True):
         """What a click there presses; where nothing has a name, the words drawn there."""
         try:
             el = getattr(self.uia, "pressed_at", self.uia.describe_at)(x, y)
         except Exception:  # noqa: BLE001 - nothing known there
             el = None
-        if el is not None and (el.name.strip() or el.kind in self._TYPABLE):
+        if not read or el is not None and (el.name.strip() or el.kind in self._TYPABLE):
             return el
         from . import ocr
         from .uia import Element
@@ -879,7 +899,9 @@ class DirectTools:
             img = self.rt.screen.zoom([x0, y0, x1, y1])
             scale = img.width / max(1, x1 - x0)
             at = ((cx - x0) * scale, (cy - y0) * scale)
-            near = [ln for ln in ocr.read(img) if abs(ln.center[1] - at[1]) < 24 * scale and abs(ln.center[0] - at[0]) < 160 * scale]
+            wide, high = 24 * scale, 12 * scale  # a button goes a little past its words
+            near = [ln for ln in ocr.read(img) if ln.rect[0] - wide <= at[0] <= ln.rect[2] + wide
+                    and ln.rect[1] - high <= at[1] <= ln.rect[3] + high]
         except Exception:  # noqa: BLE001 - no picture, nothing read
             return el
         if not near:
@@ -975,8 +997,7 @@ class DirectTools:
             text, (x, y) = item
             if not any(ln.text == text and abs(at[0] - x) < 12 and abs(at[1] - y) < 12 for ln, at in self._read(text)):
                 return "Error: the screen changed since list_elements; call it again."
-            refused = self._approve_final(text, "Text") if self.is_live() else None
-            return refused or self.click(x, y)
+            return self._click_read(text, x, y)
         here = [e for e in self._matches(item.name, deep=False) if e.name == item.name and e.kind == item.kind] \
             if item.name else []
         near = [e for e in here if e.rect == item.rect] or (here if len(here) == 1 else [])
@@ -1156,8 +1177,7 @@ class DirectTools:
             read = self._read(text) if mode == "drive" else []
             if len(read) == 1:  # a drawn button: press it with the pointer, by the words on it
                 (line, xy), = read
-                refused = self._approve_final(line.text, "Text")
-                return refused or self.click(*xy)
+                return self._click_read(line.text, *xy)
             return f"No element named like {text!r} in the window in front."
         return self._press(el)
 
