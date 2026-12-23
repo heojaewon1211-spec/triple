@@ -323,21 +323,35 @@ def check_code(shots: Path) -> None:
                f"{typed}; {saved}; {got!r}")
         report("code: the user's clipboard is as it was", board.text() == "사용자가 복사한 글")
         tools.screenshot().save(shots / "8-code.png")
+        def saved(want) -> tuple[bool, str]:
+            tools.press_key("ctrl+s")
+            until, got = time.perf_counter() + 5, ""
+            while time.perf_counter() < until:
+                got = file.read_text(encoding="utf-8")
+                if want(got):
+                    return True, got
+                time.sleep(0.2)
+            return False, got
+
         again = tools.open_code(str(file), 1, "vscode")
-        time.sleep(1)
-        steps = tools.do_steps([{"action": "press_key", "keys": "ctrl+shift+p"}, {"action": "type_text", "text": "Delete Line"}])
-        time.sleep(0.5)
-        print("        on the screen:", [ln.text for ln, _ in tools._read()][:12], steps.replace("\n", " | "))
-        steps = tools.press_key("Return")
         time.sleep(1.5)
-        print("        after Return:", steps, [ln.text for ln, _ in tools._read()][:12])
-        steps = tools.press_key("ctrl+s")
-        got, until = "", time.perf_counter() + 6
-        while not got.startswith("# two") and time.perf_counter() < until:
-            time.sleep(0.2)
-            got = file.read_text(encoding="utf-8")
-        print("        after saving:", steps, [ln.text for ln, _ in tools._read()][:12])
-        report("code: a command by its name", got.startswith("# two"), f"{again[:60]!r}; {got[:30]!r}")
+        before = file.read_text(encoding="utf-8")
+        tools.press_key("ctrl+shift+k")  # delete this line: a shortcut with shift and a letter
+        good, got = saved(lambda t: t == before.replace("# one\n", "", 1))
+        report("code: ctrl+shift+k reaches the editor", good, f"{again[:50]!r}; {got!r}")
+        before = got
+        steps = [tools.press_key("ctrl+shift+p"), tools.type_text("Transform to Uppercase")]
+        time.sleep(0.7)
+        print("        on the screen:", [ln.text for ln, _ in tools._read()][:14], steps)
+        steps = tools.press_key("Escape")
+        tools.do_steps([{"action": "press_key", "keys": "ctrl+a"}])
+        steps = tools.do_steps([{"action": "press_key", "keys": "ctrl+shift+p"},
+                                {"action": "type_text", "text": "Transform to Uppercase"},
+                                {"action": "press_key", "keys": "Return"}])
+        time.sleep(1.5)
+        good, got = saved(lambda t: t == before.upper())
+        report("code: a command by its name", good, f"{steps!r}; {got!r}")
+        print("        on the screen at the end:", [ln.text for ln, _ in tools._read()][:14])
     finally:
         subprocess.run(["taskkill", "/f", "/im", "Code.exe"], capture_output=True)
         tools.close()
