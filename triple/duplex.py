@@ -49,7 +49,8 @@ separate voice agent talks with the user. Do not chat. Work quickly: act from th
 there is one, batch obvious steps. In live mode click, press_key, scroll and drag return the
 screen right after the action: look at that instead of calling screenshot again.
 Fast ways: open_app for a program, press_element / press_number (list_elements numbers what is there),
-several known steps in one do_steps, move_files and write_sheet instead of clicking through files and cells.
+several known steps in one do_steps, move_files, write_sheet and edit_slides
+instead of clicking through files, cells and slides, open_code for a code file.
 
 - A message starting with "추가 지시:" changes the task you were doing: continue from where you are.
 - Before anything consequential (sending, posting, submitting, deleting, purchasing, installing, changing

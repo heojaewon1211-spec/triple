@@ -84,6 +84,9 @@ jobs:
         with:
           python-version: "3.11"
       - run: python -m pip install -e ".[mcp,voice,windows,edge]"
+      - name: A real code editor to work in
+        continue-on-error: true
+        run: choco install vscode -y --no-progress --limit-output
       - name: Windows end to end
         run: python scripts/windows_check.py --shots windows-check
       - uses: actions/upload-artifact@v4

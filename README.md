@@ -259,33 +259,24 @@ both cut off by Esc twice:
 "깃허브" = "https://github.com"
 ```
 
-## Design work: PowerPoint
+## Design and code programs (1.4.3)
 
-Build slides in code, and use Triple only to look at the result. Clicking through PowerPoint is slow,
-fragile (coordinates, Korean IME, pop-ups) and hard to redo; a generated deck is exact and repeatable,
-and the visual check catches what code cannot see, such as overflowing text or misplaced boxes.
+**PowerPoint files, without clicking.** *"다운로드의 발표.pptx에서 2025를 2026으로 바꿔줘"*, *"트리플 소개 5장짜리 발표자료 만들어줘"*.
+`read_slides` lists every shape with its number, place and words; `edit_slides` adds slides (16:9), changes words (they
+keep their look), tables, notes, places, text boxes and pictures in one go. One card asks first and a copy of the file as
+it was stays beside it. The file must be a `.pptx` and closed in PowerPoint. Animations, charts and SmartArt still need
+clicking in PowerPoint. Open the result and look: words can run over their box.
 
-```powershell
-.\.venv\Scripts\pip install -e ".[design]"   # python-pptx
-```
+**Figma, Canva and other canvases.** What is drawn there has no names Windows could tell. So Triple tells Claude the
+program's keys (`t` for text, `r` for a rectangle ...), and for small things Claude zooms in and clicks in the enlarged
+picture (`in_zoom`), which is exact to a pixel also on a 4K monitor. Changing words, moving, duplicating and exporting
+suit this; drawing a whole design from nothing does not: connect Figma's or Canva's own connector to Claude for that.
 
-Then ask Claude in Claude Code, for example: *"python-pptx로 Triple 소개 5장짜리 16:9 발표자료 만들고,
-파워포인트로 열어서 트리플로 한 장씩 확인해줘"*. The loop is:
-
-1. Claude writes a python-pptx script and runs it to save `deck.pptx`.
-2. Claude opens it with its own shell (`start "" deck.pptx`), not by clicking.
-3. With Triple: `screenshot`, then `press_key "Page_Down"` to step through the slides, `zoom` for small text.
-4. Anything wrong is fixed in the script and the deck is generated again.
-
-Notes:
-
-- python-pptx's default template is 4:3. Setting a 16:9 slide size leaves the template's placeholders in
-  4:3 positions, so start from a 16:9 `.pptx` template (`Presentation("template.pptx")`) or place text
-  boxes yourself.
-- Use clicking in PowerPoint only for what python-pptx cannot do (animations, SmartArt), and keep it to
-  a few steps.
-- Figma is on hold: drawing through the Figma MCP server needs a paid Figma plan; the Starter plan hits
-  its MCP call limit within a few calls.
+**Code editors: VS Code, Cursor, JetBrains, Visual Studio, Notepad++.** *"main.py 120번째 줄 열어줘"* uses `open_code`.
+Code goes in whole through the clipboard, because an editor that closes brackets and indents by itself would double them;
+the clipboard gets its text back, and with a picture or files on it Triple does not touch it. A push, publish or deploy
+picked from the list of commands asks on screen first. To write a lot of code, Claude Code on the files themselves is
+better; Triple is for what needs the program.
 
 ## Use it with the Claude API
 
@@ -351,7 +342,8 @@ claude mcp add triple -- triple mcp
 ```
 
 Fast tools (1.4): `open_app`, `list_elements`, `press_number`, `use_window`, `list_files`, `move_files`, `undo_files`,
-`read_sheet`, `write_sheet`, `task_steps`, `undo_last`, `set_blank`, `notify_user`.
+`read_sheet`, `write_sheet`, `task_steps`, `undo_last`, `set_blank`, `notify_user`; (1.4.3) `read_slides`,
+`edit_slides`, `open_code`.
 
 Direct tools (Claude is the brain): `screenshot`, `zoom`, `click`, `move`, `drag`, `scroll`,
 `type_text`, `press_key`, `wait`, `wait_for_change`, `do_steps` (several actions in one call), `recent_changes` (what changed, with key frames), `wait_until` (until something appears), `annotate`, `highlight`, `arrow`, `confirm`, `show_status`, `speak`,

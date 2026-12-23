@@ -82,7 +82,7 @@ _FINAL = [
 # The same words where nothing final happens yet: a folder, a key that rubs out one character, an option.
 _HARMLESS = re.compile(r"보낸\s*(편지|메일|메시지)|(결제|지불|납부)\s*(내역|수단|방법|정보|확인서)|구매\s*(내역|후기)|주문\s*내역|게시판|게시물|게시글|삭제된|삭제한"
                        r"|최근\s*삭제|전송\s*(내역|속도)|제출\s*(내역|기한)|\b(sent|deleted|posts|posted|purchases|format\s+painter"
-                       r"|format\s+(cells?|menu|text)|backspace)\b|^format$|^서식", re.I)
+                       r"|format\s+(cells?|menu|text|document|selection|code|file)|backspace)\b|^format$|^서식", re.I)
 _PRESSED = {"Button", "SplitButton", "MenuItem", "Hyperlink", "ListItem", "Image", "Text", "Custom", "Pane", ""}
 
 

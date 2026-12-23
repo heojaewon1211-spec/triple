@@ -76,9 +76,9 @@ async def run(overlay: bool, shots: int) -> None:
         expected = {"screenshot", "zoom", "click", "move", "drag", "scroll", "type_text", "press_key", "wait",
                     "annotate", "confirm", "show_status", "speak", "open_shortcut", "highlight", "arrow", "find_element", "press_element", "type_into", "wait_for_change", "do_steps", "recent_changes", "wait_until", "remember", "recall", "forget", "note_task", "past_tasks", "schedule_task", "list_schedules", "cancel_schedule", "start_learning", "wait_learning", "stop_learning", "run_skill", "list_skills", "forget_skill",
                     "list_elements", "press_number", "open_app", "list_files", "move_files", "undo_files", "read_sheet", "write_sheet",
-                    "set_blank", "task_steps", "undo_last", "use_window", "notify_user",
+                    "set_blank", "task_steps", "undo_last", "use_window", "notify_user", "read_slides", "edit_slides", "open_code",
                     "triple_run_task", "triple_task_status", "triple_stop"}
-        report("all 53 tools listed", tools == expected, f"missing {sorted(expected - tools)} extra {sorted(tools - expected)}")
+        report("all 56 tools listed", tools == expected, f"missing {sorted(expected - tools)} extra {sorted(tools - expected)}")
 
         print("\n[observe]")
         first = time.perf_counter()

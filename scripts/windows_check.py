@@ -213,6 +213,141 @@ def check_fast_paths(shots: Path) -> None:
     shutil.rmtree(folder)
 
 
+# design and code: a canvas, slides, a code editor ------------------------------------------------------
+CANVAS = """<meta charset=utf-8><title>캔버스 대기</title><body style="margin:0"><canvas id=c></canvas><script>
+c.width=innerWidth;c.height=innerHeight;const d=c.getContext('2d'),X=Math.round(c.width*.61),Y=Math.round(c.height*.47);
+d.fillStyle='#ff0000';d.fillRect(X-3,Y-3,6,6);let from;
+c.onpointerdown=e=>{from=[e.clientX-X,e.clientY-Y];document.title='캔버스 '+(Math.max(...from.map(Math.abs))<=3?'맞음':'빗나감')
++' '+from.map(Math.round)};</script>"""
+
+
+@guarded("design: a small handle on a canvas")
+def check_canvas(shots: Path) -> None:
+    from triple.config import Config
+    from triple.direct import DirectTools, build_default_runtime
+
+    page = shots / "canvas.html"
+    page.write_text(CANVAS, encoding="utf-8")
+    # A small picture of the screen, as on a 4K monitor: one of its points stands for several real ones.
+    tools = DirectTools(Config(live=True, overlay=False, screenshot_long_edge=500), build_default_runtime)
+    browser = subprocess.Popen([find_browser(), "--no-first-run", "--new-window", "--force-renderer-accessibility",
+                                f"--user-data-dir={shots / 'canvas-profile'}", page.resolve().as_uri()])
+
+    def red(img):
+        w, h = img.size
+        px = img.convert("RGB").load()
+        hits = [(x, y) for y in range(h) for x in range(w) if px[x, y][0] > 200 and px[x, y][1] < 90 and px[x, y][2] < 90]
+        return (sum(x for x, _ in hits) / len(hits), sum(y for _, y in hits) / len(hits)) if hits else None
+
+    try:
+        time.sleep(6)
+        bring_to_front("Chrome_WidgetWin_1")
+        w, h = tools.rt.screen.geometry.shot_size
+        spot, said = None, ""
+        for x0, y0 in ((w * i / 4, h * j / 4) for j in range(4) for i in range(4)):
+            spot = red(tools.show_zoom(x0, y0, x0 + w / 4, y0 + h / 4))
+            if spot:
+                break
+        if spot:
+            said = tools.click(*spot, in_zoom=True)
+            time.sleep(1)
+        report("design: a 6-pixel handle on a canvas is hit through zoom", "맞음" in browser_title(),
+               f"{spot} {said}; {browser_title()[:50]}")
+    finally:
+        browser.kill()
+        tools.close()
+
+
+@guarded("slides without PowerPoint")
+def check_slides() -> None:
+    from triple import files, slides
+
+    path = files.resolve("다운로드") / "triple-check.pptx"
+    try:
+        t = time.perf_counter()
+        said = slides.write(slides.plan(str(path), [{"add": "content", "title": f"제목 {i}", "body": ["가", "나"]} for i in range(30)]))
+        took = (time.perf_counter() - t) * 1000
+        slides.write(slides.plan(str(path), [{"replace": "제목 7", "with": "바뀐 제목"}]))
+        text = slides.read(str(path))
+        report("30 slides made, one changed and read back, without PowerPoint", "바뀐 제목" in text and "slide 30 " in text,
+               f"{took:.0f} ms; {said}")
+    finally:
+        for f in path.parent.glob("triple-check*.pptx"):
+            f.unlink()
+
+
+@guarded("code in VS Code", required=False)
+def check_code(shots: Path) -> None:
+    from triple import workapps
+    from triple.clipboard import Clipboard
+    from triple.config import Config
+    from triple.direct import DirectTools, build_default_runtime
+
+    board = Clipboard()
+    board.put("사용자가 복사한 글")
+    report("the clipboard is read and written", board.text() == "사용자가 복사한 글")
+    if workapps.find_editor("vscode") is None:
+        report("VS Code", False, "not on this Windows", required=False)
+        return
+    user = Path(os.environ["APPDATA"]) / "Code" / "User"
+    user.mkdir(parents=True, exist_ok=True)
+    if not (user / "settings.json").exists():
+        (user / "settings.json").write_text('{"security.workspace.trust.enabled": false, "workbench.startupEditor": "none", '
+                                            '"telemetry.telemetryLevel": "off", "update.mode": "none", '
+                                            '"chat.disableAIFeatures": true}', encoding="utf-8")
+    file = shots.resolve() / "triple_check_code.py"
+    file.write_text("# one\n# two\n# three\n", encoding="utf-8")
+    tools = DirectTools(Config(live=True, overlay=False), build_default_runtime)
+    tools.rt.overlay.confirm = lambda *a, **k: True
+    code = "def f(x):\n    if x:\n        return [x, (1, 2), {\"a\": 'b'}]\n    return None\n"
+    try:
+        t = time.perf_counter()
+        said = tools.open_code(str(file), 3, "vscode")
+        report("code: a file opens in VS Code", said.startswith("opened"), f"{said[:120]!r} in {time.perf_counter() - t:.1f}s")
+        time.sleep(5)
+        el = tools._focused()
+        print(f"        in focus: {el}")
+        typed = tools.type_text(code)
+        time.sleep(1)
+        saved = tools.press_key("ctrl+s")
+        time.sleep(2)
+        got = file.read_text(encoding="utf-8").replace("\r\n", "\n")
+        report("code: goes in whole at the line, brackets and indents once", got == "# one\n# two\n" + code + "# three\n",
+               f"{typed}; {saved}; {got!r}")
+        report("code: the user's clipboard is as it was", board.text() == "사용자가 복사한 글")
+        tools.screenshot().save(shots / "8-code.png")
+        again = tools.open_code(str(file), 1, "vscode")
+        time.sleep(1)
+        tools.do_steps([{"action": "press_key", "keys": "ctrl+shift+p"}, {"action": "type_text", "text": "Delete Line"},
+                        {"action": "press_key", "keys": "Return"}, {"action": "press_key", "keys": "ctrl+s"}])
+        time.sleep(2)
+        got = file.read_text(encoding="utf-8")
+        report("code: a command by its name", got.startswith("# two"), f"{again[:60]!r}; {got[:30]!r}")
+    finally:
+        subprocess.run(["taskkill", "/f", "/im", "Code.exe"], capture_output=True)
+        tools.close()
+
+
+@guarded("a table typed with tabs", required=False)
+def check_table_typing() -> None:
+    from triple.config import Config
+    from triple.direct import DirectTools, build_default_runtime
+
+    tools = DirectTools(Config(live=True, overlay=False), build_default_runtime)
+    try:
+        tools.open_app("메모장")
+        text = "\n".join("\t".join(f"r{r}c{c}" for c in range(5)) for r in range(10))
+        t = time.perf_counter()
+        said = tools.type_text(text)
+        took = time.perf_counter() - t
+        time.sleep(1)
+        same = notepad_text().replace("\r\n", "\n").replace("\r", "\n") == text
+        report("50 cells typed with tabs", same and took < 10, f"{took * 1000:.0f} ms ({took * 20:.0f} ms a cell); {said[:80]}")
+    finally:
+        subprocess.run(["taskkill", "/f", "/im", "notepad.exe"], capture_output=True)
+        tools.close()
+
+
 # the MCP server in LIVE mode on Notepad ------------------------------------------------------------
 def notepad_text() -> str:
     import uiautomation as auto
@@ -934,6 +1069,11 @@ def main() -> int:
     check_mcp(shots)
     print("\n[fast paths: programs, numbers, reading, files, sheets]")
     check_fast_paths(shots)
+    print("\n[design and code: a canvas, slides, VS Code]")
+    check_canvas(shots)
+    check_slides()
+    check_code(shots)
+    check_table_typing()
     print("\n[a website in a real browser]")
     check_website(shots)
     print("\n[other apps: WordPad, Paint, File Explorer, Calculator]")

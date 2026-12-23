@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.4.3
+
+Design programs:
+
+- **PowerPoint files without clicking**: `read_slides` and `edit_slides` read, change and make `.pptx` files: slides, words
+  that keep their look, tables, notes, places, text boxes, pictures. One card asks first; a copy of the old file stays.
+- **Small things on a canvas** (Figma, Canva): `click` and `drag` take points of the last zoomed picture (`in_zoom`).
+- Claude is told the keys of Figma, Canva, PowerPoint, Photoshop and Illustrator when one of them comes to the front.
+
+Code editors:
+
+- `open_code` opens a file at a line in VS Code, Cursor, JetBrains programs or Notepad++ (Visual Studio: the file).
+- Code goes in whole. Typed key by key, an editor's own brackets and indents came on top of it. The user's copied text is
+  put back; a copied picture or file is never lost.
+- A push, publish or deploy picked from the list of commands asks on screen first. "Format Document" does not.
+
 ## 1.4.2
 
 Safer:
