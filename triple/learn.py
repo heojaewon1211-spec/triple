@@ -142,6 +142,24 @@ class Skills:
     def all(self) -> list[dict]:
         return self._load()
 
+    def set_blank(self, name: str, text: str, blank: str) -> int:
+        """`text` in what the task types becomes the blank `blank`, asked for each time. How many places."""
+        blank = " ".join(blank.split())[:30]
+        if not text or not blank or re.search(r"[{}]", blank):
+            raise ValueError("a blank needs the text it replaces and a name")
+        with locked(self.path):
+            items = self._load()
+            for x in items:
+                if x["name"].casefold() == " ".join(name.split()).casefold():
+                    places = [s for s in x["steps"] if s["action"] == "type" and text in s.get("text", "")]
+                    for s in places:
+                        s["text"] = s["text"].replace(text, "{" + blank + "}")
+                    if places:
+                        x.setdefault("blanks", {})[blank] = text
+                        self._save(items)
+                    return len(places)
+        return 0
+
     def get(self, name: str) -> dict | None:
         want = " ".join(name.split()).casefold()
         return next((x for x in self._load() if x["name"].casefold() == want), None)
@@ -154,6 +172,17 @@ class Skills:
                 return False
             self._save(kept)
             return True
+
+
+def fill(skill: dict, values: dict) -> list[dict]:
+    """The steps with the blanks filled in."""
+    blanks = {b: " ".join(str(values.get(b, "")).split()) for b in skill.get("blanks", {})}
+
+    def put(text: str) -> str:
+        return re.sub(r"\{([^{}]+)\}", lambda m: blanks.get(m.group(1), m.group(0)), text)
+
+    return [{**s, "text": put(s["text"])} if blanks and s["action"] == "type" and "text" in s else s
+            for s in skill["steps"]]
 
 
 def describe_steps(steps: list[dict]) -> str:

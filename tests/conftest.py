@@ -15,3 +15,20 @@ def _private_pythons(tmp_path, monkeypatch):
     import triple.where as where
 
     monkeypatch.setattr(where, "pythons_path", lambda: tmp_path / "python.txt")
+
+
+@pytest.fixture(autouse=True)
+def _private_records(tmp_path, monkeypatch):
+    """Nor to what Triple keeps about files it moved, its steps, learned tasks, programs and the phone."""
+    import triple.appmap
+    import triple.apps
+    import triple.files
+    import triple.learn
+    import triple.phone
+    import triple.steps
+
+    for module, name in ((triple.files, "moves_path"), (triple.steps, "steps_path"), (triple.learn, "skills_path"),
+                         (triple.appmap, "map_path"), (triple.apps, "apps_path"), (triple.phone, "phone_path")):
+        folder = tmp_path / "records"
+        monkeypatch.setattr(module, name, lambda file=f"{name}.json", folder=folder: folder / file)
+    (tmp_path / "records").mkdir(exist_ok=True)

@@ -93,6 +93,28 @@ jobs:
           path: windows-check/
           retention-days: 14
 
+  windows-scorecard:
+    # The same jobs on the last release and on this code, on one real desktop (scripts/scorecard.py).
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: v0.3.3
+          path: old
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -e ".[mcp,windows]"
+      - name: The last release
+        shell: bash
+        run: PYTHONPATH="$(cygpath -w "$PWD/old")" python scripts/scorecard.py run --out old.json
+      - name: This code
+        run: python scripts/scorecard.py run --out new.json
+      - name: Side by side
+        shell: bash
+        run: python scripts/scorecard.py compare old.json new.json | tee -a "$GITHUB_STEP_SUMMARY"
+
   edge-voice:
     # The opt-in natural voice really speaks: Microsoft's service answers and the MP3 decodes.
     # An outside service, so it reports without blocking (Triple falls back to the Windows voice).

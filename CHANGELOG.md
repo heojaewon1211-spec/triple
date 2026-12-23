@@ -1,5 +1,40 @@
 # Changelog
 
+## 1.4.0
+
+Faster:
+
+- **Simple commands no longer wait for Claude.** "메모장 열어줘", "저장 버튼 눌러줘", "크롬 열고 새 탭", "소리 줄여줘" and learned
+  tasks by name are done on this PC at once, in `triple voice` and in the Claude app pane (when it really acts). The
+  whole sentence has to be understood; anything less goes to Claude as before. A program starts opening while the
+  sentence is still being spoken.
+- **Every press by name slept half a second for nothing** (in a library Triple uses). It does not any more.
+- `open_app` returns as soon as the window is there. In `do_steps` a step waits for the button it names, not a fixed time,
+  and `expect` stops the run when the result does not come up. Longer text goes into plain Windows fields
+  whole, elsewhere in pieces, not key by key. A search by name lets Windows do the looking.
+- `list_elements` gives the numbered buttons and fields of a window as text, `press_number` presses one. Where nothing has
+  a name, Windows' own text recognition reads the words on the screen, on this PC.
+- `list_files`, `move_files`, `read_sheet` and `write_sheet` do many files or cells in one step. One card asks first; files
+  are never replaced or deleted, `undo_files` puts them back, and a spreadsheet keeps a copy of how it was.
+- Triple remembers which button led where in each program and tells Claude next time.
+- `scripts/scorecard.py` does the same jobs on two versions and puts them side by side; CI runs it against 0.3.3.
+
+Safer:
+
+- **Paying, deleting, sending and publishing ask on screen even when Claude forgot to ask.** Triple reads the name of what
+  is about to be pressed (also by coordinates, and by Enter on a focused button). No answer means no. One approval covers
+  one press. The switch is in the settings window.
+
+New:
+
+- **A record of every step** (settings window, 단계): what was done and what failed; typed text is kept as its length only.
+  Claude goes on from the failed step. `undo_last` takes back typed text, a filled field or moved files.
+- **Learned tasks with blanks:** "주간 보고 해줘, 날짜는 오늘".
+- **"~하면 해줘":** "다운로드 폴더에 PDF가 생기면 정리해줘", "화면에 '완료'가 뜨면 알려줘".
+- A request made on three different days is offered as a schedule, three times at most.
+- Results of scheduled tasks on your phone through your own Telegram bot: `triple phone` (off until you set it up).
+- `use_window` goes to a window on another monitor. In background mode Triple works in a window behind the one you use.
+
 ## 0.3.3
 
 - **Scheduled times are never guessed.** "매달 1일", "월수금", "3일 뒤", "다음 주 월요일" were quietly taken for every

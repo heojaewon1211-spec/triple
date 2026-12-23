@@ -80,6 +80,20 @@ def encode_image(img, fmt: str = "jpeg", quality: int = 80) -> "Image":
     return Image(data=buf.getvalue(), format=fmt)
 
 
+def _suggestion() -> str:
+    """One thing the user keeps asking for, to offer to do by itself."""
+    try:
+        from .learn import Skills
+        from .memory import Memory
+        from .schedule import Schedules
+
+        said = Memory().suggestion([x["task"] for x in Schedules().all()] + [x["name"] for x in Skills().all()])
+        return (f"\nThe user asked for {said!r} on several days: once, after their next request is done, offer to do it by "
+                "itself (\"이거 자동으로 할까요?\"); schedule it only if they say yes. " if said else "")
+    except Exception:  # noqa: BLE001 - only an offer
+        return ""
+
+
 def _memory_summary() -> str:
     try:
         from .memory import Memory
@@ -103,7 +117,11 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
     server = _Server("triple", instructions=(
         "Triple lets you see and operate this Windows desktop while the user watches. "
         f"Mode: {mode}.\n"
-        "Start with screenshot. All coordinates are pixels in the latest screenshot (origin top-left). "
+        "Fastest ways first: open_app starts a program; list_elements gives the numbered buttons and fields of the "
+        "window in front as text (quicker to read than a picture), then press_number or press_element, several in "
+        "one do_steps: a step waits by itself until the button it names appears. For many files use list_files and "
+        "move_files, for spreadsheets read_sheet and write_sheet, rather than clicking. "
+        "Take a screenshot when names are not enough. All coordinates are pixels in the latest screenshot (origin top-left). "
         "Use zoom to read small text. In live mode click, press_key, scroll and drag return the "
         "screen once it has stopped changing after the action (a loading page is waited for): use it instead of "
         "calling screenshot again. To wait for something to happen, use wait_for_change rather than wait. "
@@ -130,6 +148,11 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         "a learned task by name, run_skill, then look at the screen and fix what differs. list_skills shows them. "
         "\nScheduling: \"매일 9시에 ...\", \"평일 아침마다 ...\", \"내일 오후 3시에 ...\" -> schedule_task (a preview unless "
         "they say to really do it); list_schedules, cancel_schedule. "
+        + "\nBefore keeping a habit you only noticed (not said by the user), ask them. When a way of doing something "
+          "failed and another worked, remember that in one sentence. In a longer task call recall first with a few "
+          "words of it. When something failed, task_steps shows what is already done: go on from there, do not start "
+          "over; undo_last takes back typed text or moved files, nothing else can be taken back. "
+        + _suggestion()
         + ("\n" + _memory_summary() if _memory_summary() else "")
     ))
     server._triple_direct = direct  # for tests
@@ -224,10 +247,11 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
     def do_steps(steps: list[dict]):
         """Several actions in one call, for speed: e.g. [{"action": "click", "x": 410, "y": 120},
         {"action": "type_text", "text": "날씨"}, {"action": "press_key", "keys": "Return"}]. Actions: click,
-        move, drag, scroll, type_text, press_key, wait, wait_for_change, press_element, type_into, with the
+        move, drag, scroll, type_text, press_key, wait, wait_for_change, press_element, press_number, type_into,
+        open_app, with the
         same arguments as those tools. Up to 20; the first blocked, failed or stopped step ends the run.
         Between steps the screen is let settle. Returns each step's result and, in live mode, the screen
-        after. Use it when you already know the next few steps; call confirm on its own first for anything
+        after. A step may have "expect": "text that should come up"; when it does not, the run stops there. Use it when you already know the next few steps; call confirm on its own first for anything
         consequential."""
         return with_screen(lambda: direct.do_steps(steps))
 
@@ -245,10 +269,10 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
 
     @server.tool()
     def recall(query: str = "") -> str:
-        """What Triple remembers about the user (all, or those containing `query`), with their numbers."""
+        """What Triple remembers about the user (all, or those closest to `query`, e.g. the task), with their numbers."""
         from .memory import Memory
 
-        facts = Memory().facts(query)
+        facts = Memory().facts(query) or Memory().relevant(query)
         return "\n".join(f"#{f['id']} {f['text']}" for f in facts) or "Nothing remembered" + (
             f" about {query!r}." if query else ".")
 
@@ -296,11 +320,54 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         return direct.stop_learning()
 
     @server.tool()
-    def run_skill(name: str, start: int = 1):
+    def run_skill(name: str, start: int = 1, values: dict | None = None):
         """Do a learned task again ("아까 배운 주간 보고 해줘"). It never clicks blindly: when something is not where
         it was, it stops and names the step. Do that step yourself (or ask the user), then call run_skill again
-        with start=the next step. Look at the screen after; fix what differs."""
-        return with_screen(lambda: direct.run_skill(name, start))
+        with start=the next step. Look at the screen after; fix what differs. values fills its blanks:
+        {"날짜": "12월 23일"}."""
+        return with_screen(lambda: direct.run_skill(name, start, values))
+
+    @server.tool()
+    def set_blank(name: str, text: str, blank: str) -> str:
+        """Make a part of what a learned task types a blank to fill in each time: set_blank("주간 보고", "12월 16일",
+        "날짜"). Offer it when something typed will differ next time (a date, a name, an amount)."""
+        from .learn import Skills
+
+        try:
+            n = Skills().set_blank(name, text, blank)
+        except ValueError as exc:
+            return f"Error: {exc}"
+        return f"{{{blank}}} in {n} step(s); run_skill needs values for it now" if n else \
+            f"No learned task {name!r} types {text!r}."
+
+    @server.tool()
+    def task_steps(limit: int = 15) -> str:
+        """The last steps Triple did, with which failed and why: to go on after a failure or an interruption."""
+        return direct.steplog.recent(max(1, min(int(limit), 100)))
+
+    @server.tool()
+    def undo_last():
+        """Take back the last step, if it was typed text, a filled field or moved files. Nothing else."""
+        return with_screen(direct.undo_last)
+
+    @server.tool()
+    def use_window(title: str = ""):
+        """Go to an open window by its title, also on another monitor (coordinates then belong to that monitor).
+        Empty: the open windows and their monitors. In background mode Triple works in it behind the window the
+        user is using."""
+        return with_screen(lambda: direct.use_window(title)) if title.strip() else direct.use_window()
+
+    @server.tool()
+    def notify_user(text: str) -> str:
+        """Tell the user something when they are not looking: a Windows notification, and their phone when they
+        have set that up. Only when they asked to be told."""
+        from .phone import is_on
+        from .schedule import tell
+
+        if not direct.is_live():
+            return "Dry run: not sent."
+        tell(text)
+        return "told on this PC" + (" and sent to their phone" if is_on() else " (no phone set up: `triple phone`)")
 
     @server.tool()
     def list_skills() -> str:
@@ -322,7 +389,8 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
     @server.tool()
     def schedule_task(when: str, task: str, live: bool = False) -> str:
         """Run a task by itself at a time, e.g. when="매일 9시" / "평일 오전 8시 30분" / "월수금 15:00" /
-        "매달 1일 9시" / "1시간마다" / "30분 뒤" / "내일 15:00", task="받은 메일 정리해줘". Tell the user the time in
+        "매달 1일 9시" / "1시간마다" / "30분 뒤" / "내일 15:00", or when something happens: "다운로드 폴더에 PDF가 생기면" /
+        "화면에 '완료'가 뜨면" (task "알려줘" only notifies), task="받은 메일 정리해줘". Tell the user the time in
         the answer. When it says the time is unclear, ask the user; do not guess. Registered with Windows Task Scheduler; it runs on the user's Claude plan. A preview
         unless live=true; even live, consequential steps need a click on the confirmation card."""
         from .schedule import schedule_task as add
@@ -386,8 +454,57 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
 
     @server.tool()
     def press_element(text: str) -> str:
-        """Press a named button, link, checkbox or menu item without moving the user's pointer."""
+        """Press a named button, link, checkbox or menu item without moving the user's pointer. Where nothing has
+        a name (a game, a picture) the words drawn on the screen count."""
         return direct.press_element(text)
+
+    @server.tool()
+    def list_elements(read_text: bool = False) -> str:
+        """The buttons, links, menus and fields of the window in front, numbered, with their places: quicker than
+        a picture. read_text=true adds the words drawn on the screen (read on this PC). Press one with
+        press_number, also inside do_steps."""
+        return direct.list_elements(read_text)
+
+    @server.tool()
+    def press_number(number: int):
+        """Press a number of the last list_elements. A field gets the keyboard focus, so type_text can follow."""
+        return with_screen(lambda: direct.press_number(number))
+
+    @server.tool()
+    def open_app(name: str) -> str:
+        """Start a program by its name ("메모장", "엑셀", "Chrome") and return as soon as its window is in front."""
+        return direct.open_app(name)
+
+    # files and spreadsheets, without clicking ----------------------------------------------------
+    @server.tool()
+    def list_files(folder: str, pattern: str = "*") -> str:
+        """Names, sizes and dates in one of the user's folders: "다운로드", "바탕화면/사진" or a full path.
+        pattern: e.g. "*.pdf"."""
+        return direct.list_files(folder, pattern)
+
+    @server.tool()
+    def move_files(moves: list[dict]) -> str:
+        """Move or rename many files in one go: [{"from": "다운로드/a.pdf", "to": "문서/PDF/a.pdf"}, ...] (up to
+        2000; folders are made as needed). Asks the user once, never replaces a file, never deletes;
+        undo_files puts the last batch back."""
+        return direct.move_files(moves)
+
+    @server.tool()
+    def undo_files() -> str:
+        """Put the files of the last move_files back where they were."""
+        return direct.undo_files()
+
+    @server.tool()
+    def read_sheet(file: str, cells: str = "", sheet: str = "") -> str:
+        """Read an Excel file (.xlsx) or .csv without opening it: cells like "A1:D20" (all when empty)."""
+        return direct.read_sheet(file, cells, sheet)
+
+    @server.tool()
+    def write_sheet(file: str, start: str, rows: list[list], sheet: str = "") -> str:
+        """Write rows into an Excel file from the cell `start` ("B2") in one go: [["이름", "금액"], ["김", 3000]]. A
+        new file is made when there is none. Text starting with = is a formula. Asks the user once and keeps a
+        copy of the file as it was."""
+        return direct.write_sheet(file, start, rows, sheet)
 
     @server.tool()
     def highlight(x0: float, y0: float, x1: float, y1: float, text: str = "") -> str:

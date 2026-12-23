@@ -91,6 +91,39 @@ class Memory:
         q = query.strip().casefold()
         return [f for f in self._load()["facts"] if q in f["text"].casefold()]
 
+    def relevant(self, about: str, limit: int = 8) -> list[dict]:
+        """The facts closest to a request, by the pairs of letters they share (Korean endings do not matter)."""
+        def pairs(t: str) -> set[str]:
+            return {w[i:i + 2] for w in re.findall(r"\w+", t.casefold()) for i in range(max(1, len(w) - 1))}
+
+        want = pairs(about)
+        scored = [(len(want & pairs(f["text"])), f["id"], f) for f in self._load()["facts"]]
+        return [f for n, _, f in sorted(scored, key=lambda x: (-x[0], -x[1])) if n][:limit]
+
+    def suggestion(self, taken: list[str] = ()) -> str:
+        """A request made on three different days, worth offering to automate: offered three times at most."""
+        def key(t: str) -> str:
+            return re.sub(r"[\s.,!?~]+", "", t).casefold()
+
+        with locked(self.path):
+            data = self._load()
+            days: dict[str, set[str]] = {}
+            said: dict[str, str] = {}
+            for t in data["tasks"]:
+                k = key(t["request"])
+                days.setdefault(k, set()).add(t["at"][:10])
+                said[k] = t["request"]
+            offered = data.setdefault("offered", {})
+            busy = {key(t) for t in taken}
+            k = next((k for k in reversed(list(days)) if len(days[k]) >= 3 and len(k) >= 5 and k not in busy
+                      and offered.get(k, 0) < 3), None)
+            if k is None:
+                return ""
+            offered[k] = offered.get(k, 0) + 1
+            data["offered"] = dict(list(offered.items())[-100:])
+            self._save(data)
+        return said[k]
+
     def forget(self, fact_id: int) -> bool:
         with locked(self.path):
             data = self._load()
@@ -127,12 +160,15 @@ class Memory:
             self._save(data)
 
     # for Claude --------------------------------------------------------------------------------
-    def summary(self, max_facts: int = 30, max_tasks: int = 8) -> str:
+    def summary(self, max_facts: int = 15, max_tasks: int = 8) -> str:
         data = self._load()
         if not data["facts"] and not data["tasks"]:
             return ""
         lines = ["What you know about this user (Triple's memory, kept on this PC; use recall/remember/forget):"]
-        lines += [f"- {f['text']}" for f in data["facts"][-max_facts:]]
+        shown = data["facts"][-max_facts:]
+        lines += [f"- {f['text']}" for f in shown]
+        if len(data["facts"]) > len(shown):
+            lines.append(f"- ({len(data['facts']) - len(shown)} more: recall with a few words of the task)")
         if data["tasks"]:
             lines.append("Recent tasks:")
             lines += [f"- {t['at']}: {t['request']}" + (f" -> {t['result']}" if t["result"] else "")

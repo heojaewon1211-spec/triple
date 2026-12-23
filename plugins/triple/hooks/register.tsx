@@ -6,7 +6,7 @@ import type { Child, EngineInterface, Register } from 'claude-code'
 
 import type { Entry } from '../types'
 
-const VERSION = '0.3.3' // this plugin's own (tests/test_versions.py keeps it equal to plugin.json and Triple)
+const VERSION = '1.4.0' // this plugin's own (tests/test_versions.py keeps it equal to plugin.json and Triple)
 const RELEASES = 'https://github.com/heojaewon1211-spec/triple/releases/latest'
 const PANE = 'triple'
 const VOICE = 'triple-voice' // the voice popup: one request, then it closes
@@ -289,6 +289,14 @@ async function onBridge($: $T, line: string) {
   } else if (ev.event === 'opened' && typeof ev.name === 'string') {
     // A named site opened while the sentence was still being spoken (a preview only shows it).
     await addHistory($, { kind: 'note', text: `${ev.name} 열기${ev.dry ? ' (미리보기)' : ''}` })
+  } else if (ev.event === 'acted' && typeof ev.text === 'string') {
+    // A simple command the bridge did at once, without Claude: nothing to submit.
+    await addHistory($, { kind: 'heard', text: ev.text })
+    await addHistory($, { kind: 'done', text: String(ev.label ?? '') })
+    if (await read($, popup)) {
+      await update($, heard, () => ev.text)
+      closePopupSoon($)
+    }
   } else if (ev.event === 'stop') {
     await addHistory($, { kind: 'note', text: '멈춤' })
     await update($, state, () => 'stopped')
@@ -586,6 +594,7 @@ export const register: Register = on => {
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
       running = e.turnId
+      if (token) void send($, 'busy on').catch(() => undefined) // Claude acts now: no simple commands beside it
       await update($, state, () => 'thinking')
     }
     return next(e)
@@ -605,6 +614,7 @@ export const register: Register = on => {
     const done = await next(e)
     if (e.agentId === undefined) {
       running = undefined
+      if (token) void send($, 'busy off').catch(() => undefined)
       const listening = await read($, live)
       await update($, state, () => (listening ? 'live' : 'done'))
       const answer = (e.answer ?? '').trim()

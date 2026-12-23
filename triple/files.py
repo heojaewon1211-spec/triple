@@ -1,0 +1,187 @@
+"""Many files in one step: listing, moving and renaming without clicking through File Explorer.
+
+Only inside the user's own folders, never over an existing file, never deleting. One card asks before a
+batch is moved, and the last batches can be undone (%APPDATA%\\triple\\file-moves.json).
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import json
+import os
+import shutil
+import time
+from pathlib import Path
+
+from .config import default_config_path
+from .filelock import locked
+
+MAX_MOVES, MAX_LISTED, KEEP = 2000, 500, 20
+_KOREAN = {"바탕화면": "Desktop", "바탕 화면": "Desktop", "다운로드": "Downloads", "문서": "Documents", "내 문서": "Documents",
+           "사진": "Pictures", "음악": "Music", "동영상": "Videos", "비디오": "Videos"}
+
+
+def moves_path() -> Path:
+    return default_config_path().with_name("file-moves.json")
+
+
+def _known(name: str) -> Path | None:
+    """Desktop and the like, wherever Windows (or OneDrive) keeps them."""
+    english = _KOREAN.get(name.strip(), name.strip())
+    if english not in _KOREAN.values():
+        return None
+    if os.name == "nt":
+        import winreg
+
+        value = {"Desktop": "Desktop", "Downloads": "{374DE290-123F-4565-9164-39C4925E467B}", "Documents": "Personal",
+                 "Pictures": "My Pictures", "Music": "My Music", "Videos": "My Video"}[english]
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as key:
+                return Path(os.path.expandvars(winreg.QueryValueEx(key, value)[0]))
+        except OSError:
+            pass
+    return Path.home() / english
+
+
+def resolve(text: str, home: Path | None = None) -> Path:
+    """A path the user may mean ("다운로드", "다운로드/사진", "~/Desktop", a full path), inside their own folders."""
+    text = str(text).strip().strip('"')
+    if not text:
+        raise ValueError("which folder or file?")
+    first, *rest = text.replace("\\", "/").split("/")
+    base = _known(first) if home is None else (home / _KOREAN.get(first, first) if first in _KOREAN else None)
+    path = base.joinpath(*rest) if base is not None else Path(os.path.expanduser(os.path.expandvars(text)))
+    path = Path(os.path.abspath(path)).resolve()
+    own = [(home or Path.home()).resolve()]
+    if home is None:
+        own += [k.resolve() for k in (_known(n) for n in set(_KOREAN.values())) if k is not None]
+    inside = next((o for o in own if path == o or o in path.parents), None)
+    if inside is None:
+        raise ValueError(f"{path} is not in the user's own folders")
+    hidden = [p for p in path.relative_to(inside).parts if p.startswith(".") or p.lower() == "appdata"]
+    if hidden:
+        raise ValueError(f"{path}: settings folders are left alone")
+    return path
+
+
+def listing(folder: str, pattern: str = "*", home: Path | None = None) -> str:
+    path = resolve(folder, home)
+    if not path.is_dir():
+        return f"No folder {path}"
+    rows = []
+    for e in sorted(os.scandir(path), key=lambda e: e.name.casefold()):
+        if fnmatch.fnmatch(e.name.casefold(), pattern.casefold()) and not e.name.startswith("."):
+            try:
+                st = e.stat()
+            except OSError:
+                continue
+            size = "folder" if e.is_dir() else f"{st.st_size:,} B"
+            rows.append(f"{e.name}\t{size}\t{time.strftime('%Y-%m-%d %H:%M', time.localtime(st.st_mtime))}")
+    more = f"\n... and {len(rows) - MAX_LISTED} more" if len(rows) > MAX_LISTED else ""
+    return f"{path}: {len(rows)} item(s)\n" + "\n".join(rows[:MAX_LISTED]) + more
+
+
+def plan(moves: list, home: Path | None = None) -> list[tuple[Path, Path]]:
+    """Check a whole batch before anything moves. Raises ValueError naming the first problem."""
+    if not isinstance(moves, list) or not moves:
+        raise ValueError('moves must be a list like [{"from": "다운로드/a.pdf", "to": "문서/PDF/a.pdf"}]')
+    if len(moves) > MAX_MOVES:
+        raise ValueError(f"at most {MAX_MOVES} files at once")
+    todo, targets, sources = [], set(), set()
+    for m in moves:
+        if not isinstance(m, dict) or not m.get("from") or not m.get("to"):
+            raise ValueError(f"each move needs from and to: {m!r}")
+        src, dst = resolve(m["from"], home), resolve(m["to"], home)
+        if not src.exists():
+            raise ValueError(f"no such file: {src}")
+        if dst.is_dir():
+            dst = dst / src.name
+        if src == dst:
+            continue
+        if src in sources:
+            raise ValueError(f"{src} is moved twice")
+        if src.is_dir() and src in dst.parents:
+            raise ValueError(f"{src} cannot go into itself")
+        if dst.exists() or str(dst).casefold() in targets:
+            raise ValueError(f"already there: {dst} (nothing was moved)")
+        sources.add(src)
+        targets.add(str(dst).casefold())
+        todo.append((src, dst))
+    return todo
+
+
+def _keep(done: list, made: list) -> None:
+    path = moves_path()
+    with locked(path):
+        try:
+            batches = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            batches = []
+        batches.append({"id": time.time_ns(), "at": time.strftime("%Y-%m-%d %H:%M"), "moves": [[str(a), str(b)] for a, b in done],
+                        "folders": [str(m) for m in made]})
+        path.write_text(json.dumps(batches[-KEEP:], ensure_ascii=False), encoding="utf-8")
+
+
+def carry_out(todo: list[tuple[Path, Path]], should_stop=lambda: False) -> str:
+    done, made, problem = [], [], ""
+    for src, dst in todo:
+        if should_stop():
+            problem = "the user stopped it"
+            break
+        try:
+            for folder in reversed([p for p in (dst.parent, *dst.parent.parents) if not p.exists()]):
+                folder.mkdir()
+                made.append(folder)
+            if dst.exists():  # appeared since the plan was checked
+                raise FileExistsError(f"already there: {dst}")
+            shutil.move(str(src), str(dst))
+        except OSError as exc:
+            problem = f"{src.name}: {exc}"
+            break
+        done.append((src, dst))
+    if done:
+        _keep(done, made)
+    said = f"moved {len(done)} of {len(todo)} file(s); undo_files puts them back"
+    return f"Error: {problem}; {said}" if problem else said
+
+
+def last_batch() -> int | None:
+    try:
+        return json.loads(moves_path().read_text(encoding="utf-8"))[-1]["id"]
+    except (OSError, ValueError, LookupError, TypeError):
+        return None
+
+
+def undo(batch_id: int | None = None) -> str:
+    """Put the last batch back where it was (only that one, when `batch_id` says which)."""
+    path = moves_path()
+    with locked(path):
+        try:
+            batches = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            batches = []
+        if not batches:
+            return "Nothing to undo."
+        if batch_id is not None and batches[-1].get("id") != batch_id:
+            return "Error: those files were put back already, or others were moved since"
+        batch = batches.pop()
+        back, left = 0, []
+        for src, dst in reversed(batch["moves"]):
+            try:
+                if os.path.exists(src) or not os.path.exists(dst):
+                    raise OSError("changed since")
+                os.makedirs(os.path.dirname(src), exist_ok=True)
+                shutil.move(dst, src)
+                back += 1
+            except OSError:
+                left.append([src, dst])
+        for folder in reversed(batch.get("folders", [])):
+            try:
+                os.rmdir(folder)  # only when empty
+            except OSError:
+                pass
+        if left:
+            batches.append({**batch, "moves": left[::-1]})
+        path.write_text(json.dumps(batches, ensure_ascii=False), encoding="utf-8")
+    return f"put back {back} file(s)" + (f"; {len(left)} could not go back" if left else "")

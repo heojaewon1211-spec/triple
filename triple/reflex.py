@@ -1,0 +1,152 @@
+"""Reflexes: simple spoken commands done at once on this PC, without Claude.
+
+"메모장 열어줘", "저장 버튼 눌러줘", "크롬 열고 새 탭 열어줘", a learned task by its name. The whole sentence has to be
+understood; one unclear word and all of it goes to Claude, as it was. Everything runs through DirectTools,
+so the preview, the safety gate, the card before paying or deleting, Esc Esc and the pause all apply.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Callable
+
+from .direct import STOPPED
+from .instant import _squash, find_shortcut, match_instant
+
+_FAILED = ("Blocked", "The user declined", "Error", "No ", "More than one", "Guide mode", "Background mode", "Accessibility",
+           "That is a password")
+
+
+class Handoff(str):
+    """Not finished here: what Claude should be told instead of the sentence itself."""
+
+
+# One piece of a sentence that goes on ("메모장 열고", "저장 누르고"), then the last one ("... 눌러줘").
+_JOIN = re.compile(r"(열고|열어서|켜고|켜서|실행하고|실행해서|누르고|눌러서|클릭하고|클릭해서|쓰고|입력하고|적고|복사하고|내리고|올리고)"
+                   r"(?:\s*나서)?[\s,.]+")
+_ENDS = {"열고": "열어줘", "열어서": "열어줘", "켜고": "켜줘", "켜서": "켜줘", "실행하고": "실행해줘", "실행해서": "실행해줘",
+         "누르고": "눌러줘", "눌러서": "눌러줘", "클릭하고": "눌러줘", "클릭해서": "눌러줘", "쓰고": "써줘", "입력하고": "써줘",
+         "적고": "써줘", "복사하고": "복사해줘", "내리고": "내려줘", "올리고": "올려줘"}
+_PRESS = re.compile(r"^(.{1,40}?)\s*(?:버튼|메뉴|링크|탭)?\s*(?:을|를|좀)?\s*(?:눌러|클릭해)\s*(?:줘요|줘|주세요|요)?$")
+_TYPE = re.compile(r"^(.{1,200})라고\s*(?:써|입력해|적어|타이핑해|쳐)\s*(?:줘요|줘|주세요|요)?$")
+_QUOTED = re.compile(r"^[\"'“‘](.+)[\"'”’](?:이)?$")
+_WHOLE_QUOTE = re.compile(r"^[\"'“‘][^\"'”’]+[\"'”’](?:이)?라고\s*\S+(?:\s*\S+)?$")
+_SKILL = re.compile(r"(?:을|를|좀)?(?:다시)?(?:해줘요|해줘|해주세요|해|실행해줘|돌려줘|시작해줘)$")
+# "그거 눌러줘" needs eyes; "엄마에게 간다라고 써줘" needs more than typing.
+_POINTING = re.compile(r"그거|이거|저거|그걸|이걸|저걸|여기|저기|거기|번째|아까|방금|뭐|무엇|아무|전부|모두|(?:^|\s)다\s")
+_TO_SOMEONE = re.compile(r"(에게|한테|께|에다가?|에|에서|으로)\s")
+
+
+def _said_text(raw: str) -> str | None:
+    """What to type in "안녕하세요라고 써줘". "고양이라고" may be 고양 or 고양이: not certain, so not here."""
+    quoted = _QUOTED.match(raw.strip())
+    if quoted:
+        return quoted.group(1)
+    text = raw.strip()
+    if not text or _TO_SOMEONE.search(text) or _POINTING.search(text + " ") \
+            or re.search(r"\S고\s", text):  # "... 닫고 ...": another command may be in there
+        return None
+    if text.endswith("이"):
+        return None
+    last = text[-1]
+    if "가" <= last <= "힣" and (ord(last) - ord("가")) % 28:  # 받침 + 라고 is not how it is said: misheard
+        return None
+    return text
+
+
+class Reflex:
+    def __init__(self, direct, center: tuple[float, float], skills: Callable[[], object] | None = None) -> None:
+        self.direct, self.center = direct, center
+        self._skills = skills
+
+    def _skill_named(self, piece: str) -> str | None:
+        try:
+            if self._skills is None:
+                from .learn import Skills
+
+                self._skills = Skills
+            names = [s["name"] for s in self._skills().all() if not s.get("blanks")]  # a blank: Claude asks
+        except Exception:  # noqa: BLE001 - nothing learned that can be read
+            return None
+        said = _squash(piece)
+        bare = _SKILL.sub("", said)
+        hits = [n for n in names if _squash(n) in (said, bare)]
+        return hits[0] if len(hits) == 1 and bare != said else None
+
+    def _one(self, piece: str) -> tuple[str, Callable[[], str]] | None:
+        """(what the user sees, the action) for one piece, else None."""
+        d = self.direct
+        skill = self._skill_named(piece)  # the user's own names first
+        if skill is not None:
+            return f"배운 작업: {skill}", lambda: d.run_skill(skill)
+        site = find_shortcut(piece, d.cfg.shortcuts)
+        if site is not None:
+            return f"{site} 열기", lambda: d.open_shortcut(site)
+        hit = match_instant(piece)
+        if hit is not None:
+            action, params, label = hit
+            if action == "scroll":
+                return label, lambda: d.scroll(*self.center, params["direction"], 5)
+            return label, lambda: d.press_key(params["keys"], params.get("repeat", 1))
+        app = d.apps.asked(piece)
+        if app is not None:
+            return f"{app[0]} 열기", lambda: d.open_app(app[0])
+        typed = _TYPE.match(piece)
+        if typed is not None:
+            text = _said_text(typed.group(1))
+            return (f"“{text[:20]}” 입력", lambda: d.type_text(text)) if text else None
+        press = _PRESS.match(piece)
+        if press is not None and not _POINTING.search(press.group(1) + " "):
+            name = press.group(1).strip().strip("\"'“”‘’")
+            return (f"{name} 누름", lambda: d.press_element(name, wait_s=self._wait)) if name else None
+        return None
+
+    _wait = 0.0
+
+    def plan(self, text: str) -> list[tuple[str, Callable[[], str]]] | None:
+        """Every piece of the sentence, or None when any of it is not a simple command."""
+        sentence = text.strip().strip(".!?~ ")
+        if not _JOIN.search(sentence) or _WHOLE_QUOTE.match(sentence) or self._skill_named(sentence):
+            whole = self._one(sentence)
+            return [whole] if whole is not None else None
+        pieces, rest = [], sentence
+        while True:
+            m = _JOIN.search(rest)
+            if m is None or not rest[m.end():].strip():
+                break
+            pieces.append(rest[: m.start()] + " " + _ENDS[m.group(1)] if m.start() else "")
+            rest = rest[m.end():]
+        pieces.append(rest)
+        if not 1 < len(pieces) <= 6:
+            return None
+        done = [self._one(p.strip()) if p.strip() else None for p in pieces]
+        return done if all(done) else None
+
+    def __call__(self, text: str, opened: str | None = None) -> str | None:
+        """Do it: the words to show, a Handoff when Claude must finish, None when it is Claude's from the start.
+        `opened`: a site or program already opened while the sentence was being spoken."""
+        steps = self.plan(text)
+        if steps is None:
+            return None
+        labels = []
+        if opened and steps[0][0] == f"{opened} 열기":
+            labels.append(steps[0][0])
+            steps = steps[1:]
+        for i, (label, act) in enumerate(steps):
+            self._wait = 3.0 if labels else 0.0  # after another step the button may still be coming
+            result = act()
+            if result == STOPPED or result.startswith(("Blocked", "The user declined", "Guide mode")):
+                return " → ".join([*labels, f"{label}: 하지 않았어요"])
+            stopped = "\nstopped at step" in result  # a learned task that could not go on
+            if stopped and (STOPPED in result or "The user declined" in result):  # the user ended it: so it ends
+                return " → ".join([*labels, f"{label}: 멈췄어요"])
+            if result.startswith(_FAILED) or stopped:
+                if not labels and not stopped:
+                    return None  # nothing happened: Claude gets the sentence as it was
+                did = ", ".join(labels) or "일부"
+                return Handoff(f"{text}\n(Triple already did: {did}. It could not do: {label} - {result[-600:]}. "
+                               "Look at the screen and do only what is left.)")
+            labels.append(f"{label} (미리보기)" if result.startswith("Dry run") else label)
+            if i + 1 < len(steps) and not result.startswith("Dry run"):
+                self.direct.settle()
+        return " → ".join(labels)

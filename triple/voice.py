@@ -15,6 +15,7 @@ from typing import Callable
 from .claude_session import TextDelta, ToolUse, TurnEnd
 from .hearing import is_stop
 from .live import is_echo, wake
+from .reflex import Handoff
 from .speech import SentenceSplitter
 
 ECHO_MEMORY_SECONDS = 30
@@ -32,6 +33,8 @@ read past small recognition errors.
 - Each user message comes with a picture of the screen as it is right now, in the same coordinates as the
   screenshot tool. Act from it at once. Actions return the screen right after them: use that instead of
   calling screenshot again.
+- Fast ways: open_app for a program, press_element / press_number (list_elements numbers what is there),
+  several known steps in one do_steps, move_files and write_sheet instead of clicking through files and cells.
 - Be quick: first say in a few words what you will do ("메모장 열게요."), then act. Batch obvious steps.
   A short "네." has already been played to the user, so do not start with 네 or 알겠습니다.
 - Use highlight and arrow to show the user where things are when they ask where or how.
@@ -72,6 +75,8 @@ class VoiceLoop:
         self.live = False
         self.listener = None  # LiveListener, when live mode is available
         self.preopen: Callable[..., str | None] | None = None  # opens a registered site named mid-sentence
+        self._opening = threading.Lock()
+        self._opened_early: str | None = None
         self._preopened: str | None = None  # the site opened while this utterance was still being spoken
         self.instant: Callable[[str], str | None] | None = None  # quick commands that skip Claude
         self.screen_jpeg: Callable[[], bytes] | None = None  # the screen, sent along with each request
@@ -197,9 +202,13 @@ class VoiceLoop:
             self._turn_running = True  # an instant command counts too: one actor at a time
             self._turn_done.clear()
         try:
+            opened, self._opened_early = self._opened_early, None
             if use_instant:
-                done = self.instant(text)
-                if done is not None:
+                done = self.instant(text, opened=opened) if opened else self.instant(text)
+                if isinstance(done, Handoff):  # begun here, and Claude goes on from there
+                    text = str(done)
+                elif done is not None:
+                    self.latency.mark("acted")
                     self.overlay.set_state("done")
                     self.overlay.status(done)
                     return  # no touch(): a key press does not open a follow-up window
@@ -334,12 +343,16 @@ class VoiceLoop:
             return
         if any(w in request for w in ("멈춰", "그만", "하지마", "취소")):
             return
-        opened = self.preopen(request, mentioned=True)
-        if opened is None:
-            return
         from .instant import mentions_shortcut
 
-        self._preopened = mentions_shortcut(request, self.cfg.shortcuts)
+        site = mentions_shortcut(request, self.cfg.shortcuts)
+        if site is None and (self._turn_running or (self.conductor is not None and self.conductor.busy)):
+            return  # a program would take the front away from what Claude is doing
+        with self._opening:  # the end of the sentence waits for this
+            opened = self.preopen(request, mentioned=True)
+            if opened is None:
+                return
+            self._preopened = getattr(self.preopen, "opened", site)
         self.overlay.set_state("working")
         self.overlay.status(opened)
 
@@ -389,11 +402,15 @@ class VoiceLoop:
             called = False
         else:
             called = True
+        with self._opening:  # a program still starting: whether it did decides what is left
+            pass
         if self._preopened is not None and called:
+            from .apps import only_opens
             from .instant import find_shortcut
 
-            done, self._preopened = find_shortcut(request, self.cfg.shortcuts) == self._preopened, None
-            if done:  # "이메일 열어줘": it is open already, nothing more to do
+            opened, self._preopened = self._preopened, None
+            self._opened_early = opened  # "메모장 열어서 ...": the reflex does not open it again
+            if find_shortcut(request, self.cfg.shortcuts) == opened or only_opens(request, opened):  # "이메일 열어줘": it is open already, nothing more to do
                 self.touch()
                 self.overlay.set_state("done")
                 self.overlay.status(f"{request} (이미 열었어요)")

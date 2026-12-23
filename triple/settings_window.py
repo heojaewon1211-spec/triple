@@ -25,6 +25,7 @@ SWITCHES = [
     ("voice_speak_replies", "목소리로 대답", "Triple이 대답을 소리 내어 읽어요"),
     ("wake_gate", "호출어 먼저 확인", "\"트리플\"이 들렸을 때만 큰 음성 모델을 써요 (CPU 절약)"),
     ("mask_passwords", "비밀번호 칸 가리기", "Claude에게 보내는 화면에서 비밀번호 칸을 가려요"),
+    ("confirm_final_presses", "되돌릴 수 없는 버튼 확인", "결제·삭제·보내기·게시 버튼은 누르기 전에 화면에서 물어봐요"),
     ("tray", "알림 영역 아이콘", "작업 표시줄 오른쪽에 Triple 아이콘"),
     ("check_updates", "새 버전 알림", "하루 한 번 GitHub에서 새 버전을 확인해요"),
 ]
@@ -59,7 +60,7 @@ class SettingsWindow:
             self.cfg, self.problem = Config(), str(exc)
         self.root = root or tk.Tk()
         self.root.title("Triple 설정")
-        self.root.geometry("700x540")
+        self.root.geometry("700x600")
         self.root.configure(bg=PALETTE["ink"])
         self._style()
         tk.Label(self.root, text="Triple 설정", font=FONT_TITLE, bg=PALETTE["ink"], fg=PALETTE["paper"]
@@ -76,6 +77,7 @@ class SettingsWindow:
         self._schedule_tab()
         self._skills_tab()
         self._history_tab()
+        self._steps_tab()
 
     # look ------------------------------------------------------------------------------------------
     def _style(self) -> None:
@@ -287,6 +289,29 @@ class SettingsWindow:
         self.history = self._table(f, [("at", "언제", 120), ("request", "시킨 일", 260), ("result", "결과", 190)])
         ttk.Button(f, text="기록 모두 지우기", command=self.clear_history).pack(anchor="w", pady=(8, 0))
         self.refresh_history()
+
+    def _steps_tab(self) -> None:
+        from .steps import StepLog
+
+        self.steplog = StepLog()
+        f = self._frame("단계")
+        self._note(f, "Triple이 실제로 한 일 하나하나 (이 PC에만 저장). 입력한 글은 글자 수만 남겨요. "
+                      "중간에 실패했으면 \"아까 하던 거 이어서 해줘\"라고 하세요.")
+        self.steps = self._table(f, [("at", "언제", 140), ("ok", "", 50), ("action", "동작", 100), ("what", "무엇", 170),
+                                     ("result", "결과", 170)])
+        ttk.Button(f, text="모두 지우기", command=self.clear_steps).pack(anchor="w", pady=(8, 0))
+        self.refresh_steps()
+
+    def refresh_steps(self) -> None:
+        self.steps.delete(*self.steps.get_children())
+        for i, r in enumerate(reversed(self.steplog.all()[-300:])):
+            self.steps.insert("", "end", iid=str(i), values=(r["at"], "됨" if r["ok"] else "실패", r["action"], r["what"],
+                                                            r["result"]))
+
+    def clear_steps(self) -> None:
+        if messagebox.askyesno("Triple", "단계 기록을 모두 지울까요?", parent=self.root):
+            self.steplog.clear()
+            self.refresh_steps()
 
     def refresh_history(self) -> None:
         self.history.delete(*self.history.get_children())
