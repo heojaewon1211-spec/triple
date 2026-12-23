@@ -99,7 +99,7 @@ def test_a_download_is_waited_for_but_not_for_ever(tmp_path):
     (tmp_path / "a.zip").write_text("")
     (tmp_path / "a.zip.part").write_text("xx")
     assert not any(w.look() for _ in range(5))
-    (tmp_path / "a.zip.part").rename(tmp_path / "a.zip")
+    (tmp_path / "a.zip.part").replace(tmp_path / "a.zip")
     (tmp_path / "log.txt").write_text("")
     got = ""
     for i in range(60):
@@ -332,3 +332,12 @@ def test_listening_again_works_while_the_last_command_runs(tmp_path, reflex):
     b._decide = lambda *a, **k: b.command("once") if len(heard) < 2 else None
     b.command("once")
     assert len(heard) == 2
+
+
+def test_cells_without_excel():
+    from triple.sheets import _corners, _letters
+
+    assert _corners("$B$2:AA9") == (2, 2, 27, 9) and _corners("B:C") == (2, None, 3, None) and _corners("d4") == (4, 4, 4, 4)
+    assert [_letters(n) for n in (1, 26, 27, 703)] == ["A", "Z", "AA", "AAA"]
+    with pytest.raises(ValueError):
+        _corners("값")

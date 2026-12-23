@@ -47,6 +47,32 @@ def _sheet_file(file: str, home: Path | None) -> Path:
     return path
 
 
+def _letters(column: int) -> str:
+    out = ""
+    while column > 0:
+        column, rest = divmod(column - 1, 26)
+        out = chr(65 + rest) + out
+    return out
+
+
+def _corners(cells: str) -> tuple[int | None, ...]:
+    """(first column, first row, last column, last row) of "A1:C9", "B:C" or "D4"; a CSV needs no Excel for it."""
+    m = re.fullmatch(r"([A-Z]{1,3})?(\d+)?(?::([A-Z]{1,3})?(\d+)?)?", cells.replace("$", "").strip().upper())
+    if m is None or not any(m.groups()):
+        raise ValueError(f"not a range of cells: {cells}")
+
+    def number(letters):
+        n = 0
+        for ch in letters or "":
+            n = n * 26 + ord(ch) - 64
+        return n or None
+
+    a, b, c, d = m.groups()
+    if ":" not in cells:
+        c, d = a, b
+    return number(a), int(b) if b else None, number(c), int(d) if d else None
+
+
 def _csv_kind(path: Path) -> tuple[str, str, str]:
     """(text, encoding, what stands between the columns): Korean Excel saves cp949, some programs ; or tabs."""
     raw = path.read_bytes()
@@ -119,9 +145,7 @@ def read(file: str, cells: str = "", sheet: str = "", home: Path | None = None) 
     if path.suffix.lower() == ".csv":
         head, rows = path.name, _read_csv(path)
         if cells:
-            from openpyxl.utils import range_boundaries
-
-            x0, y0, x1, y1 = range_boundaries(cells)
+            x0, y0, x1, y1 = _corners(cells)
             rows = [r[(x0 or 1) - 1:x1] for r in rows[(y0 or 1) - 1:y1]]
     else:
         try:
@@ -154,11 +178,9 @@ def read(file: str, cells: str = "", sheet: str = "", home: Path | None = None) 
     for r in rows:
         seen += max(1, len(r))
         if seen > MAX_READ:
-            from openpyxl.utils import get_column_letter, range_boundaries
-
-            left, top = (n or 1 for n in (range_boundaries(cells)[:2] if cells else (1, 1)))
-            last = get_column_letter(left + max(1, max(map(len, rows))) - 1)
-            out.append(f"... more; go on with cells {get_column_letter(left)}{top + len(out)}:{last}{top + 2 * len(out) - 1}")
+            left, top = (n or 1 for n in (_corners(cells)[:2] if cells else (1, 1)))
+            last = _letters(left + max(1, max(map(len, rows))) - 1)
+            out.append(f"... more; go on with cells {_letters(left)}{top + len(out)}:{last}{top + 2 * len(out) - 1}")
             break
         out.append("\t".join(v.replace("\t", " ").replace("\n", " ") for v in r))
     return head + "\n" + "\n".join(out)
