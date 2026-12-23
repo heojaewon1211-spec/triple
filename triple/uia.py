@@ -516,6 +516,21 @@ class WindowsUIA:
         return ((control.GetTopLevelControl() or control).Name or "") if control else ""
 
     @_com
+    def foreground_handle(self) -> int:
+        control = self._front()
+        return int((control.GetTopLevelControl() or control).NativeWindowHandle)
+
+    @_com
+    def text_before_caret(self, length: int) -> str | None:
+        """The `length` characters before the cursor in the field with the focus (None: selected text, or unknown)."""
+        selected = self.auto.GetFocusedControl().GetTextPattern().GetSelection()
+        if len(selected) != 1 or selected[0].GetText(-1):
+            return None
+        r = selected[0]
+        r.MoveEndpointByUnit(self.auto.TextPatternRangeEndpoint.Start, self.auto.TextUnit.Character, -length, waitTime=0)
+        return r.GetText(-1)
+
+    @_com
     def value_of(self, element: Element) -> str | None:
         """What a text field holds now (None when it cannot be read)."""
         c = element.handle

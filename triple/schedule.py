@@ -16,6 +16,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 from .config import default_config_path
@@ -283,7 +284,7 @@ class Schedules:
             items = self._load()
             new_id = max((x["id"] for x in items), default=0) + 1
             items.append({"id": new_id, "said": " ".join(when_text.split()), "when": when, "task": task,
-                          "live": bool(live), **extra})
+                          "live": bool(live), "made": time.time_ns(), **extra})
             self._save(items)
         return new_id
 

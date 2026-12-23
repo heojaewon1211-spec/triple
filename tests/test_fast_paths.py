@@ -38,6 +38,11 @@ class UIA:
     def describe_focused(self):
         return self.focused
 
+    def text_before_caret(self, n):
+        return self.before[-n:]
+
+    before = ""
+
     def foreground_title(self):
         return self.title
 
@@ -79,6 +84,7 @@ def desk(tmp_path):
 @pytest.mark.parametrize("name,what", [
     ("결제하기", "결제"), ("Place your order", "결제"), ("구매 확정", "결제"), ("삭제", "삭제"), ("Delete", "삭제"),
     ("휴지통 비우기", "삭제"), ("보내기", "보내기"), ("Send", "보내기"), ("게시", "게시"), ("Post", "게시"),
+    ("게시글 삭제", "삭제"), ("결제 수단 삭제", "삭제"), ("삭제된 항목 비우기", "삭제"), ("Delete posts", "삭제"),
 ])
 def test_final_buttons(name, what):
     assert final_press(name) == what
@@ -116,6 +122,26 @@ def test_an_approval_covers_one_press_of_its_kind(desk):
     t.confirm("메일 보내기")
     ov.approve = False
     assert t.press_element("삭제").startswith("The user declined")  # another kind of press
+
+
+def test_silence_is_never_an_approval(desk):
+    t, _, _, ov = desk(confirm_timeout_action="proceed")
+    t.confirm("파일 삭제")
+    t.confirm("창 크기 바꾸기")
+    assert [p for _, p in ov.confirms] == [False, True]
+
+
+def test_a_line_break_on_a_send_button_asks(desk):
+    t, uia, ex, _ = desk(approve=False)
+    uia.focused = E("보내기")
+    assert t.type_text("내용\n").startswith("The user declined") and ex.calls == []
+    assert t.type_text("내용\t\n").startswith("The user declined")
+    assert ex.calls == [("type", {"text": "내용\t"})]
+
+
+def test_private_mode_tells_nothing_about_other_apps(desk):
+    t, _, _, _ = desk(E("비밀 메일", "ListItem"), private_app="notepad.exe")
+    assert "비밀 메일" not in t.list_elements() + t.find_element("비밀")
 
 
 def test_timeouts_never_approve_a_final_press(desk):
@@ -264,6 +290,21 @@ def test_a_learned_task_runs_by_its_name(reflex):
     assert isinstance(r("주간 보고 해줘"), Handoff)
 
 
+def test_a_learned_task_the_user_stopped_stays_stopped(reflex):
+    from triple.direct import STOPPED
+
+    r, t, _, _ = reflex(skills=["주간 보고"])
+    t.run_skill = lambda name: f"1. click: OK\n2. click: {STOPPED}\nstopped at step 2/5"
+    done = r("주간 보고 해줘")
+    assert done.endswith("멈췄어요") and not isinstance(done, Handoff)
+
+
+def test_background_refusals_go_to_claude(reflex, monkeypatch):
+    r, t, _, _ = reflex()
+    monkeypatch.setattr(t, "scroll", lambda *a: "Background mode keeps the user's pointer where it is")
+    assert r("스크롤 내려줘") is None
+
+
 def test_a_final_press_by_reflex_still_asks(reflex):
     r, _, uia, _ = reflex(E("삭제"), approve=False)
     assert r("삭제 눌러줘").endswith("하지 않았어요") and uia.invoked == []
@@ -387,6 +428,19 @@ def test_a_file_with_charts_is_left_alone(home):
     with pytest.raises(ValueError, match="charts"):
         sheets.write(sheets.plan("다운로드/chart.xlsx", "A1", [[2]], home=home))
     assert path.read_bytes() == before
+
+
+def test_what_direct_writing_would_break_is_refused_or_kept(home):
+    openpyxl = pytest.importorskip("openpyxl")
+    d = home / "Downloads"
+    (d / "주소.csv").write_text('이름,"서울시\n강남구"\n', encoding="utf-8", newline="")
+    sheets.write(sheets.plan("다운로드/주소.csv", "A2", [["김"]], home=home))
+    assert '"서울시\n강남구"' in (d / "주소.csv").read_bytes().decode("utf-8-sig").replace("\r\n", "\n")
+    openpyxl.Workbook().save(d / "보고.xlsm")
+    with pytest.raises(ValueError, match="macro"):
+        sheets.write(sheets.plan("다운로드/보고.xlsm", "A1", [[1]], home=home))
+    sheets.write(sheets.plan("다운로드/식.xlsx", "A1", [[1], ["=A1*2"]], home=home))
+    assert "=A1*2 (not worked out" in sheets.read("다운로드/식.xlsx", home=home)
 
 
 def test_csv_from_korean_excel(home):

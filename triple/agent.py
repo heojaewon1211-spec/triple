@@ -211,6 +211,11 @@ class Agent:
             if not self._confirm(decision.reason):
                 raise ActionError(f"the user declined: {decision.reason}")
 
+        if self.cfg.live:
+            refused = self._final_check(name, params)
+            if refused:
+                raise ActionError(refused)
+
         point = self._screen_point(params.get("coordinate"))
         if point:
             self.overlay.mark(*point, label=name if self.cfg.live else f"dry run: {name}")
@@ -226,10 +231,28 @@ class Agent:
             raise ActionError("stopped by the user")
         return [{"type": "text", "text": self.executor.run(name, params)}]
 
+    def _checks(self):
+        """The same last look before paying, deleting or sending as the direct tools."""
+        if not hasattr(self, "_direct"):
+            from .direct import DirectTools, Runtime
+
+            self._direct = DirectTools(self.cfg)
+            self._direct._rt = Runtime(self.screen, self.executor, self.overlay, self.guard)
+        return self._direct
+
+    def _final_check(self, name: str, params: dict) -> str | None:
+        if name == "type" and "\n" in str(params.get("text", "")):
+            if "\t" in params["text"]:
+                return "type the text without tabs and line breaks, then press Tab and Return on their own"
+            name, params = "key", {"text": "Return"}
+        return self._checks()._final_at(name, params)
+
     def _custom(self, name: str, params: dict) -> list[dict]:
         if name == "request_confirmation":
             action = str(params.get("action", "continue"))
             ok = self._confirm(action)
+            if ok and self._checks() is not None:
+                self._checks()._approvals.append((action, time.monotonic()))
             text = "approved" if ok else "declined: do not do this; ask the user what to do instead"
             return [{"type": "text", "text": text}]
         if name == "annotate":

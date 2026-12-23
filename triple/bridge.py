@@ -178,7 +178,8 @@ class Bridge:
         name = mentions_shortcut(request, self.cfg.shortcuts)
         acting = self.mode_path is not None and read_mode(self.mode_path) in ("drive", "background")
         if name is None:
-            app = self.reflex.direct.apps.asked(request) if self.reflex is not None and acting else None
+            app = self.reflex.direct.apps.asked(request) \
+                if self.reflex is not None and acting and not self.busy else None
             if app is None:
                 return
             self._preopened = app[0]

@@ -14,7 +14,9 @@ from pathlib import Path
 from .files import resolve
 
 _FILE = re.compile(r"^(.+?)\s*(?:폴더)?에\s*(?:새\s*|새로운\s*)?(.+?)\s*(?:이|가)?\s*(?:생기면|들어오면|추가되면|저장되면|다운로드\s*되면)$")
-_TEXT = re.compile(r"^화면에\s*[\"'“‘]?(.+?)[\"'”’]?\s*(?:이라고|라고|이|가|이라는\s*글자가)?\s*(?:뜨면|나오면|보이면|나타나면)$")
+_COMES = r"(?:뜨면|나오면|보이면|나타나면)$"
+_TEXT = re.compile(r"^화면에\s*(?:[\"'“‘](?P<quoted>.+?)[\"'”’].*?|(?P<bare>.+?)\s*(?:이?라는\s*(?:글자|글씨|말|문구)(?:이|가)|이?라고|이|가)?)"
+                   r"\s*" + _COMES)
 _KINDS = {"파일": ("",), "pdf": (".pdf",), "피디에프": (".pdf",), "사진": (".jpg", ".jpeg", ".png", ".heic", ".webp", ".gif"),
           "그림": (".jpg", ".jpeg", ".png", ".webp", ".gif"), "엑셀": (".xlsx", ".xls", ".xlsm", ".csv"),
           "워드": (".docx", ".doc"), "한글": (".hwp", ".hwpx"), "압축": (".zip", ".7z", ".rar"), "zip": (".zip",),
@@ -30,9 +32,10 @@ def parse_watch(text: str, home: Path | None = None) -> dict | None:
         return None
     m = _TEXT.match(text)
     if m:
-        if len(m.group(1).strip()) < 2:
+        text = (m.group("quoted") or m.group("bare")).strip()
+        if len(text) < 2:
             raise ValueError("화면에서 찾을 글자를 두 글자 이상으로 말해 주세요.")
-        return {"kind": "watch", "what": "text", "text": m.group(1).strip()}
+        return {"kind": "watch", "what": "text", "text": text}
     m = _FILE.match(text)
     if m:
         kind = re.sub(r"\s*파일$", "", m.group(2).strip()).strip().casefold() or "파일"
@@ -50,7 +53,8 @@ def describe_watch(when: dict) -> str:
     return f"화면에 '{when['text']}' 뜨면" if when["what"] == "text" else f"{when['name']}에 새 {when['said']} 생기면"
 
 
-def _files(when: dict) -> dict[str, tuple[int, float]]:
+def _files(when: dict) -> dict[str, tuple[int, float]] | None:
+    """None when the folder cannot be read right now: that is not an empty folder."""
     found = {}
     try:
         for e in os.scandir(when["folder"]):
@@ -60,7 +64,7 @@ def _files(when: dict) -> dict[str, tuple[int, float]]:
                 st = e.stat()
                 found[e.name] = (st.st_size, st.st_mtime)
     except OSError:
-        pass
+        return None
     return found
 
 
@@ -71,11 +75,25 @@ class FileWatch:
 
     def again(self) -> None:
         """What is there now is not new (also what the task itself has just made)."""
-        self.known, self.fresh = set(_files(self.when)), {}
+        now = _files(self.when)
+        self.known, self.fresh, self.chain = None if now is None else set(now), {}, 0
+
+    def after_run(self) -> None:
+        """Files that came while the task ran are next; but a task that keeps making them itself ends here."""
+        now = _files(self.when) or {}
+        if self.known is not None and set(now) - self.known and self.chain < 2:
+            self.chain += 1
+        else:
+            self.again()
 
     def look(self) -> str:
         """The new files once they have stopped growing, else ""."""
         now = _files(self.when)
+        if now is None:
+            return ""
+        if self.known is None:
+            self.again()
+            return ""
         new = {n: v for n, v in now.items() if n not in self.known}
         settled = [n for n, v in new.items() if self.fresh.get(n) == v]
         self.fresh = new
@@ -125,7 +143,7 @@ def wait_and_run(sid: int, store, happened, watch=None, pause_s: float = 0.0, sl
     item = store.get(sid)
     if item is None:
         return 0
-    when = item["when"]
+    when, made = item["when"], item.get("made")
     watch = watch or (FileWatch(when) if when["what"] == "file" else TextWatch(when, texts))
     pause_s = pause_s or (2.0 if when["what"] == "file" else 3.0)
     runs: list[float] = []
@@ -133,7 +151,7 @@ def wait_and_run(sid: int, store, happened, watch=None, pause_s: float = 0.0, sl
     while True:
         sleep(pause_s)
         item = store.get(sid)
-        if item is None:
+        if item is None or item.get("made") != made:  # gone, or its number is another schedule's now
             return done
         what = watch.look()
         if not what:
@@ -146,4 +164,4 @@ def wait_and_run(sid: int, store, happened, watch=None, pause_s: float = 0.0, sl
         done += 1
         if when["what"] == "text":  # "뜨면 알려줘" is said once
             return done
-        watch.again()
+        watch.after_run()

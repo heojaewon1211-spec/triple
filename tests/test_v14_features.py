@@ -47,12 +47,14 @@ def test_the_record_stays_small_and_survives_a_broken_line(tmp_path, monkeypatch
 
 def test_undo_only_what_can_be_undone(desk):
     t, uia, ex, _ = desk(E("제목", "Edit"), E("저장", rect=(200, 0, 300, 30)))
+    uia.before = "앞 안녕"
     t.type_text("안녕")
     assert "the typed text: OK" == t.undo_last() and ex.calls[-1] == ("key", {"text": "BackSpace", "repeat": 2})
     assert t.undo_last().startswith("The last step cannot")
     t.type_text("안녕")
-    uia.title = "다른 창"
-    assert "Error" in t.undo_last()
+    uia.before = "사용자가 쓴 글"
+    keys = len(ex.calls)
+    assert "Error" in t.undo_last() and len(ex.calls) == keys  # never the user's own words
     uia.value_of = lambda e: "옛 제목"
     t.type_into("제목", "새 제목")
     assert t.undo_last().endswith("OK") and uia.invoked[-1] == ("제목", "옛 제목")
@@ -112,6 +114,8 @@ def test_conditions_are_understood_or_refused(home):
     assert w["folder"].endswith("Downloads") and w["endings"] == [".pdf"] and "생기면" in describe(w)
     assert parse_watch("다운로드에 새 사진이 들어오면", home)["endings"][0] == ".jpg"
     assert parse_watch("화면에 '완료'가 뜨면")["text"] == "완료" and parse_watch("화면에 설치 완료라고 나오면")["text"] == "설치 완료"
+    for said in ("화면에 '완료'라는 글자가 뜨면", "화면에 완료라는 글자가 뜨면", "화면에 완료가 뜨면"):
+        assert parse_watch(said)["text"] == "완료"
     assert parse_watch("매일 9시") is None
     for bad in ("비가 오면", "다운로드에 꽃이 생기면", "없는곳에 파일이 생기면", "화면에 a가 뜨면"):
         with pytest.raises(ValueError):
@@ -127,6 +131,65 @@ def test_a_new_file_counts_once_it_is_whole(home):
     assert w.look() == ""
     (d / "new.pdf").write_text("xx")
     assert w.look() == "" and w.look() == "new.pdf" and w.look() == ""
+
+
+def test_a_folder_out_of_reach_is_not_an_empty_one(home):
+    d = home / "Downloads"
+    w = FileWatch(parse_watch("다운로드에 PDF가 생기면", home))
+    d.rename(home / "away")
+    assert w.look() == ""
+    (home / "away").rename(d)
+    assert w.look() == "" and w.look() == ""
+
+
+def test_files_that_come_during_a_run_are_next_but_not_for_ever(home):
+    d = home / "Downloads"
+    w = FileWatch(parse_watch("다운로드에 PDF가 생기면", home))
+    seen = []
+    for i in range(6):
+        (d / f"n{i}.pdf").write_text("x")
+        w.after_run() if i else None
+        w.look()
+        seen.append(w.look())
+    assert seen[:3] == ["n0.pdf", "n1.pdf", "n2.pdf"] and seen[3] == ""
+
+
+def test_a_number_used_again_does_not_wake_the_old_watcher(home):
+    store = Schedules(home / "s.json")
+    store._save([{"id": 1, "made": 1, "when": {"kind": "watch", "what": "file"}, "task": "정리"}])
+
+    class Never:
+        look = staticmethod(lambda: "x")
+
+    assert wait_and_run(1, store, pytest.fail, watch=Never(), sleep=lambda _: store.update(1, made=2)) == 0
+
+
+def test_undo_touches_only_its_own_batch(desk, home, monkeypatch):
+    from triple import files
+
+    monkeypatch.setattr(files, "_known", lambda n: home / files._KOREAN.get(n, n) if n in files._KOREAN or n in files._KOREAN.values() else None)
+    t, _, _, _ = desk()
+    files.carry_out(files.plan([{"from": "다운로드/a.pdf", "to": "문서/a.pdf"}], home))  # yesterday
+    monkeypatch.setattr(files.shutil, "move", lambda *a: (_ for _ in ()).throw(OSError("in use")))
+    t.move_files([{"from": "다운로드/b.pdf", "to": "문서/b.pdf"}])
+    monkeypatch.undo()
+    assert t.undo_last().startswith("The last step cannot") and (home / "Documents/a.pdf").exists()
+
+
+def test_the_api_agent_asks_too():
+    from test_core import FakeExecutor, FakeScreen, RecordingOverlay
+    from triple.actions import ActionError
+    from triple.agent import Agent
+    from triple.config import Config
+    from triple.guard import Guard
+    from test_fast_paths import UIA
+
+    ex, ov = FakeExecutor(), RecordingOverlay(approve=False)
+    a = Agent(Config(live=True, confirm_seconds=0), None, FakeScreen(), ex, ov, Guard())
+    a._checks()._uia = UIA(E("결제하기"))
+    with pytest.raises(ActionError, match="declined"):
+        a._computer("left_click", {"coordinate": [5, 5]})
+    assert ex.calls == []
 
 
 def test_text_counts_when_there_is_more_of_it_than_before():
@@ -145,7 +208,7 @@ def test_waiting_ends_with_the_schedule_and_does_not_run_away(home):
         def look(self):
             return "x.pdf"
 
-        def again(self):
+        def after_run(self):
             pass
 
     turns = []
@@ -230,3 +293,8 @@ def test_background_work_does_not_wait_for_the_user_or_take_the_front(two, tmp_p
     assert "behind the user's own" in t.use_window("메모장") and uia.target == 22
     t.rt.guard.wait_while_user_active = lambda on_pause=None: pytest.fail("waited for the user")
     assert t.press_element("저장").startswith("pressed")
+    t.list_elements()
+    assert t.click(5, 5).startswith("Error: the chosen window is behind")
+    write_mode("drive", t._mode_file)
+    t.list_elements()
+    assert uia.target == 0

@@ -8,6 +8,7 @@ direct writing would lose (charts, pictures, macros) is left alone: open it in E
 from __future__ import annotations
 
 import csv
+import io
 import re
 import shutil
 import sys
@@ -50,10 +51,18 @@ def _read_csv(path: Path) -> list[list[str]]:
     raw = path.read_bytes()
     for enc in ("utf-8-sig", "cp949"):  # Korean Excel saves .csv in cp949
         try:
-            return [list(r) for r in csv.reader(raw.decode(enc).splitlines())]
+            return [list(r) for r in csv.reader(io.StringIO(raw.decode(enc), newline=""))]
         except UnicodeDecodeError:
             continue
     raise ValueError(f"{path.name}: unknown text encoding")
+
+
+def _shown(cell, formulas) -> str:
+    """The value; for a formula Excel has not worked out yet (written without Excel), the formula itself."""
+    if cell.value is not None:
+        return str(cell.value)
+    raw = formulas[cell.parent.title].cell(row=cell.row, column=cell.column).value
+    return "" if raw is None else f"{raw} (not worked out until Excel opens it)"
 
 
 def read(file: str, cells: str = "", sheet: str = "", home: Path | None = None) -> str:
@@ -64,7 +73,8 @@ def read(file: str, cells: str = "", sheet: str = "", home: Path | None = None) 
         head, rows = path.name, _read_csv(path)
     else:
         try:
-            book = _openpyxl().load_workbook(path, read_only=not cells, data_only=True)
+            book = _openpyxl().load_workbook(path, data_only=True)
+            formulas = _openpyxl().load_workbook(path)
         except (zipfile.BadZipFile, KeyError) as exc:
             raise ValueError(f"{path.name} cannot be read: {exc}") from None
         try:
@@ -79,7 +89,7 @@ def read(file: str, cells: str = "", sheet: str = "", home: Path | None = None) 
                 found = (found,)
             rows, seen = [], 0
             for r in found:
-                rows.append(["" if c.value is None else str(c.value) for c in r])
+                rows.append([_shown(c, formulas) for c in r])
                 seen += len(rows[-1])
                 if seen > MAX_READ:
                     break
@@ -106,6 +116,11 @@ def _would_lose(path: Path) -> str:
                        ("xl/slicers/", "slicers"), ("xl/activeX/", "controls")):
         if any(n.startswith(part) for n in names):
             return what
+    if path.suffix.lower() == ".xlsm":
+        return "the macro format"
+    with zipfile.ZipFile(path) as z:
+        if any(n.startswith("xl/worksheets/") and b"<extLst" in z.read(n) for n in names):
+            return "newer drop-downs, formats or sparklines"
     return ""
 
 
@@ -122,7 +137,7 @@ def plan(file: str, start: str, rows: list, sheet: str = "", home: Path | None =
     cells = sum(len(r) for r in rows)
     if not 0 < cells <= MAX_CELLS:
         raise ValueError(f"from 1 to {MAX_CELLS} cells at once")
-    where = f"{path.name}" + (f" [{sheet}]" if sheet else "")
+    where = f"{path.name}" + ("" if path.suffix.lower() == ".csv" else f" [{sheet or '첫 번째 시트'}]")
     new = "" if path.exists() else " (새 파일)"
     return Job(path, start.upper(), rows, sheet, cells, f"{where}{new}\n{start.upper()}부터 {cells}칸을 쓸까요?")
 
@@ -147,7 +162,9 @@ def _open_in_excel(path: Path):
 
 def _write_in_excel(book, job: Job) -> str:
     try:
-        ws = book.Worksheets.Item(job.sheet) if job.sheet else book.ActiveSheet
+        ws = book.Worksheets.Item(job.sheet) if job.sheet else book.Worksheets.Item(1)
+        copy = _free_name(job.path)
+        book.SaveCopyAs(str(copy))
         width = max(len(r) for r in job.rows)
         first = ws.Range(job.start)
         row, column = first.Row, first.Column
@@ -160,17 +177,22 @@ def _write_in_excel(book, job: Job) -> str:
                     ws.Cells.Item(row + i, column + j).Value = v
     except Exception as exc:  # noqa: BLE001 - Excel said no (a protected sheet, a cell being edited)
         raise ValueError(f"Excel did not take it: {exc}") from None
-    return f"wrote {job.cells} cell(s) into the open {job.path.name}; not saved yet (the user, or ctrl+s)"
+    return f"wrote {job.cells} cell(s) into the open {job.path.name}; not saved yet (the user, or ctrl+s); the file as it was: {copy.name}"
 
 
-def _copy_beside(path: Path) -> Path:
+def _free_name(path: Path) -> Path:
     n = 1
     while True:
         copy = path.with_name(f"{path.stem} (이전{'' if n == 1 else f' {n}'}){path.suffix}")
         if not copy.exists():
-            shutil.copy2(path, copy)
             return copy
         n += 1
+
+
+def _copy_beside(path: Path) -> Path:
+    copy = _free_name(path)
+    shutil.copy2(path, copy)
+    return copy
 
 
 def write(job: Job) -> str:
@@ -210,7 +232,8 @@ def write(job: Job) -> str:
         tmp.replace(path)  # whole or not at all
     finally:
         tmp.unlink(missing_ok=True)
-    return f"wrote {job.cells} cell(s) into {path.name}" + (f"; the file as it was: {copy.name}" if copy else "")
+    return f"wrote {job.cells} cell(s) into {path.name}" + (f"; the file as it was: {copy.name}" if copy else "") + (
+        "; formulas are worked out when Excel opens it")
 
 
 def _write_csv(job: Job) -> str:

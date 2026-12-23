@@ -28,7 +28,7 @@ _COMMANDS: dict[str, tuple[str, dict, str]] = {
     "전체선택": ("key", {"keys": "ctrl+a"}, "전체 선택"),
     "되돌리기": ("key", {"keys": "ctrl+z"}, "되돌리기"), "실행취소": ("key", {"keys": "ctrl+z"}, "되돌리기"),
     "탭닫아": ("key", {"keys": "ctrl+w"}, "탭 닫기"), "닫은탭다시열어": ("key", {"keys": "ctrl+shift+t"}, "닫은 탭 열기"),
-    "확대": ("key", {"keys": "ctrl+plus"}, "확대"), "축소": ("key", {"keys": "ctrl+minus"}, "축소"),
+    "확대": ("key", {"keys": "ctrl+equal"}, "확대"), "축소": ("key", {"keys": "ctrl+minus"}, "축소"),
     "맨위로": ("key", {"keys": "ctrl+Home"}, "맨 위로"), "맨아래로": ("key", {"keys": "ctrl+End"}, "맨 아래로"),
     "바탕화면보여": ("key", {"keys": "super+d"}, "바탕 화면"), "창최대화": ("key", {"keys": "super+Up"}, "창 최대화"),
     "화면캡처": ("key", {"keys": "super+shift+s"}, "화면 캡처"), "화면캡쳐": ("key", {"keys": "super+shift+s"}, "화면 캡처"),
@@ -99,7 +99,7 @@ def make_open_runner(direct):
             if app is None:
                 return None
             name, result = app[0], direct.open_app(app[0])
-            run.opened = name
+            run.opened = name if result.startswith(("opened", "started")) else None
             if result.startswith("Dry run"):
                 return f"{name} 열기 (미리보기)"
             return f"{name} 열었어요" if result.startswith(("opened", "started")) else f"{name}: 열지 않았어요"

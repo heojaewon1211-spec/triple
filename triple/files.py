@@ -118,7 +118,7 @@ def _keep(done: list, made: list) -> None:
             batches = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             batches = []
-        batches.append({"at": time.strftime("%Y-%m-%d %H:%M"), "moves": [[str(a), str(b)] for a, b in done],
+        batches.append({"id": time.time_ns(), "at": time.strftime("%Y-%m-%d %H:%M"), "moves": [[str(a), str(b)] for a, b in done],
                         "folders": [str(m) for m in made]})
         path.write_text(json.dumps(batches[-KEEP:], ensure_ascii=False), encoding="utf-8")
 
@@ -146,8 +146,15 @@ def carry_out(todo: list[tuple[Path, Path]], should_stop=lambda: False) -> str:
     return f"Error: {problem}; {said}" if problem else said
 
 
-def undo() -> str:
-    """Put the last batch back where it was."""
+def last_batch() -> int | None:
+    try:
+        return json.loads(moves_path().read_text(encoding="utf-8"))[-1]["id"]
+    except (OSError, ValueError, LookupError, TypeError):
+        return None
+
+
+def undo(batch_id: int | None = None) -> str:
+    """Put the last batch back where it was (only that one, when `batch_id` says which)."""
     path = moves_path()
     with locked(path):
         try:
@@ -156,6 +163,8 @@ def undo() -> str:
             batches = []
         if not batches:
             return "Nothing to undo."
+        if batch_id is not None and batches[-1].get("id") != batch_id:
+            return "Error: those files were put back already, or others were moved since"
         batch = batches.pop()
         back, left = 0, []
         for src, dst in reversed(batch["moves"]):

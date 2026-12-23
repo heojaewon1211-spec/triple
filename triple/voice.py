@@ -75,6 +75,7 @@ class VoiceLoop:
         self.live = False
         self.listener = None  # LiveListener, when live mode is available
         self.preopen: Callable[..., str | None] | None = None  # opens a registered site named mid-sentence
+        self._opening = threading.Lock()
         self._opened_early: str | None = None
         self._preopened: str | None = None  # the site opened while this utterance was still being spoken
         self.instant: Callable[[str], str | None] | None = None  # quick commands that skip Claude
@@ -342,12 +343,16 @@ class VoiceLoop:
             return
         if any(w in request for w in ("멈춰", "그만", "하지마", "취소")):
             return
-        opened = self.preopen(request, mentioned=True)
-        if opened is None:
-            return
         from .instant import mentions_shortcut
 
-        self._preopened = getattr(self.preopen, "opened", None) or mentions_shortcut(request, self.cfg.shortcuts)
+        site = mentions_shortcut(request, self.cfg.shortcuts)
+        if site is None and (self._turn_running or (self.conductor is not None and self.conductor.busy)):
+            return  # a program would take the front away from what Claude is doing
+        with self._opening:  # the end of the sentence waits for this
+            opened = self.preopen(request, mentioned=True)
+            if opened is None:
+                return
+            self._preopened = getattr(self.preopen, "opened", site)
         self.overlay.set_state("working")
         self.overlay.status(opened)
 
@@ -397,6 +402,8 @@ class VoiceLoop:
             called = False
         else:
             called = True
+        with self._opening:  # a program still starting: whether it did decides what is left
+            pass
         if self._preopened is not None and called:
             from .apps import only_opens
             from .instant import find_shortcut

@@ -88,11 +88,17 @@ _PRESSED = {"Button", "SplitButton", "MenuItem", "Hyperlink", "ListItem", "Image
 def final_press(name: str, kind: str = "Button") -> str | None:
     """What pressing something called `name` does that cannot be taken back ("결제", "삭제", ...), else None."""
     name = " ".join(name.split())
-    if not name or len(name) > 60 or kind not in _PRESSED or _HARMLESS.search(name):
+    if not name or len(name) > 60 or kind not in _PRESSED:
         return None
+    name = _HARMLESS.sub(" ", name).strip()  # "게시글 삭제" still deletes
     if kind in ("Text", "Custom", "Pane", "ListItem", "Hyperlink") and len(name) > 25:
         return None  # a sentence or a title that happens to have the word
     return next((what for what, words in _FINAL if words.search(name)), None)
+
+
+def says_final(said: str) -> bool:
+    """Is a card with these words about something that cannot be taken back?"""
+    return any(words.search(said) for _, words in _FINAL)
 
 
 def approved_by(what: str, said: str) -> bool:

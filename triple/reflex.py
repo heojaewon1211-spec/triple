@@ -13,7 +13,7 @@ from typing import Callable
 from .direct import STOPPED
 from .instant import _squash, find_shortcut, match_instant
 
-_FAILED = ("Blocked", "The user declined", "Error", "No ", "More than one", "Guide mode", "Accessibility",
+_FAILED = ("Blocked", "The user declined", "Error", "No ", "More than one", "Guide mode", "Background mode", "Accessibility",
            "That is a password")
 
 
@@ -138,6 +138,8 @@ class Reflex:
             if result == STOPPED or result.startswith(("Blocked", "The user declined", "Guide mode")):
                 return " → ".join([*labels, f"{label}: 하지 않았어요"])
             stopped = "\nstopped at step" in result  # a learned task that could not go on
+            if stopped and (STOPPED in result or "The user declined" in result):  # the user ended it: so it ends
+                return " → ".join([*labels, f"{label}: 멈췄어요"])
             if result.startswith(_FAILED) or stopped:
                 if not labels and not stopped:
                     return None  # nothing happened: Claude gets the sentence as it was

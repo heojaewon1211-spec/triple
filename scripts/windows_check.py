@@ -135,7 +135,7 @@ def check_fast_paths(shots: Path) -> None:
         behind = tools.use_window("Notepad")
         report("use_window brings a window to the front", "is in front" in behind
                and auto.GetForegroundControl().ClassName == "Notepad", behind[:100])
-        tools.use_window("Paint")
+        report("use_window: and the other one", "is in front" in tools.use_window("Paint"), required=False)
         tools._mode_file, tools._approved = shots / "mode.json", "background"
         from triple.runtime import write_mode
 

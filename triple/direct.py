@@ -8,6 +8,7 @@ stop/takeover guard and overlay, and runs as a dry run unless the server was sta
 from __future__ import annotations
 
 import functools
+import re
 import threading
 import time
 import webbrowser
@@ -15,7 +16,7 @@ from dataclasses import dataclass
 
 from .actions import ActionError
 from .config import Config
-from .safety import SafetyGate, Verdict, approved_by, final_press
+from .safety import SafetyGate, Verdict, approved_by, final_press, says_final
 from .speech import MAX_SPEAK_CHARS, make_speaker
 
 _POINTER_ACTIONS = {"left_click", "double_click", "triple_click", "right_click", "middle_click", "mouse_move",
@@ -257,6 +258,7 @@ class DirectTools:
         if self._wait_then_stopped(self.rt, self.rt.guard.stop_count):
             return STOPPED
         front = apps.bring_forward(hwnd)
+        number = self._monitor_of(hwnd, monitors)  # again: a minimised window is on none until it is back
         if number != self.cfg.monitor:
             self._use_monitor(number)
         return (f"{windows[hwnd]!r} is in front" if front else f"Error: {windows[hwnd]!r} did not come to the front") + (
@@ -565,6 +567,37 @@ class DirectTools:
         width = max(1, sx1 - sx0)
         return self._private(img, Geometry(sx0, sy0, width, max(1, sy1 - sy0), img.width / width))
 
+    def _may_see(self) -> bool:
+        """Private mode: only the chosen app, not even the names in another one."""
+        from .uia import same_app
+
+        return not self.cfg.private_app or same_app(self._front_app(), self.cfg.private_app)
+
+    def _sync_target(self) -> None:
+        """The window worked in behind the user's counts only in background mode."""
+        uia = None if getattr(self, "_uia", "auto") == "auto" else self.uia
+        if getattr(uia, "target", 0):
+            from .runtime import read_mode
+
+            if (read_mode(self._mode_file) if self._mode_file is not None else "") != "background":
+                uia.target = 0
+
+    def _stay_behind(self, act):
+        """Do it in the window behind; if that window then comes to the front, the user's goes back there."""
+        target = getattr(self.uia, "target", 0)
+        if not target:
+            return act()
+        from . import apps
+
+        front = apps.front_window()
+        result = act()
+        for _ in range(6):
+            if front and front != target and apps.front_window() == target:
+                apps.bring_forward(front)
+                break
+            time.sleep(0.03)
+        return result
+
     def _there(self, text: str) -> bool:
         """Is something of that name in the window in front right now? (No search down long lists.)"""
         try:
@@ -576,6 +609,7 @@ class DirectTools:
         from .uia import inside
 
         want = text.strip().casefold()
+        self._sync_target()
         try:
             everything = self.uia.elements_in_foreground(max_elements=4000, budget_s=3.0)
         except TypeError:  # a backend without the wider search
@@ -588,7 +622,7 @@ class DirectTools:
                 found = []
         if self.cfg.private_app:  # private mode: nothing about other apps, not even names
             front = self.uia.foreground_app()
-            found = [e for e in found if front and inside(e.center, front[1])]
+            found = [e for e in found if front and self._may_see() and inside(e.center, front[1])]
         return found
 
     _PRESSABLE = {"Button", "MenuItem", "Hyperlink", "CheckBox", "RadioButton", "TabItem", "ListItem",
@@ -707,17 +741,29 @@ class DirectTools:
 
     MAX_NUMBERED = 120
 
+    def _window_id(self):
+        """The window itself, whatever its title says by now."""
+        try:
+            return self.uia.foreground_handle()
+        except Exception:  # noqa: BLE001 - its title then
+            return self.window_in_front()
+
     def list_elements(self, read_text: bool = False) -> str:
         """Everything that can be pressed or filled in the window in front, numbered."""
         from .uia import inside, looks_like_password
 
         g = self.rt.screen.geometry
         rows, items = [], {}
+        self._sync_target()
+        if not self._may_see():
+            return "Private mode: only the chosen app is shown, and it is not in front."
         app = self._front_app()
         if self.uia is not None:
             try:
                 found = self.uia.elements_in_foreground()
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                if getattr(self.uia, "target", 0):
+                    return f"Error: {exc}; use_window chooses another"
                 found = []
             if self.cfg.private_app:
                 front = self.uia.foreground_app()
@@ -744,7 +790,7 @@ class DirectTools:
                 n = len(items) + 1
                 items[n] = (ln.text, xy)
                 rows.append(f"{n} {ln.text[:60]} (read from the picture) at {xy}")
-        self._numbered = {"items": items, "window": self.window_in_front(), "app": app}
+        self._numbered = {"items": items, "window": self.window_in_front(), "app": app, "id": self._window_id()}
         if not items:
             return "Nothing with a name here; use screenshot."
         known = self.known_ways(app)
@@ -756,7 +802,8 @@ class DirectTools:
         listed = self._numbered
         if not listed or int(number) not in listed["items"]:
             return "No such number: call list_elements first."
-        if self.window_in_front() != listed["window"]:
+        self._sync_target()
+        if self._window_id() != listed["id"]:
             return "Error: another window is in front since list_elements; call it again."
         item = listed["items"][int(number)]
         if isinstance(item, tuple):  # words read from the picture: still there?
@@ -771,6 +818,8 @@ class DirectTools:
         if not near and item.name:
             return "Error: it is not there any more; call list_elements again."
         el = near[0] if near else item
+        if el.kind in self._TYPABLE and self.is_live() and self._approved_mode() == "background":
+            return "Error: in background mode fill it with type_into, by its name"
         if el.kind in self._TYPABLE:
             return self.click(*self.rt.screen.geometry.to_shot(*el.center))
         return self._press(el)
@@ -875,8 +924,12 @@ class DirectTools:
         guard = self.rt.guard
         started = guard.stop_count
         self.log.append("move_files")
-        self._undo_next = ("the moved files", files.undo)
-        return files.carry_out(todo, should_stop=lambda: guard.stopped or guard.stop_count != started)
+        before = files.last_batch()
+        said = files.carry_out(todo, should_stop=lambda: guard.stopped or guard.stop_count != started)
+        batch = files.last_batch()
+        if batch and batch != before:
+            self._undo_next = ("the moved files", lambda: files.undo(batch))
+        return said
 
     def undo_files(self) -> str:
         from . import files
@@ -952,7 +1005,7 @@ class DirectTools:
         if self._wait_then_stopped(rt, started):
             return STOPPED
         app = "" if self.cfg.private_app else self._front_app()
-        if not self.uia.invoke(el):
+        if not self._stay_behind(lambda: self.uia.invoke(el)):
             return f"Error: {el.name} cannot be pressed"
         self.appmap.pressed(app, el.name)
         return f"pressed {el.name} ({el.kind})"
@@ -992,7 +1045,7 @@ class DirectTools:
         if before is not None:
             self._undo_next = (f"{el.name} as it was", lambda: "OK" if self.uia.set_value(el, before) else
                                "Error: it could not be put back")
-        return f"typed into {el.name}" if self.uia.set_value(el, text) else f"Error: {el.name} takes no text"
+        return f"typed into {el.name}" if self._stay_behind(lambda: self.uia.set_value(el, text)) else f"Error: {el.name} takes no text"
 
     def mode(self) -> str:
         """dry, drive, guide or background: the Triple pane's choice, else the server's --live flag.
@@ -1073,6 +1126,10 @@ class DirectTools:
         if self._wait_then_stopped(rt, started):
             return STOPPED
         refused = self._final_at(name, params)
+        if not refused and name == "type" and "\n" in str(params.get("text", "")):
+            if "\t" in params["text"] and self.uia is not None and self.cfg.confirm_final_presses and mode == "drive":
+                return self._type_with_care(rt, params["text"])
+            refused = self._final_at("key", {"text": "Return"})  # a line break is Enter
         if refused:
             return refused
         if self._wait_then_stopped(rt, started):  # the user may have used the mouse for the card
@@ -1088,9 +1145,29 @@ class DirectTools:
                 return STOPPED
             return f"Error: {exc}"
 
+    def _type_with_care(self, rt, text: str) -> str:
+        """Tabs move the focus: before each line break, look at what Enter would press now."""
+        self._apply_speed(rt)
+        for piece in re.findall(r"\n|[^\n]+", text):
+            if piece == "\n":
+                time.sleep(0.05)
+                refused = self._final_at("key", {"text": "Return"})
+                if refused:
+                    return refused
+            try:
+                rt.executor.run("type", {"text": piece})
+            except ActionError as exc:
+                if rt.guard.stopped:
+                    rt.guard.reset()
+                    return STOPPED
+                return f"Error: {exc}"
+        return "OK"
+
     def _background(self, name: str, params: dict) -> str:
         """Background mode: a click becomes a UI Automation press; anything else that needs the pointer
         is refused, so the user's own pointer never moves."""
+        if getattr(self.uia, "target", 0):  # what is at a point on the screen is the user's own window
+            return "Error: the chosen window is behind the user's: use press_element, press_number or type_into"
         if name in ("left_click", "double_click") and self.uia is not None:
             el = self.uia.element_at(*self.rt.screen.geometry.to_screen(*params["coordinate"]))
             if el is not None and self.uia.invoke(el):
@@ -1127,11 +1204,13 @@ class DirectTools:
     def type_text(self, text: str) -> str:
         result = self._act("type", {"text": text})
         if result == "OK" and "\n" not in text and "\t" not in text and len(text) <= 100:
-            window = self.window_in_front()
-
             def back() -> str:
-                if self.window_in_front() != window and self.window_in_front().lstrip("*") != window.lstrip("*"):
-                    return "Error: another window is in front now"
+                try:
+                    there = self.uia.text_before_caret(len(text))
+                except Exception:  # noqa: BLE001 - this field does not tell
+                    there = None
+                if there != text:  # never the user's own words
+                    return "Error: the cursor is not right after that text any more; the user can press ctrl+z"
                 return self._act("key", {"text": "BackSpace", "repeat": len(text)})
             self._undo_next = ("the typed text", back)
         return result
@@ -1162,7 +1241,8 @@ class DirectTools:
         return "shown"
 
     def confirm(self, action: str) -> str:
-        proceed = self.cfg.confirm_timeout_action == "proceed"
+        # Silence never pays, deletes or sends, whatever confirm_timeout_action says.
+        proceed = self.cfg.confirm_timeout_action == "proceed" and not says_final(action)
         if self.rt.overlay.confirm(action, self.cfg.confirm_seconds, proceed):
             self._approvals = [*self._approvals[-4:], (action, time.monotonic())]
             return "approved"
