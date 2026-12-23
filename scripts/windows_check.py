@@ -174,6 +174,11 @@ def check_fast_paths(shots: Path) -> None:
     cancel_schedule(1, store=store)
     report("a schedule that waits for a file is registered, without a time limit", "PT0S IgnoreNew" in state, f"{said} | {state}")
 
+    from triple.monitors import check_monitors
+
+    good, lines = check_monitors()
+    report("the pointer goes where Triple points, on every monitor", good, " ".join(lines)[:300])
+
     from triple.watchfor import TextWatch, screen_texts
 
     page = shots / "wait.html"

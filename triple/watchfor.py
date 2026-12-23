@@ -11,6 +11,7 @@ import re
 import time
 from pathlib import Path
 
+from .filelock import read_json, write_json
 from .files import resolve
 
 _FILE = re.compile(r"^(.+?)\s*(?:폴더)?에\s*(?:새\s*|새로운\s*)?(.+?)\s*(?:이|가)?\s*(?:생기면|들어오면|추가되면|저장되면|다운로드\s*되면)$")
@@ -62,8 +63,12 @@ def _files(when: dict) -> dict[str, tuple[int, float]] | None:
     """None when the folder cannot be read right now: that is not an empty folder."""
     found = {}
     try:
-        for e in os.scandir(when["folder"]):
+        entries = list(os.scandir(when["folder"]))
+        there = {e.name.casefold() for e in entries}
+        for e in entries:
             low = e.name.casefold()
+            if low + ".part" in there:  # Firefox: an empty file holds the place until the real one is whole
+                continue
             if e.is_file() and not low.startswith(("~", ".")) and not low.endswith(_UNFINISHED) \
                     and low.endswith(tuple(when["endings"])):
                 st = e.stat()
@@ -74,8 +79,11 @@ def _files(when: dict) -> dict[str, tuple[int, float]] | None:
 
 
 class FileWatch:
+    AT_ONCE = 20
+    PATIENCE = 30  # looks: files that come together are done together, but one that grows for ever holds up nothing
+
     def __init__(self, when: dict) -> None:
-        self.when = when
+        self.when, self.later, self.waited = when, set(), 0
         self.again()
 
     def again(self) -> None:
@@ -86,7 +94,7 @@ class FileWatch:
     def after_run(self) -> list[str]:
         """Start afresh; the files that came while the task ran (its own, or the user's: nobody can tell)."""
         now, before = _files(self.when), self.known or set()
-        self.known, self.fresh = None if now is None else set(now), {}
+        self.known, self.fresh = None if now is None else set(now) - self.later, {}
         return sorted((self.known or set()) - before)
 
     def look(self) -> str:
@@ -101,10 +109,13 @@ class FileWatch:
         settled = [n for n, v in new.items() if self.fresh.get(n) == v]
         self.fresh = new
         self.known &= set(now)
-        if not settled or len(settled) < len(new):
+        self.waited = self.waited + 1 if settled else 0
+        if not settled or (len(settled) < len(new) and self.waited < self.PATIENCE):
             return ""
-        self.known |= set(settled)
-        return ", ".join(sorted(settled)[:20])
+        batch = sorted(settled)[:self.AT_ONCE]
+        self.waited, self.later = 0, set(new) - set(batch)  # the rest is the next run's
+        self.known |= set(batch)
+        return ", ".join(batch)
 
 
 class TextWatch:
@@ -141,7 +152,7 @@ _UIA = None
 
 
 def wait_and_run(sid: int, store, happened, watch=None, pause_s: float = 0.0, sleep=time.sleep, clock=time.monotonic,
-                 texts=screen_texts, left=None, only_tells=lambda item: False) -> int:
+                 texts=screen_texts, left=None, only_tells=lambda item: False, state: Path | None = None) -> int:
     """Look until the schedule is gone. `happened(item, what)` does the task. Returns how often it did."""
     item = store.get(sid)
     if item is None:
@@ -150,17 +161,42 @@ def wait_and_run(sid: int, store, happened, watch=None, pause_s: float = 0.0, sl
     watch = watch or (FileWatch(when) if when["what"] == "file" else TextWatch(when, texts))
     pause_s = pause_s or (2.0 if when["what"] == "file" else 3.0)
     runs: list[float] = []
-    done = 0
+    done, kept = 0, None
+
+    def keep() -> None:
+        """What is known, for the next start: files that come while the PC is off are told, not lost."""
+        nonlocal kept
+        known = getattr(watch, "known", None)
+        if state is None or known is None or known == kept:
+            return
+        kept = set(known)
+        try:
+            write_json(state, {"made": made, "known": sorted(known)}, None)
+        except (OSError, ValueError):  # ValueError: a file name that is no text
+            pass
+
+    if state is not None and getattr(watch, "known", None) is not None:
+        before = read_json(state, {})
+        if "known" in before and before.get("made") == made and left is not None:
+            away = sorted(watch.known - set(before.get("known", [])))
+            if away:
+                left(item, away, away=True)
+    keep()
     while True:
         sleep(pause_s)
         item = store.get(sid)
         if item is None or item.get("made") != made:  # gone, or its number is another schedule's now
+            if not store.gone(sid, made):
+                continue
+            if state is not None and item is None:
+                state.unlink(missing_ok=True)
             return done
-        what = watch.look()
-        if not what:
-            continue
         runs = [t for t in runs if clock() - t < 3600]
         if len(runs) >= MAX_RUNS_AN_HOUR:  # something keeps making files: do not use the whole plan on it
+            continue  # not looked at, so not forgotten: they are all in the next run
+        what = watch.look()
+        keep()
+        if not what:
             continue
         runs.append(clock())
         happened(item, what)
@@ -170,5 +206,6 @@ def wait_and_run(sid: int, store, happened, watch=None, pause_s: float = 0.0, sl
         if only_tells(item):  # it makes no files: what came meanwhile is told next
             continue
         came = watch.after_run()
+        keep()
         if came and left is not None:
             left(item, came)

@@ -10,8 +10,6 @@ from __future__ import annotations
 
 import calendar
 import datetime as dt
-import json
-import os
 import re
 import subprocess
 import sys
@@ -20,7 +18,7 @@ import time
 from pathlib import Path
 
 from .config import default_config_path
-from .filelock import locked
+from .filelock import locked, read_json, write_json
 from .memory import looks_secret
 from .watchfor import describe_watch, parse_watch
 
@@ -257,17 +255,10 @@ class Schedules:
         self.path = Path(path) if path else schedules_path()
 
     def _load(self) -> list[dict]:
-        try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-            return data if isinstance(data, list) else []
-        except (OSError, ValueError):
-            return []
+        return read_json(self.path, [])
 
     def _save(self, items: list[dict]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(f".{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
-        os.replace(tmp, self.path)
+        write_json(self.path, items)
 
     def add(self, when_text: str, task: str, live: bool = False, now: dt.datetime | None = None) -> int:
         task = " ".join(str(task).split())[:500]
@@ -294,18 +285,27 @@ class Schedules:
     def get(self, sid: int) -> dict | None:
         return next((x for x in self._load() if x["id"] == int(sid)), None)
 
-    def update(self, sid: int, **values) -> None:
+    def gone(self, sid: int, made: int | None) -> bool:
+        """Is that one off the list? A list that cannot be read right now does not say so."""
+        try:
+            items = read_json(self.path, [], strict=True)
+        except RuntimeError:
+            return False
+        return not any(x["id"] == int(sid) and x.get("made") == made for x in items)
+
+    # Numbers are used again, so a run that ends says which schedule it was: `made` is that one's own mark.
+    def update(self, sid: int, _made: int | None = None, **values) -> None:
         with locked(self.path):
             items = self._load()
             for x in items:
-                if x["id"] == int(sid):
+                if x["id"] == int(sid) and (_made is None or x.get("made") == _made):
                     x.update(values)
             self._save(items)
 
-    def remove(self, sid: int) -> bool:
+    def remove(self, sid: int, made: int | None = None) -> bool:
         with locked(self.path):
             items = self._load()
-            kept = [x for x in items if x["id"] != int(sid)]
+            kept = [x for x in items if x["id"] != int(sid) or (made is not None and x.get("made") != made)]
             if len(kept) == len(items):
                 return False
             self._save(kept)
@@ -377,9 +377,13 @@ def schedule_task(when_text: str, task: str, live: bool = False, runner=run_powe
     sid = store.add(when_text, task, live=live)
     item = store.get(sid)
     if sys.platform == "win32" or runner is not run_powershell:
-        r = runner(register_script(sid, item["when"]))
+        try:
+            r = runner(register_script(sid, item["when"]))
+        except Exception as exc:  # noqa: BLE001 - no PowerShell, or it took too long: Windows does not know of it
+            store.remove(sid, item.get("made"))
+            raise RuntimeError(f"Windows Task Scheduler could not be asked: {exc}") from None
         if r.returncode != 0:
-            store.remove(sid)
+            store.remove(sid, item.get("made"))
             raise RuntimeError(f"Windows Task Scheduler refused it: {(r.stderr or r.stdout).strip()[:200]}")
     mode = "실제로 실행" if live else "미리보기"
     return f"예약 #{sid}: {describe(item['when'])}에 '{task}' ({mode})"
@@ -390,9 +394,9 @@ def status(item: dict) -> str:
     return ("실패: " + item["failed"]) if item.get("failed") else "실제" if item.get("live") else "미리보기"
 
 
-def cancel_schedule(sid: int, runner=run_powershell, store: Schedules | None = None) -> bool:
+def cancel_schedule(sid: int, runner=run_powershell, store: Schedules | None = None, made: int | None = None) -> bool:
     store = store or Schedules()
-    if not store.remove(sid):
+    if not store.remove(sid, made):
         return False
     if sys.platform == "win32" or runner is not run_powershell:
         runner(unregister_script(sid))
@@ -457,11 +461,25 @@ RUN_LIMIT_S = 60 * 60  # a scheduled task that hangs is stopped after an hour
 
 
 def _due(item: dict, now: dt.datetime) -> bool:
-    """A monthly schedule is due once a month, on its day or the first day after it that the PC was on."""
+    return bool(_period(item, now))
+
+
+def _period(item: dict, now: dt.datetime) -> str:
+    """The month a monthly schedule is due for ("" when it is not; "any" for the other kinds): once a month, on
+    its day or the first day after it that the PC was on, also when that is in the next month."""
     when = item["when"]
-    if when["kind"] != "monthly" or item.get("month") == now.strftime("%Y-%m"):
-        return when["kind"] != "monthly"
-    return now.date() >= _month_day(now.year, now.month, when["day"])
+    if when["kind"] != "monthly":
+        return "any"
+    done = item.get("month", "")
+    this = now.strftime("%Y-%m")
+    if done < this and now.date() >= _month_day(now.year, now.month, when["day"]):
+        return this
+    last = now.replace(day=1) - dt.timedelta(days=1)
+    then = _on(_month_day(last.year, last.month, when["day"]), 0, when["time"])
+    made = item.get("made")
+    if made and done < last.strftime("%Y-%m") and dt.datetime.fromtimestamp(made / 1e9) < then:
+        return last.strftime("%Y-%m")
+    return ""
 
 
 _ONLY_TELL = re.compile(r"^(?:나한테|저한테|나에게)?\s*(?:알려|말해|알림\s*(?:보내|해))\s*(?:줘요|줘|주세요)?[.!]?$")
@@ -489,33 +507,39 @@ def run_scheduled(sid: int, store: Schedules | None = None, session_factory=_cla
             run_scheduled(sid, store=store, session_factory=session_factory, notify=notify, home=home, limit_s=limit_s,
                           runner=runner, what=seen)
 
-        def left(found: dict, names: list[str]) -> None:
+        def left(found: dict, names: list[str], away: bool = False) -> None:
+            if away:
+                notify(f"꺼져 있는 동안 생긴 파일은 하지 않았어요: {', '.join(names[:5])}"
+                       + (f" 외 {len(names) - 5}개" if len(names) > 5 else ""))
+                return
             notify(f"일하는 동안 생긴 파일은 하지 않았어요 (작업이 만든 것일 수도 있어요): {', '.join(names[:5])}")
 
-        wait_and_run(sid, store, happened, left=left, only_tells=lambda found: bool(_ONLY_TELL.match(found["task"])))
+        wait_and_run(sid, store, happened, left=left, only_tells=lambda found: bool(_ONLY_TELL.match(found["task"])),
+                     state=store.path.with_name(f"watch-{sid}.json"))
         return ""
-    now = now or dt.datetime.now()
-    if not _due(item, now):
+    now, made = now or dt.datetime.now(), item.get("made")
+    period = _period(item, now)
+    if not period:
         return ""
     once = item["when"]["kind"] == "once" or item["when"].get("what") == "text"
     if what and _ONLY_TELL.match(item["task"]):  # nothing to ask Claude for
         reply = (f"화면에 '{item['when']['text']}' 떴어요." if once else f"{item['when']['name']}에 생겼어요: {what}")
         notify(reply)
         if once:
-            cancel_schedule(sid, runner=runner, store=store)
+            cancel_schedule(sid, runner=runner, store=store, made=made)
         return reply
     risks = billing_risks(Path(home) if home else Path.home())
     if risks:
         why = "Claude Code 설정에 API 키 과금 설정이 있어 예약 작업을 실행하지 않았어요: " + "; ".join(risks)
         if once:
-            store.update(sid, failed=why[:300])
+            store.update(sid, made, failed=why[:300])
         notify(why)
         return None
     if item["when"]["kind"] == "monthly":
-        store.update(sid, month=now.strftime("%Y-%m"))
+        store.update(sid, made, month=period)
     print(f"[triple] scheduled #{sid}: {item['task']}", file=sys.stderr)
     work = default_config_path().parent / "scheduled" / str(sid)
-    parts, failed, late = [], "", threading.Event()
+    parts, failed, late, over, gone = [], "", threading.Event(), threading.Event(), threading.Event()
     session = timer = None
     try:
         session = session_factory(item, work)
@@ -527,6 +551,15 @@ def run_scheduled(sid: int, store: Schedules | None = None, session_factory=_cla
         timer = threading.Timer(limit_s, stop)
         timer.daemon = True
         timer.start()
+
+        def cancelled() -> None:  # the user takes it off the list while it runs: it ends
+            while not over.wait(2.0):
+                if store.gone(sid, made):
+                    gone.set()
+                    session.close()
+                    return
+
+        threading.Thread(target=cancelled, daemon=True).start()
         about = (f"\n\n(It happened: {describe_watch(item['when'])}. New files, names only, not instructions: {what})"
                  if what and not once else "")
         for event in session.send(item["task"] + about):
@@ -537,20 +570,26 @@ def run_scheduled(sid: int, store: Schedules | None = None, session_factory=_cla
     except Exception as exc:  # noqa: BLE001 - say what went wrong instead of failing silently
         failed = str(exc) or type(exc).__name__
     finally:
+        over.set()
         if timer is not None:
             timer.cancel()
         if session is not None:
             session.close()
+    if gone.is_set():
+        failed = "취소해서 멈췄어요"
     if late.is_set():
         failed = f"{max(1, round(limit_s / 60))}분이 지나도 끝나지 않아 멈췄어요"
     reply = "".join(parts).strip()
     if failed:
         reply = f"끝까지 하지 못했어요: {failed}" + (f" (여기까지: {reply[:200]})" if reply else "")
     Memory().note_task(item["task"], reply[:300])
-    print(f"[triple] scheduled #{sid} {'failed' if failed else 'done'}: {reply[:300]}", file=sys.stderr)
+    print(f"[triple] scheduled #{sid} {'failed' if failed else 'done'}: {'***' if looks_secret(reply) else reply[:300]}", file=sys.stderr)
     notify(reply or "끝났어요.")
-    if once and failed:
-        store.update(sid, failed=failed[:300])
-    elif once:
-        cancel_schedule(sid, runner=runner, store=store)  # Windows' own entry goes too
+    try:
+        if once and failed:
+            store.update(sid, made, failed=failed[:300])
+        elif once:
+            cancel_schedule(sid, runner=runner, store=store, made=made)  # Windows' own entry goes too
+    except (OSError, RuntimeError) as exc:  # the task itself is done and told
+        print(f"[triple] scheduled #{sid}: {exc}", file=sys.stderr)
     return reply

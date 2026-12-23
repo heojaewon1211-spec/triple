@@ -395,8 +395,9 @@ the wheel on every push and pull request.
 ## Release
 
 1. Set the new version in `pyproject.toml` (and `plugins/triple/.claude-plugin/plugin.json`).
-2. Merge to `main`. The Release workflow sees a version with no release yet, builds the wheel and sdist,
-   tags the merge commit `v<version>` and publishes a GitHub release with them attached, its notes starting
+2. Merge to `main`. This publishes nothing.
+3. On GitHub: Actions > Release > Run workflow, on `main`. It builds the installer, the wheel and the sdist,
+   tags the commit `v<version>` and publishes a GitHub release with them attached, its notes starting
    with [the getting-started guide](docs/시작하기.md). A version that already has a release is left alone.
    (Pushing a `v*` tag by hand does the same.) Users can then install a fixed version:
 

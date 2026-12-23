@@ -25,6 +25,7 @@ from collections import deque
 from typing import Callable
 
 from .hearing import is_stop
+from .instant import Early
 from .live import is_echo, wake
 from .runtime import default_mode_path, read_mode, request_stop
 
@@ -73,8 +74,9 @@ class Bridge:
                  mode_path=None, opener=None, reflex=None) -> None:
         self.reflex = reflex  # simple commands done here, without Claude (triple.reflex)
         self._opener = opener
-        self._early_stopped = False
-        self._preopened: str | None = None  # the site opened while this sentence was still being spoken
+        self._early = Early()  # what was opened while the sentence being spoken now was still going on
+        self._once_lock = threading.Lock()
+        self._once_turn = 0  # goes up when the popup is closed: what was heard before is for nobody
         self.cfg = cfg
         self._base_cfg = cfg  # the ⚡ switch turns the fastest preset on over this and back
         self._raw_emit = emit
@@ -113,10 +115,15 @@ class Bridge:
             self.speech.cut()
         elif cmd == "busy":  # Claude is at work: one actor at a time, so every sentence goes to Claude
             self.busy = arg.strip() == "on"
+            if self.busy:
+                self._new_request()
         elif cmd == "touch":
             self.touch()
         elif cmd == "once":
-            self._run_async(self._once)
+            if arg.strip() == "off":  # the popup was closed: what is heard now is for nobody
+                self._once_turn += 1
+            else:
+                self._run_async(self._once)
         elif cmd == "quit":
             return False
         elif cmd:
@@ -167,7 +174,8 @@ class Bridge:
     def on_partial_text(self, text: str) -> None:
         """The words so far: a registered site named after "트리플" opens at once (only opening). In a
         preview or guide it is only shown, as everything else is."""
-        if self._preopened is not None:
+        early = self._early
+        if early.name is not None:
             return
         request = wake(text)
         if not request or is_echo(text, self._recent()) or is_stop(request):
@@ -179,40 +187,48 @@ class Bridge:
         name = mentions_shortcut(request, self.cfg.shortcuts)
         acting = self.mode_path is not None and read_mode(self.mode_path) in ("drive", "background")
         if name is None:
+            from .apps import finished_opening
+
             app = self.reflex.direct.apps.asked(request) \
-                if self.reflex is not None and acting and not self.busy else None
+                if self.reflex is not None and acting and not self.busy and finished_opening(request) else None
             if app is None:
                 return
-            self._preopened = app[0]
+            early.name = app[0]
             begun = threading.Event()
-            self._run_async(lambda: self._open_early(app[0], begun))
+            self._run_async(lambda: self._open_early(early, begun))
             begun.wait(1)  # the end of the sentence must not overtake it
             return
-        self._preopened = name
+        early.name = name
         if acting:
             try:
-                (self._opener or __import__("webbrowser").open)(self.cfg.shortcuts[name])
+                if (self._opener or __import__("webbrowser").open)(self.cfg.shortcuts[name]) is False:
+                    early.name = None  # no browser took it: the whole sentence decides
+                    return
             except Exception as exc:  # noqa: BLE001 - nothing opened; Claude still gets the sentence
+                early.name = None
                 self.emit({"event": "error", "message": f"open {name}: {exc}"})
                 return
         self.emit({"event": "opened", "name": name, "dry": not acting})
 
-    def _open_early(self, name: str, begun: threading.Event) -> None:
+    def _open_early(self, early: Early, begun: threading.Event) -> None:
+        name = early.name
         with self._acting:
             begun.set()
             self.reflex.direct.rt.guard.reset()
             from .direct import STOPPED
 
+            getattr(self.reflex.direct, "new_request", lambda: None)()  # a stop from before is over
             result = self.reflex.direct.open_app(name)
             if result.startswith(("opened", "started")):
+                early.waiting = result.startswith("started")
                 self.emit({"event": "opened", "name": name, "dry": False})
             elif result == STOPPED:  # by the user: so is the rest of the sentence
-                self._early_stopped = True
+                early.stopped = True
             else:
-                self._preopened = None
+                early.name = None
 
     def on_start(self) -> None:
-        self._preopened, self._early_stopped = None, False
+        self._early = Early()
         self.speech.cut()  # the user talks over Triple: it stops talking
         self.emit({"event": "state", "state": "listening"})
 
@@ -222,29 +238,53 @@ class Bridge:
             from .live import OneAtATime
 
             self._transcribing = OneAtATime(self._run_async)
+        early = self._early
+
         def transcribe():
             text = self._text(audio)
-            self._run_async(lambda: self._decide(text, called_already=False))
+            self._run_async(lambda: self._decide(text, called_already=False, early=early))
 
         self._transcribing.submit(transcribe)
 
     def _once(self) -> None:
         """The pane's voice-command popup: one sentence, no wake word needed."""
+        turn = self._once_turn
+        if not self._once_lock.acquire(blocking=False):
+            return  # it is listening already: one sentence is done once
+        try:
+            audio = self._listen_once()
+        finally:
+            self._once_lock.release()
+        if not audio or audio == "stopped" or turn != self._once_turn:
+            self.emit({"event": "state", "state": "idle"})
+            return
+        self.emit({"event": "state", "state": "transcribing"})
+        text = self._text(audio)
+        if turn != self._once_turn:
+            self.emit({"event": "state", "state": "idle"})
+            return
+        self._decide(text, called_already=True, early=Early())
+
+    def _listen_once(self):
         self.speech.cut()
         was_live = getattr(self.listener, "running", False)
         if was_live:  # one microphone stream at a time: live listening pauses meanwhile
             self.listener.stop()
         self.emit({"event": "state", "state": "listening"})
         try:
-            audio = self._capture(15.0) if self._capture else None
+            return self._capture(15.0) if self._capture else None
         finally:
             if was_live:
                 self.listener.start()
-        if not audio or audio == "stopped":
-            self.emit({"event": "state", "state": "idle"})
-            return
-        self.emit({"event": "state", "state": "transcribing"})
-        self._decide(self._text(audio), called_already=True)
+
+    def _new_request(self) -> None:
+        if self.mode_path is not None:
+            from .runtime import note_request
+
+            try:
+                note_request(self.mode_path)
+            except (OSError, RuntimeError):
+                pass
 
     def _text(self, audio: bytes) -> str:
         if isinstance(audio, Heard):
@@ -262,7 +302,8 @@ class Bridge:
     def _back(self) -> None:
         self.emit({"event": "state", "state": "live" if getattr(self.listener, "running", False) else "idle"})
 
-    def _decide(self, text: str, called_already: bool) -> None:
+    def _decide(self, text: str, called_already: bool, early: Early | None = None) -> None:
+        early = early or self._early
         if not text or (not called_already and is_echo(text, self._recent())):
             self._back()
             return
@@ -273,7 +314,7 @@ class Bridge:
             if self.mode_path is not None:
                 try:
                     request_stop(self.mode_path)  # the MCP server's actions stop too, as on Esc Esc
-                except OSError:
+                except (OSError, RuntimeError):
                     pass
             self.emit({"event": "stop"})
             self._back()
@@ -296,14 +337,14 @@ class Bridge:
             self._called_at = self._clock()
             self._back()
             return
-        if self._preopened is not None:
+        waiting = False
+        if early.name is not None:
             from .apps import only_opens
             from .instant import find_shortcut
 
             with self._acting:  # a program still opening: whether it did decides what is left
-                opened, self._preopened = self._preopened, None
-                stopped, self._early_stopped = self._early_stopped, False
-            if stopped:
+                opened, early.name, waiting = early.name, None, early.waiting
+            if early.stopped:
                 self._back()
                 return
             if opened and (find_shortcut(request, self.cfg.shortcuts) == opened or only_opens(request, opened)):
@@ -311,7 +352,9 @@ class Bridge:
                 return
         else:
             opened = None
-        if self.reflex is not None and not self.busy and self._called_by_name(text, called_already) and \
+        if opened and waiting:
+            request += f"\n(Triple already started {opened}; its window had not come yet. Do only what is left.)"
+        elif self.reflex is not None and not self.busy and self._called_by_name(text, called_already) and \
                 self.mode_path is not None and read_mode(self.mode_path) in ("drive", "background"):
             from .reflex import Handoff
 
@@ -329,6 +372,7 @@ class Bridge:
                 self._note(request)
                 self._back()
                 return
+        self._new_request()
         self.emit({"event": "heard", "text": request})
         self._note(request.split("\n")[0])
         self._back()
@@ -365,6 +409,7 @@ def make_reflex(cfg, overlay):
         direct = DirectTools(cfg, runtime, mode_file=default_mode_path())
         w, h = direct.rt.screen.geometry.shot_size
         direct.apps.load()
+        direct.follow_monitors = False  # the overlay is the bridge's own
         return Reflex(direct, (w / 2, h / 2))
     except Exception as exc:  # noqa: BLE001 - every sentence goes to Claude then, as before
         print(f"[triple] no reflexes: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)

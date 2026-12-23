@@ -65,7 +65,7 @@ def find_shortcut(text: str, shortcuts: dict) -> str | None:
 
     Only opening: the name, with at most a particle and an opening verb, nothing else."""
     plain = _squash(text)
-    for name in shortcuts:
+    for name in sorted(shortcuts, key=lambda n: -len(_squash(n))):  # 유튜브 뮤직 before 유튜브
         key = _squash(name)
         if not key or not plain.startswith(key):
             continue
@@ -82,26 +82,44 @@ def find_shortcut(text: str, shortcuts: dict) -> str | None:
 def mentions_shortcut(text: str, shortcuts: dict) -> str | None:
     """The registered site whose name appears anywhere in `text` (heard mid-sentence)."""
     plain = _squash(text)
-    for name in shortcuts:
-        key = _squash(name)
-        if key and key in plain:
-            return name
+    keys = {_squash(n): n for n in shortcuts if _squash(n)}
+    for key in sorted(keys, key=len, reverse=True):
+        at = plain.find(key)
+        if at < 0:
+            continue
+        said = plain[at:]
+        if any(k != key and k.startswith(said) for k in keys):
+            return None  # it may still become the longer name
+        return keys[key]
     return None
+
+
+class Early:
+    """What was opened before a sentence ended. Each sentence has its own: the next one never clears it."""
+
+    def __init__(self) -> None:
+        self.name: str | None = None
+        self.stopped = False  # Esc Esc while it was opening: the sentence is over
+        self.waiting = False  # started, but its window had not come yet
 
 
 def make_open_runner(direct):
     """A callable that opens a registered site through DirectTools (its dry run, gate and stop apply)."""
     def run(text: str, mentioned: bool = False) -> str | None:
-        run.stopped = False
+        run.stopped = run.waiting = False
+        getattr(direct, "new_request", lambda: None)()  # a stop from before this sentence is over
         shortcuts = direct.cfg.shortcuts
         name = mentions_shortcut(text, shortcuts) if mentioned else find_shortcut(text, shortcuts)
         if name is None:
-            app = direct.apps.asked(text)  # a program needs its verb too: "메모장 열어"
+            from .apps import finished_opening
+
+            app = direct.apps.asked(text) if not mentioned or finished_opening(text) else None  # a program needs its verb too: "메모장 열어"
             if app is None:
                 return None
             name, result = app[0], direct.open_app(app[0])
             run.stopped = result == STOPPED  # by the user: so is the rest of the sentence
             run.opened = name if result.startswith(("opened", "started")) or result == STOPPED else None
+            run.waiting = result.startswith("started")
             if result.startswith("Dry run"):
                 return f"{name} 열기 (미리보기)"
             return f"{name} 열었어요" if result.startswith(("opened", "started")) else f"{name}: 열지 않았어요"
@@ -111,9 +129,10 @@ def make_open_runner(direct):
         if result.startswith("Dry run"):
             return f"{name} 열기 (미리보기)"
         if result == STOPPED or result.startswith(("Blocked", "The user declined", "Error", "No ")):
+            run.opened = name if run.stopped else None
             return f"{name}: 열지 않았어요"
         return f"{name} 열었어요"
-    run.opened, run.stopped = None, False
+    run.opened, run.stopped, run.waiting = None, False, False
     return run
 
 

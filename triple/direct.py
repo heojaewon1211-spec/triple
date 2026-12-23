@@ -11,12 +11,13 @@ import functools
 import re
 import threading
 import time
+import unicodedata
 import webbrowser
 from dataclasses import dataclass
 
 from .actions import ActionError
 from .config import Config
-from .safety import SafetyGate, Verdict, approved_by, final_press, says_final
+from .safety import SafetyGate, Verdict, approved_by, final_press, normalize_combo, says_final
 from .speech import MAX_SPEAK_CHARS, make_speaker
 
 _POINTER_ACTIONS = {"left_click", "double_click", "triple_click", "right_click", "middle_click", "mouse_move",
@@ -75,6 +76,11 @@ def build_default_runtime(cfg: Config) -> Runtime:
     return Runtime(screen, executor, overlay, guard)
 
 
+def _one_key_each(text: str) -> bool:
+    """Does BackSpace take these back one by one? Not flags, joined emoji and combining marks."""
+    return all(ord(c) < 0x10000 and not unicodedata.combining(c) and c not in "\u200d\ufe0f\ufe0e" for c in text)
+
+
 def _recorded(fn):
     """Keep the step in Triple's record (triple/steps.py): only the outermost, a press is not also a click."""
     @functools.wraps(fn)
@@ -83,6 +89,7 @@ def _recorded(fn):
             return fn(self, *args, **kwargs)
         self._depth.n = 1
         self._undo_next = None
+        app = "" if self.cfg.private_app else self._front_app().replace("\\", "/").rsplit("/", 1)[-1]
         try:
             result = fn(self, *args, **kwargs)
         finally:
@@ -97,7 +104,7 @@ def _recorded(fn):
                 what = str(args[0])[:80] if name == "write_sheet" and args else ""
             else:
                 what = ", ".join(map(str, [*args, *(v for k, v in kwargs.items() if k != "wait_s")]))
-            self.steplog.add(name, what, str(result))
+            self.steplog.add(name, what, str(result), app)
         return result
     return wrapper
 
@@ -197,7 +204,8 @@ class DirectTools:
 
     _STEP_WAIT_S = 4.0  # a step waits this long for the button it names to appear
     _STEP_SETTLES = {"click", "press_key", "press_element", "press_number", "drag", "scroll"}  # the screen answers these
-    _STOP_ANSWERS = ("Blocked", "Error", "The user declined", "No ", "More than one", "Guide mode")
+    _STOP_ANSWERS = ("Blocked", "Error", "The user declined", "No ", "More than one", "Guide mode", "Background mode",
+                     "That is a password", "Accessibility is not", "started ")
 
     @property
     def steplog(self):
@@ -266,13 +274,48 @@ class DirectTools:
 
     @staticmethod
     def _monitor_of(hwnd: int, monitors: list[dict]) -> int:
-        from .apps import window_center
+        from .apps import window_center, window_rect
 
         x, y = window_center(hwnd)
         for i, m in enumerate(monitors, 1):
             if m["left"] <= x < m["left"] + m["width"] and m["top"] <= y < m["top"] + m["height"]:
                 return i
-        return 1
+        try:  # its middle is past an edge: the monitor that shows the most of it
+            x0, y0, x1, y1 = window_rect(hwnd)
+        except Exception:  # noqa: BLE001 - it went away
+            return 1
+        shown = [max(0, min(x1, m["left"] + m["width"]) - max(x0, m["left"]))
+                 * max(0, min(y1, m["top"] + m["height"]) - max(y0, m["top"])) for m in monitors]
+        return shown.index(max(shown)) + 1 if shown else 1
+
+    follow_monitors = True  # False where the overlay belongs to someone else (`triple voice`, the pane)
+
+    def _front_monitor(self) -> int:
+        """The monitor of the window in front (the one in use when that cannot be told)."""
+        from . import apps
+        from .screen import list_monitors
+
+        try:
+            hwnd = apps.front_window()
+            return self._monitor_of(hwnd, list_monitors()) if hwnd else self.cfg.monitor
+        except Exception:  # noqa: BLE001 - not known
+            return self.cfg.monitor
+
+    def scroll_front(self, direction: str, amount: int, middle: tuple[float, float]) -> str:
+        """Scroll the window in front, not whatever is in the middle of the screen."""
+        from . import apps
+
+        if self._front_monitor() != self.cfg.monitor:
+            return "Error: the window in front is on another monitor"
+        try:
+            hwnd = apps.front_window()
+            w, h = self.rt.screen.geometry.shot_size
+            x, y = self.rt.screen.geometry.to_shot(*apps.window_center(hwnd)) if hwnd else middle
+            if not (0 <= x < w and 0 <= y < h):
+                x, y = middle
+        except Exception:  # noqa: BLE001 - not known
+            x, y = middle
+        return self.scroll(x, y, direction, amount)
 
     def _use_monitor(self, number: int) -> None:
         """Pictures, coordinates and the overlay follow to another monitor."""
@@ -284,6 +327,10 @@ class DirectTools:
 
         rt = self.rt
         self.cfg = replace(self.cfg, monitor=number)
+        if self._mode_file is not None:
+            from .runtime import write_monitor
+
+            write_monitor(number, self._mode_file)
         rt.screen = Screen(long_edge=self.cfg.screenshot_long_edge, monitor_index=number)
         g = rt.executor.geo = rt.screen.geometry
         watcher, self._watcher = self._watcher, None
@@ -337,19 +384,31 @@ class DirectTools:
             following = steps[i] if i < len(steps) and isinstance(steps[i], dict) else {}
             target = {"press_element": following.get("text"), "type_into": following.get("field")}.get(
                 following.get("action"))
+            own = step.get({"press_element": "text", "type_into": "field"}.get(name, ""))
+            if target and own and self.uia is not None:
+                self._look_ahead(str(own), str(target))
             # A named target that is not there yet shows by appearing that this step is done: no other wait.
             appears = bool(target and name in self._STEP_SETTLES and self.uia is not None
                            and not self._there(str(target)))
+            monitor = getattr(self.cfg, "monitor", 0)
             try:
                 result = fn(**step)
             except TypeError as exc:
                 result = f"Error: {exc}"
+            except Exception as exc:  # noqa: BLE001 - the steps before it are done: say so
+                result = f"Error: {type(exc).__name__}: {exc}"
+            finally:
+                self._ahead = {}  # the window may be another one after it
             lines.append(f"{i}. {name}: {result}")
             if expect and self.is_live() and not str(result).startswith(self._STOP_ANSWERS) and result != STOPPED \
                     and not self._expected(expect):
                 result = f"Error: {expect!r} did not come up after it: look before going on"
                 lines.append(f"   {result}")
-            if result == STOPPED or str(result).startswith(self._STOP_ANSWERS):
+            moved = getattr(self.cfg, "monitor", 0) != monitor and any(
+                isinstance(s, dict) and s.get("action") in ("click", "move", "drag", "scroll") for s in steps[i:])
+            if moved:
+                lines.append("   the window is on another monitor: the points of the next steps are not its own")
+            if moved or result == STOPPED or str(result).startswith(self._STOP_ANSWERS):
                 if i < len(steps):
                     lines.append(f"steps {i + 1}-{len(steps)} were not done")
                 break
@@ -414,6 +473,8 @@ class DirectTools:
             return "Nothing was done while learning; nothing saved."
         Skills().save(learning["name"], steps)
         self.rt.overlay.status(f"배웠어요: {learning['name']} ({len(steps)}단계)")
+        if self.cfg.private_app:  # not the names from every app that was used
+            return f"Saved '{learning['name']}' ({len(steps)} steps)."
         return f"Saved '{learning['name']}' ({len(steps)} steps):\n{describe_steps(steps)}"
 
     def wait_learning(self, timeout: float | None = None) -> bool:
@@ -423,13 +484,13 @@ class DirectTools:
     # where a learned step's target is now (triple/learn.py asks) --------------------------------
     def what_is_at(self, x: int, y: int):
         try:
-            return self.uia.describe_at(x, y) if self.uia is not None else None
+            return self.uia.describe_at(x, y) if self.uia is not None and self._may_see() else None
         except Exception:  # noqa: BLE001 - nothing known there
             return None
 
     def window_in_front(self) -> str:
         try:
-            return self.uia.foreground_title() if self.uia is not None else ""
+            return self.uia.foreground_title() if self.uia is not None and self._may_see() else ""
         except Exception:  # noqa: BLE001
             return ""
 
@@ -478,7 +539,11 @@ class DirectTools:
                 w, h = s.geometry.shot_size
                 return s._grab(s.monitor).convert("L").resize((max(1, w // 4), max(1, h // 4)), Image.BOX)
 
-            self._watcher = ScreenWatcher(small, lambda: screen().screenshot(), scale=4,
+            def full():  # masked as it was then: another app or a password field may be gone when Claude asks
+                s = screen()
+                return self._private(s.screenshot(), s.geometry)
+
+            self._watcher = ScreenWatcher(small, full, scale=4,
                                           fps=cfg.screen_watch_fps).start()
         return self._watcher
 
@@ -598,6 +663,25 @@ class DirectTools:
             time.sleep(0.03)
         return result
 
+    # Two names looked up in one go ("press A, then B"): good for the press that follows at once, and only once.
+    _AHEAD_S = 0.25
+    _ahead: dict = {}
+    _ahead_at = 0.0
+
+    def _look_ahead(self, now: str, following: str) -> None:
+        """A big window takes a while to search: look for this step's element and the next one's together."""
+        self._ahead = {}
+        a, b = now.strip(), following.strip()
+        if not a or not b or not hasattr(self.uia, "elements_named"):
+            return
+        self._sync_target()
+        try:
+            found = self.uia.elements_named(a, b)
+        except Exception:  # noqa: BLE001 - the window is changing: each is looked for on its own
+            return
+        if found is not None:
+            self._ahead, self._ahead_at = {a.casefold(): found, b.casefold(): found}, time.monotonic()
+
     def _there(self, text: str) -> bool:
         """Is something of that name in the window in front right now? (No search down long lists.)"""
         try:
@@ -610,7 +694,11 @@ class DirectTools:
 
         want = text.strip().casefold()
         self._sync_target()
-        everything = self.uia.elements_named(text.strip()) if want and hasattr(self.uia, "elements_named") else None
+        everything = self._ahead.pop(want, None) if self._ahead else None
+        if everything is not None and time.monotonic() - self._ahead_at > self._AHEAD_S:
+            everything = None
+        if everything is None and want and hasattr(self.uia, "elements_named"):
+            everything = self.uia.elements_named(text.strip())
         if everything is None:
             try:
                 everything = self.uia.elements_in_foreground(max_elements=4000, budget_s=3.0)
@@ -675,7 +763,12 @@ class DirectTools:
             if read:  # no names here (a game, a picture, a remote desktop): the words as they are drawn
                 return "\n".join(f"{ln.text} (read from the picture) at {xy}" for ln, xy in read[:10])
             return f"No element named like {text!r} in the window in front."
-        return "\n".join(f"{e.name} ({e.kind}) at {g.to_shot(*e.center)}" for e in hits)
+        (w, h), rows = g.shot_size, []
+        for e in hits:
+            x, y = g.to_shot(*e.center)
+            rows.append(f"{e.name} ({e.kind}) " + (f"at {(x, y)}" if -4 <= x <= w + 4 and -4 <= y <= h + 4 else
+                                                    "outside the picture (another monitor? use_window goes there)"))
+        return "\n".join(rows)
 
     # the last look before a press that cannot be taken back ------------------------------------------
     APPROVED_FOR = 120.0
@@ -687,12 +780,12 @@ class DirectTools:
         except Exception:  # noqa: BLE001
             return ""
 
-    def _approve_final(self, name: str, kind: str) -> str | None:
+    def _approve_final(self, name: str, kind: str, what: str | None = None) -> str | None:
         """Paying, deleting, sending, publishing: asked on screen unless the user just approved exactly that.
         None when it may go ahead, else the answer for Claude. Claude forgetting `confirm` changes nothing."""
         if not self.cfg.confirm_final_presses:
             return None
-        what = final_press(name, kind)
+        what = what or final_press(name, kind)
         if what is None:
             return None
         now = time.monotonic()
@@ -705,26 +798,116 @@ class DirectTools:
         card = f"“{name[:40]}” 버튼을 누를까요?\n{what}: 되돌릴 수 없어요" + (f" ({app})" if app else "")
         if self.rt.overlay.confirm(card, max(self.cfg.confirm_seconds, self.cfg.confirm_final_seconds), False):
             return None
+        name = name if self._may_see() else "that"  # private mode: not even a name from another app
         return f"The user declined: press {name} ({what}). Do not do this; ask the user instead."
 
-    def _final_at(self, name: str, params: dict) -> str | None:
-        """_approve_final for what a click lands on, or for the focused button when Enter or Space presses it."""
-        if self.uia is None or not self.cfg.confirm_final_presses:
-            return None
+    _POINTS = ("left_click", "double_click", "triple_click", "left_mouse_down")
+    _PRESSING = ("Button", "SplitButton", "MenuItem", "Hyperlink")
+    _ROWS = ("ListItem", "TreeItem", "List", "Tree")
+    # Where Ctrl+Enter breaks a page, fills cells or runs what was written; elsewhere it sends the mail or the message.
+    _OFFICE = ("winword.exe", "excel.exe", "powerpnt.exe", "hwp.exe", "soffice.bin", "code.exe", "cursor.exe",
+               "devenv.exe", "pycharm64.exe", "idea64.exe", "ssms.exe", "dbeaver.exe", "notepad.exe", "notepad++.exe")
+    _asked_already = False  # the words on it were just asked about
+
+    def _click_read(self, text: str, x: float, y: float) -> str:
+        """Click a drawn button by the words read on it: asked about once."""
+        refused = self._approve_final(text, "Text") if self.is_live() else None
+        if refused:
+            return refused
+        self._asked_already = True
         try:
-            if name in ("left_click", "double_click", "triple_click", "left_mouse_down"):
-                spot = (self.rt.screen.geometry.to_screen(*params["coordinate"]) if params.get("coordinate")
-                        else self.rt.executor.mouse.position)  # no place given: where the pointer is
-                el = self.uia.describe_at(*spot)
-            elif name in ("key", "hold_key") and str(params.get("text", "")).strip().lower() in ("return", "enter", "kp_enter", "space"):
-                el = self.uia.describe_focused()
-                if el is not None and el.kind not in ("Button", "SplitButton", "MenuItem", "Hyperlink"):
-                    return None
-            else:
-                return None
+            return self.click(x, y)
+        finally:
+            self._asked_already = False
+
+    def _final_at(self, name: str, params: dict) -> str | None:
+        """The last look before input: a password field is never typed into, and what a click, a drag or a key
+        would press is asked about when it cannot be taken back. None when it may go ahead."""
+        if self.uia is None:
+            return None
+        if name == "type":
+            return self._typing_refused(str(params.get("text", "")))
+        if not self.cfg.confirm_final_presses:
+            return None
+        g = self.rt.screen.geometry
+        if name in self._POINTS and self._asked_already:
+            return None
+        if name in self._POINTS:  # no place given: where the pointer is
+            el = self._pressed_at(*(g.to_screen(*params["coordinate"]) if params.get("coordinate")
+                                    else self.rt.executor.mouse.position))
+            return self._approve_final(el.name, el.kind) if el is not None else None
+        if name == "left_click_drag" and params.get("start_coordinate") and params.get("coordinate"):
+            a = self._pressed_at(*g.to_screen(*params["start_coordinate"]), read=False)
+            b = self._pressed_at(*g.to_screen(*params["coordinate"]), read=False)
+            if b is not None and re.search(r"^(휴지통|recycle bin|trash)", b.name.strip(), re.I):
+                return self._approve_final(b.name, b.kind, "삭제")
+            same = a is not None and b is not None and (a.name, a.rect) == (b.name, b.rect)
+            return self._approve_final(a.name, a.kind) if same else None
+        if name not in ("key", "hold_key"):
+            return None
+        combo = normalize_combo(str(params.get("text", "")))
+        enter = bool(combo & {"enter", "kp_enter"})
+        if not enter and "space" not in combo and combo != {"delete"}:
+            return None
+        el = self._focused()
+        kind = el.kind if el is not None else ""
+        if combo == {"delete"}:
+            return self._approve_final(f"Delete: {el.name}", kind, "삭제") if kind in self._ROWS else None
+        if enter and "ctrl" in combo and kind not in self._PRESSING:
+            app = self._front_app().replace("\\", "/").rsplit("/", 1)[-1].lower()
+            return None if app in self._OFFICE else self._approve_final("Ctrl+Enter", "", "보내기")
+        if kind not in self._PRESSING:
+            return None
+        if int(params.get("repeat", 1) or 1) > 1 and final_press(el.name, kind):
+            return "Error: this presses something that cannot be taken back: one press at a time"
+        return self._approve_final(el.name, kind)
+
+    def _focused(self):
+        try:
+            return self.uia.describe_focused()
         except Exception:  # noqa: BLE001 - nothing known there
             return None
-        return self._approve_final(el.name, el.kind) if el is not None else None
+
+    def _typing_refused(self, text: str) -> str | None:
+        """Text goes to whatever has the focus: never a password field; Enter and Space press a button."""
+        from .uia import looks_like_password
+
+        el = self._focused()
+        if el is None:
+            return None
+        if looks_like_password(el):
+            return "That is a password field: ask the user to type it themselves."
+        if ("\n" in text or " " in text) and el.kind in self._PRESSING:
+            return self._approve_final(el.name, el.kind)
+        return None
+
+    def _pressed_at(self, x: int, y: int, read: bool = True):
+        """What a click there presses; where nothing has a name, the words drawn there."""
+        try:
+            el = getattr(self.uia, "pressed_at", self.uia.describe_at)(x, y)
+        except Exception:  # noqa: BLE001 - nothing known there
+            el = None
+        if not read or el is not None and (el.name.strip() or el.kind in self._TYPABLE):
+            return el
+        from . import ocr
+        from .uia import Element
+
+        try:
+            g = self.rt.screen.geometry
+            (w, h), (cx, cy) = g.shot_size, g.to_shot(x, y)
+            x0, y0, x1, y1 = max(0, cx - 220), max(0, cy - 40), min(w, cx + 220), min(h, cy + 40)
+            img = self.rt.screen.zoom([x0, y0, x1, y1])
+            scale = img.width / max(1, x1 - x0)
+            at = ((cx - x0) * scale, (cy - y0) * scale)
+            wide, high = 24 * scale, 12 * scale  # a button goes a little past its words
+            near = [ln for ln in ocr.read(img) if ln.rect[0] - wide <= at[0] <= ln.rect[2] + wide
+                    and ln.rect[1] - high <= at[1] <= ln.rect[3] + high]
+        except Exception:  # noqa: BLE001 - no picture, nothing read
+            return el
+        if not near:
+            return el
+        line = min(near, key=lambda ln: abs(ln.center[0] - at[0]) + abs(ln.center[1] - at[1]))
+        return Element(line.text, "Text", (x, y, x + 1, y + 1))
 
     # the words on the picture ------------------------------------------------------------------------
     def _read(self, want: str | None = None) -> list:
@@ -814,8 +997,7 @@ class DirectTools:
             text, (x, y) = item
             if not any(ln.text == text and abs(at[0] - x) < 12 and abs(at[1] - y) < 12 for ln, at in self._read(text)):
                 return "Error: the screen changed since list_elements; call it again."
-            refused = self._approve_final(text, "Text") if self.is_live() else None
-            return refused or self.click(x, y)
+            return self._click_read(text, x, y)
         here = [e for e in self._matches(item.name, deep=False) if e.name == item.name and e.kind == item.kind] \
             if item.name else []
         near = [e for e in here if e.rect == item.rect] or (here if len(here) == 1 else [])
@@ -884,6 +1066,12 @@ class DirectTools:
         if not title:
             return f"started {shown}; its window has not come yet (wait_until or screenshot)"
         known = self.known_ways()
+        if not self._may_see():
+            return f"opened {shown}"
+        number = self._front_monitor()
+        if number != self.cfg.monitor and self.follow_monitors:
+            self._use_monitor(number)
+            shown += f" on monitor {number} (coordinates are of this monitor now, take a screenshot)"
         return f"opened {shown}: {title!r} is in front" + (f"\n{known}" if known else "")
 
     # files, without clicking ------------------------------------------------------------------------
@@ -981,14 +1169,15 @@ class DirectTools:
         if mode == "guide":
             return "Guide mode: point at it with highlight or arrow instead of pressing it."
         el, others = self._pick(text, self._PRESSABLE, wait_s)
+        if self._stopped():  # while it waited for it
+            return STOPPED
         if el is None:
             if others:
                 return "More than one matches; use the exact name: " + "; ".join(others)
             read = self._read(text) if mode == "drive" else []
             if len(read) == 1:  # a drawn button: press it with the pointer, by the words on it
                 (line, xy), = read
-                refused = self._approve_final(line.text, "Text")
-                return refused or self.click(*xy)
+                return self._click_read(line.text, *xy)
             return f"No element named like {text!r} in the window in front."
         return self._press(el)
 
@@ -1030,6 +1219,8 @@ class DirectTools:
         if mode == "guide":
             return "Guide mode: point at the field instead of filling it."
         el, others = self._pick(field, self._TYPABLE, wait_s)
+        if self._stopped():  # while it waited for it
+            return STOPPED
         if el is None:
             return ("More than one matches; use the exact name: " + "; ".join(others)) if others else \
                 f"No field named like {field!r} in the window in front."
@@ -1050,8 +1241,12 @@ class DirectTools:
             return STOPPED
         before = self.uia.value_of(el) if hasattr(self.uia, "value_of") else None
         if before is not None:
-            self._undo_next = (f"{el.name} as it was", lambda: "OK" if self.uia.set_value(el, before) else
-                               "Error: it could not be put back")
+            def put_back() -> str:
+                now = str(self.uia.value_of(el) or "")
+                if now.replace("\r\n", "\n").replace("\r", "\n") != text.replace("\r\n", "\n").replace("\r", "\n"):
+                    return "Error: the field was changed since; the user's own words stay"
+                return "OK" if self.uia.set_value(el, before) else "Error: it could not be put back"
+            self._undo_next = (f"{el.name} as it was", put_back)
         return f"typed into {el.name}" if self._stay_behind(lambda: self.uia.set_value(el, text)) else f"Error: {el.name} takes no text"
 
     def mode(self) -> str:
@@ -1098,14 +1293,11 @@ class DirectTools:
     # actions ---------------------------------------------------------------------
     def _act(self, name: str, params: dict) -> str:
         rt = self.rt
-        if rt.guard.stopped:
-            rt.guard.reset()
-            rt.overlay.set_state("stopped")
-            rt.overlay.status("사용자가 멈췄어요")
+        if self._stopped():
             return STOPPED
         if name == "type":  # one kind of line break: each is Enter
             params = {**params, "text": str(params.get("text", "")).replace("\r\n", "\n").replace("\r", "\n")}
-        problem = _check_params(name, params)
+        problem = _check_params(name, params) or self._outside(params)
         if problem:  # the same answer a live run would give, also in a dry run
             return f"Error: {problem}"
         mode = self.mode()
@@ -1134,11 +1326,9 @@ class DirectTools:
                     "Continue planning the next steps.")
         if self._wait_then_stopped(rt, started):
             return STOPPED
-        refused = self._final_at(name, params)
-        if not refused and name == "type" and "\n" in str(params.get("text", "")):
-            if "\t" in params["text"] and self.uia is not None and self.cfg.confirm_final_presses and mode == "drive":
-                return self._type_with_care(rt, params["text"])
-            refused = self._final_at("key", {"text": "Return"})  # a line break is Enter
+        if name == "type" and mode == "drive" and self._needs_care(params["text"]):
+            return self._type_with_care(rt, params["text"])
+        refused = self._final_at(name, params) if mode == "drive" or name != "type" else None
         if refused:
             return refused
         if self._wait_then_stopped(rt, started):  # the user may have used the mouse for the card
@@ -1150,9 +1340,18 @@ class DirectTools:
             return rt.executor.run(name, params)
         except ActionError as exc:
             if rt.guard.stopped:
-                rt.guard.reset()
+                self._stop_seen(rt)
                 return STOPPED
             return f"Error: {exc}"
+
+    def _outside(self, params: dict) -> str | None:
+        """A point that is not in the picture is not moved to its edge: something else is there."""
+        w, h = self.rt.screen.geometry.shot_size
+        for key in ("start_coordinate", "coordinate"):
+            p = params.get(key)
+            if p and not (-4 <= p[0] <= w + 4 and -4 <= p[1] <= h + 4):
+                return f"({p[0]:.0f}, {p[1]:.0f}) is outside the picture ({w}x{h}); another monitor? use_window goes there"
+        return None
 
     def _focus_now(self):
         try:
@@ -1161,17 +1360,20 @@ class DirectTools:
             return None
         return (el.name, el.kind) if el is not None else None
 
+    def _needs_care(self, text: str) -> bool:
+        """Tabs move the focus: each place they lead to is looked at before anything goes there."""
+        return "\t" in text and self.uia is not None
+
     def _type_with_care(self, rt, text: str) -> str:
-        """Tabs move the focus: before each line break, look at what Enter would press now."""
         self._apply_speed(rt)
-        for piece in re.findall(r"\n|[^\n]+", text):
-            if piece == "\n":
-                time.sleep(0.05)
-                started = rt.guard.stop_count
-                if self._wait_then_stopped(rt, started):
-                    return STOPPED
+        moved = True
+        for piece in re.findall(r"[\n\t]|[^\n\t]+", text):
+            started = rt.guard.stop_count
+            if self._wait_then_stopped(rt, started):
+                return STOPPED
+            if moved or piece == "\n":
                 looked_at = self._focus_now()
-                refused = self._final_at("key", {"text": "Return"})
+                refused = self._typing_refused(piece) if self.cfg.confirm_final_presses or piece not in "\n\t" else None
                 if refused:
                     return refused
                 if self._wait_then_stopped(rt, started):  # the click on the card was the user's own
@@ -1179,13 +1381,16 @@ class DirectTools:
                 now = self._focus_now() or self._focus_now()
                 if looked_at is not None and now != looked_at:
                     return "Error: the focus moved to something else while typing; look at the screen"
+            moved = piece == "\t"
             try:
                 rt.executor.run("type", {"text": piece})
             except ActionError as exc:
                 if rt.guard.stopped:
-                    rt.guard.reset()
+                    self._stop_seen(rt)
                     return STOPPED
                 return f"Error: {exc}"
+            if moved:
+                time.sleep(0.03)
         return "OK"
 
     def _background(self, name: str, params: dict) -> str:
@@ -1193,6 +1398,8 @@ class DirectTools:
         is refused, so the user's own pointer never moves."""
         if getattr(self.uia, "target", 0):  # what is at a point on the screen is the user's own window
             return "Error: the chosen window is behind the user's: use press_element, press_number or type_into"
+        if not self._may_see():
+            return "Error: private mode: the chosen app is not in front"
         if name in ("left_click", "double_click") and self.uia is not None:
             el = self.uia.element_at(*self.rt.screen.geometry.to_screen(*params["coordinate"]))
             if el is not None and self.uia.invoke(el):
@@ -1228,7 +1435,7 @@ class DirectTools:
     @_recorded
     def type_text(self, text: str) -> str:
         result = self._act("type", {"text": text})
-        if result == "OK" and "\n" not in text and "\t" not in text and len(text) <= 100:
+        if result == "OK" and "\n" not in text and "\t" not in text and len(text) <= 100 and _one_key_each(text):
             def back() -> str:
                 try:
                     there = self.uia.text_before_caret(len(text))
@@ -1299,19 +1506,40 @@ class DirectTools:
         """
         self._wait_for_user(rt)
         if rt.guard.stopped or rt.guard.stop_count != started:
-            rt.guard.reset()
+            self._stop_seen(rt)
             rt.overlay.set_state("stopped")
             return True
         return False
 
+    # Claude may have sent several calls at once: a stop ends those that are still to come as well.
+    STOP_HOLDS = 2.0
+    _held_until = _held_at = 0.0
+
+    def _asked_since(self, at: float) -> bool:
+        from .runtime import asked_after
+
+        return self._mode_file is not None and asked_after(at, self._mode_file)
+
+    def _stop_seen(self, rt) -> None:
+        rt.guard.reset()
+        self._held_at = time.time()
+        self._held_until = time.monotonic() + self.STOP_HOLDS
+
+    def new_request(self) -> None:
+        """The user asked for something new: the stop before it is over."""
+        self._held_until = 0.0
+
     def _stopped(self) -> bool:
         rt = self.rt
         if rt.guard.stopped:
-            rt.guard.reset()
+            if self._asked_since(getattr(rt.guard, "stopped_at", float("inf"))):
+                rt.guard.reset()  # it was for what came before; this is a new request
+                return False
+            self._stop_seen(rt)
             rt.overlay.set_state("stopped")
             rt.overlay.status("사용자가 멈췄어요")
             return True
-        return False
+        return time.monotonic() < self._held_until and not self._asked_since(self._held_at)
 
     def speak(self, text: str) -> str:
         if not self.cfg.speak:

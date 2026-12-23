@@ -299,6 +299,8 @@ class SettingsWindow:
                       "중간에 실패했으면 \"아까 하던 거 이어서 해줘\"라고 하세요.")
         self.steps = self._table(f, [("at", "언제", 140), ("ok", "", 50), ("action", "동작", 100), ("what", "무엇", 170),
                                      ("result", "결과", 170)])
+        self.trouble = ttk.Label(f, wraplength=620, justify="left")
+        self.trouble.pack(anchor="w", pady=(8, 0))
         ttk.Button(f, text="모두 지우기", command=self.clear_steps).pack(anchor="w", pady=(8, 0))
         self.refresh_steps()
 
@@ -307,6 +309,10 @@ class SettingsWindow:
         for i, r in enumerate(reversed(self.steplog.all()[-300:])):
             self.steps.insert("", "end", iid=str(i), values=(r["at"], "됨" if r["ok"] else "실패", r["action"], r["what"],
                                                             r["result"]))
+
+        rows = self.steplog.trouble()
+        self.trouble.configure(text="실패가 많은 앱: " + ", ".join(f"{a} ({n}번 중 {bad}번)" for a, bad, n in rows)
+                               if rows else "")
 
     def clear_steps(self) -> None:
         if messagebox.askyesno("Triple", "단계 기록을 모두 지울까요?", parent=self.root):

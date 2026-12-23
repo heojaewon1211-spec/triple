@@ -6,14 +6,12 @@ press. Kept on this PC (%APPDATA%\\triple\\app-map.json); names of buttons only,
 
 from __future__ import annotations
 
-import json
-import os
 import re
 import time
 from pathlib import Path
 
 from .config import default_config_path
-from .filelock import locked
+from .filelock import locked, read_json, write_json
 from .memory import looks_secret
 
 MAX_APPS, MAX_WAYS = 60, 40
@@ -34,16 +32,12 @@ class AppMap:
         self._last: tuple[str, str, float] | None = None
 
     def _load(self) -> dict:
-        try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else {}
-        except (OSError, ValueError):
-            return {}
+        return read_json(self.path, {})
 
     def pressed(self, app: str, name: str) -> None:
         """A named button of `app` was pressed. Two presses in a row are one way through the app."""
         app, name, now = exe_name(app), " ".join(name.split())[:60], self._clock()
-        last, self._last = self._last, (app, name, now) if app and name else None
+        last, self._last = self._last, (app, name, now) if app and name and not looks_secret(name) else None
         if not app or not name or looks_secret(name) or last is None or last[0] != app or last[1] == name \
                 or now - last[2] > 30:
             return
@@ -57,9 +51,7 @@ class AppMap:
                 data[app][way] = ways[way]
                 while len(data) > MAX_APPS:
                     data.pop(next(k for k in data if k != app))
-                tmp = self.path.with_suffix(f".{os.getpid()}.tmp")
-                tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-                os.replace(tmp, self.path)
+                write_json(self.path, data, None)
         except (OSError, RuntimeError):
             pass  # a convenience: the press itself went through
 

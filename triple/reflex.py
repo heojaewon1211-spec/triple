@@ -86,7 +86,7 @@ class Reflex:
         if hit is not None:
             action, params, label = hit
             if action == "scroll":
-                return label, lambda: d.scroll(*self.center, params["direction"], 5)
+                return label, lambda: self._scroll(params["direction"])
             return label, lambda: d.press_key(params["keys"], params.get("repeat", 1))
         app = d.apps.asked(piece)
         if app is not None:
@@ -100,6 +100,16 @@ class Reflex:
             name = press.group(1).strip().strip("\"'“”‘’")
             return (f"{name} 누름", lambda: d.press_element(name, wait_s=self._wait)) if name else None
         return None
+
+    def _scroll(self, direction: str) -> str:
+        front = getattr(self.direct, "scroll_front", None)
+        return front(direction, 5, self.center) if front else self.direct.scroll(*self.center, direction, 5)
+
+    def _stops(self) -> int:
+        try:
+            return self.direct.rt.guard.stop_count
+        except AttributeError:
+            return 0
 
     _wait = 0.0
 
@@ -125,6 +135,8 @@ class Reflex:
     def __call__(self, text: str, opened: str | None = None) -> str | None:
         """Do it: the words to show, a Handoff when Claude must finish, None when it is Claude's from the start.
         `opened`: a site or program already opened while the sentence was being spoken."""
+        getattr(self.direct, "new_request", lambda: None)()
+        stops = self._stops()
         steps = self.plan(text)
         if steps is None:
             return None
@@ -134,16 +146,20 @@ class Reflex:
             steps = steps[1:]
         for i, (label, act) in enumerate(steps):
             self._wait = 3.0 if labels else 0.0  # after another step the button may still be coming
-            result = act()
+            result = act() if self._stops() == stops else STOPPED
+            if self._stops() != stops:  # Esc Esc or 멈춰, also between two steps
+                return " → ".join([*labels, f"{label}: 멈췄어요"])
             if result == STOPPED or result.startswith(("Blocked", "The user declined", "Guide mode")):
                 return " → ".join([*labels, f"{label}: 하지 않았어요"])
             stopped = "\nstopped at step" in result  # a learned task that could not go on
             if stopped and (STOPPED in result or "The user declined" in result):  # the user ended it: so it ends
                 return " → ".join([*labels, f"{label}: 멈췄어요"])
-            if result.startswith(_FAILED) or stopped:
-                if not labels and not stopped:
+            half = result.startswith("Error: the user is typing") or "took only part" in result
+            slow = result.startswith("started") and i + 1 < len(steps)  # its window is not in front: nothing goes in yet
+            if result.startswith(_FAILED) or stopped or slow:
+                if not labels and not stopped and not half and not slow:
                     return None  # nothing happened: Claude gets the sentence as it was
-                did = ", ".join(labels) or "일부"
+                did = ", ".join(labels) or ("its first part, perhaps some of the text" if half else label if slow else "일부")
                 return Handoff(f"{text}\n(Triple already did: {did}. It could not do: {label} - {result[-600:]}. "
                                "Look at the screen and do only what is left.)")
             labels.append(f"{label} (미리보기)" if result.startswith("Dry run") else label)

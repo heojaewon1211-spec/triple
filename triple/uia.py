@@ -229,12 +229,12 @@ class WindowsUIA:
         return getattr(inner, "_AutomationClient").instance().IUIAutomation
 
     @_com
-    def elements_named(self, text: str, limit: int = 4000) -> list[Element] | None:
-        """Those whose name contains `text`: Windows looks, only they come over. None when it cannot say."""
+    def elements_named(self, *texts: str, limit: int = 4000) -> list[Element] | None:
+        """Those whose name contains one of `texts`: Windows looks, only they come over. None when it cannot say."""
         root = self._front()
-        return self._all_at_once(root, limit, text) if root is not None else None
+        return self._all_at_once(root, limit, texts) if root is not None else None
 
-    def _all_at_once(self, root, limit: int, named: str = "") -> list[Element] | None:
+    def _all_at_once(self, root, limit: int, named: tuple[str, ...] = ()) -> list[Element] | None:
         """Every element under `root` with its name, kind and place in ONE call to the app (a walk asks the app
         five times per element). None when this Windows or this app cannot."""
         try:
@@ -245,8 +245,11 @@ class WindowsUIA:
             for pid in (ids.NameProperty, ids.ControlTypeProperty, ids.BoundingRectangleProperty, ids.IsPasswordProperty,
                         ids.IsOffscreenProperty):
                 want.AddProperty(pid)
-            which = core.CreateTrueCondition() if not named else \
-                core.CreatePropertyConditionEx(ids.NameProperty, named, 3)  # IgnoreCase | MatchSubstring
+            which = None
+            for text in named:
+                one = core.CreatePropertyConditionEx(ids.NameProperty, text, 3)  # IgnoreCase | MatchSubstring
+                which = one if which is None else core.CreateOrCondition(which, one)
+            which = which or core.CreateTrueCondition()
             found = root.Element.FindAllBuildCache(7, which, want)  # TreeScope_Subtree
             names = auto.ControlTypeNames
             out: list[Element] = []
@@ -499,6 +502,21 @@ class WindowsUIA:
     def describe_at(self, x: int, y: int) -> Element | None:
         """The element at a screen point, with the title of its window (for learning by being shown)."""
         return self._described(self.auto.ControlFromPoint(x, y))
+
+    _PRESSES = ("Button", "SplitButton", "MenuItem", "Hyperlink")
+
+    @_com
+    def pressed_at(self, x: int, y: int) -> Element | None:
+        """What a click at a point presses: the button around an icon or a word, else what is there."""
+        control = self.auto.ControlFromPoint(x, y)
+        first = self._described(control)
+        at = first
+        for _ in range(5):
+            if at is None or (at.kind in self._PRESSES and at.name.strip()):
+                break
+            control = control.GetParentControl()
+            at = self._element(control) if control else None
+        return at if at is not None and at.kind in self._PRESSES and at.name.strip() else first
 
     @_com
     def describe_focused(self) -> Element | None:

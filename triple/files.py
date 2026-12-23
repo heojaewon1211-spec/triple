@@ -7,6 +7,7 @@ batch is moved, and the last batches can be undone (%APPDATA%\\triple\\file-move
 from __future__ import annotations
 
 import fnmatch
+import errno
 import json
 import os
 import shutil
@@ -14,7 +15,7 @@ import time
 from pathlib import Path
 
 from .config import default_config_path
-from .filelock import locked
+from .filelock import locked, read_json, write_json
 
 MAX_MOVES, MAX_LISTED, KEEP = 2000, 500, 20
 _KOREAN = {"바탕화면": "Desktop", "바탕 화면": "Desktop", "다운로드": "Downloads", "문서": "Documents", "내 문서": "Documents",
@@ -114,13 +115,32 @@ def plan(moves: list, home: Path | None = None) -> list[tuple[Path, Path]]:
 def _keep(done: list, made: list) -> None:
     path = moves_path()
     with locked(path):
-        try:
-            batches = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            batches = []
+        batches = read_json(path, [])
         batches.append({"id": time.time_ns(), "at": time.strftime("%Y-%m-%d %H:%M"), "moves": [[str(a), str(b)] for a, b in done],
                         "folders": [str(m) for m in made]})
-        path.write_text(json.dumps(batches[-KEEP:], ensure_ascii=False), encoding="utf-8")
+        write_json(path, batches[-KEEP:], None)
+
+
+def _move(src: Path, dst: Path) -> None:
+    """Renamed, or nothing happened. Only on another drive is it a copy, and then the original goes last."""
+    try:
+        os.rename(src, dst)
+        return
+    except OSError as exc:
+        if exc.errno != errno.EXDEV and getattr(exc, "winerror", 0) != 17:
+            raise  # in use, no permission: a copy would leave half of it behind
+    try:
+        shutil.copytree(src, dst, symlinks=True) if src.is_dir() else shutil.copy2(src, dst)
+    except OSError:
+        shutil.rmtree(dst, ignore_errors=True) if dst.is_dir() else dst.unlink(missing_ok=True)
+        raise
+    try:
+        shutil.rmtree(src) if src.is_dir() else src.unlink()
+    except OSError as exc:
+        if src.is_file():  # still whole where it was
+            dst.unlink(missing_ok=True)
+            raise
+        raise OSError(f"copied to {dst}, but the original could not be removed: {exc}") from None
 
 
 def carry_out(todo: list[tuple[Path, Path]], should_stop=lambda: False) -> str:
@@ -135,7 +155,7 @@ def carry_out(todo: list[tuple[Path, Path]], should_stop=lambda: False) -> str:
                 made.append(folder)
             if dst.exists():  # appeared since the plan was checked
                 raise FileExistsError(f"already there: {dst}")
-            shutil.move(str(src), str(dst))
+            _move(src, dst)
         except OSError as exc:
             problem = f"{src.name}: {exc}"
             break
@@ -157,10 +177,7 @@ def undo(batch_id: int | None = None) -> str:
     """Put the last batch back where it was (only that one, when `batch_id` says which)."""
     path = moves_path()
     with locked(path):
-        try:
-            batches = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            batches = []
+        batches = read_json(path, [])
         if not batches:
             return "Nothing to undo."
         if batch_id is not None and batches[-1].get("id") != batch_id:
@@ -172,7 +189,7 @@ def undo(batch_id: int | None = None) -> str:
                 if os.path.exists(src) or not os.path.exists(dst):
                     raise OSError("changed since")
                 os.makedirs(os.path.dirname(src), exist_ok=True)
-                shutil.move(dst, src)
+                _move(Path(dst), Path(src))
                 back += 1
             except OSError:
                 left.append([src, dst])
@@ -183,5 +200,5 @@ def undo(batch_id: int | None = None) -> str:
                 pass
         if left:
             batches.append({**batch, "moves": left[::-1]})
-        path.write_text(json.dumps(batches, ensure_ascii=False), encoding="utf-8")
+        write_json(path, batches, None)
     return f"put back {back} file(s)" + (f"; {len(left)} could not go back" if left else "")

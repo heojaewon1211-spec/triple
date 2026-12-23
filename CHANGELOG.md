@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.4.2
+
+Safer:
+
+- The card before paying, deleting, sending and publishing also comes for Ctrl+Enter, Delete on a chosen row, dragging to
+  the bin, icons whose button has the name, and buttons only drawn on the screen. More words count (지불, 주문, 공유, 휴지통으로 ...).
+- Esc Esc ends everything that was asked together, and a simple command between its steps. A stop from before a new
+  request no longer stops the new one.
+- Nothing is typed when a program's window did not come to the front: Claude looks and goes on.
+- A point outside the picture is refused; it used to be moved to the edge.
+
+Nothing lost:
+
+- "~하면 해줘": more than 20 files at once are all done, files that came while the PC was off are named, a download is
+  waited for and one file that grows for ever holds up nothing.
+- Cancelling a schedule ends it while it runs. A monthly one missed at the end of the month is done in the next.
+- Record files that cannot be read are kept beside the new ones, and two Triples never overwrite each other's.
+- CSV files keep their separator and encoding; Excel cells keep bold or red words inside them.
+- A learned task keeps every message typed into a chat box that empties on Enter.
+
+Better:
+
+- `do_steps` finds two buttons in one search, and moved files are renamed, not copied, on the same drive.
+- `triple doctor --monitors` checks two monitors; docs show how to check them and the phone messages.
+- The settings window lists the programs with the most failed steps.
+- After opening a program on another monitor, Triple works on that monitor.
+- Closing the voice popup ends listening. "유튜브 뮤직" no longer opens "유튜브".
+- Releases are started by hand, never by a merge.
+
 ## 1.4.1
 
 Fixes to 1.4.0:

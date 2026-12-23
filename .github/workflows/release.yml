@@ -1,11 +1,10 @@
 name: Release
 
-# A version in pyproject.toml that has no release yet is published when it reaches main: the merge
-# commit is tagged v<version> and a GitHub release gets the Windows installer (MSI), the wheel and the
-# sdist. Pushing a v* tag that matches the version does the same. A version already released is left alone.
+# Merging releases nothing. To publish the version in pyproject.toml: Actions > Release > Run workflow, on
+# main. The commit is tagged v<version> and a GitHub release gets the Windows installer (MSI), the wheel and
+# the sdist. Pushing a v* tag that matches the version does the same. A version already released is left alone.
 on:
   push:
-    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
 
@@ -31,6 +30,9 @@ jobs:
         run: |
           version=$(python3 -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
           tag="v$version"
+          if [ "$GITHUB_REF_TYPE" != "tag" ] && [ "$GITHUB_REF_NAME" != "main" ]; then
+            echo "releases are made from main, not $GITHUB_REF_NAME"; exit 1
+          fi
           if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "$tag" ]; then
             echo "tag $GITHUB_REF_NAME does not match the version $tag"; exit 1
           fi

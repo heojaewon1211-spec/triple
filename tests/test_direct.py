@@ -57,6 +57,8 @@ def test_stop_is_reported_once_then_cleared():
     t.rt  # build the runtime
     guard.request_stop()
     assert t.type_text("hi") == STOPPED
+    assert t.type_text("hi") == STOPPED and ex.calls == []  # sent together with the first: stopped as well
+    t.new_request()
     assert t.type_text("hi") == "OK"
 
 

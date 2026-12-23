@@ -8,14 +8,12 @@ file's lock, reads it again and replaces it whole, so none overwrites another's 
 
 from __future__ import annotations
 
-import json
-import os
 import re
 import time
 from pathlib import Path
 
 from .config import default_config_path
-from .filelock import locked
+from .filelock import locked, read_json, write_json
 
 # A label with a value right after it ("비밀번호는 hunter2", "내 핀은 1234", "my pw is x"), or a value that shows what
 # it is by its own form. The label alone is fine to keep ("비밀번호 칸은 항상 가려줘").
@@ -54,21 +52,11 @@ class Memory:
 
     # the file ----------------------------------------------------------------------------------
     def _load(self) -> dict:
-        try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                data.setdefault("facts", [])
-                data.setdefault("tasks", [])
-                return data
-        except (OSError, ValueError):
-            pass
-        return {"facts": [], "tasks": []}
+        data = read_json(self.path, {})
+        return {**data, "facts": data.get("facts", []), "tasks": data.get("tasks", [])}
 
     def _save(self, data: dict) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(f".{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-        os.replace(tmp, self.path)
+        write_json(self.path, data)
 
     # facts -------------------------------------------------------------------------------------
     def remember(self, text: str) -> int:

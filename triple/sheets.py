@@ -47,16 +47,60 @@ def _sheet_file(file: str, home: Path | None) -> Path:
     return path
 
 
-def _read_csv(path: Path) -> list[list[str]]:
+def _letters(column: int) -> str:
+    out = ""
+    while column > 0:
+        column, rest = divmod(column - 1, 26)
+        out = chr(65 + rest) + out
+    return out
+
+
+def _corners(cells: str) -> tuple[int | None, ...]:
+    """(first column, first row, last column, last row) of "A1:C9", "B:C" or "D4"; a CSV needs no Excel for it."""
+    m = re.fullmatch(r"([A-Z]{1,3})?(\d+)?(?::([A-Z]{1,3})?(\d+)?)?", cells.replace("$", "").strip().upper())
+    if m is None or not any(m.groups()):
+        raise ValueError(f"not a range of cells: {cells}")
+
+    def number(letters):
+        n = 0
+        for ch in letters or "":
+            n = n * 26 + ord(ch) - 64
+        return n or None
+
+    a, b, c, d = m.groups()
+    if ":" not in cells:
+        c, d = a, b
+    return number(a), int(b) if b else None, number(c), int(d) if d else None
+
+
+def _csv_kind(path: Path) -> tuple[str, str, str]:
+    """(text, encoding, what stands between the columns): Korean Excel saves cp949, some programs ; or tabs."""
     raw = path.read_bytes()
-    for enc in ("utf-8-sig", "cp949"):  # Korean Excel saves .csv in cp949
+    for enc in ("utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8", "cp949"):
         try:
-            return [list(r) for r in csv.reader(io.StringIO(raw.decode(enc), newline=""))]
+            text = raw.decode(enc)
         except UnicodeDecodeError:
             continue
+        return text, enc, _between(text)
     raise ValueError(f"{path.name}: unknown text encoding")
 
 
+def _between(text: str) -> str:
+    """A comma, unless the first rows are a table only with ; or tabs (a title line alone says nothing)."""
+    def same(c: str) -> int:  # how many rows have the usual number of columns
+        rows = [len(r) for r, _ in zip(csv.reader(io.StringIO(text, newline=""), delimiter=c), range(30)) if any(r)]
+        many = [n for n in rows if n > 1]
+        most = max((many.count(n) for n in many), default=0)
+        return most if most * 2 > len(rows) else 0
+
+    if same(","):
+        return ","
+    return max(",;\t", key=lambda c: (same(c), c == ","))
+
+
+def _read_csv(path: Path) -> list[list[str]]:
+    text, _, between = _csv_kind(path)
+    return [list(r) for r in csv.reader(io.StringIO(text, newline=""), delimiter=between)]
 
 
 def _not_worked_out(path: Path, part: str) -> set[str]:
@@ -100,6 +144,9 @@ def read(file: str, cells: str = "", sheet: str = "", home: Path | None = None) 
         raise ValueError(f"no such file: {path}")
     if path.suffix.lower() == ".csv":
         head, rows = path.name, _read_csv(path)
+        if cells:
+            x0, y0, x1, y1 = _corners(cells)
+            rows = [r[(x0 or 1) - 1:x1] for r in rows[(y0 or 1) - 1:y1]]
     else:
         try:
             book = _openpyxl().load_workbook(path, read_only=True, data_only=True)
@@ -131,7 +178,9 @@ def read(file: str, cells: str = "", sheet: str = "", home: Path | None = None) 
     for r in rows:
         seen += max(1, len(r))
         if seen > MAX_READ:
-            out.append(f"... more; read a part with cells, e.g. A{len(out) + 1}:Z{len(out) + 200}")
+            left, top = (n or 1 for n in (_corners(cells)[:2] if cells else (1, 1)))
+            last = _letters(left + max(1, max(map(len, rows))) - 1)
+            out.append(f"... more; go on with cells {_letters(left)}{top + len(out)}:{last}{top + 2 * len(out) - 1}")
             break
         out.append("\t".join(v.replace("\t", " ").replace("\n", " ") for v in r))
     return head + "\n" + "\n".join(out)
@@ -240,7 +289,7 @@ def write(job: Job) -> str:
         lost = _would_lose(path)
         if lost:
             raise ValueError(f"{path.name} has {lost}, which would be lost: open it in Excel, then call this again")
-        wb = openpyxl.load_workbook(path)
+        wb = openpyxl.load_workbook(path, rich_text=True)  # words in bold or red inside a cell stay so
         if job.sheet and job.sheet not in wb.sheetnames:
             wb.create_sheet(job.sheet)
         ws = wb[job.sheet] if job.sheet else wb.worksheets[0]
@@ -271,6 +320,9 @@ def write(job: Job) -> str:
 def _write_csv(job: Job) -> str:
     path = job.path
     rows = _read_csv(path) if path.exists() else []
+    text, enc, between = _csv_kind(path) if path.exists() and path.stat().st_size else ("", "utf-8-sig", ",")
+    if enc == "utf-8" and text.isascii():
+        enc = "utf-8-sig"  # nothing says it is UTF-8 yet, and Korean Excel needs to be told
     letters, number = re.match(r"([A-Z]+)(\d+)", job.start).groups()
     column = 0
     for ch in letters:
@@ -284,6 +336,16 @@ def _write_csv(job: Job) -> str:
         line[column:column + len(r)] = ["" if v is None else str(v) for v in r]
     copy = _copy_beside(path) if path.exists() else None
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8-sig", newline="") as f:
-        csv.writer(f).writerows(rows)
+    out = io.StringIO(newline="")
+    csv.writer(out, delimiter=between).writerows(rows)
+    try:
+        raw = out.getvalue().encode(enc)
+    except UnicodeEncodeError:  # an emoji in a cp949 file
+        raw = out.getvalue().encode("utf-8-sig")
+    tmp = path.with_name(f"~{path.stem}.triple{path.suffix}")
+    try:
+        tmp.write_bytes(raw)
+        tmp.replace(path)  # whole or not at all
+    finally:
+        tmp.unlink(missing_ok=True)
     return f"wrote {job.cells} cell(s) into {path.name}" + (f"; the file as it was: {copy.name}" if copy else "")

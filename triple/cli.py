@@ -245,7 +245,18 @@ def cmd_voice(args) -> int:
 
     direct = DirectTools(cfg, lambda c: Runtime(screen, executor, overlay, guard), mode_file=default_mode_path())
     w, h = screen.geometry.shot_size
+    direct.follow_monitors = False  # the overlay is this program's own
     loop.instant = make_instant_runner(direct, (w / 2, h / 2))
+
+    def new_request() -> None:
+        from .runtime import note_request
+
+        try:
+            note_request(default_mode_path())
+        except (OSError, RuntimeError):
+            pass
+
+    loop.on_request = new_request
     from .instant import make_open_runner
 
     loop.preopen = make_open_runner(direct)
@@ -255,7 +266,9 @@ def cmd_voice(args) -> int:
         def screen_jpeg() -> bytes:
             # A fresh capture object per call: requests run on worker threads.
             buf = io.BytesIO()
-            shot = Screen(long_edge=cfg.screenshot_long_edge, monitor_index=cfg.monitor)
+            from .runtime import read_monitor
+
+            shot = Screen(long_edge=cfg.screenshot_long_edge, monitor_index=read_monitor() or cfg.monitor)
             try:
                 # The same masks as every other screenshot: private mode and password fields.
                 img = direct._private(shot.screenshot(), shot.geometry)
@@ -503,6 +516,14 @@ def cmd_config(args) -> int:
 
 
 def cmd_doctor(args) -> int:
+    if getattr(args, "monitors", False):
+        from .monitors import check_monitors
+        from .screen import enable_dpi_awareness
+
+        enable_dpi_awareness()
+        good, lines = check_monitors()
+        print("\n".join(lines))
+        return 0 if good else 1
     if getattr(args, "json", False):
         import json
 
@@ -677,6 +698,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_doc = sub.add_parser("doctor", help="check this machine")
     p_doc.add_argument("--json", action="store_true", help="machine-readable readiness for the Triple pane")
+    p_doc.add_argument("--monitors", action="store_true", help="point at five places on every monitor and compare")
     p_doc.add_argument("--config", help="path to config.toml")
     p_doc.set_defaults(fn=cmd_doctor)
 

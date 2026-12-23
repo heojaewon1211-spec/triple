@@ -62,6 +62,19 @@ class StepLog:
         with locked(self.path):
             self.path.unlink(missing_ok=True)
 
+    def trouble(self, limit: int = 5) -> list[tuple[str, int, int]]:
+        """[(program, failed, all)] of the recorded steps, the most failures first: where Triple does not do well.
+        What the user declined or stopped is no failure."""
+        count: dict[str, list[int]] = {}
+        for r in self.all():
+            app = str(r.get("app") or "")
+            if app:
+                n = count.setdefault(app, [0, 0])
+                n[1] += 1
+                n[0] += not r.get("ok", True) and not str(r.get("result", "")).startswith("The user")
+        rows = sorted(((a, f, n) for a, (f, n) in count.items() if f), key=lambda x: (-x[1], x[0]))
+        return rows[:limit]
+
     def recent(self, limit: int = 15) -> str:
         rows = self.all()[-limit:]
         if not rows:
