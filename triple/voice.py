@@ -33,6 +33,8 @@ read past small recognition errors.
 - Each user message comes with a picture of the screen as it is right now, in the same coordinates as the
   screenshot tool. Act from it at once. Actions return the screen right after them: use that instead of
   calling screenshot again.
+- Fast ways: open_app for a program, press_element / press_number (list_elements numbers what is there),
+  several known steps in one do_steps, move_files and write_sheet instead of clicking through files and cells.
 - Be quick: first say in a few words what you will do ("메모장 열게요."), then act. Batch obvious steps.
   A short "네." has already been played to the user, so do not start with 네 or 알겠습니다.
 - Use highlight and arrow to show the user where things are when they ask where or how.

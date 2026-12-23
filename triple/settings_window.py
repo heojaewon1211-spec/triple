@@ -25,6 +25,7 @@ SWITCHES = [
     ("voice_speak_replies", "목소리로 대답", "Triple이 대답을 소리 내어 읽어요"),
     ("wake_gate", "호출어 먼저 확인", "\"트리플\"이 들렸을 때만 큰 음성 모델을 써요 (CPU 절약)"),
     ("mask_passwords", "비밀번호 칸 가리기", "Claude에게 보내는 화면에서 비밀번호 칸을 가려요"),
+    ("confirm_final_presses", "되돌릴 수 없는 버튼 확인", "결제·삭제·보내기·게시 버튼은 누르기 전에 화면에서 물어봐요"),
     ("tray", "알림 영역 아이콘", "작업 표시줄 오른쪽에 Triple 아이콘"),
     ("check_updates", "새 버전 알림", "하루 한 번 GitHub에서 새 버전을 확인해요"),
 ]
@@ -59,7 +60,7 @@ class SettingsWindow:
             self.cfg, self.problem = Config(), str(exc)
         self.root = root or tk.Tk()
         self.root.title("Triple 설정")
-        self.root.geometry("700x540")
+        self.root.geometry("700x600")
         self.root.configure(bg=PALETTE["ink"])
         self._style()
         tk.Label(self.root, text="Triple 설정", font=FONT_TITLE, bg=PALETTE["ink"], fg=PALETTE["paper"]
