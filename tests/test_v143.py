@@ -294,3 +294,10 @@ def test_nothing_is_typed_before_the_list_of_commands_is_there(editor, monkeypat
     t.press_key("ctrl+shift+p")
     t.type_text("Format Document")
     assert order == ["look", "key", "look", "look", "look", "type"]
+
+
+def test_a_letter_with_shift_is_a_key_not_text():
+    from triple.actions import key_number
+
+    layout = {"/": 0xBF, "?": 0x1BF, "한": -1}
+    assert [key_number(c, layout.get) for c in "pP5/?한"] == [0x50, 0x50, 0x35, 0xBF, None, None]

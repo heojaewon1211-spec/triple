@@ -14,6 +14,8 @@ Code editors:
 - `open_code` opens a file at a line in VS Code, Cursor, JetBrains programs or Notepad++ (Visual Studio: the file).
 - Code goes in whole. Typed key by key, an editor's own brackets and indents came on top of it. The user's copied text is
   put back; a copied picture or file is never lost.
+- **Shortcuts with shift and a letter (ctrl+shift+p, ctrl+shift+t ...) did nothing on Windows**, in any program. They work now.
+- After a key that opens a list or a search box, Triple waits for it: words typed too early landed in the file.
 - A push, publish or deploy picked from the list of commands asks on screen first. "Format Document" does not.
 
 ## 1.4.2
