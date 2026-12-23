@@ -10,7 +10,8 @@ Faster:
   sentence is still being spoken.
 - **Every press by name slept half a second for nothing** (in a library Triple uses). It does not any more.
 - `open_app` returns as soon as the window is there. In `do_steps` a step waits for the button it names, not a fixed time,
-  and `expect` stops the run when the result does not come up. Longer text is sent in pieces, not key by key.
+  and `expect` stops the run when the result does not come up. Longer text goes into plain Windows fields
+  whole, elsewhere in pieces, not key by key. A search by name lets Windows do the looking.
 - `list_elements` gives the numbered buttons and fields of a window as text, `press_number` presses one. Where nothing has
   a name, Windows' own text recognition reads the words on the screen, on this PC.
 - `list_files`, `move_files`, `read_sheet` and `write_sheet` do many files or cells in one step. One card asks first; files

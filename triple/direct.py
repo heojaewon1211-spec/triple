@@ -610,10 +610,12 @@ class DirectTools:
 
         want = text.strip().casefold()
         self._sync_target()
-        try:
-            everything = self.uia.elements_in_foreground(max_elements=4000, budget_s=3.0)
-        except TypeError:  # a backend without the wider search
-            everything = self.uia.elements_in_foreground()
+        everything = self.uia.elements_named(text.strip()) if want and hasattr(self.uia, "elements_named") else None
+        if everything is None:
+            try:
+                everything = self.uia.elements_in_foreground(max_elements=4000, budget_s=3.0)
+            except TypeError:  # a backend without the wider search
+                everything = self.uia.elements_in_foreground()
         found = [e for e in everything if want and want in e.name.casefold()]
         if deep and not found and want and hasattr(self.uia, "find_in_lists"):
             try:  # further down a long list (only the items on screen are exposed): look inside the lists

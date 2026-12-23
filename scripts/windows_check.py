@@ -121,6 +121,17 @@ def check_fast_paths(shots: Path) -> None:
             said = tools.press_number(int(m.group(1)))
             report("press_number", said.startswith("pressed File"), said[:80])
             tools.press_key("Escape", 2)
+        long = "가나다 abc 0123456789 " * 12 + "끝"
+        t0 = time.perf_counter()
+        said = tools.do_steps([{"action": "press_key", "keys": "ctrl+a"}, {"action": "press_key", "keys": "BackSpace"},
+                               {"action": "type_text", "text": f"첫 줄\n{long}\n{long}\n셋"}])
+        took = (time.perf_counter() - t0) * 1000
+        want = f"첫 줄\n{long}\n{long}\n셋"
+        same, until = False, time.perf_counter() + 6
+        while not same and time.perf_counter() < until:
+            same = notepad_text().replace("\r\n", "\n").replace("\r", "\n") == want
+            time.sleep(0.05)
+        report("long text arrives whole and in order", same, f"{took:.0f} ms; {notepad_text()[:60]!r}")
         said = tools.type_text("지울 글")
         typed = notepad_text()
         try:

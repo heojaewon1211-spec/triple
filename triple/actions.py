@@ -278,10 +278,39 @@ class Executor:
         if sent != len(events):
             raise ActionError("Windows did not take the text (a window of an administrator program is in front?)")
 
+    # Shorter text is typed; a plain Windows text field takes longer text whole.
+    INSERT_FROM = 25
+
+    def _type_long(self, text: str) -> str:
+        """Put long text in at once where the field can take it. Returns what is still to be typed.
+
+        Keys wait in the program's queue and a message overtakes them, so the first characters go in as keys:
+        once they stand before the cursor, everything typed earlier has been dealt with too."""
+        from .plainfield import PlainField
+
+        field = PlainField.focused()
+        if field is None:
+            return text
+        head, rest = text[:8], text[8:]
+        was = field.state()
+        self._send_chars(head)
+        until = time.monotonic() + 1.0
+        while time.monotonic() < until:
+            now = field.state()
+            if now is not None and now != was and field.before_caret(now).endswith(head):
+                if self.should_yield():
+                    raise ActionError("the user is typing; look at the screen again before going on")
+                self._check_stop()
+                return "" if field.insert(rest) else rest
+            time.sleep(0.005)
+        return rest
+
     def do_type(self, p):
         text = str(p.get("text", ""))
         if self.batch_typing and len(text) > 1:
-            for piece in re.findall(r"[\n\r\t]|[^\n\r\t]{1,24}", text.replace("\r\n", "\n")):
+            queue = re.findall(r"[\n\r\t]|[^\n\r\t]+", text.replace("\r\n", "\n"))[::-1]
+            while queue:
+                piece = queue.pop()
                 self._check_stop()
                 if self.should_yield():
                     raise ActionError("the user is typing; look at the screen again before going on")
@@ -290,6 +319,9 @@ class Executor:
                     from pynput.keyboard import Key
 
                     self.kb.tap(Key.tab if piece == "\t" else Key.enter)
+                elif len(piece) >= self.INSERT_FROM:
+                    rest = self._type_long(piece)
+                    queue += reversed([rest[i:i + 24] for i in range(0, len(rest), 24)])
                 else:
                     self._send_chars(piece)
                 time.sleep(self.type_delay)

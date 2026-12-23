@@ -492,3 +492,50 @@ def test_a_press_does_not_sleep_after_it():
             return Pattern()
 
     assert WindowsUIA(auto=object()).invoke(E("x", handle=Handle())) and slept == [0]
+
+
+class Field:
+    """A text field as Windows tells about it; keys arrive a little later than they are sent."""
+
+    def __init__(self, text="", takes=True):
+        self.text, self.takes, self.coming, self.inserted = text, takes, "", []
+
+    def state(self):
+        now = (self.text, len(self.text), len(self.text))
+        self.text, self.coming = self.text + self.coming, ""
+        return now
+
+    def before_caret(self, state):
+        return state[0]
+
+    def insert(self, text):
+        if self.takes:
+            self.text += text
+            self.inserted.append(text)
+        return self.takes
+
+
+@pytest.mark.parametrize("takes", [True, False])
+def test_long_text_goes_in_whole_after_the_keys_before_it(monkeypatch, takes):
+    from triple import plainfield
+    from triple.actions import Executor
+
+    field = Field("앞 ", takes)
+    monkeypatch.setattr(plainfield.PlainField, "focused", classmethod(lambda cls: field))
+    ex = Executor(None, mouse=object(), keyboard=type("K", (), {"tap": lambda self, k: None})())
+    ex.batch_typing, ex.type_delay = True, 0
+    ex._send_chars = lambda chars: setattr(field, "coming", field.coming + chars)
+    text = "가나다라마바사아자차" * 5
+    ex.do_type({"text": text})
+    field.state()
+    assert field.text == "앞 " + text and field.inserted == ([text[8:]] if takes else [])
+
+
+def test_a_plain_field_is_counted_the_way_windows_counts():
+    from triple.plainfield import PlainField
+
+    assert PlainField(1, True, None).before_caret(("가\r\n나다", 3, 3)) == "가\r나"
+    assert PlainField(1, False, None).before_caret(("가\r\n나다", 4, 4)) == "가\r\n나"
+    assert PlainField(1, False, None).before_caret(("가나", 0, 2)) == ""
+    said = {0x0E: 10, 0xD5: 12, 0xC2: 1}
+    assert PlainField(1, False, lambda m, w=0, text=None: said[m]).insert("12345") is False  # over its limit
