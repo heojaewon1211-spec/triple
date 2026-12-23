@@ -104,7 +104,7 @@ class FileWatch:
         if not settled or len(settled) < len(new):
             return ""
         self.known |= set(settled)
-        return ", ".join(sorted(settled)[:20])
+        return ", ".join(sorted(settled)[:20]) + (f" 외 {len(settled) - 20}개" if len(settled) > 20 else "")
 
 
 class TextWatch:
@@ -156,11 +156,11 @@ def wait_and_run(sid: int, store, happened, watch=None, pause_s: float = 0.0, sl
         item = store.get(sid)
         if item is None or item.get("made") != made:  # gone, or its number is another schedule's now
             return done
-        what = watch.look()
-        if not what:
-            continue
         runs = [t for t in runs if clock() - t < 3600]
         if len(runs) >= MAX_RUNS_AN_HOUR:  # something keeps making files: do not use the whole plan on it
+            continue  # not looked at, so not forgotten: they are all in the next run
+        what = watch.look()
+        if not what:
             continue
         runs.append(clock())
         happened(item, what)

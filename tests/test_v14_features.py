@@ -341,3 +341,79 @@ def test_background_work_does_not_wait_for_the_user_or_take_the_front(two, tmp_p
     write_mode("drive", t._mode_file)
     t.list_elements()
     assert uia.target == 0
+
+
+def test_two_steps_are_one_look(desk):
+    t, uia, _, _ = desk(E("파일"), E("저장", rect=(200, 0, 300, 30)), E("닫기", rect=(400, 0, 500, 30)))
+    looks = []
+
+    def named(*texts, limit=4000):
+        looks.append(texts)
+        return [e for e in uia.elements if any(x in e.name for x in texts)]
+
+    uia.elements_named = named
+    said = t.do_steps([{"action": "press_element", "text": x} for x in ("파일", "저장", "닫기")])
+    assert uia.invoked == ["파일", "저장", "닫기"], said
+    assert looks == [("파일", "저장"), ("저장", "닫기"), ("닫기",)]
+
+
+def test_a_busy_folder_loses_no_file(home):
+    from triple import watchfor
+
+    d = home / "Downloads"
+    store = Schedules(home / "s.json")
+    store._save([{"id": 1, "made": 1, "when": parse_watch("다운로드에 PDF가 생기면", home), "task": "정리"}])
+    seen, now = [], [0.0]
+
+    def sleep(_):
+        now[0] += 100
+        n = int(now[0] // 250)
+        new = d / f"f{n:03}.pdf"
+        new.write_text("x") if n < 30 and not new.exists() else None
+        if now[0] > 9000:
+            store._save([])
+
+    wait_and_run(1, store, lambda item, what: seen.append(what), sleep=sleep, clock=lambda: now[0])
+    assert len(seen) > watchfor.MAX_RUNS_AN_HOUR  # and all that came while it waited
+    assert {f"f{n:03}.pdf" for n in range(1, 30)} <= set(", ".join(seen).split(", "))
+
+
+def test_programs_with_trouble_are_counted(tmp_path):
+    from triple.steps import StepLog
+
+    log = StepLog(tmp_path / "s.jsonl")
+    for app, result in (("a.exe", "OK"), ("a.exe", "Error: x"), ("b.exe", "Error: x"), ("b.exe", "Error: y"),
+                        ("c.exe", "The user declined: x"), ("", "Error")):
+        log.add("press_element", "저장", result, app)
+    assert log.trouble() == [("b.exe", 2, 2), ("a.exe", 1, 2)]
+
+
+def test_the_monitor_check_tells_a_wrong_place():
+    from PIL import Image
+
+    from triple.monitors import check_monitors
+    from triple.screen import Geometry
+
+    mons = [{"left": 0, "top": 0, "width": 1000, "height": 800}, {"left": -1000, "top": -100, "width": 1000, "height": 800}]
+
+    class Screen:
+        def __init__(self, monitor_index):
+            m = mons[monitor_index - 1]
+            self.geometry = Geometry(m["left"], m["top"], m["width"], m["height"], 0.5)
+
+        def screenshot(self):
+            return Image.new("RGB", self.geometry.shot_size)
+
+    class Mouse:
+        position = (7, 7)
+
+    mouse = Mouse()
+    good, lines = check_monitors(mouse, Screen, mons, sleep=lambda s: None)
+    assert good and mouse.position == (7, 7) and len(lines) == 2
+
+    class Stuck:  # Windows keeps the pointer on the first monitor
+        at = (7, 7)
+        position = property(lambda self: self.at, lambda self, p: setattr(self, "at", (max(0, p[0]), max(0, p[1]))))
+
+    good, lines = check_monitors(Stuck(), Screen, mons, sleep=lambda s: None)
+    assert not good and lines[0].startswith("  ok") and "FAIL monitor 2" in lines[1]

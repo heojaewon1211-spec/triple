@@ -180,6 +180,12 @@ def run(out: str) -> int:
     found = t.uia.elements_in_foreground()
     print(f"  ({len(found)} elements in {(time.perf_counter() - t0) * 1000:.0f} ms; "
           f"{getattr(t.uia, 'last_quick_error', 'no error')})")
+    if hasattr(t, "_look_ahead"):
+        for names in (("Name",), ("Name", "notepad")):
+            t0 = time.perf_counter()
+            for _ in range(3):
+                t.uia.elements_named(*names)
+            print(f"  ({len(names)} name(s) in one look: {(time.perf_counter() - t0) * 1000 / 3:.0f} ms)")
     # Explorer may hide the .exe
     card.job("큰 창에서 찾기 (목록 아래 notepad)", None, lambda: front_now and ok(t.find_element("notepad")))
     for w in windows_of("CabinetWClass"):

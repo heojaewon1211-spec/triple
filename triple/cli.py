@@ -503,6 +503,14 @@ def cmd_config(args) -> int:
 
 
 def cmd_doctor(args) -> int:
+    if getattr(args, "monitors", False):
+        from .monitors import check_monitors
+        from .screen import enable_dpi_awareness
+
+        enable_dpi_awareness()
+        good, lines = check_monitors()
+        print("\n".join(lines))
+        return 0 if good else 1
     if getattr(args, "json", False):
         import json
 
@@ -677,6 +685,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_doc = sub.add_parser("doctor", help="check this machine")
     p_doc.add_argument("--json", action="store_true", help="machine-readable readiness for the Triple pane")
+    p_doc.add_argument("--monitors", action="store_true", help="point at five places on every monitor and compare")
     p_doc.add_argument("--config", help="path to config.toml")
     p_doc.set_defaults(fn=cmd_doctor)
 

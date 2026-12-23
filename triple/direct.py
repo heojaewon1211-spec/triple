@@ -83,6 +83,7 @@ def _recorded(fn):
             return fn(self, *args, **kwargs)
         self._depth.n = 1
         self._undo_next = None
+        app = "" if self.cfg.private_app else self._front_app().replace("\\", "/").rsplit("/", 1)[-1]
         try:
             result = fn(self, *args, **kwargs)
         finally:
@@ -97,7 +98,7 @@ def _recorded(fn):
                 what = str(args[0])[:80] if name == "write_sheet" and args else ""
             else:
                 what = ", ".join(map(str, [*args, *(v for k, v in kwargs.items() if k != "wait_s")]))
-            self.steplog.add(name, what, str(result))
+            self.steplog.add(name, what, str(result), app)
         return result
     return wrapper
 
@@ -337,6 +338,9 @@ class DirectTools:
             following = steps[i] if i < len(steps) and isinstance(steps[i], dict) else {}
             target = {"press_element": following.get("text"), "type_into": following.get("field")}.get(
                 following.get("action"))
+            own = step.get({"press_element": "text", "type_into": "field"}.get(name, ""))
+            if target and own and self.uia is not None:
+                self._look_ahead(str(own), str(target))
             # A named target that is not there yet shows by appearing that this step is done: no other wait.
             appears = bool(target and name in self._STEP_SETTLES and self.uia is not None
                            and not self._there(str(target)))
@@ -344,6 +348,8 @@ class DirectTools:
                 result = fn(**step)
             except TypeError as exc:
                 result = f"Error: {exc}"
+            finally:
+                self._ahead = {}  # the window may be another one after it
             lines.append(f"{i}. {name}: {result}")
             if expect and self.is_live() and not str(result).startswith(self._STOP_ANSWERS) and result != STOPPED \
                     and not self._expected(expect):
@@ -598,6 +604,25 @@ class DirectTools:
             time.sleep(0.03)
         return result
 
+    # Two names looked up in one go ("press A, then B"): good for the press that follows at once, and only once.
+    _AHEAD_S = 0.25
+    _ahead: dict = {}
+    _ahead_at = 0.0
+
+    def _look_ahead(self, now: str, following: str) -> None:
+        """A big window takes a while to search: look for this step's element and the next one's together."""
+        self._ahead = {}
+        a, b = now.strip(), following.strip()
+        if not a or not b or not hasattr(self.uia, "elements_named"):
+            return
+        self._sync_target()
+        try:
+            found = self.uia.elements_named(a, b)
+        except Exception:  # noqa: BLE001 - the window is changing: each is looked for on its own
+            return
+        if found is not None:
+            self._ahead, self._ahead_at = {a.casefold(): found, b.casefold(): found}, time.monotonic()
+
     def _there(self, text: str) -> bool:
         """Is something of that name in the window in front right now? (No search down long lists.)"""
         try:
@@ -610,7 +635,11 @@ class DirectTools:
 
         want = text.strip().casefold()
         self._sync_target()
-        everything = self.uia.elements_named(text.strip()) if want and hasattr(self.uia, "elements_named") else None
+        everything = self._ahead.pop(want, None) if self._ahead else None
+        if everything is not None and time.monotonic() - self._ahead_at > self._AHEAD_S:
+            everything = None
+        if everything is None and want and hasattr(self.uia, "elements_named"):
+            everything = self.uia.elements_named(text.strip())
         if everything is None:
             try:
                 everything = self.uia.elements_in_foreground(max_elements=4000, budget_s=3.0)
