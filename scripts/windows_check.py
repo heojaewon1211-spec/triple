@@ -219,7 +219,7 @@ def check_fast_paths(shots: Path) -> None:
 # design and code: a canvas, slides, a code editor ------------------------------------------------------
 CANVAS = """<meta charset=utf-8><title>캔버스 대기</title><body style="margin:0"><canvas id=c></canvas><script>
 c.width=innerWidth;c.height=innerHeight;const d=c.getContext('2d'),X=Math.round(c.width*.61),Y=Math.round(c.height*.47);
-d.fillStyle='#ff0000';d.fillRect(X-3,Y-3,6,6);let from;
+d.fillStyle='#ff00ff';d.fillRect(X-3,Y-3,6,6);let from;
 c.onpointerdown=e=>{from=[e.clientX-X,e.clientY-Y];document.title='캔버스 '+(Math.max(...from.map(Math.abs))<=3?'맞음':'빗나감')
 +' '+from.map(Math.round)};</script>"""
 
@@ -236,11 +236,15 @@ def check_canvas(shots: Path) -> None:
     browser = subprocess.Popen([find_browser(), "--no-first-run", "--new-window", "--force-renderer-accessibility",
                                 f"--user-data-dir={shots / 'canvas-profile'}", page.resolve().as_uri()])
 
-    def red(img):
+    def handle(img):
         w, h = img.size
         px = img.convert("RGB").load()
-        hits = [(x, y) for y in range(h) for x in range(w) if px[x, y][0] > 200 and px[x, y][1] < 90 and px[x, y][2] < 90]
-        return (sum(x for x, _ in hits) / len(hits), sum(y for _, y in hits) / len(hits)) if hits else None
+        hits = [(x, y) for y in range(h) for x in range(w) if px[x, y][0] > 200 and px[x, y][1] < 90 and px[x, y][2] > 200]
+        if not hits:
+            return None
+        xs, ys = [x for x, _ in hits], [y for _, y in hits]
+        print(f"        {len(hits)} points, x {min(xs)}-{max(xs)}, y {min(ys)}-{max(ys)} of {w}x{h}")
+        return ((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2) if max(xs) - min(xs) < 40 else None
 
     try:
         time.sleep(6)
@@ -248,7 +252,7 @@ def check_canvas(shots: Path) -> None:
         w, h = tools.rt.screen.geometry.shot_size
         spot, said = None, ""
         for x0, y0 in ((w * i / 4, h * j / 4) for j in range(4) for i in range(4)):
-            spot = red(tools.show_zoom(x0, y0, x0 + w / 4, y0 + h / 4))
+            spot = handle(tools.show_zoom(x0, y0, x0 + w / 4, y0 + h / 4))
             if spot:
                 break
         if spot:
@@ -321,8 +325,10 @@ def check_code(shots: Path) -> None:
         tools.screenshot().save(shots / "8-code.png")
         again = tools.open_code(str(file), 1, "vscode")
         time.sleep(1)
-        tools.do_steps([{"action": "press_key", "keys": "ctrl+shift+p"}, {"action": "type_text", "text": "Delete Line"},
-                        {"action": "press_key", "keys": "Return"}, {"action": "press_key", "keys": "ctrl+s"}])
+        steps = tools.do_steps([{"action": "press_key", "keys": "ctrl+shift+p"}, {"action": "type_text", "text": "Delete Line"}])
+        time.sleep(0.5)
+        print("        on the screen:", [ln.text for ln, _ in tools._read()][:12], steps.replace("\n", " | "))
+        tools.do_steps([{"action": "press_key", "keys": "Return"}, {"action": "press_key", "keys": "ctrl+s"}])
         time.sleep(2)
         got = file.read_text(encoding="utf-8")
         report("code: a command by its name", got.startswith("# two"), f"{again[:60]!r}; {got[:30]!r}")

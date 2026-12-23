@@ -1460,8 +1460,14 @@ class DirectTools:
         if mode == "background" and (name in _POINTER_ACTIONS or name in ("type", "key", "hold_key")):
             return self._background(name, params)
         self._apply_speed(rt)
+        opens_list = name == "key" and any(normalize_combo(str(params.get("text", ""))) == k for k in self._BOX_KEYS) \
+            and exe_of(self._front_app()) in CODE  # a list or box to type in comes up
+        was = self._look_of(rt) if opens_list else None
         try:
-            return rt.executor.run(name, params)
+            result = rt.executor.run(name, params)
+            if opens_list:
+                self._list_came(rt, was)
+            return result
         except ActionError as exc:
             if rt.guard.stopped:
                 self._stop_seen(rt)
@@ -1490,7 +1496,27 @@ class DirectTools:
             return f"Error: {exc}"
         return "OK"
 
+    @staticmethod
+    def _look_of(rt):
+        try:
+            return rt.screen.signature()
+        except Exception:  # noqa: BLE001 - no way to look: the plain wait then
+            return None
+
+    LIST_COMES = 2.0
+
+    def _list_came(self, rt, was) -> None:
+        """Until the list of commands is there: what is typed before that lands in the user's file."""
+        begun = time.monotonic()
+        while time.monotonic() - begun < self.LIST_COMES and not rt.guard.stopped:
+            time.sleep(0.05)
+            if was is not None and self._look_of(rt) != was:
+                break
+        time.sleep(0.25)  # it takes the keys a moment after it is drawn
+
     _PALETTE_KEYS = ({"ctrl", "shift", "p"}, {"f1"}, {"ctrl", "shift", "a"}, {"ctrl", "q"})
+    _BOX_KEYS = (*_PALETTE_KEYS, {"ctrl", "p"}, {"ctrl", "g"}, {"ctrl", "t"}, {"ctrl", "f"}, {"ctrl", "h"}, {"f2"},
+                 {"ctrl", "shift", "n"}, {"ctrl", "shift", "f"}, {"shift", "f6"})
     _SENDS_CODE = re.compile(r"\b(push|sync|deploy|publish)\b|푸시|배포", re.I)
 
     def _palette_refused(self, name: str, text: str) -> str | None:

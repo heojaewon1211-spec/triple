@@ -281,3 +281,16 @@ def test_open_code_waits_for_its_window(desk, monkeypatch):
     assert "at line 7 in vscode: it is in front" in t.open_code(str(f), 7) and ran[0][-1].endswith("test_v143.py:7")
     t, _, _, _ = desk(live=False)
     assert t.open_code(str(f)).startswith("Dry run") and len(ran) == 1
+
+
+def test_nothing_is_typed_before_the_list_of_commands_is_there(editor, monkeypatch):
+    import triple.direct as direct
+
+    t, _, ex, _ = editor()
+    looks, order = iter([b"a", b"a", b"a", b"b"]), []
+    t.rt.screen.signature = lambda: order.append("look") or next(looks, b"b")
+    t.rt.executor.run = lambda name, params: order.append(name) or "OK"
+    monkeypatch.setattr(direct.time, "sleep", lambda s: None)
+    t.press_key("ctrl+shift+p")
+    t.type_text("Format Document")
+    assert order == ["look", "key", "look", "look", "look", "type"]
