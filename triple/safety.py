@@ -97,7 +97,8 @@ def final_press(name: str, kind: str = "Button") -> str | None:
 
 
 # The same as sentences say it ("메일을 보낼까요?", "Sending the email").
-_SAID = re.compile(r"보내|보낼|보냅|지우|지울|지웁|없애|없앨|버리|버릴|올리|올릴|주문|구매|결제|송금|이체|사기|살까|삭제|제출|게시|전송"
+_SAID = re.compile(r"보내|보낼|보냅|보낸|지우|지울|지웁|지워|지운|없애|없앨|버리|버릴|버려|버린|비우|비울|비워|올리|올릴|올려|올린"
+                   r"|답장|신청|탈퇴|해지|초기화|포맷|주문|구매|결제|송금|이체|사기|살까|삭제|제출|게시|전송"
                    r"|\b(send|delet|remov|eras|post|publish|submit|pay|buy|purchas|order|transfer|wip)\w*", re.I)
 
 

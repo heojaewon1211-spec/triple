@@ -73,6 +73,7 @@ class Bridge:
                  mode_path=None, opener=None, reflex=None) -> None:
         self.reflex = reflex  # simple commands done here, without Claude (triple.reflex)
         self._opener = opener
+        self._early_stopped = False
         self._preopened: str | None = None  # the site opened while this sentence was still being spoken
         self.cfg = cfg
         self._base_cfg = cfg  # the ⚡ switch turns the fastest preset on over this and back
@@ -205,7 +206,9 @@ class Bridge:
             result = self.reflex.direct.open_app(name)
             if result.startswith(("opened", "started")):
                 self.emit({"event": "opened", "name": name, "dry": False})
-            elif result != STOPPED:  # stopped by the user: the end of the sentence does not open it again
+            elif result == STOPPED:  # by the user: so is the rest of the sentence
+                self._early_stopped = True
+            else:
                 self._preopened = None
 
     def on_start(self) -> None:
@@ -299,6 +302,10 @@ class Bridge:
 
             with self._acting:  # a program still opening: whether it did decides what is left
                 opened, self._preopened = self._preopened, None
+                stopped, self._early_stopped = self._early_stopped, False
+            if stopped:
+                self._back()
+                return
             if opened and (find_shortcut(request, self.cfg.shortcuts) == opened or only_opens(request, opened)):
                 self._back()  # "이메일 열어줘": it is open already
                 return

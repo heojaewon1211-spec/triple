@@ -232,7 +232,11 @@ class Agent:
         if self.guard.stopped:
             raise ActionError("stopped by the user")
         if self._needs_care(name, params):
+            from .direct import STOPPED
+
             said = self._checks()._type_with_care(self._checks()._rt, params["text"])
+            if said == STOPPED:
+                self.guard.request_stop()  # reset where it was seen: the whole run ends, not this step alone
             if said != "OK":
                 raise ActionError(said)
             return [{"type": "text", "text": said}]

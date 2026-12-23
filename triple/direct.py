@@ -1153,6 +1153,13 @@ class DirectTools:
                 return STOPPED
             return f"Error: {exc}"
 
+    def _focus_now(self):
+        try:
+            el = self.uia.describe_focused()
+        except Exception:  # noqa: BLE001 - not known
+            return None
+        return (el.name, el.kind, el.rect) if el is not None else None
+
     def _type_with_care(self, rt, text: str) -> str:
         """Tabs move the focus: before each line break, look at what Enter would press now."""
         self._apply_speed(rt)
@@ -1160,11 +1167,16 @@ class DirectTools:
             if piece == "\n":
                 time.sleep(0.05)
                 started = rt.guard.stop_count
+                if self._wait_then_stopped(rt, started):
+                    return STOPPED
+                looked_at = self._focus_now()
                 refused = self._final_at("key", {"text": "Return"})
                 if refused:
                     return refused
                 if self._wait_then_stopped(rt, started):  # the click on the card was the user's own
                     return STOPPED
+                if self._focus_now() != looked_at:
+                    return "Error: the focus moved to something else while typing; look at the screen"
             try:
                 rt.executor.run("type", {"text": piece})
             except ActionError as exc:

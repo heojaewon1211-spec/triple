@@ -116,6 +116,8 @@ def test_conditions_are_understood_or_refused(home):
     assert parse_watch("화면에 '완료'가 뜨면")["text"] == "완료" and parse_watch("화면에 설치 완료라고 나오면")["text"] == "설치 완료"
     for said in ("화면에 '완료'라는 글자가 뜨면", "화면에 완료라는 글자가 뜨면", "화면에 완료가 뜨면"):
         assert parse_watch(said)["text"] == "완료"
+    for said in ("화면에 '완료' 글자가 뜨면", "화면에 '완료'라는 메시지가 뜨면", "화면에 '완료' 메시지가 나오면", "화면에 '완료' 창이 뜨면"):
+        assert parse_watch(said)["text"] == "완료"
     assert parse_watch("화면에 \"It's done\"이 뜨면")["text"] == "It's done"
     with pytest.raises(ValueError):
         parse_watch("화면에 '완료' 또는 '실패'가 뜨면")
@@ -150,6 +152,27 @@ def test_files_that_come_during_a_run_are_named_not_run(home):
     w = FileWatch(parse_watch("다운로드에 PDF가 생기면", home))
     (d / "merged.pdf").write_text("x")
     assert w.after_run() == ["merged.pdf"] and w.look() == "" and w.look() == ""
+
+
+def test_a_schedule_that_only_tells_misses_no_file(home):
+    d = home / "Downloads"
+    store = Schedules(home / "s.json")
+    store._save([{"id": 1, "made": 1, "when": parse_watch("다운로드에 PDF가 생기면", home), "task": "알려줘"}])
+    told, ticks = [], []
+
+    def happened(item, what):
+        told.append(what)
+        (d / "new2.pdf").write_text("x") if len(told) == 1 else None
+
+    def sleep(_):
+        ticks.append(1)
+        if len(ticks) == 1:
+            (d / "new1.pdf").write_text("x")
+        if len(ticks) > 8:
+            store._save([])
+
+    wait_and_run(1, store, happened, sleep=sleep, only_tells=lambda item: True)
+    assert told == ["new1.pdf", "new2.pdf"]
 
 
 def test_a_number_used_again_does_not_wake_the_old_watcher(home):
@@ -191,6 +214,23 @@ def test_the_api_agent_asks_too():
     with pytest.raises(ActionError, match="declined"):
         a._computer("left_click", {})  # where the pointer is
     assert ex.calls == []
+
+
+def test_esc_in_the_middle_of_careful_typing_ends_the_agent():
+    from test_core import FakeExecutor, FakeScreen, RecordingOverlay
+    from triple.actions import ActionError
+    from triple.agent import Agent
+    from triple.config import Config
+    from triple.direct import STOPPED
+    from triple.guard import Guard
+    from test_fast_paths import UIA
+
+    a = Agent(Config(live=True, confirm_seconds=0), None, FakeScreen(), FakeExecutor(), RecordingOverlay(), Guard())
+    a._checks()._uia = UIA()
+    a._checks()._type_with_care = lambda rt, text: STOPPED
+    with pytest.raises(ActionError):
+        a._computer("type", {"text": "a\tb\n"})
+    assert a.guard.stopped
 
 
 def test_text_counts_when_there_is_more_of_it_than_before():

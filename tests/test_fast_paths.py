@@ -128,8 +128,10 @@ def test_silence_is_never_an_approval(desk):
     t, _, _, ov = desk(confirm_timeout_action="proceed")
     t.confirm("파일 삭제")
     t.confirm("김부장에게 메일을 보낼까요?")
+    t.confirm("파일을 지워도 될까요?")
+    t.confirm("휴지통을 비울까요?")
     t.confirm("창 크기 바꾸기")
-    assert [p for _, p in ov.confirms] == [False, False, True]
+    assert [p for _, p in ov.confirms] == [False] * 4 + [True]
 
 
 def test_a_line_break_on_a_send_button_asks(desk):
@@ -360,6 +362,18 @@ def test_a_program_opens_mid_sentence_only_once(tmp_path, reflex):
     assert t.opened == ["메모장"] and ex.calls[-1] == ("type", {"text": "안녕하세요"})
 
 
+def test_a_program_stopped_while_opening_ends_the_sentence(tmp_path, reflex):
+    from triple.direct import STOPPED
+
+    r, t, _, ex = reflex()
+    b, out = bridge(tmp_path, r)
+    t.open_app = lambda name: STOPPED
+    b.on_start()
+    b.on_partial_text("트리플 메모장 열어")
+    b._decide("트리플 메모장 열고 안녕하세요라고 써줘", called_already=False)
+    assert ex.calls == [] and not any(e["event"] in ("heard", "acted") for e in out)
+
+
 # files -------------------------------------------------------------------------------------------------
 @pytest.fixture
 def home(tmp_path):
@@ -445,6 +459,21 @@ def test_what_direct_writing_would_break_is_refused_or_kept(home):
     book = openpyxl.Workbook()
     book.active["A1"] = openpyxl.worksheet.formula.ArrayFormula("A1:A2", "=B1:B2*2")
     book.save(d / "배열.xlsx")
+    book = openpyxl.Workbook()
+    book.active.append(["x", "=1+1"])
+    book.active.append([1, 2])
+    book.save(d / "틀린크기.xlsx")
+    import zipfile
+
+    with zipfile.ZipFile(d / "틀린크기.xlsx") as z:
+        parts = {n: z.read(n) for n in z.namelist()}
+    n = "xl/worksheets/sheet1.xml"
+    parts[n] = parts[n].replace(b'ref="A1:B2"', b'ref="A1"').replace(b'</row><row r="2"', b'<c r="C1" t="str"><f>IF(1,"")</f><v></v></c></row><row r="2"')
+    assert b'ref="A1"' in parts[n] and b"C1" in parts[n]
+    with zipfile.ZipFile(d / "틀린크기.xlsx", "w") as z:
+        for name, data in parts.items():
+            z.writestr(name, data)
+    assert sheets.read("다운로드/틀린크기.xlsx", home=home).split("\n")[1:] == ["x\t=1+1 (not worked out until Excel opens it)\t", "1\t2"]
     assert "=B1:B2*2 (not" in sheets.read("다운로드/배열.xlsx", home=home)
     assert "=A1*2 (not worked out" in sheets.read("다운로드/식.xlsx", home=home)
 

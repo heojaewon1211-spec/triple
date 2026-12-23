@@ -92,6 +92,7 @@ def mentions_shortcut(text: str, shortcuts: dict) -> str | None:
 def make_open_runner(direct):
     """A callable that opens a registered site through DirectTools (its dry run, gate and stop apply)."""
     def run(text: str, mentioned: bool = False) -> str | None:
+        run.stopped = False
         shortcuts = direct.cfg.shortcuts
         name = mentions_shortcut(text, shortcuts) if mentioned else find_shortcut(text, shortcuts)
         if name is None:
@@ -99,19 +100,20 @@ def make_open_runner(direct):
             if app is None:
                 return None
             name, result = app[0], direct.open_app(app[0])
-            # stopped by the user: over with, so the end of the sentence does not open it again
+            run.stopped = result == STOPPED  # by the user: so is the rest of the sentence
             run.opened = name if result.startswith(("opened", "started")) or result == STOPPED else None
             if result.startswith("Dry run"):
                 return f"{name} 열기 (미리보기)"
             return f"{name} 열었어요" if result.startswith(("opened", "started")) else f"{name}: 열지 않았어요"
         run.opened = name
         result = direct.open_shortcut(name)
+        run.stopped = result == STOPPED
         if result.startswith("Dry run"):
             return f"{name} 열기 (미리보기)"
         if result == STOPPED or result.startswith(("Blocked", "The user declined", "Error", "No ")):
             return f"{name}: 열지 않았어요"
         return f"{name} 열었어요"
-    run.opened = None
+    run.opened, run.stopped = None, False
     return run
 
 
