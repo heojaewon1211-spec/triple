@@ -99,7 +99,8 @@ def make_open_runner(direct):
             if app is None:
                 return None
             name, result = app[0], direct.open_app(app[0])
-            run.opened = name if result.startswith(("opened", "started")) else None
+            # stopped by the user: over with, so the end of the sentence does not open it again
+            run.opened = name if result.startswith(("opened", "started")) or result == STOPPED else None
             if result.startswith("Dry run"):
                 return f"{name} 열기 (미리보기)"
             return f"{name} 열었어요" if result.startswith(("opened", "started")) else f"{name}: 열지 않았어요"

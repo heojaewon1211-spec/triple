@@ -15,7 +15,8 @@ from .files import resolve
 
 _FILE = re.compile(r"^(.+?)\s*(?:폴더)?에\s*(?:새\s*|새로운\s*)?(.+?)\s*(?:이|가)?\s*(?:생기면|들어오면|추가되면|저장되면|다운로드\s*되면)$")
 _COMES = r"(?:뜨면|나오면|보이면|나타나면)$"
-_TEXT = re.compile(r"^화면에\s*(?:[\"'“‘](?P<quoted>.+?)[\"'”’].*?|(?P<bare>.+?)\s*(?:이?라는\s*(?:글자|글씨|말|문구)(?:이|가)|이?라고|이|가)?)"
+_TEXT = re.compile(r"^화면에\s*(?:'(?P<q1>[^']+)'|\"(?P<q2>[^\"]+)\"|[“‘](?P<q3>[^”’]+)[”’]|(?P<bare>[^\"“”‘]+?))"
+                   r"\s*(?:이?라는\s*(?:글자|글씨|말|문구)(?:이|가)|이?라고|이|가)?"
                    r"\s*" + _COMES)
 _KINDS = {"파일": ("",), "pdf": (".pdf",), "피디에프": (".pdf",), "사진": (".jpg", ".jpeg", ".png", ".heic", ".webp", ".gif"),
           "그림": (".jpg", ".jpeg", ".png", ".webp", ".gif"), "엑셀": (".xlsx", ".xls", ".xlsm", ".csv"),
@@ -32,7 +33,9 @@ def parse_watch(text: str, home: Path | None = None) -> dict | None:
         return None
     m = _TEXT.match(text)
     if m:
-        text = (m.group("quoted") or m.group("bare")).strip()
+        text = next(g for g in m.groups() if g).strip()
+        if "'" in (m.group("bare") or ""):
+            raise ValueError("기다릴 글자는 하나만 따옴표로 말해 주세요. 예: 화면에 '완료'가 뜨면")
         if len(text) < 2:
             raise ValueError("화면에서 찾을 글자를 두 글자 이상으로 말해 주세요.")
         return {"kind": "watch", "what": "text", "text": text}
@@ -76,15 +79,13 @@ class FileWatch:
     def again(self) -> None:
         """What is there now is not new (also what the task itself has just made)."""
         now = _files(self.when)
-        self.known, self.fresh, self.chain = None if now is None else set(now), {}, 0
+        self.known, self.fresh = None if now is None else set(now), {}
 
-    def after_run(self) -> None:
-        """Files that came while the task ran are next; but a task that keeps making them itself ends here."""
-        now = _files(self.when) or {}
-        if self.known is not None and set(now) - self.known and self.chain < 2:
-            self.chain += 1
-        else:
-            self.again()
+    def after_run(self) -> list[str]:
+        """Start afresh; the files that came while the task ran (its own, or the user's: nobody can tell)."""
+        came = sorted(set(_files(self.when) or {}) - (self.known or set()))
+        self.again()
+        return came
 
     def look(self) -> str:
         """The new files once they have stopped growing, else ""."""
@@ -138,7 +139,7 @@ _UIA = None
 
 
 def wait_and_run(sid: int, store, happened, watch=None, pause_s: float = 0.0, sleep=time.sleep, clock=time.monotonic,
-                 texts=screen_texts) -> int:
+                 texts=screen_texts, left=None) -> int:
     """Look until the schedule is gone. `happened(item, what)` does the task. Returns how often it did."""
     item = store.get(sid)
     if item is None:
@@ -164,4 +165,6 @@ def wait_and_run(sid: int, store, happened, watch=None, pause_s: float = 0.0, sl
         done += 1
         if when["what"] == "text":  # "뜨면 알려줘" is said once
             return done
-        watch.after_run()
+        came = watch.after_run()
+        if came and left is not None:
+            left(item, came)

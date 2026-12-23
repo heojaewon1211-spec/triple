@@ -489,7 +489,11 @@ def run_scheduled(sid: int, store: Schedules | None = None, session_factory=_cla
             run_scheduled(sid, store=store, session_factory=session_factory, notify=notify, home=home, limit_s=limit_s,
                           runner=runner, what=seen)
 
-        wait_and_run(sid, store, happened)
+        def left(found: dict, names: list[str]) -> None:
+            if not _ONLY_TELL.match(found["task"]):
+                notify(f"일하는 동안 생긴 파일은 하지 않았어요 (작업이 만든 것일 수도 있어요): {', '.join(names[:5])}")
+
+        wait_and_run(sid, store, happened, left=left)
         return ""
     now = now or dt.datetime.now()
     if not _due(item, now):

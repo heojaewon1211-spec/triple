@@ -57,12 +57,28 @@ def _read_csv(path: Path) -> list[list[str]]:
     raise ValueError(f"{path.name}: unknown text encoding")
 
 
-def _shown(cell, formulas) -> str:
-    """The value; for a formula Excel has not worked out yet (written without Excel), the formula itself."""
-    if cell.value is not None:
-        return str(cell.value)
-    raw = formulas[cell.parent.title].cell(row=cell.row, column=cell.column).value
-    return "" if raw is None else f"{raw} (not worked out until Excel opens it)"
+def _never_worked_out(path: Path) -> bool:
+    """Written without Excel: no formula has a value yet (Excel marks even an empty text result)."""
+    with zipfile.ZipFile(path) as z:
+        for n in z.namelist():
+            if n.startswith("xl/worksheets/sheet"):
+                xml = z.read(n)
+                if b"<f" in xml and (b't="str"' in xml or re.search(rb"</f>\s*<v>[^<]", xml)):
+                    return False
+    return True
+
+
+def _rows(ws, cells: str) -> list[tuple]:
+    from openpyxl.utils import range_boundaries
+
+    box = dict(zip(("min_col", "min_row", "max_col", "max_row"), range_boundaries(cells))) if cells else {}
+    rows, seen = [], 0
+    for r in ws.iter_rows(values_only=True, **box):
+        rows.append(r)
+        seen += len(r)
+        if seen > MAX_READ:
+            break
+    return rows
 
 
 def read(file: str, cells: str = "", sheet: str = "", home: Path | None = None) -> str:
@@ -73,8 +89,7 @@ def read(file: str, cells: str = "", sheet: str = "", home: Path | None = None) 
         head, rows = path.name, _read_csv(path)
     else:
         try:
-            book = _openpyxl().load_workbook(path, data_only=True)
-            formulas = _openpyxl().load_workbook(path)
+            book = _openpyxl().load_workbook(path, read_only=True, data_only=True)
         except (zipfile.BadZipFile, KeyError) as exc:
             raise ValueError(f"{path.name} cannot be read: {exc}") from None
         try:
@@ -82,19 +97,19 @@ def read(file: str, cells: str = "", sheet: str = "", home: Path | None = None) 
                 raise ValueError(f"no sheet {sheet!r}; there are {', '.join(book.sheetnames)}")
             ws = book[sheet] if sheet else book.worksheets[0]
             head = f"{path.name} [{ws.title}] (sheets: {', '.join(book.sheetnames)})"
-            found = ws[cells] if cells else ws.iter_rows()
-            if cells and not isinstance(found, tuple):
-                found = ((found,),)
-            elif cells and found and not isinstance(found[0], tuple):
-                found = (found,)
-            rows, seen = [], 0
-            for r in found:
-                rows.append([_shown(c, formulas) for c in r])
-                seen += len(rows[-1])
-                if seen > MAX_READ:
-                    break
+            rows = [["" if v is None else str(v) for v in r] for r in _rows(ws, cells)]
+            title = ws.title
         finally:
             book.close()
+        if any("" in r for r in rows) and _never_worked_out(path):
+            book = _openpyxl().load_workbook(path, read_only=True)
+            try:
+                for r, raw in zip(rows, _rows(book[title], cells)):
+                    for i, v in enumerate(raw):
+                        if r[i] == "" and v is not None:
+                            r[i] = f"{getattr(v, 'text', v)} (not worked out until Excel opens it)"
+            finally:
+                book.close()
     out, seen = [], 0
     for r in rows:
         seen += len(r)

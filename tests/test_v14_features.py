@@ -116,6 +116,9 @@ def test_conditions_are_understood_or_refused(home):
     assert parse_watch("화면에 '완료'가 뜨면")["text"] == "완료" and parse_watch("화면에 설치 완료라고 나오면")["text"] == "설치 완료"
     for said in ("화면에 '완료'라는 글자가 뜨면", "화면에 완료라는 글자가 뜨면", "화면에 완료가 뜨면"):
         assert parse_watch(said)["text"] == "완료"
+    assert parse_watch("화면에 \"It's done\"이 뜨면")["text"] == "It's done"
+    with pytest.raises(ValueError):
+        parse_watch("화면에 '완료' 또는 '실패'가 뜨면")
     assert parse_watch("매일 9시") is None
     for bad in ("비가 오면", "다운로드에 꽃이 생기면", "없는곳에 파일이 생기면", "화면에 a가 뜨면"):
         with pytest.raises(ValueError):
@@ -142,16 +145,11 @@ def test_a_folder_out_of_reach_is_not_an_empty_one(home):
     assert w.look() == "" and w.look() == ""
 
 
-def test_files_that_come_during_a_run_are_next_but_not_for_ever(home):
+def test_files_that_come_during_a_run_are_named_not_run(home):
     d = home / "Downloads"
     w = FileWatch(parse_watch("다운로드에 PDF가 생기면", home))
-    seen = []
-    for i in range(6):
-        (d / f"n{i}.pdf").write_text("x")
-        w.after_run() if i else None
-        w.look()
-        seen.append(w.look())
-    assert seen[:3] == ["n0.pdf", "n1.pdf", "n2.pdf"] and seen[3] == ""
+    (d / "merged.pdf").write_text("x")
+    assert w.after_run() == ["merged.pdf"] and w.look() == "" and w.look() == ""
 
 
 def test_a_number_used_again_does_not_wake_the_old_watcher(home):
@@ -189,6 +187,9 @@ def test_the_api_agent_asks_too():
     a._checks()._uia = UIA(E("결제하기"))
     with pytest.raises(ActionError, match="declined"):
         a._computer("left_click", {"coordinate": [5, 5]})
+    a.executor.mouse = type("M", (), {"position": (5, 5)})
+    with pytest.raises(ActionError, match="declined"):
+        a._computer("left_click", {})  # where the pointer is
     assert ex.calls == []
 
 

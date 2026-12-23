@@ -711,10 +711,10 @@ class DirectTools:
             return None
         try:
             if name in ("left_click", "double_click", "triple_click", "left_mouse_down"):
-                if not params.get("coordinate"):
-                    return None
-                el = self.uia.describe_at(*self.rt.screen.geometry.to_screen(*params["coordinate"]))
-            elif name == "key" and str(params.get("text", "")).strip().lower() in ("return", "enter", "kp_enter", "space"):
+                spot = (self.rt.screen.geometry.to_screen(*params["coordinate"]) if params.get("coordinate")
+                        else self.rt.executor.mouse.position)  # no place given: where the pointer is
+                el = self.uia.describe_at(*spot)
+            elif name in ("key", "hold_key") and str(params.get("text", "")).strip().lower() in ("return", "enter", "kp_enter", "space"):
                 el = self.uia.describe_focused()
                 if el is not None and el.kind not in ("Button", "SplitButton", "MenuItem", "Hyperlink"):
                     return None
@@ -803,7 +803,9 @@ class DirectTools:
         if not listed or int(number) not in listed["items"]:
             return "No such number: call list_elements first."
         self._sync_target()
-        if self._window_id() != listed["id"]:
+        # The same window with another tab or document in it is not the same either ("*" only says: edited).
+        if self._window_id() != listed["id"] or \
+                self.window_in_front().lstrip("*●• ") != listed["window"].lstrip("*●• "):
             return "Error: another window is in front since list_elements; call it again."
         item = listed["items"][int(number)]
         if isinstance(item, tuple):  # words read from the picture: still there?
@@ -818,6 +820,8 @@ class DirectTools:
         if not near and item.name:
             return "Error: it is not there any more; call list_elements again."
         el = near[0] if near else item
+        if el.kind == "ComboBox" and self.is_live() and self._approved_mode() == "background":
+            return self._press(el)
         if el.kind in self._TYPABLE and self.is_live() and self._approved_mode() == "background":
             return "Error: in background mode fill it with type_into, by its name"
         if el.kind in self._TYPABLE:
@@ -1034,7 +1038,7 @@ class DirectTools:
         rt = self.rt
         if decision.verdict is Verdict.CONFIRM:
             if not rt.overlay.confirm(decision.reason, self.cfg.confirm_seconds,
-                                      self.cfg.confirm_timeout_action == "proceed"):
+                                      self.cfg.confirm_timeout_action == "proceed" and not says_final(decision.reason)):
                 return f"The user declined: {decision.reason}. Do not do this; ask the user instead."
         rt.overlay.mark(*el.center, label="type" if mode != "dry" else "dry run: type")
         if mode == "dry":
@@ -1096,6 +1100,8 @@ class DirectTools:
             rt.overlay.set_state("stopped")
             rt.overlay.status("사용자가 멈췄어요")
             return STOPPED
+        if name == "type":  # one kind of line break: each is Enter
+            params = {**params, "text": str(params.get("text", "")).replace("\r\n", "\n").replace("\r", "\n")}
         problem = _check_params(name, params)
         if problem:  # the same answer a live run would give, also in a dry run
             return f"Error: {problem}"
@@ -1111,7 +1117,7 @@ class DirectTools:
         if decision.verdict is Verdict.BLOCK:
             return f"Blocked by Triple's safety gate: {decision.reason}. Do not try to work around it."
         if decision.verdict is Verdict.CONFIRM:
-            proceed = self.cfg.confirm_timeout_action == "proceed"
+            proceed = self.cfg.confirm_timeout_action == "proceed" and not says_final(decision.reason)
             if not rt.overlay.confirm(decision.reason, self.cfg.confirm_seconds, proceed):
                 return f"The user declined: {decision.reason}. Do not do this; ask the user instead."
 
@@ -1151,9 +1157,12 @@ class DirectTools:
         for piece in re.findall(r"\n|[^\n]+", text):
             if piece == "\n":
                 time.sleep(0.05)
+                started = rt.guard.stop_count
                 refused = self._final_at("key", {"text": "Return"})
                 if refused:
                     return refused
+                if self._wait_then_stopped(rt, started):  # the click on the card was the user's own
+                    return STOPPED
             try:
                 rt.executor.run("type", {"text": piece})
             except ActionError as exc:

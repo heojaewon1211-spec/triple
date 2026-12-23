@@ -96,9 +96,14 @@ def final_press(name: str, kind: str = "Button") -> str | None:
     return next((what for what, words in _FINAL if words.search(name)), None)
 
 
+# The same as sentences say it ("메일을 보낼까요?", "Sending the email").
+_SAID = re.compile(r"보내|보낼|보냅|지우|지울|지웁|없애|없앨|버리|버릴|올리|올릴|주문|구매|결제|송금|이체|사기|살까|삭제|제출|게시|전송"
+                   r"|\b(send|delet|remov|eras|post|publish|submit|pay|buy|purchas|order|transfer|wip)\w*", re.I)
+
+
 def says_final(said: str) -> bool:
     """Is a card with these words about something that cannot be taken back?"""
-    return any(words.search(said) for _, words in _FINAL)
+    return bool(_SAID.search(said)) or any(words.search(said) for _, words in _FINAL)
 
 
 def approved_by(what: str, said: str) -> bool:

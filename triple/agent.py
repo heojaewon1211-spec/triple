@@ -10,7 +10,7 @@ from .actions import ActionError
 from .config import Config
 from .guard import Guard
 from .overlay import BaseOverlay
-from .safety import SafetyGate, Verdict
+from .safety import SafetyGate, Verdict, says_final
 from .screen import image_block
 
 TOOLSET = "computer"
@@ -190,7 +190,7 @@ class Agent:
         return res
 
     def _confirm(self, message: str) -> bool:
-        proceed = self.cfg.confirm_timeout_action == "proceed"
+        proceed = self.cfg.confirm_timeout_action == "proceed" and not says_final(message)
         return self.overlay.confirm(message, self.cfg.confirm_seconds, proceed)
 
     def _computer(self, name: str, params: dict) -> list[dict]:
@@ -201,6 +201,8 @@ class Agent:
             if not (isinstance(region, (list, tuple)) and len(region) == 4):
                 raise ActionError("zoom needs region [x0, y0, x1, y1]")
             return [image_block(self.screen.zoom(region))]
+        if name == "type":  # one kind of line break: each is Enter
+            params = {**params, "text": str(params.get("text", "")).replace("\r\n", "\n").replace("\r", "\n")}
         if self.teach and name not in OBSERVE_ONLY:
             raise ActionError("teach mode: use annotate instead of acting")
 
@@ -229,6 +231,11 @@ class Agent:
         self.overlay.set_state("working")
         if self.guard.stopped:
             raise ActionError("stopped by the user")
+        if self._needs_care(name, params):
+            said = self._checks()._type_with_care(self._checks()._rt, params["text"])
+            if said != "OK":
+                raise ActionError(said)
+            return [{"type": "text", "text": said}]
         return [{"type": "text", "text": self.executor.run(name, params)}]
 
     def _checks(self):
@@ -240,10 +247,15 @@ class Agent:
             self._direct._rt = Runtime(self.screen, self.executor, self.overlay, self.guard)
         return self._direct
 
+    def _needs_care(self, name: str, params: dict) -> bool:
+        text = str(params.get("text", ""))
+        return (name == "type" and "\n" in text and "\t" in text and self.cfg.confirm_final_presses
+                and self._checks().uia is not None)
+
     def _final_check(self, name: str, params: dict) -> str | None:
         if name == "type" and "\n" in str(params.get("text", "")):
-            if "\t" in params["text"]:
-                return "type the text without tabs and line breaks, then press Tab and Return on their own"
+            if self._needs_care(name, params):
+                return None  # looked at before each line break, while typing
             name, params = "key", {"text": "Return"}
         return self._checks()._final_at(name, params)
 

@@ -200,9 +200,12 @@ class Bridge:
         with self._acting:
             begun.set()
             self.reflex.direct.rt.guard.reset()
-            if self.reflex.direct.open_app(name).startswith(("opened", "started")):
+            from .direct import STOPPED
+
+            result = self.reflex.direct.open_app(name)
+            if result.startswith(("opened", "started")):
                 self.emit({"event": "opened", "name": name, "dry": False})
-            else:
+            elif result != STOPPED:  # stopped by the user: the end of the sentence does not open it again
                 self._preopened = None
 
     def on_start(self) -> None:

@@ -127,8 +127,9 @@ def test_an_approval_covers_one_press_of_its_kind(desk):
 def test_silence_is_never_an_approval(desk):
     t, _, _, ov = desk(confirm_timeout_action="proceed")
     t.confirm("파일 삭제")
+    t.confirm("김부장에게 메일을 보낼까요?")
     t.confirm("창 크기 바꾸기")
-    assert [p for _, p in ov.confirms] == [False, True]
+    assert [p for _, p in ov.confirms] == [False, False, True]
 
 
 def test_a_line_break_on_a_send_button_asks(desk):
@@ -136,7 +137,8 @@ def test_a_line_break_on_a_send_button_asks(desk):
     uia.focused = E("보내기")
     assert t.type_text("내용\n").startswith("The user declined") and ex.calls == []
     assert t.type_text("내용\t\n").startswith("The user declined")
-    assert ex.calls == [("type", {"text": "내용\t"})]
+    assert t.type_text("내용\t\r\n").startswith("The user declined") and t.type_text("내용\r").startswith("The user")
+    assert ex.calls == [("type", {"text": "내용\t"})] * 2
 
 
 def test_private_mode_tells_nothing_about_other_apps(desk):
@@ -440,6 +442,10 @@ def test_what_direct_writing_would_break_is_refused_or_kept(home):
     with pytest.raises(ValueError, match="macro"):
         sheets.write(sheets.plan("다운로드/보고.xlsm", "A1", [[1]], home=home))
     sheets.write(sheets.plan("다운로드/식.xlsx", "A1", [[1], ["=A1*2"]], home=home))
+    book = openpyxl.Workbook()
+    book.active["A1"] = openpyxl.worksheet.formula.ArrayFormula("A1:A2", "=B1:B2*2")
+    book.save(d / "배열.xlsx")
+    assert "=B1:B2*2 (not" in sheets.read("다운로드/배열.xlsx", home=home)
     assert "=A1*2 (not worked out" in sheets.read("다운로드/식.xlsx", home=home)
 
 
