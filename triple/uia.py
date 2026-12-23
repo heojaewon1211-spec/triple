@@ -523,12 +523,20 @@ class WindowsUIA:
     @_com
     def text_before_caret(self, length: int) -> str | None:
         """The `length` characters before the cursor in the field with the focus (None: selected text, or unknown)."""
-        selected = self.auto.GetFocusedControl().GetTextPattern().GetSelection()
+        control = self.auto.GetFocusedControl()
+        if control.ClassName == "Edit" and control.NativeWindowHandle:  # the classic field tells no caret as a range
+            packed = self.auto.SendMessage(control.NativeWindowHandle, 0x00B0, 0, 0) & 0xFFFFFFFF  # EM_GETSEL
+            start, end = packed & 0xFFFF, packed >> 16
+            value = control.GetValuePattern().Value
+            if start != end or len(value) >= 0xFFFF:
+                return None
+            return value[:end].replace("\r\n", "\n")[-length:]
+        selected = control.GetTextPattern().GetSelection()
         if len(selected) != 1 or selected[0].GetText(-1):
             return None
         r = selected[0]
         r.MoveEndpointByUnit(self.auto.TextPatternRangeEndpoint.Start, self.auto.TextUnit.Character, -length, waitTime=0)
-        return r.GetText(-1)
+        return r.GetText(-1).replace("\r\n", "\n").replace("\r", "\n")
 
     @_com
     def value_of(self, element: Element) -> str | None:

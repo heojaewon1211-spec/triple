@@ -1218,7 +1218,7 @@ class DirectTools:
                     there = self.uia.text_before_caret(len(text))
                 except Exception:  # noqa: BLE001 - this field does not tell
                     there = None
-                if there != text:  # never the user's own words
+                if there != text.replace("\r\n", "\n").replace("\r", "\n"):  # never the user's own words
                     return "Error: the cursor is not right after that text any more; the user can press ctrl+z"
                 return self._act("key", {"text": "BackSpace", "repeat": len(text)})
             self._undo_next = ("the typed text", back)

@@ -123,8 +123,12 @@ def check_fast_paths(shots: Path) -> None:
             tools.press_key("Escape", 2)
         said = tools.type_text("지울 글")
         typed = notepad_text()
+        try:
+            caret = repr(tools.uia.text_before_caret(4))
+        except Exception as exc:  # noqa: BLE001 - shown in the report
+            caret = repr(exc)
         undone = tools.undo_last()
-        report("undo_last takes typed text back", "지울 글" in typed and "지울 글" not in notepad_text(), f"{said}; {undone}")
+        report("undo_last takes typed text back", "지울 글" in typed and "지울 글" not in notepad_text(), f"{said}; {undone}; before the cursor: {caret}")
         report("task_steps keeps the length, not the text", "(4자)" in tools.steplog.recent()
                and "지울 글" not in tools.steplog.recent(), tools.steplog.recent(3).replace("\n", " | ")[:200])
 
