@@ -147,6 +147,8 @@ def plan(file: str, changes: list, home: Path | None = None) -> Job:
         for k in ("x", "y", "w", "h"):
             if k in c and (isinstance(c[k], bool) or not isinstance(c[k], (int, float)) or not -100 <= c[k] <= 200):
                 raise ValueError(f"{k} is a percentage of the slide, not {c[k]!r}")
+        if any(c.get(k, 1) <= 0 for k in ("w", "h")):
+            raise ValueError("w and h are more than 0")
         if kind == "replace" and not str(c["replace"]):
             raise ValueError("replace what?")
     added = sum(1 for c in changes if "add" in c)
@@ -299,7 +301,7 @@ def _apply(deck, change: dict, home: Path | None) -> int:
         return round(change[key] * whole / 100) if key in change else None
 
     if kind == "notes":
-        slide.notes_slide.notes_text_frame.text = str(change["notes"])
+        slide.notes_slide.notes_text_frame.text = str(change["notes"] or "")
     elif kind == "textbox":
         box = slide.shapes.add_textbox(at("x", w), at("y", h), at("w", w), at("h", h))
         box.text_frame.word_wrap = True

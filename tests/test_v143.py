@@ -87,7 +87,7 @@ def test_a_wrong_change_saves_nothing(deck):
     before = (deck.folder / "발표.pptx").read_bytes()
     for bad in ([{"slide": 9, "shape": 1, "text": "x"}], [{"replace": "없는 말", "with": "x"}], [{"slide": 1, "shape": 99, "text": "x"}],
                 [{"replace": "그대로", "with": "바뀜"}, {"slide": 1, "textbox": "x"}], [{"slide": 1, "shape": 2, "x": "10"}],
-                [{"slide": 1}], [{"slide": 1, "shape": 2, "text": "x", "color": "red"}], [{"add": "nothing like it"}]):
+                [{"slide": 1}], [{"slide": 1, "textbox": "q", "x": 1, "y": 1, "w": -5, "h": 5}], [{"slide": 1, "shape": 2, "text": "x", "color": "red"}], [{"add": "nothing like it"}]):
         with pytest.raises(ValueError):
             deck(bad)
     assert (deck.folder / "발표.pptx").read_bytes() == before and len(list(deck.folder.glob("*.pptx"))) == 1
