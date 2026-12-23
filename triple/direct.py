@@ -1040,7 +1040,8 @@ class DirectTools:
         rt = self.rt
         if decision.verdict is Verdict.CONFIRM:
             if not rt.overlay.confirm(decision.reason, self.cfg.confirm_seconds,
-                                      self.cfg.confirm_timeout_action == "proceed" and not says_final(decision.reason)):
+                                      self.cfg.confirm_timeout_action == "proceed" and not decision.grave
+                                      and not says_final(decision.reason)):
                 return f"The user declined: {decision.reason}. Do not do this; ask the user instead."
         rt.overlay.mark(*el.center, label="type" if mode != "dry" else "dry run: type")
         if mode == "dry":
@@ -1119,7 +1120,7 @@ class DirectTools:
         if decision.verdict is Verdict.BLOCK:
             return f"Blocked by Triple's safety gate: {decision.reason}. Do not try to work around it."
         if decision.verdict is Verdict.CONFIRM:
-            proceed = self.cfg.confirm_timeout_action == "proceed" and not says_final(decision.reason)
+            proceed = self.cfg.confirm_timeout_action == "proceed" and not decision.grave and not says_final(decision.reason)
             if not rt.overlay.confirm(decision.reason, self.cfg.confirm_seconds, proceed):
                 return f"The user declined: {decision.reason}. Do not do this; ask the user instead."
 
@@ -1153,6 +1154,13 @@ class DirectTools:
                 return STOPPED
             return f"Error: {exc}"
 
+    def _focus_now(self):
+        try:
+            el = self.uia.describe_focused()
+        except Exception:  # noqa: BLE001 - not known
+            return None
+        return (el.name, el.kind) if el is not None else None
+
     def _type_with_care(self, rt, text: str) -> str:
         """Tabs move the focus: before each line break, look at what Enter would press now."""
         self._apply_speed(rt)
@@ -1160,11 +1168,17 @@ class DirectTools:
             if piece == "\n":
                 time.sleep(0.05)
                 started = rt.guard.stop_count
+                if self._wait_then_stopped(rt, started):
+                    return STOPPED
+                looked_at = self._focus_now()
                 refused = self._final_at("key", {"text": "Return"})
                 if refused:
                     return refused
                 if self._wait_then_stopped(rt, started):  # the click on the card was the user's own
                     return STOPPED
+                now = self._focus_now() or self._focus_now()
+                if looked_at is not None and now != looked_at:
+                    return "Error: the focus moved to something else while typing; look at the screen"
             try:
                 rt.executor.run("type", {"text": piece})
             except ActionError as exc:

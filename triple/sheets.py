@@ -57,25 +57,38 @@ def _read_csv(path: Path) -> list[list[str]]:
     raise ValueError(f"{path.name}: unknown text encoding")
 
 
-def _never_worked_out(path: Path) -> bool:
-    """Written without Excel: no formula has a value yet (Excel marks even an empty text result)."""
+
+
+def _not_worked_out(path: Path, part: str) -> set[str]:
+    """The cells of one sheet that hold a formula without a value: written by something other than Excel.
+    (Excel marks even an empty text result, so that is not one of them.)"""
+    from xml.etree.ElementTree import iterparse
+
+    found = set()
     with zipfile.ZipFile(path) as z:
-        for n in z.namelist():
-            if n.startswith("xl/worksheets/sheet"):
-                xml = z.read(n)
-                if b"<f" in xml and (b't="str"' in xml or re.search(rb"</f>\s*<v>[^<]", xml)):
-                    return False
-    return True
+        if b"f>" not in z.read(part.lstrip("/")):
+            return found
+        with z.open(part.lstrip("/")) as f:
+            for _, e in iterparse(f):
+                kind = e.tag.rsplit("}", 1)[-1]
+                if kind == "c":
+                    inside = {x.tag.rsplit("}", 1)[-1]: x.text for x in e}
+                    if "f" in inside and not inside.get("v") and e.get("t") != "str":
+                        found.add(e.get("r", ""))
+                elif kind == "row":
+                    e.clear()
+    return found
 
 
 def _rows(ws, cells: str) -> list[tuple]:
     from openpyxl.utils import range_boundaries
 
     box = dict(zip(("min_col", "min_row", "max_col", "max_row"), range_boundaries(cells))) if cells else {}
+    ws.reset_dimensions()  # some programs write a wrong size into the file; count for ourselves
     rows, seen = [], 0
     for r in ws.iter_rows(values_only=True, **box):
         rows.append(r)
-        seen += len(r)
+        seen += max(1, len(r))
         if seen > MAX_READ:
             break
     return rows
@@ -99,20 +112,24 @@ def read(file: str, cells: str = "", sheet: str = "", home: Path | None = None) 
             head = f"{path.name} [{ws.title}] (sheets: {', '.join(book.sheetnames)})"
             rows = [["" if v is None else str(v) for v in r] for r in _rows(ws, cells)]
             title = ws.title
+            waiting = _not_worked_out(path, ws._worksheet_path) if any("" in r for r in rows) else set()
         finally:
             book.close()
-        if any("" in r for r in rows) and _never_worked_out(path):
+        if waiting:
+            from openpyxl.utils import get_column_letter, range_boundaries
+
+            left, top = (n or 1 for n in (range_boundaries(cells)[:2] if cells else (1, 1)))  # "A:C" has no first row
             book = _openpyxl().load_workbook(path, read_only=True)
             try:
-                for r, raw in zip(rows, _rows(book[title], cells)):
+                for y, (r, raw) in enumerate(zip(rows, _rows(book[title], cells)), top):
                     for i, v in enumerate(raw):
-                        if r[i] == "" and v is not None:
+                        if i < len(r) and r[i] == "" and v is not None and f"{get_column_letter(left + i)}{y}" in waiting:
                             r[i] = f"{getattr(v, 'text', v)} (not worked out until Excel opens it)"
             finally:
                 book.close()
     out, seen = [], 0
     for r in rows:
-        seen += len(r)
+        seen += max(1, len(r))
         if seen > MAX_READ:
             out.append(f"... more; read a part with cells, e.g. A{len(out) + 1}:Z{len(out) + 200}")
             break

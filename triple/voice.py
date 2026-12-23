@@ -409,6 +409,9 @@ class VoiceLoop:
             from .instant import find_shortcut
 
             opened, self._preopened = self._preopened, None
+            if getattr(self.preopen, "stopped", False):  # Esc Esc while it was opening: the sentence is over
+                self._show_live_idle()
+                return
             self._opened_early = opened  # "메모장 열어서 ...": the reflex does not open it again
             if find_shortcut(request, self.cfg.shortcuts) == opened or only_opens(request, opened):  # "이메일 열어줘": it is open already, nothing more to do
                 self.touch()

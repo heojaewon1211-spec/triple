@@ -229,7 +229,7 @@ class WindowsUIA:
         return getattr(inner, "_AutomationClient").instance().IUIAutomation
 
     @_com
-    def elements_named(self, text: str, limit: int = 200) -> list[Element] | None:
+    def elements_named(self, text: str, limit: int = 4000) -> list[Element] | None:
         """Those whose name contains `text`: Windows looks, only they come over. None when it cannot say."""
         root = self._front()
         return self._all_at_once(root, limit, text) if root is not None else None

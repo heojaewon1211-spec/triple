@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.4.1
+
+Fixes to 1.4.0:
+
+- With `confirm_timeout_action = "proceed"`, a card nobody answered could still approve some deletions ("지워도 될까요?",
+  "비울까요?") and typing a dangerous command. Silence is never a yes to those now.
+- Esc Esc really ends it: also in the middle of typing a table, and while a program named mid-sentence is still opening
+  (the rest of that sentence used to go on in the window in front).
+- Before a line break Triple looks at the focused button again if the focus moved while it waited.
+- `read_sheet`: all cells of files that carry a wrong size, no flood of blank lines from one far cell, formulas without a
+  value are shown cell by cell.
+- "~하면 해줘": "화면에 '완료' 메시지가 뜨면" is understood, and a schedule that only tells misses no file.
+- A search by name finds things in windows with more than 200 similar names.
+
 ## 1.4.0
 
 Faster:
