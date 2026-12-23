@@ -212,7 +212,7 @@ class Bridge:
                 self._preopened = None
 
     def on_start(self) -> None:
-        self._preopened = None
+        self._preopened, self._early_stopped = None, False
         self.speech.cut()  # the user talks over Triple: it stops talking
         self.emit({"event": "state", "state": "listening"})
 

@@ -118,6 +118,8 @@ def test_conditions_are_understood_or_refused(home):
         assert parse_watch(said)["text"] == "완료"
     for said in ("화면에 '완료' 글자가 뜨면", "화면에 '완료'라는 메시지가 뜨면", "화면에 '완료' 메시지가 나오면", "화면에 '완료' 창이 뜨면"):
         assert parse_watch(said)["text"] == "완료"
+    for said, text in (("화면에 새 메시지가 뜨면", "새 메시지"), ("화면에 댓글이 뜨면", "댓글"), ("화면에 결제창이 뜨면", "결제창")):
+        assert parse_watch(said)["text"] == text
     assert parse_watch("화면에 \"It's done\"이 뜨면")["text"] == "It's done"
     with pytest.raises(ValueError):
         parse_watch("화면에 '완료' 또는 '실패'가 뜨면")

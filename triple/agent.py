@@ -189,8 +189,8 @@ class Agent:
             res["is_error"] = True
         return res
 
-    def _confirm(self, message: str) -> bool:
-        proceed = self.cfg.confirm_timeout_action == "proceed" and not says_final(message)
+    def _confirm(self, message: str, grave: bool = False) -> bool:
+        proceed = self.cfg.confirm_timeout_action == "proceed" and not grave and not says_final(message)
         return self.overlay.confirm(message, self.cfg.confirm_seconds, proceed)
 
     def _computer(self, name: str, params: dict) -> list[dict]:
@@ -210,7 +210,7 @@ class Agent:
         if decision.verdict is Verdict.BLOCK:
             raise ActionError(f"blocked by Triple's safety gate: {decision.reason}")
         if decision.verdict is Verdict.CONFIRM:
-            if not self._confirm(decision.reason):
+            if not self._confirm(decision.reason, grave=decision.grave):
                 raise ActionError(f"the user declined: {decision.reason}")
 
         if self.cfg.live:

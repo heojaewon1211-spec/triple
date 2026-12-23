@@ -17,6 +17,7 @@ class Verdict(Enum):
 class Decision:
     verdict: Verdict
     reason: str = ""
+    grave: bool = False  # silence is never a yes to this one
 
 
 ALLOW = Decision(Verdict.ALLOW)
@@ -144,5 +145,5 @@ class SafetyGate:
                 return Decision(Verdict.BLOCK, f"text longer than {self.max_type_chars} characters")
             for pattern, label in _DANGEROUS_TEXT:
                 if pattern.search(text):
-                    return Decision(Verdict.CONFIRM, f"type text that looks like {label}")
+                    return Decision(Verdict.CONFIRM, f"type text that looks like {label}", grave=True)
         return ALLOW

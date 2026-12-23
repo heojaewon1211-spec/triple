@@ -474,6 +474,12 @@ def test_what_direct_writing_would_break_is_refused_or_kept(home):
         for name, data in parts.items():
             z.writestr(name, data)
     assert sheets.read("다운로드/틀린크기.xlsx", home=home).split("\n")[1:] == ["x\t=1+1 (not worked out until Excel opens it)\t", "1\t2"]
+    assert "=1+1 (not" in sheets.read("다운로드/틀린크기.xlsx", "A:C", home=home)
+    assert "=1+1 (not" in sheets.read("다운로드/틀린크기.xlsx", "1:2", home=home)
+    book = openpyxl.Workbook()
+    book.active["A1"], book.active["A1048576"] = 1, 2
+    book.save(d / "먼칸.xlsx")
+    assert len(sheets.read("다운로드/먼칸.xlsx", home=home)) < 20000
     assert "=B1:B2*2 (not" in sheets.read("다운로드/배열.xlsx", home=home)
     assert "=A1*2 (not worked out" in sheets.read("다운로드/식.xlsx", home=home)
 
@@ -568,3 +574,9 @@ def test_a_plain_field_is_counted_the_way_windows_counts():
     assert PlainField(1, False, None).before_caret(("가나", 0, 2)) == ""
     said = {0x0E: 10, 0xD5: 12, 0xC2: 1}
     assert PlainField(1, False, lambda m, w=0, text=None: said[m]).insert("12345") is False  # over its limit
+
+
+def test_silence_is_no_yes_to_a_dangerous_command(desk):
+    t, _, _, ov = desk(confirm_timeout_action="proceed")
+    t.type_text("format d:")
+    assert ov.confirms and not ov.confirms[-1][1]

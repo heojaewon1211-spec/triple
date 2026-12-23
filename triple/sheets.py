@@ -57,18 +57,27 @@ def _read_csv(path: Path) -> list[list[str]]:
     raise ValueError(f"{path.name}: unknown text encoding")
 
 
-_CELL = re.compile(rb'<c r="([A-Z]+[0-9]+)"([^>]*)>(.*?)</c>', re.S)
 
 
 def _not_worked_out(path: Path, part: str) -> set[str]:
     """The cells of one sheet that hold a formula without a value: written by something other than Excel.
     (Excel marks even an empty text result, so that is not one of them.)"""
+    from xml.etree.ElementTree import iterparse
+
+    found = set()
     with zipfile.ZipFile(path) as z:
-        xml = z.read(part.lstrip("/"))
-    if b"<f" not in xml:
-        return set()
-    return {ref.decode() for ref, kind, inside in _CELL.findall(re.sub(rb"<c [^>]*/>", b"", xml))
-            if b"<f" in inside and b't="str"' not in kind and not re.search(rb"<v>[^<]", inside)}
+        if b"f>" not in z.read(part.lstrip("/")):
+            return found
+        with z.open(part.lstrip("/")) as f:
+            for _, e in iterparse(f):
+                kind = e.tag.rsplit("}", 1)[-1]
+                if kind == "c":
+                    inside = {x.tag.rsplit("}", 1)[-1]: x.text for x in e}
+                    if "f" in inside and not inside.get("v") and e.get("t") != "str":
+                        found.add(e.get("r", ""))
+                elif kind == "row":
+                    e.clear()
+    return found
 
 
 def _rows(ws, cells: str) -> list[tuple]:
@@ -79,7 +88,7 @@ def _rows(ws, cells: str) -> list[tuple]:
     rows, seen = [], 0
     for r in ws.iter_rows(values_only=True, **box):
         rows.append(r)
-        seen += len(r)
+        seen += max(1, len(r))
         if seen > MAX_READ:
             break
     return rows
@@ -109,7 +118,7 @@ def read(file: str, cells: str = "", sheet: str = "", home: Path | None = None) 
         if waiting:
             from openpyxl.utils import get_column_letter, range_boundaries
 
-            left, top = range_boundaries(cells)[:2] if cells else (1, 1)
+            left, top = (n or 1 for n in (range_boundaries(cells)[:2] if cells else (1, 1)))  # "A:C" has no first row
             book = _openpyxl().load_workbook(path, read_only=True)
             try:
                 for y, (r, raw) in enumerate(zip(rows, _rows(book[title], cells)), top):
@@ -120,7 +129,7 @@ def read(file: str, cells: str = "", sheet: str = "", home: Path | None = None) 
                 book.close()
     out, seen = [], 0
     for r in rows:
-        seen += len(r)
+        seen += max(1, len(r))
         if seen > MAX_READ:
             out.append(f"... more; read a part with cells, e.g. A{len(out) + 1}:Z{len(out) + 200}")
             break
