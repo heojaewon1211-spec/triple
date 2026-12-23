@@ -110,9 +110,9 @@ async def run(overlay: bool, shots: int) -> None:
                         ("click", {"x": 100, "y": 100, "button": "right"}), ("move", {"x": 10, "y": 10}),
                         ("drag", {"x0": 10, "y0": 10, "x1": 300, "y1": 300}),
                         ("scroll", {"x": 500, "y": 500, "direction": "up", "amount": 5}),
-                        ("type_text", {"text": "안녕 트리플"}), ("press_key", {"keys": "ctrl+s"}),
-                        ("click", {"x": -100, "y": 99999})]:
+                        ("type_text", {"text": "안녕 트리플"}), ("press_key", {"keys": "ctrl+s"})]:
             await check(session, f"{tool} {a}", tool, a, "dry run")
+        await check(session, "a click outside the picture is refused", "click", {"x": -100, "y": 99999}, "outside the picture")
         t = time.perf_counter()
         await check(session, "wait 2 s", "wait", {"seconds": 2}, "dry run")
         print(f"        (wait returned after {(time.perf_counter() - t):.2f} s)")
