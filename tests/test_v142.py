@@ -247,3 +247,39 @@ def test_steps_already_done_are_told_when_one_breaks(desk, monkeypatch):
     monkeypatch.setattr(t, "press_key", lambda *a, **k: 1 / 0)
     said = t.do_steps([{"action": "press_element", "text": "저장"}, {"action": "press_key", "keys": "Tab"}])
     assert "pressed" in said and "ZeroDivisionError" in said
+
+
+# the second review --------------------------------------------------------------------------------------
+@pytest.mark.parametrize("text,row", [("매출 현황; 12월\n이름,금액\n김,3\n", "김,5"), ('"이\n름"\t값\n가\t나\n김\t3\n', "김\t5")])
+def test_a_title_line_does_not_decide_the_separator(home, text, row):
+    p = home / "Downloads/x.csv"
+    p.write_bytes(text.encode("utf-8"))
+    sheets.write(sheets.plan("다운로드/x.csv", "B3", [[5]], home=home))
+    assert p.read_bytes().decode("utf-8").splitlines()[-1] == row
+
+
+def test_korean_in_a_plain_csv_is_marked_for_excel(home):
+    p = home / "Downloads/x.csv"
+    p.write_bytes(b"name,amt\nkim,3\n")
+    sheets.write(sheets.plan("다운로드/x.csv", "A2", [["김"]], home=home))
+    assert p.read_bytes().startswith(b"\xef\xbb\xbf")
+
+
+def test_a_slow_copy_is_done_in_the_next_run(tmp_path):
+    w = FileWatch({"folder": str(tmp_path), "endings": [""], "kind": "watch", "what": "file"})
+    (tmp_path / "small.txt").write_text("x")
+    for i in range(40):
+        (tmp_path / "big.bin").write_text("x" * i)
+        if w.look():
+            break
+    assert w.after_run() == []
+    assert [g for g in (w.look() for _ in range(4)) if g] == ["big.bin"]
+
+
+def test_a_list_that_cannot_be_read_does_not_cancel(tmp_path, monkeypatch):
+    store = Schedules(tmp_path / "s.json")
+    store._save([{"id": 1, "made": 5}])
+    monkeypatch.setattr("pathlib.Path.read_bytes", lambda self: (_ for _ in ()).throw(PermissionError()))
+    assert store.get(1) is None and not store.gone(1, 5)
+    monkeypatch.undo()
+    assert not store.gone(1, 5) and store.gone(1, 6)

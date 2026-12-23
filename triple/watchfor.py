@@ -113,7 +113,7 @@ class FileWatch:
         if not settled or (len(settled) < len(new) and self.waited < self.PATIENCE):
             return ""
         batch = sorted(settled)[:self.AT_ONCE]
-        self.waited, self.later = 0, set(settled) - set(batch)  # the rest is the next run's
+        self.waited, self.later = 0, set(new) - set(batch)  # the rest is the next run's
         self.known |= set(batch)
         return ", ".join(batch)
 
@@ -172,12 +172,12 @@ def wait_and_run(sid: int, store, happened, watch=None, pause_s: float = 0.0, sl
         kept = set(known)
         try:
             write_json(state, {"made": made, "known": sorted(known)}, None)
-        except OSError:
+        except (OSError, ValueError):  # ValueError: a file name that is no text
             pass
 
     if state is not None and getattr(watch, "known", None) is not None:
         before = read_json(state, {})
-        if before.get("made") == made and left is not None:
+        if "known" in before and before.get("made") == made and left is not None:
             away = sorted(watch.known - set(before.get("known", [])))
             if away:
                 left(item, away, away=True)
@@ -186,6 +186,8 @@ def wait_and_run(sid: int, store, happened, watch=None, pause_s: float = 0.0, sl
         sleep(pause_s)
         item = store.get(sid)
         if item is None or item.get("made") != made:  # gone, or its number is another schedule's now
+            if not store.gone(sid, made):
+                continue
             if state is not None and item is None:
                 state.unlink(missing_ok=True)
             return done

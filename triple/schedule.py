@@ -285,6 +285,14 @@ class Schedules:
     def get(self, sid: int) -> dict | None:
         return next((x for x in self._load() if x["id"] == int(sid)), None)
 
+    def gone(self, sid: int, made: int | None) -> bool:
+        """Is that one off the list? A list that cannot be read right now does not say so."""
+        try:
+            items = read_json(self.path, [], strict=True)
+        except RuntimeError:
+            return False
+        return not any(x["id"] == int(sid) and x.get("made") == made for x in items)
+
     # Numbers are used again, so a run that ends says which schedule it was: `made` is that one's own mark.
     def update(self, sid: int, _made: int | None = None, **values) -> None:
         with locked(self.path):
@@ -546,8 +554,7 @@ def run_scheduled(sid: int, store: Schedules | None = None, session_factory=_cla
 
         def cancelled() -> None:  # the user takes it off the list while it runs: it ends
             while not over.wait(2.0):
-                now_there = store.get(sid)
-                if now_there is None or now_there.get("made") != made:
+                if store.gone(sid, made):
                     gone.set()
                     session.close()
                     return
@@ -578,8 +585,11 @@ def run_scheduled(sid: int, store: Schedules | None = None, session_factory=_cla
     Memory().note_task(item["task"], reply[:300])
     print(f"[triple] scheduled #{sid} {'failed' if failed else 'done'}: {'***' if looks_secret(reply) else reply[:300]}", file=sys.stderr)
     notify(reply or "끝났어요.")
-    if once and failed:
-        store.update(sid, made, failed=failed[:300])
-    elif once:
-        cancel_schedule(sid, runner=runner, store=store, made=made)  # Windows' own entry goes too
+    try:
+        if once and failed:
+            store.update(sid, made, failed=failed[:300])
+        elif once:
+            cancel_schedule(sid, runner=runner, store=store, made=made)  # Windows' own entry goes too
+    except (OSError, RuntimeError) as exc:  # the task itself is done and told
+        print(f"[triple] scheduled #{sid}: {exc}", file=sys.stderr)
     return reply

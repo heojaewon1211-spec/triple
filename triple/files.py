@@ -130,7 +130,7 @@ def _move(src: Path, dst: Path) -> None:
         if exc.errno != errno.EXDEV and getattr(exc, "winerror", 0) != 17:
             raise  # in use, no permission: a copy would leave half of it behind
     try:
-        shutil.copytree(src, dst) if src.is_dir() else shutil.copy2(src, dst)
+        shutil.copytree(src, dst, symlinks=True) if src.is_dir() else shutil.copy2(src, dst)
     except OSError:
         shutil.rmtree(dst, ignore_errors=True) if dst.is_dir() else dst.unlink(missing_ok=True)
         raise

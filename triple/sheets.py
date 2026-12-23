@@ -55,10 +55,21 @@ def _csv_kind(path: Path) -> tuple[str, str, str]:
             text = raw.decode(enc)
         except UnicodeDecodeError:
             continue
-        first = re.sub(r'"[^"]*"', "", next((ln for ln in text.splitlines() if ln.strip()), ""))
-        between = max(",;\t", key=lambda c: (first.count(c), c == ","))
-        return text, enc, between
+        return text, enc, _between(text)
     raise ValueError(f"{path.name}: unknown text encoding")
+
+
+def _between(text: str) -> str:
+    """A comma, unless the first rows are a table only with ; or tabs (a title line alone says nothing)."""
+    def same(c: str) -> int:  # how many rows have the usual number of columns
+        rows = [len(r) for r, _ in zip(csv.reader(io.StringIO(text, newline=""), delimiter=c), range(30)) if any(r)]
+        many = [n for n in rows if n > 1]
+        most = max((many.count(n) for n in many), default=0)
+        return most if most * 2 > len(rows) else 0
+
+    if same(","):
+        return ","
+    return max(",;\t", key=lambda c: (same(c), c == ","))
 
 
 def _read_csv(path: Path) -> list[list[str]]:
@@ -287,7 +298,9 @@ def write(job: Job) -> str:
 def _write_csv(job: Job) -> str:
     path = job.path
     rows = _read_csv(path) if path.exists() else []
-    _, enc, between = _csv_kind(path) if path.exists() and path.stat().st_size else ("", "utf-8-sig", ",")
+    text, enc, between = _csv_kind(path) if path.exists() and path.stat().st_size else ("", "utf-8-sig", ",")
+    if enc == "utf-8" and text.isascii():
+        enc = "utf-8-sig"  # nothing says it is UTF-8 yet, and Korean Excel needs to be told
     letters, number = re.match(r"([A-Z]+)(\d+)", job.start).groups()
     column = 0
     for ch in letters:

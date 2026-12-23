@@ -62,12 +62,12 @@ def locked(path: Path, timeout: float = 5.0):
             _unlock(f)
 
 
-def read_json(path: Path, default):
+def read_json(path: Path, default, strict: bool = False):
     """What the file holds, or `default` when there is none. A read that fails for a moment (another program has the
     file) is tried again. While the file is being changed, a failure is never taken for an empty file: that would
-    throw away everything in it."""
+    throw away everything in it. `strict`: it is an error for a reader, too."""
     path = Path(path)
-    changing = str(path) in getattr(_MINE, "held", [])
+    changing = strict or str(path) in getattr(_MINE, "held", [])
     for n in range(25):
         try:
             raw = path.read_bytes()
@@ -86,7 +86,7 @@ def read_json(path: Path, default):
             return data
     except ValueError:
         pass
-    if changing and raw.strip():
+    if changing and not strict and raw.strip():
         shutil.copy2(path, path.with_name(path.name + ".bad"))  # not readable: kept, not overwritten
     return default
 
@@ -96,7 +96,11 @@ def write_json(path: Path, data, indent: int | None = 1) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=indent), encoding="utf-8")
+    try:
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=indent), encoding="utf-8")
+    except (OSError, ValueError):  # a full disk, or a name that is no text
+        tmp.unlink(missing_ok=True)
+        raise
     for n in range(25):  # Windows refuses while another process reads the file
         try:
             os.replace(tmp, path)
