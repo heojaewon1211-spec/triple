@@ -78,6 +78,7 @@ jobs:
     # Every Windows feature on a real desktop: Claude's tools in LIVE mode really click and type in
     # Notepad, the text is read back through UI Automation, plus overlay, voice, hotkeys, pane bridge, CLI.
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

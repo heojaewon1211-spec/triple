@@ -25,6 +25,9 @@ from pathlib import Path
 
 RESULTS: list[tuple[str, bool, bool, str]] = []
 ROOT = Path(__file__).resolve().parents[1]
+# The server as the user runs it; when a call hangs, where every thread stands comes out every minute and a half.
+SERVER = ["-c", "import faulthandler, sys; faulthandler.dump_traceback_later(90, repeat=True); "
+                "from triple.cli import main; sys.argv[0] = 'triple'; sys.exit(main())", "mcp"]
 
 
 def report(name: str, ok: bool, detail: str = "", required: bool = True) -> None:
@@ -411,14 +414,14 @@ async def drive_notepad(shots: Path) -> None:
     proc = subprocess.Popen(["notepad.exe"])
     time.sleep(2.5)
     report("Notepad in front", bring_to_front("Notepad"))
-    params = StdioServerParameters(command=sys.executable, args=["-m", "triple", "mcp", "--live"],
+    params = StdioServerParameters(command=sys.executable, args=[*SERVER, "--live"],
                                    env={**os.environ, "PYTHONIOENCODING": "utf-8"})
     try:
         async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
             await session.initialize()
 
             async def call(tool: str, args: dict):
-                return await session.call_tool(tool, args)
+                return await asyncio.wait_for(session.call_tool(tool, args), 200)
 
             res = await call("screenshot", {})
             report("MCP screenshot", "image" in kinds(res))
@@ -541,11 +544,11 @@ async def drive_website(shots: Path) -> None:
                              "--force-renderer-accessibility", f"--user-data-dir={profile}", page.resolve().as_uri()])
     time.sleep(6)
     report("browser in front", bring_to_front("Chrome_WidgetWin_1"))
-    params = StdioServerParameters(command=sys.executable, args=["-m", "triple", "mcp", "--live"],
+    params = StdioServerParameters(command=sys.executable, args=[*SERVER, "--live"],
                                    env={**os.environ, "PYTHONIOENCODING": "utf-8"})
     config = shots / "no-cards.toml"  # a second server for the press itself: nobody is here to click the card
     config.write_text("confirm_final_presses = false\n", encoding="utf-8")
-    second = StdioServerParameters(command=sys.executable, args=["-m", "triple", "mcp", "--live", "--no-overlay",
+    second = StdioServerParameters(command=sys.executable, args=[*SERVER, "--live", "--no-overlay",
                                                                  "--config", str(config.resolve())], env=params.env)
     try:
         async with stdio_client(params) as (read, write), ClientSession(read, write) as session, \
@@ -644,7 +647,7 @@ async def drive_apps(shots: Path) -> None:
     from mcp import ClientSession
     from mcp.client.stdio import StdioServerParameters, stdio_client
 
-    params = StdioServerParameters(command=sys.executable, args=["-m", "triple", "mcp", "--live"],
+    params = StdioServerParameters(command=sys.executable, args=[*SERVER, "--live"],
                                    env={**os.environ, "PYTHONIOENCODING": "utf-8"})
     async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
         await session.initialize()
@@ -884,7 +887,7 @@ async def drive_learning() -> None:
     proc = subprocess.Popen(["notepad.exe"])
     time.sleep(2.5)
     bring_to_front("Notepad")
-    params = StdioServerParameters(command=sys.executable, args=["-m", "triple", "mcp", "--live"],
+    params = StdioServerParameters(command=sys.executable, args=[*SERVER, "--live"],
                                    env={**os.environ, "PYTHONIOENCODING": "utf-8"})
     try:
         async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
