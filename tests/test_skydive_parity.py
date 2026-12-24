@@ -195,14 +195,36 @@ def test_a_drag_glides_once_then_moves_straight():
             pass
 
         def release(self, b):
-            pass
+            self.released = _t.monotonic(), len(self.path)
 
     m = DragMouse()
     ex = Executor(Geometry(0, 0, 1000, 1000, 1.0), mouse=m, keyboard=object(), move_seconds=0.2)
     start = _t.monotonic()
     ex.run("left_click_drag", {"start_coordinate": [100, 100], "coordinate": [500, 500]})
-    assert _t.monotonic() - start < 0.2 + 12 * 0.03 + 0.3
+    assert _t.monotonic() - start < 0.2 + 12 * 0.03 + 0.12 + 0.3
     assert m.path[-1] == (500, 500)
+
+
+def test_a_drag_rests_at_the_end_before_letting_go():
+    """Excalidraw drew a frame 90 pixels short when the button went up right after the last move."""
+    import time as _t
+
+    class DragMouse(Mouse):
+        def __setattr__(self, k, v):
+            if k == "position":
+                self.__dict__["moved"] = _t.monotonic()
+            super().__setattr__(k, v)
+
+        def press(self, b):
+            pass
+
+        def release(self, b):
+            self.released = _t.monotonic()
+
+    m = DragMouse()
+    ex = Executor(Geometry(0, 0, 1000, 1000, 1.0), mouse=m, keyboard=object(), move_seconds=0)
+    ex.run("left_click_drag", {"start_coordinate": [100, 100], "coordinate": [500, 500]})
+    assert m.path[-1] == (500, 500) and m.released - m.moved >= 0.12
 
 
 def test_hotkeys_avoid_common_app_shortcuts():

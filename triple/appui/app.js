@@ -135,6 +135,32 @@ $('#b-new').onclick = safely(async () => { await call('new_chat'); show(null) })
 $('#b-big').onclick = safely(() => call('expand'))
 let hearing = false
 $('#b-mic').onclick = safely(() => call(hearing ? 'talk_off' : 'talk'))
+
+// the live talk -------------------------------------------------------------------------------------------------
+const live = { on: false, state: 'starting', acting: false, speaking: false, muted: false, last: '' }
+const LIVE = { starting: '마이크를 준비하고 있어요', ready: '말해 주세요', hearing: '듣고 있어요', thinking: '생각하고 있어요', working: '일하고 있어요', speaking: '말하고 있어요', muted: '마이크를 껐어요' }
+function paintLive () {
+  $('#live').hidden = !live.on
+  if (!live.on) { delete document.body.dataset.live; return }
+  const s = live.acting ? 'working' : live.muted ? 'muted' : live.state === 'listening' ? 'hearing' : live.speaking ? 'speaking'
+    : live.state === 'starting' ? 'starting' : busy || live.state === 'transcribing' ? 'thinking' : 'ready'
+  if (document.body.dataset.live !== s) { document.body.dataset.live = s; $('#live-state').textContent = LIVE[s] }
+  const go = $('#b-mute'); go.title = live.muted ? '마이크 켜기' : '마이크 끄기'; go.setAttribute('aria-label', go.title)
+  go.querySelector('use').setAttribute('href', live.muted ? '#nomic' : '#mic')
+}
+function liveAnswer (text) { // the last sentences, without marks
+  live.last += text; $('#live-answer').textContent = live.last.replace(/[*_`#>]+/g, '').trim().slice(-220)
+}
+const setLive = (on) => call('live_talk', on)
+$('#b-live').onclick = safely(async () => {
+  Object.assign(live, { on: true, state: 'starting', acting: false, speaking: false, muted: false, last: '' })
+  $('#live-said').textContent = $('#live-answer').textContent = ''; paintLive()
+  try { await setLive(true) } catch (e) { live.on = false; paintLive() }
+})
+$('#b-end').onclick = safely(() => setLive(false))
+$('#b-mute').onclick = safely(async () => { live.muted = !live.muted; paintLive(); await call('live_pause', live.muted) })
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && live.on) safely(setLive)(false) })
+
 $('#mode').onchange = safely(async (e) => {
   const live = e.target.value === 'live'
   if (live && !confirm('실제로 클릭하고 입력하게 할까요?\n언제든 Esc를 두 번 누르면 멈춰요.')) { e.target.value = 'dry'; return }
@@ -152,12 +178,19 @@ const on = {
     if (open === e.chat) {
       document.body.classList.remove('empty'); addMe(e.text); newAnswer(); talk.scrollTop = talk.scrollHeight
     }
+    live.last = ''; $('#live-said').textContent = e.text; $('#live-answer').textContent = ''; paintLive()
     mark(); buttons()
   },
-  text (e) { if (e.chat === open && answer) follow(() => addText(e.text)) },
+  live (e) { live.on = e.on; paintLive() },
+  words (e) { $('#live-said').textContent = e.text },
+  level (e) { $('#orb').style.setProperty('--loud', live.muted ? 0 : e.value) },
+  speaking (e) { live.speaking = e.on; paintLive() },
+  acting () { live.acting = true; paintLive() },
+  text (e) { if (e.chat === busy) liveAnswer(e.text); if (e.chat === open && answer) follow(() => addText(e.text)) },
   step (e) { if (e.chat === open && answer) follow(() => addStep(e.text, true)) },
   ended (e) {
-    busy = null
+    busy = null; live.acting = false; paintLive()
+    if (e.problem) liveAnswer(e.problem)
     if (e.chat === open && answer) {
       follow(() => { finishStep(); if (e.problem) answer.append(el('div', { className: 'problem', textContent: e.problem })) })
     }
@@ -168,10 +201,12 @@ const on = {
   new () { show(null); safely(() => call('new_chat'))() },
   small () { talk.scrollTop = talk.scrollHeight },
   voice (e) {
+    if (e.state !== 'starting' || live.state === 'starting') live.state = e.state
+    paintLive()
     hearing = e.state === 'listening'
     $('#b-mic').classList.toggle('hearing', hearing)
     $('#b-mic').classList.toggle('waiting', e.state === 'starting' || e.state === 'transcribing')
-    if (e.state === 'starting') note('마이크를 준비하고 있어요. 처음에는 조금 걸려요.')
+    if (e.state === 'starting' && !live.on) note('마이크를 준비하고 있어요. 처음에는 조금 걸려요.')
   }
 }
 async function events () {

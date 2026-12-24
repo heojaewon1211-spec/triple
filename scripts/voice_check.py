@@ -78,6 +78,7 @@ def main(argv: list[str] | None = None) -> int:
                     help="the pane's mode while listening (drive: only '트리플, ...' counts; default)")
     ap.add_argument("--expect", action="append", default=[],
                     help="a request that must be heard (once per file, in order); exit 1 when it is not")
+    ap.add_argument("--talk", action="store_true", help="the live talk of Triple's window: no name needed")
     ap.add_argument("--speed", type=float, default=2.0, help="playback speed (1 = real time)")
     ap.add_argument("--noise", type=int, default=60, help="room noise added to the recording (0 for none)")
     ap.add_argument("--config", help="path to config.toml")
@@ -147,14 +148,14 @@ def main(argv: list[str] | None = None) -> int:
         bridge.listener.gate = gate
         current["pcm"] = read_wav(path, args.noise)
         print(f"\n{Path(path).name}")
-        bridge.command("live on")
+        bridge.command("talk on" if args.talk else "live on")
         current["stream"].done.wait()
         time.sleep(1.0)  # the end-of-speech pause and the last transcription
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline and events and events[-1].get("state") == "transcribing":
             time.sleep(0.1)
         time.sleep(0.5)
-        bridge.command("live off")
+        bridge.command("talk off" if args.talk else "live off")
         heard = [e["text"] for e in events if e.get("event") == "heard"]
         for e in events:
             if e.get("event") == "heard":

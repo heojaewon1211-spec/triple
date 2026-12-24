@@ -9,6 +9,9 @@ The pane starts `python -m triple bridge` and talks to it on stdin/stdout:
     cut                             {"event": "error", "message": "..."}
     touch                           {"event": "ready"}
     busy on | busy off              {"event": "acted", "text": "...", "label": "..."}  done here, without Claude
+    talk on | off | pause | resume  {"event": "words", "text": "..."}  the words so far, while talking
+                                    {"event": "level", "value": 0.4}, {"event": "speaking", "on": true}
+                                    {"event": "hangup", "why": "said" | "quiet"}  the talk is over
     quit
 
 Everything stays on this PC: the microphone, speech-to-text and the voice. Only the text of a request that
@@ -18,6 +21,7 @@ called Triple (or followed its reply within the window) is printed for the pane 
 from __future__ import annotations
 
 import json
+import re
 import sys
 import threading
 import time
@@ -30,6 +34,13 @@ from .live import is_echo, wake
 from .runtime import default_mode_path, read_mode, request_stop
 
 ECHO_MEMORY_SECONDS = 30
+TALK_QUIET_SECONDS = 300  # a talk nobody speaks in ends: an open microphone is never left behind
+_HANG_UP = re.compile(r"(이제 )?(대화|라이브|라이브 모드)( ?모드)?(를|는)? ?(끝|끝내|끝낼게|종료|종료해|꺼|끄자|끊어|끊을게)(줘|요)?")
+
+
+def hangs_up(text: str) -> bool:
+    """"대화 끝", "라이브 꺼줘": the user leaves the talk."""
+    return bool(_HANG_UP.fullmatch(re.sub(r"[^\w\s]", "", text).strip()))
 
 
 _SHOWN = {"live": "live", "listening": "listening", "transcribing": "transcribing", "off": "stopped",
@@ -94,6 +105,10 @@ class Bridge:
         self._spoken: deque[tuple[float, str]] = deque(maxlen=50)
         self._lock = threading.Lock()
         self.busy = False
+        self.talking = False  # the live talk in Triple's window: no name needed while nothing is being done
+        self._live = False  # listening for "트리플, ..." outside a talk
+        self._talked_at = float("-inf")
+        self._loud, self._speaking = 0.0, False
         self._acting = threading.Lock()  # one simple command at a time
 
     # commands from the pane -------------------------------------------------------------
@@ -102,6 +117,8 @@ class Bridge:
         cmd, _, arg = line.strip().partition(" ")
         if cmd == "live":
             self.set_live(arg.strip() == "on")
+        elif cmd == "talk":
+            self.set_talk(arg.strip())
         elif cmd == "say":
             sentence = " ".join(arg.split())
             if sentence:
@@ -145,7 +162,48 @@ class Bridge:
             except Exception as exc:  # noqa: BLE001 - the voice keeps its old rate
                 self.emit({"event": "error", "message": f"voice rate: {exc}"})
 
+    def set_talk(self, how: str) -> None:
+        """The live talk: on, off, or the microphone closed for a while (pause, resume)."""
+        if how in ("pause", "resume") and not self.talking:
+            return
+        self.talking = how != "off"
+        self._talked_at = self._clock()
+        if how == "off":
+            self.speech.cut()
+        want = how in ("on", "resume") or (how == "off" and self._live)
+        try:
+            if want != bool(getattr(self.listener, "running", False)):
+                self.listener.start() if want else self.listener.stop()
+        except Exception as exc:  # noqa: BLE001 - no microphone or no permission
+            self.talking = False
+            self.emit({"event": "error", "message": f"microphone: {exc}"})
+            self.emit({"event": "state", "state": "off"})
+            return
+        self.emit({"event": "state", "state": "live" if want else "off"})
+
+    def beat(self, level: float) -> None:
+        """Ten times a second: how loud it is and whether Triple speaks, for the talk on the screen."""
+        if not self.talking:
+            self._speaking = False
+            return
+        speaking = not self.speech.idle()
+        if speaking != self._speaking:
+            self._speaking = speaking
+            self._raw_emit({"event": "speaking", "on": speaking})
+        level = round(min(max(float(level), 0.0), 1.0), 2)
+        if level != self._loud:
+            self._loud = level
+            self._raw_emit({"event": "level", "value": level})
+        if speaking or self.busy:
+            self._talked_at = self._clock()
+        elif self._clock() - self._talked_at > TALK_QUIET_SECONDS:
+            self.set_talk("off")
+            self.emit({"event": "hangup", "why": "quiet"})
+
     def set_live(self, on: bool) -> None:
+        self._live = on
+        if self.talking:  # the talk has the microphone; this holds once it is over
+            return
         try:
             self.listener.start() if on else self.listener.stop()
         except Exception as exc:  # noqa: BLE001 - no microphone or no permission
@@ -160,6 +218,8 @@ class Bridge:
     def uncalled_counts_now(self) -> bool:
         """Would speech without "트리플" be taken now? (Then the wake check must not skip it.)"""
         now = self._clock()
+        if self.talking and not self.busy:
+            return True
         if now - self._called_at <= self.cfg.live_window_seconds:
             return True
         acting = self.mode_path is not None and read_mode(self.mode_path) in ("drive", "background")
@@ -174,6 +234,8 @@ class Bridge:
     def on_partial_text(self, text: str) -> None:
         """The words so far: a registered site named after "트리플" opens at once (only opening). In a
         preview or guide it is only shown, as everything else is."""
+        if self.talking and not self.busy and text.strip() and not is_echo(text, self._recent()):
+            self._raw_emit({"event": "words", "text": text.strip()})
         early = self._early
         if early.name is not None:
             return
@@ -229,6 +291,7 @@ class Bridge:
 
     def on_start(self) -> None:
         self._early = Early()
+        self._talked_at = self._clock()
         self.speech.cut()  # the user talks over Triple: it stops talking
         self.emit({"event": "state", "state": "listening"})
 
@@ -319,7 +382,13 @@ class Bridge:
             self.emit({"event": "stop"})
             self._back()
             return
-        if request is None:
+        if self.talking and hangs_up(request or text):
+            self.set_talk("off")
+            self.emit({"event": "hangup", "why": "said"})
+            return
+        if request is None and self.talking and not self.busy:
+            request = text  # the user opened this talk: what is said in it is for Triple
+        elif request is None:
             # Follow-ups without the wake word only while nothing really acts: in drive or background a
             # video or a call in the room must never steer the desktop. The one exception is the answer to
             # a bare "트리플" ("네?"): the user called Triple by name a moment ago, so that one sentence counts.
@@ -354,7 +423,7 @@ class Bridge:
             opened = None
         if opened and waiting:
             request += f"\n(Triple already started {opened}; its window had not come yet. Do only what is left.)"
-        elif self.reflex is not None and not self.busy and self._called_by_name(text, called_already) and \
+        elif self.reflex is not None and not self.busy and self._called_by_name(text, called_already or self.talking) and \
                 self.mode_path is not None and read_mode(self.mode_path) in ("drive", "background"):
             from .reflex import Handoff
 
@@ -466,14 +535,19 @@ def run(cfg) -> int:
         bridge = Bridge(cfg, emit, transcriber, speech, listener,
                         capture=capture, overlay=overlay,
                         mode_path=default_mode_path(), reflex=make_reflex(cfg, overlay))
-        if overlay is not None:
-            def levels():
-                while True:
-                    vad = getattr(bridge.listener, "vad", None)
-                    overlay.set_level(getattr(vad, "level", 0.0))
-                    time.sleep(0.05)
 
-            threading.Thread(target=levels, daemon=True).start()
+        def levels():
+            n = 0
+            while True:
+                level = getattr(getattr(bridge.listener, "vad", None), "level", 0.0)
+                if overlay is not None:
+                    overlay.set_level(level)
+                n += 1
+                if n % 2 == 0:
+                    bridge.beat(level if bridge.listener.running else 0.0)
+                time.sleep(0.05)
+
+        threading.Thread(target=levels, daemon=True).start()
         from .live import Partials, tune_partials
 
         if cfg.live_partial_ms and (cfg.shortcuts or bridge.reflex is not None):

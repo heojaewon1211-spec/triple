@@ -108,6 +108,11 @@ def drive(shots: Path, claude: Pretend, page, app, window, leave) -> None:
         js("$('[data-page=settings]').click(); 0")
         row("the settings page", until(lambda: "Claude 연결" in (js("$('#page').innerText") or ""), 40))
         s.screenshot().save(shots / "app-settings.png")
+        js("$('#b-live').click(); 0")
+        row("the live talk opens", until(lambda: js("$('#live').hidden") is False, 10))
+        s.screenshot().save(shots / "app-live.png")
+        js("$('#b-end').click(); 0")
+        row("the live talk ends", until(lambda: js("$('#live').hidden") is True, 20))
         user32.PostMessageW(h, 0x10, 0, 0)  # the X
         row("the X puts it beside the clock", until(lambda: not user32.IsWindowVisible(h), 5))
         s.close()

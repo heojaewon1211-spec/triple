@@ -208,7 +208,7 @@ def test_the_page_can_call_only_what_it_should(make):
     assert names == {"next_events", "start", "setup", "install_claude", "sign_in", "chats", "open_chat", "new_chat",
                      "delete_chat", "set_mode", "set_model", "send", "stop", "talk", "talk_off", "listen", "schedules",
                      "add_schedule", "remove_schedule", "skills", "forget_skill", "facts", "forget_fact", "settings",
-                     "set_setting", "more_settings", "check", "expand"}
+                     "set_setting", "more_settings", "check", "expand", "live_talk", "live_pause"}
 
 
 def test_signed_in_or_not():
@@ -237,3 +237,43 @@ def test_the_small_window_stays_on_the_screen():
     assert small_place((0, 0, 1920, 1040), 1) == (1484, 684, 420, 340)
     x, y, w, h = small_place((0, 0, 400, 300), 1.5)
     assert x >= 0 and y >= 0 and x + w <= 400 and y + h <= 300
+
+
+# the live talk ---------------------------------------------------------------------------------------------
+def test_live_talk_speaks_every_answer_and_ends(make, monkeypatch):
+    a = make([TextDelta("네, 볼게요."), ToolUse("mcp__triple__screenshot", {}), TextDelta("다 했어요."), TurnEnd(True)])
+    monkeypatch.setattr(a, "_cfg", lambda: type("C", (), {"voice_speak_replies": False})())
+    assert a.live_talk(True)
+    ears = a.ears[0]
+    ears.hear({"event": "heard", "text": "화면 봐줘"})
+    seen = until_ended(a)
+    assert ears.told == ["talk on", "busy on", "say 네, 볼게요.", "say 다 했어요.", "busy off"] or \
+        ears.told == ["talk on", "say 네, 볼게요.", "busy on", "say 다 했어요.", "busy off"]
+    assert "acting" in [e["type"] for e in seen]
+    assert a.sessions[0].sent[0].startswith("화면 봐줘") and "read aloud" in a.sessions[0].sent[0]
+    ears.hear({"event": "level", "value": 0.4})
+    ears.hear({"event": "hangup", "why": "quiet"})
+    assert [e["type"] for e in a.next_events(0.1)] == ["level", "live", "note"]
+    ears.hear({"event": "level", "value": 0.4})
+    assert a.next_events(0.05) == []
+
+
+def test_talking_over_an_answer_starts_the_new_request(make):
+    a = make([TextDelta("긴 이야기를 해 드릴게요"), "wait"], [TextDelta("네."), TurnEnd(True)])
+    a.live_talk(True)
+    a.ears[0].hear({"event": "heard", "text": "이야기 해줘"})
+    end = time.time() + 5
+    while not a.sessions[0].sent and time.time() < end:
+        time.sleep(0.01)
+    time.sleep(0.05)
+    a.ears[0].hear({"event": "heard", "text": "아니 날씨 알려줘"})
+    seen = until_ended(a, 2)
+    assert [e["problem"] for e in seen if e["type"] == "ended"] == ["", ""]
+    assert a.sessions[0].sent[1].startswith("아니 날씨 알려줘")
+
+
+def test_no_microphone_ends_the_talk(make):
+    a = make()
+    a.live_talk(True)
+    a.ears[0].hear({"event": "error", "message": "microphone: none"})
+    assert [e["type"] for e in a.next_events(0.1)][-2:] == ["live", "note"] and not a._talking

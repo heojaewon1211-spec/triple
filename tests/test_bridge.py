@@ -290,3 +290,64 @@ def test_the_bridge_still_hears_when_the_screen_cannot_be_read(monkeypatch, caps
     assert br.run(Config(live_partial_ms=0)) == 0
     events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert {"event": "ready"} in events
+
+
+# the live talk in Triple's own window ------------------------------------------------------------------
+def test_in_a_talk_no_name_is_needed(tmp_path):
+    from triple.runtime import write_mode
+
+    write_mode("drive", tmp_path / "r.json")
+    b, out, speech, listener, clock = bridge("오늘 할 일 알려줘", tmp_path / "r.json")
+    b.command("talk on")
+    assert listener.running
+    clock.t += 100
+    b.on_utterance(b"\0" * 320)
+    assert heard(out) == ["오늘 할 일 알려줘"]
+    b.command("talk off")
+    b.on_utterance(b"\0" * 320)
+    assert len(heard(out)) == 1 and not listener.running
+
+
+def test_while_triple_acts_a_talk_needs_the_name_again(tmp_path):
+    from triple.runtime import write_mode
+
+    write_mode("drive", tmp_path / "r.json")
+    b, out, *_ = bridge("아까 그 드라마 봤어", tmp_path / "r.json")
+    b.command("talk on")
+    b.command("busy on")
+    assert not b.uncalled_counts_now()
+    b.on_utterance(b"\0" * 320)
+    assert heard(out) == []
+    b.transcriber.text = "멈춰"
+    b.on_utterance(b"\0" * 320)
+    assert {"event": "stop"} in out
+
+
+def test_a_talk_ends_by_word_and_by_silence():
+    from triple.bridge import TALK_QUIET_SECONDS, hangs_up
+
+    b, out, speech, listener, clock = bridge("대화 끝")
+    b.command("talk on")
+    b.on_utterance(b"\0" * 320)
+    assert out[-1] == {"event": "hangup", "why": "said"} and not b.talking and not listener.running
+    b.command("talk on")
+    speech.busy = True
+    b.beat(0.5)
+    assert out[-2:] == [{"event": "speaking", "on": True}, {"event": "level", "value": 0.5}]
+    speech.busy = False
+    clock.t += TALK_QUIET_SECONDS + 1
+    b.beat(0.0)
+    assert out[-1] == {"event": "hangup", "why": "quiet"} and not listener.running
+    assert all(map(hangs_up, ("대화 끝", "라이브 꺼줘", "이제 대화 종료해줘.", "라이브 모드 끝낼게")))
+    assert not any(map(hangs_up, ("대화 내용 요약해줘", "끝", "방송 라이브 켜줘", "라이브 방송 찾아줘")))
+
+
+def test_listening_for_the_name_goes_on_after_a_talk():
+    b, out, speech, listener, clock = bridge()
+    b.command("live on")
+    b.command("talk on")
+    b.command("talk pause")
+    assert not listener.running and b.talking
+    b.command("talk resume")
+    b.command("talk off")
+    assert listener.running
