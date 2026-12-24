@@ -194,7 +194,7 @@ class Scripted:
         yield from words("오늘 구운 빵,\n아침 7시에 만나요", 500, 340, 5)
         self.t.status("버튼과 그림 넣는 중")
         yield from box("r", "#ffec99", 500, 500, 680, 555)
-        yield from words("예약하기", 550, 528)
+        yield from words("예약하기", 527, 528)
         yield from box("o", "#ffc9c9", 1050, 305, 1330, 545)
         for i, x in enumerate((500, 780, 1060)):
             yield from box("r", "#a5d8ff" if i == 0 else None, x, 610, x + 250, 720)
@@ -295,9 +295,11 @@ def desktop() -> None:
         winreg.SetValueEx(key, "iPointSize", 0, winreg.REG_DWORD, 260)
         winreg.SetValueEx(key, "lfFaceName", 0, winreg.REG_SZ, "Malgun Gothic")
     subprocess.Popen([sys.executable, "-c", BACKDROP])
-    dialog = user32.FindWindowW("#32770", "System Properties")  # the runner's own note about its paging file
-    if dialog:
-        user32.PostMessageW(dialog, 0x10, 0, 0)
+    for name in ("System Properties", "Performance Options", "Virtual Memory", "System Properties"):  # the runner's own
+        dialog = user32.FindWindowW("#32770", name)
+        if dialog:
+            user32.PostMessageW(dialog, 0x10, 0, 0)
+            time.sleep(0.3)
     downloads = Path.home() / "Downloads"
     downloads.mkdir(exist_ok=True)
     for f in FILES:
