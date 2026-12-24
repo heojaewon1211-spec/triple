@@ -4,8 +4,10 @@
 
 Less waiting:
 
+- **More everyday words are done at once, without Claude**: "소리 좀 줄여줘", "새 탭 하나 열어줘", "페이지 맨 아래로 내려줘",
+  "저장해줘", "다음 곡 틀어줘"; words like 좀, 하나, 지금 no longer send a simple command to Claude.
 - **자동** (the new default beside the mode): one short everyday command goes to Haiku, everything else to Opus, in the same
-  talk. When two steps of an easy one fail, Opus takes over. Sending, paying, deleting and posting are never "easy".
+  talk. Six requests in a row took 19-22 s instead of 30 s (preview). When two steps of an easy one fail, Opus takes over. Sending, paying, deleting and posting are never "easy".
 - A request about the screen ("이 버튼 눌러줘") takes the screen along, so Claude acts at once instead of looking first:
   the first click after 1.3-1.8 s instead of 2.5-3.4 s (the real Claude in the preview on Linux, a page with three buttons).
 - Claude no longer takes a turn at the end of each task to write it into the history: Triple does. The same request with both

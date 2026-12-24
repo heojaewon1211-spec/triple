@@ -32,9 +32,9 @@ _ON_THE_SCREEN = re.compile(r"화면|여기|이거|이걸|눌러|클릭|버튼|�
 
 
 def is_one_easy_thing(text: str) -> bool:
-    """One short everyday command: a small, quick model does it as well (measured on twelve: the same tools)."""
+    """One short everyday command that names its thing: a small, quick model does it as well (tried on twelve)."""
     text = text.strip().rstrip(".!~ ")
-    return len(text) <= 30 and bool(_ONE_THING.search(text)) and not _CAREFUL.search(text) and not _JOINED.search(text)
+    return " " in text and len(text) <= 30 and bool(_ONE_THING.search(text)) and not _CAREFUL.search(text) and not _JOINED.search(text)
 
 
 def wants_the_screen(text: str) -> bool:

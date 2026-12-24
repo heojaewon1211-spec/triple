@@ -38,12 +38,25 @@ _COMMANDS: dict[str, tuple[str, dict, str]] = {
     "볼륨내려": ("key", {"keys": "audiovolumedown", "repeat": 5}, "소리 작게"),
     "음소거": ("key", {"keys": "audiomute"}, "음소거"), "소리꺼": ("key", {"keys": "audiomute"}, "음소거"),
     "엔터": ("key", {"keys": "Return"}, "엔터"), "엔터쳐": ("key", {"keys": "Return"}, "엔터"),
+    "저장": ("key", {"keys": "ctrl+s"}, "저장"), "일시정지": ("key", {"keys": "playpause"}, "재생/일시정지"),
+    "다음곡": ("key", {"keys": "nexttrack"}, "다음 곡"), "이전곡": ("key", {"keys": "prevtrack"}, "이전 곡"),
 }
+for _same, _words in {  # other everyday words for the same
+        "새탭": "새탭열어 새탭만들어 새탭띄워", "맨아래로": "맨아래로내려 맨아래로가 끝까지내려", "맨위로": "맨위로올려 맨위로가",
+        "소리키워": "소리올려 소리높여 소리크게 볼륨키워 볼륨높여 볼륨크게", "뒤로": "뒤로가기 이전페이지로 이전페이지로가",
+        "소리줄여": "소리내려 소리낮춰 소리작게 볼륨줄여 볼륨낮춰 볼륨작게", "다음탭": "다음탭으로 다음탭으로가",
+        "이전탭": "이전탭으로 이전탭으로가", "다음곡": "다음노래 다음곡틀어 다음노래틀어", "이전곡": "이전노래 이전곡틀어 이전노래틀어",
+        "화면캡처": "캡처 캡쳐", "창최대화": "창크게", "전체선택": "모두선택", "음소거": "소리음소거"}.items():
+    _COMMANDS.update(dict.fromkeys(_words.split(), _COMMANDS[_same]))
+_FILLER = {"좀", "조금", "하나", "지금", "한번", "빨리", "페이지", "페이지를", "이", "여기서"}  # words that change nothing
 
 
 def match_instant(text: str) -> tuple[str, dict, str] | None:
     """(action, params, label) for a whole simple command, else None."""
     plain = re.sub(r"[\s.,!?~。…]+", "", text)
+    if plain not in _COMMANDS:
+        words = [w for w in text.replace("한 번", " ").split() if w not in _FILLER]
+        plain = re.sub(r"[\s.,!?~。…]+", "", " ".join(re.sub(r"(?<=\S)[을를]$", "", w) for w in words))
     if plain in _COMMANDS:
         return _COMMANDS[plain]
     for ending in _ENDINGS:

@@ -143,7 +143,7 @@ def test_no_blank_for_a_word_that_is_used_elsewhere_too():
 
 
 @pytest.mark.parametrize("text, easy", [
-    ("새 탭 하나 열어줘", True), ("소리 좀 줄여줘", True), ("저장해줘", True), ("메일 보내줘", False), ("파일 다 지워줘", False),
+    ("새 탭 하나 열어줘", True), ("소리 좀 줄여줘", True), ("저장해줘", False), ("메일 보내줘", False), ("파일 다 지워줘", False),
     ("크롬 열고 날씨 검색해줘", False), ("지난달 매출 분석해줘", False), ("인스타에 사진 올려줘", False), ("왜 안 돼?", False)])
 def test_what_is_one_easy_thing(text, easy):
     assert is_one_easy_thing(text) is easy
