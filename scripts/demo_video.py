@@ -61,7 +61,6 @@ class Scripted:
             time.sleep(0.05)
 
     def send(self, text):
-        self.done.clear()
         at(f"request: {text}")
         time.sleep(0.7)
         if "장보기" in text:
@@ -73,6 +72,7 @@ class Scripted:
             self.t.status("장보기 목록 적는 중")
             for line in ("장보기 목록", "우유 2개", "달걀 한 판", "사과 5개", "식빵"):
                 yield from self._do("type_text", text=line + "\n")
+                time.sleep(0.35)
             time.sleep(1.2)
             yield from self._say("메모장에 **장보기 목록 4가지**를 적었어요.")
         elif "정리" in text:
@@ -161,30 +161,46 @@ def set_size() -> None:
     print("display:", win32api.ChangeDisplaySettings(mode, 0))
 
 
+BACKDROP = """
+import ctypes, tkinter as tk
+ctypes.windll.shcore.SetProcessDpiAwareness(2)
+r = tk.Tk(); w, h = r.winfo_screenwidth(), r.winfo_screenheight()
+r.overrideredirect(True); r.geometry(f"{w}x{h}+0+0")
+c = tk.Canvas(r, width=w, height=h, highlightthickness=0); c.pack()
+a, b = (224, 236, 233), (150, 190, 184)
+for y in range(h):
+    c.create_line(0, y, w, y, fill="#%02x%02x%02x" % tuple(round(p + (q - p) * y / h) for p, q in zip(a, b)))
+r.update(); u = ctypes.windll.user32; top = u.GetAncestor(r.winfo_id(), 2)
+u.SetWindowLongW(top, -20, u.GetWindowLongW(top, -20) | 0x08000000)
+u.SetWindowPos(top, ctypes.c_void_p(1), 0, 0, 0, 0, 0x13)
+r.after(230000, r.destroy); r.mainloop()
+"""
+
+
 def desktop() -> None:
-    from PIL import Image
+    import winreg
 
     w, h = user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
     print("screen", w, h, flush=True)
-    path = Path(os.environ.get("PUBLIC", "C:\\Users\\Public")) / "triple-wall.jpg"
-    top, low = (222, 234, 232), (160, 194, 189)
-    img = Image.new("RGB", (w, h))
-    for y in range(h):
-        img.paste(tuple(round(a + (b - a) * y / h) for a, b in zip(top, low)), (0, y, w, y + 1))
-    img.save(path, quality=95)
-    subprocess.run(["reg", "add", r"HKCU\\Control Panel\\Desktop", "/v", "WallpaperStyle", "/d", "10", "/f"])
-    user32.SetSysColors(1, ctypes.byref(ctypes.c_int(1)), ctypes.byref(wintypes.DWORD(0xCAD2C0)))
-    print("wallpaper", user32.SystemParametersInfoW(20, 0, str(path), 3), flush=True)
-    time.sleep(2)
     shell = user32.FindWindowW("Progman", None)
     view = user32.FindWindowExW(shell, 0, "SHELLDLL_DefView", None)
     if view:
         user32.ShowWindow(view, 0)  # the icons
     subprocess.run(["powershell", "-NoProfile", "-Command", "(New-Object -ComObject Shell.Application).MinimizeAll()"])
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Notepad") as key:  # letters big enough for a film
+        winreg.SetValueEx(key, "iPointSize", 0, winreg.REG_DWORD, 260)
+        winreg.SetValueEx(key, "lfFaceName", 0, winreg.REG_SZ, "Malgun Gothic")
+    subprocess.Popen([sys.executable, "-c", BACKDROP])
+    dialog = user32.FindWindowW("#32770", "System Properties")  # the runner's own note about its paging file
+    if dialog:
+        user32.PostMessageW(dialog, 0x10, 0, 0)
     downloads = Path.home() / "Downloads"
     downloads.mkdir(exist_ok=True)
     for f in FILES:
         (downloads / f).write_bytes(b"demo")
+    subprocess.Popen(["explorer.exe", str(downloads)])
+    time.sleep(9)
+    user32.ShowWindow(user32.FindWindowW("CabinetWClass", None), 6)
 
 
 def front(x: int, y: int, w: int, h: int) -> None:
@@ -218,6 +234,7 @@ def film(tools, claude, page, app, window, leave) -> None:
         time.sleep(2.5)
 
         def ask(text: str, during=None) -> None:
+            claude.done.clear()
             hand.press("#text")
             at("typing")
             hand.type(text)
@@ -243,9 +260,11 @@ def film(tools, claude, page, app, window, leave) -> None:
 
         ask("메모장에 장보기 목록 적어줘")
         subprocess.run(["taskkill", "/im", "notepad.exe", "/f"], capture_output=True)
-        subprocess.Popen(["explorer.exe", str(Path.home() / "Downloads")])
-        time.sleep(3)
-        front(230, 120, 1100, 620)
+        folder = user32.FindWindowW("CabinetWClass", None)
+        user32.ShowWindow(folder, 9)
+        user32.SetForegroundWindow(folder)
+        time.sleep(0.4)
+        user32.SetWindowPos(folder, 0, 230, 120, 1100, 620, 0x40)
         time.sleep(0.8)
         hand.press("#b-big")
         time.sleep(1)
