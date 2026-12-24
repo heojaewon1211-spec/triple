@@ -36,7 +36,7 @@
   <header>
     <span class="small-only brand"><svg class="mark"><use href="#mark"/></svg>Triple</span>
     <label class="pick"><i id="dot"></i><select id="mode" aria-label="조작 방식"><option value="live">실제 조작</option><option value="dry">미리보기</option></select></label>
-    <label class="pick quiet"><select id="model" aria-label="Claude 모델"><option value="opus">Opus</option><option value="sonnet">Sonnet</option><option value="haiku">Haiku</option></select></label>
+    <label class="pick quiet"><select id="model" aria-label="Claude 모델"><option value="auto">자동</option><option value="opus">Opus</option><option value="sonnet">Sonnet</option><option value="haiku">Haiku</option></select></label>
     <button class="round small-only" id="b-big" title="크게 보기" aria-label="크게 보기"><svg><use href="#big"/></svg></button>
   </header>
   <section id="chat">
@@ -44,6 +44,7 @@
     <h1 id="hello">무엇을 해드릴까요?</h1>
     <div id="talk" role="log" aria-live="polite"></div>
     <form id="ask">
+      <div id="quote" hidden><span></span><button type="button" title="선택한 글 빼기" aria-label="선택한 글 빼기"><svg><use href="#x"/></svg></button></div>
       <div id="shots" hidden></div>
       <button type="button" class="round" id="b-add" title="사진 넣기" aria-label="사진 넣기"><svg><use href="#new"/></svg></button>
       <input type="file" id="file" accept="image/*" multiple hidden>

@@ -42,7 +42,7 @@ class Pretend:
         self.asked = 0
         self.at_work, self.go_on = threading.Event(), threading.Event()
 
-    def send(self, text):
+    def send(self, text, images=None):
         self.asked += 1
         yield TextDelta("메모장을 볼게요.")
         yield ToolUse("mcp__triple__screenshot", {})
@@ -50,6 +50,8 @@ class Pretend:
         self.go_on.wait(20)
         yield TextDelta("**다 했어요.**")
         yield TurnEnd(True)
+
+    def use_model(self, model): ...
 
     def interrupt(self):
         self.go_on.set()
@@ -102,7 +104,53 @@ def without_claude(js, app, claude, h, window) -> None:
     for key, up in ((0x11, 0), (0x12, 0), (0x54, 0), (0x54, 2), (0x12, 2), (0x11, 2)):
         user32.keybd_event(key, 0, up, 0)
     row("ctrl+alt+t brings it up", until(lambda: not user32.IsIconic(h) and user32.GetForegroundWindow() == h, 5))
+    row("with the text that was marked", until(lambda: "우유 계란" in (js("$('#quote span').textContent") or ""), 3),
+        js("$('#quote span').textContent"))
+    js("setQuote(''); 0")
+    again(js, app, claude, window)
     app.set_mode(False)
+
+
+def again(js, app, claude, window) -> None:
+    """1.5.3: the same sentence with another word, taking it back, on a schedule, and the picture for Claude."""
+    from triple.hands import blanks_in
+    from triple.learn import Skills
+    from triple.schedule import Schedules
+    from triple.uia import make_uia
+
+    said = "장보기에 우유 적어줘"
+    steps, blanks = blanks_in(said, [
+        {"action": "tool", "tool": "open_app", "given": {"name": "메모장"}},
+        {"action": "tool", "tool": "press_key", "given": {"keys": "ctrl+End"}},
+        {"action": "tool", "tool": "type_text", "given": {"text": "우유"}}])
+    Skills().save(said, steps, said=said, blanks=blanks)
+    before, uia = claude.asked, make_uia()
+    window.expand()
+    time.sleep(0.5)
+    t = time.perf_counter()
+    js("$('#text').value = '장보기에 두부 적어줘'; $('#ask').requestSubmit(); 0")
+    until(lambda: app._running, 3)
+    done = until(lambda: app._running is None, 20)
+    ms = (time.perf_counter() - t) * 1000
+    time.sleep(0.6)
+    there = uia.text_before_caret(2)
+    row("the same task with another word, without Claude", done and claude.asked == before and there == "두부",
+        f"{ms:.0f} ms; typed {there!r}")
+    offered = until(lambda: js("[...document.querySelectorAll('.after button')].some(b => b.textContent === '되돌리기')"), 3)
+    js("[...document.querySelectorAll('.after button')].find(b => b.textContent === '되돌리기')?.click(); 0")
+    back = until(lambda: "되돌렸어요" in (js("document.body.innerText") or ""), 8)
+    time.sleep(0.6)
+    there = uia.text_before_caret(2)
+    row("taken back with one button", offered and back and there != "두부", f"now {there!r}")
+    t = time.perf_counter()
+    picture = app._hands.look()
+    row("the screen for Claude's first look", picture[:2] == b"\xff\xd8",
+        f"{(time.perf_counter() - t) * 1000:.0f} ms, {len(picture) // 1024} KB")
+    sid = Schedules().add("매일 9시", "메모장 열어줘", live=True)
+    r = subprocess.run([sys.executable, "-m", "triple", "scheduled", str(sid)], timeout=90, capture_output=True)
+    said = (r.stdout + r.stderr).decode("utf-8", "replace")
+    row("a schedule without Claude", r.returncode == 0 and "done without Claude" in said, said[-300:])
+    Schedules().remove(sid)
 
 
 def drive(shots: Path, claude: Pretend, page, app, window, leave) -> None:

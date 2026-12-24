@@ -221,3 +221,49 @@ def test_two_processes_adding_at_once_lose_nothing(tmp_path):
     from triple.memory import Memory
 
     assert len(Memory(path).facts()) == 75
+
+
+# a task the user kept runs without Claude (1.5.3) ------------------------------------------------------------
+class _Hands:
+    def __init__(self, done, known=True):
+        self.done, self.known, self.closed = done, known, False
+
+    def knows(self, text, goes_on):
+        return self.known
+
+    def do(self, text):
+        if isinstance(self.done, Exception):
+            raise self.done
+        return self.done
+
+    def close(self):
+        self.closed = True
+
+
+def _run(tmp_path, hands, live=True, home=None):
+    store, told, session = Schedules(tmp_path / "s.json"), [], FakeSession("Claude가 했어요.")
+    sid = store.add("매일 9시", "보고서 열어줘", live=live, now=NOW)
+    result = run_scheduled(sid, store=store, session_factory=lambda i, w: session, notify=told.append,
+                           home=home or tmp_path, hands_factory=lambda: hands)
+    return result, told, session
+
+
+def test_a_kept_task_on_a_schedule_needs_no_claude(tmp_path):
+    hands = _Hands("배운 작업: 보고서 열어줘")
+    result, told, session = _run(tmp_path, hands)
+    assert result == hands.done and told == ["보고서 열어줘: 했어요."] and session.sent == [] and hands.closed
+
+
+def test_claude_takes_over_what_could_not_be_done_at_once(tmp_path):
+    from triple.reflex import Handoff
+
+    assert _run(tmp_path, _Hands(Handoff("rest: step 2")))[2].sent == ["rest: step 2"]
+    for hands, live in ((_Hands("x", known=False), True), (_Hands("x"), False)):
+        result, _, session = _run(tmp_path, hands, live)
+        assert session.sent == ["보고서 열어줘"] and result == "Claude가 했어요."
+    assert "look at the screen first" in _run(tmp_path, _Hands(RuntimeError("x")))[2].sent[0]
+
+
+def test_what_the_user_stopped_is_not_gone_on_with(tmp_path):
+    result, told, session = _run(tmp_path, _Hands("메모장 열기: 멈췄어요"))
+    assert session.sent == [] and told == ["보고서 열어줘: 멈췄어요."]

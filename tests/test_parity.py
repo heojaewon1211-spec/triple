@@ -204,3 +204,12 @@ def test_cursor_flight_matches_the_mouse_speed():
     assert flight_frames(0.0) == 3          # instant mouse: the dots still show where, briefly
     assert flight_frames(0.12) <= 7          # fast: lands with the real mouse
     assert flight_frames(0.7) > flight_frames(0.3) > flight_frames(0.12)
+
+
+def test_everyday_words_around_a_simple_command():
+    for said, keys in (("소리 좀 줄여줘", "audiovolumedown"), ("새 탭 하나 열어줘", "ctrl+t"), ("페이지 맨 아래로 내려줘", "ctrl+End"),
+                       ("지금 볼륨을 조금 높여줘", "audiovolumeup"), ("저장해줘", "ctrl+s"), ("이 탭 닫아줘", "ctrl+w"),
+                       ("다음 곡 틀어줘", "nexttrack")):
+        assert match_instant(said)[1]["keys"] == keys, said
+    for said in ("이 표를 저장하고 닫아줘", "소리 파일 하나 열어줘", "저장 폴더 열어줘", "탭 하나 닫고 저장해줘", "하나", "이 사진 확대 인쇄해줘"):
+        assert match_instant(said) is None, said

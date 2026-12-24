@@ -2,7 +2,7 @@
 
 import pytest
 
-from triple.hands import Hands, NoCards, steps_to_keep
+from triple.hands import Hands, NoCards, blanks_in, is_one_easy_thing, plain_words, steps_to_keep, words_for
 from triple.learn import Skills, replay
 from triple.reflex import Handoff, Reflex
 
@@ -107,3 +107,47 @@ def test_a_tools_answer_is_read_as_claude_code_sends_it():
         assert isinstance(done, ToolDone) and (done.id, done.ok, done.text) == ("t1", True, "No program called")
     assert parse_events(line("x", is_error=True))[0].ok is False
     assert parse_events('{"type": "user", "message": {"content": "words"}}') == []
+
+
+# the same sentence with other words (1.5.3) --------------------------------------------------------------------
+MILK = [{"action": "tool", "tool": "open_app", "given": {"name": "메모장"}},
+        {"action": "tool", "tool": "type_text", "given": {"text": "우유\n"}}]
+
+
+def test_the_typed_word_may_be_another_one(tmp_path):
+    said = "메모장에 우유를 적어줘"
+    steps, blanks = blanks_in(said, MILK)
+    assert blanks == {"쓸 말": "우유"} and steps[1]["given"]["text"] == "{쓸 말}\n" and MILK[1]["given"]["text"] == "우유\n"
+    store = Skills(tmp_path / "s.json")
+    store.save(said, steps, said=said, blanks=blanks)
+    d = Direct()
+    h = Hands(Reflex(d, (0, 0), skills=lambda: store), NoCards())
+    assert h.knows("메모장에 계란 두 판을 적어줘", goes_on=True) and h.knows(said, goes_on=True)
+    h.do("메모장에 계란을 적어줘.")
+    assert d.did == [("run_skill", said, 1, {"쓸 말": "계란"})]
+    from triple.learn import fill
+    assert fill(store.get(said), {"쓸 말": "계란"})[1]["given"]["text"] == "계란\n"
+
+
+@pytest.mark.parametrize("text", [
+    "메모장에 계란을 지워줘", "일기장에 계란을 적어줘", "메모장에 생일 축하 편지를 적어줘", "메모장에 계란을 적고 저장하고 메일을 적어줘",
+    "메모장에 아까 그거를 적어줘", "메모장에 비밀번호 hunter2를 적어줘", "메모장에 를 적어줘"])
+def test_other_sentences_are_claudes(text):
+    assert words_for("메모장에 우유를 적어줘", {"쓸 말": "우유"}, text) is None
+
+
+def test_no_blank_for_a_word_that_is_used_elsewhere_too():
+    twice = [*MILK, {"action": "tool", "tool": "press_element", "given": {"text": "우유"}}]
+    assert blanks_in("메모장에 우유 적어줘", twice)[1] == {}
+    assert blanks_in("메모장에 장볼 것 적어줘", MILK)[1] == {}  # Claude chose the words
+
+
+@pytest.mark.parametrize("text, easy", [
+    ("새 탭 하나 열어줘", True), ("소리 좀 줄여줘", True), ("저장해줘", False), ("메일 보내줘", False), ("파일 다 지워줘", False),
+    ("크롬 열고 날씨 검색해줘", False), ("지난달 매출 분석해줘", False), ("인스타에 사진 올려줘", False), ("왜 안 돼?", False)])
+def test_what_is_one_easy_thing(text, easy):
+    assert is_one_easy_thing(text) is easy
+
+
+def test_the_pages_own_words():
+    assert plain_words('배운 일 "보고" 해줘') == "보고 해줘" and plain_words("보고 해줘") == "보고 해줘"

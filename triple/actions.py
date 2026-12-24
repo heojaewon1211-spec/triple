@@ -27,6 +27,9 @@ _SPECIAL_KEYS = {
     "audiovolumeup": "media_volume_up", "xf86audioraisevolume": "media_volume_up",
     "audiovolumedown": "media_volume_down", "xf86audiolowervolume": "media_volume_down",
     "audiomute": "media_volume_mute", "xf86audiomute": "media_volume_mute",
+    "volumeup": "media_volume_up", "volume_up": "media_volume_up", "volumedown": "media_volume_down",
+    "volume_down": "media_volume_down", "volumemute": "media_volume_mute", "volume_mute": "media_volume_mute",
+    "playpause": "media_play_pause", "nexttrack": "media_next", "prevtrack": "media_previous",
 }
 for _n in range(1, 21):
     _SPECIAL_KEYS[f"f{_n}"] = f"f{_n}"

@@ -72,6 +72,12 @@ header { display: flex; align-items: center; gap: 6px; height: 56px; padding: 0 
 #shots button { position: relative; padding: 0; line-height: 0; }
 #shots img { width: 64px; height: 64px; object-fit: cover; border-radius: 12px; border: 1px solid var(--line); }
 #shots svg { position: absolute; right: 3px; top: 3px; width: 18px; height: 18px; padding: 3px; border-radius: 18px; background: var(--ink); color: var(--bg); stroke-width: 3; }
+#quote { flex-basis: 100%; display: flex; align-items: flex-start; gap: 8px; margin: 2px 4px; padding: 8px 8px 8px 12px; border-radius: 14px; background: var(--soft); color: var(--mut); font-size: 14px; }
+#quote span, .me .quoted { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+#quote span { flex: 1; min-width: 0; white-space: pre-line; }
+#quote svg { width: 16px; height: 16px; display: block; }
+#ideas button { max-width: 280px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.triple .after { margin-top: 12px; }
 .me small { display: block; color: var(--mut); font-size: 13px; }
 .triple .keep { color: var(--mut); font-size: 14px; padding: 4px 13px; }
 .btn.main { background: var(--ink); color: var(--bg); border-color: var(--ink); font-weight: 600; }

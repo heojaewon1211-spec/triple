@@ -59,20 +59,36 @@ class Reflex:
         self.direct, self.center = direct, center
         self._skills = skills
 
+    def _kept(self, piece: str) -> tuple[str, dict] | None:
+        """A task kept from Claude (triple.hands) that these words start, and what stands in its blanks now."""
+        from .hands import words_for
+
+        try:
+            known = [s for s in self._all_skills() if s.get("said")]
+        except Exception:  # noqa: BLE001
+            return None
+        for s in reversed(known):  # the newest first
+            if s.get("blanks"):
+                values = words_for(s["said"], s["blanks"], piece)
+                if values is not None:
+                    return s["name"], values
+            elif _squash(s["said"]) == _squash(piece):
+                return s["name"], {}
+        return None
+
+    def _all_skills(self) -> list[dict]:
+        if self._skills is None:
+            from .learn import Skills
+
+            self._skills = Skills
+        return self._skills().all()
+
     def _skill_named(self, piece: str) -> str | None:
         try:
-            if self._skills is None:
-                from .learn import Skills
-
-                self._skills = Skills
-            known = [s for s in self._skills().all() if not s.get("blanks")]  # a blank: Claude asks
-            names = [s["name"] for s in known]
+            names = [s["name"] for s in self._all_skills() if not s.get("blanks")]  # a blank: Claude asks
         except Exception:  # noqa: BLE001 - nothing learned that can be read
             return None
         said = _squash(piece)
-        whole = [s["name"] for s in known if s.get("said") and _squash(s["said"]) == said]
-        if whole:
-            return whole[-1]
         bare = _SKILL.sub("", said)
         hits = [n for n in names if _squash(n) in (said, bare)]
         return hits[0] if len(hits) == 1 and bare != said else None
@@ -80,6 +96,10 @@ class Reflex:
     def _one(self, piece: str) -> tuple[str, Callable[[], str]] | None:
         """(what the user sees, the action) for one piece, else None."""
         d = self.direct
+        kept = self._kept(piece)
+        if kept is not None:
+            name, values = kept
+            return f"배운 작업: {name}", lambda: d.run_skill(name, 1, values) if values else d.run_skill(name)
         skill = self._skill_named(piece)  # the user's own names first
         if skill is not None:
             return f"배운 작업: {skill}", lambda: d.run_skill(skill)
@@ -120,7 +140,8 @@ class Reflex:
     def plan(self, text: str) -> list[tuple[str, Callable[[], str]]] | None:
         """Every piece of the sentence, or None when any of it is not a simple command."""
         sentence = text.strip().strip(".!?~ ")
-        if not _JOIN.search(sentence) or _WHOLE_QUOTE.match(sentence) or self._skill_named(sentence):
+        if not _JOIN.search(sentence) or _WHOLE_QUOTE.match(sentence) or self._skill_named(sentence) \
+                or self._kept(sentence):
             whole = self._one(sentence)
             return [whole] if whole is not None else None
         pieces, rest = [], sentence

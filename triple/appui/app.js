@@ -75,20 +75,29 @@ function addText (text) {
 }
 function keepButton () { // the same words the next time: done at once, without Claude
   const b = el('button', { className: 'btn keep', textContent: '다음부터 바로 하기', title: '같은 말을 하면 Claude를 기다리지 않고 바로 해요' })
-  b.onclick = safely(async () => { await call('keep_task'); b.remove(); note('기억했어요. 같은 말을 하면 바로 할게요. 지우려면 배운 일에서 지워요.') })
+  b.onclick = safely(async () => {
+    const k = await call('keep_task'); b.remove(); mine()
+    note(k.words.length ? `기억했어요. "${k.words[0]}" 자리에 다른 말을 넣어도 바로 할게요.` : '기억했어요. 같은 말을 하면 바로 할게요.')
+  })
+  return b
+}
+function undoButton () {
+  const b = el('button', { className: 'btn keep', textContent: '되돌리기' })
+  b.onclick = safely(async () => { b.disabled = true; try { const said = await call('undo_task'); if (said) note(said) } finally { b.remove() } })
   return b
 }
 function newAnswer () { answer = el('div', { className: 'triple' }); words = null; talk.append(answer) }
-function addMe (text, pictures) {
+function addMe (text, pictures, quoted) {
   const e = el('div', { className: 'me', textContent: text })
   if (pictures) e.prepend(el('small', { textContent: `사진 ${pictures}장` }))
+  if (quoted) e.prepend(el('small', { className: 'quoted', textContent: quoted }))
   talk.append(e)
 }
 function show (chat) {
   page(null); open = chat ? chat.id : null
   talk.replaceChildren(); answer = words = null
   for (const m of chat ? chat.messages : []) {
-    if (m.role === 'user') { addMe(m.text, m.pictures); continue }
+    if (m.role === 'user') { addMe(m.text, m.pictures, m.quote); continue }
     newAnswer()
     for (const p of m.parts) p.step ? addStep(p.step, false) : (words = null, addText(p.text || ''))
     if (m.problem) answer.append(el('div', { className: 'problem', textContent: m.problem }))
@@ -155,15 +164,22 @@ document.addEventListener('drop', (e) => { e.preventDefault(); safely(addPicture
 $('#b-add').onclick = () => $('#file').click()
 $('#file').onchange = (e) => { safely(addPictures)([...e.target.files]); e.target.value = '' }
 
+let quote = '' // the text marked in the program before, brought by the shortcut
+function setQuote (q) {
+  quote = q || ''; $('#quote').hidden = !quote
+  $('#quote span').textContent = quote; buttons()
+}
+$('#quote button').onclick = () => { setQuote(''); text.focus() }
+
 async function send (what) {
   if (!what.trim() && shots.length) what = '이 사진을 봐줘.'
   if (!what.trim()) return
-  const sent = shots; shots = []
+  const sent = shots, marked = quote; shots = []; setQuote('')
   text.value = ''; paintShots()
   try {
-    const r = await call('send', what, false, sent)
+    const r = await call('send', what, false, sent, marked)
     if (r.waiting) note('지금 하는 일이 끝나면 이어서 할게요.')
-  } catch (e) { text.value = what; shots = sent; paintShots() }
+  } catch (e) { text.value = what; shots = sent; setQuote(marked); paintShots() }
 }
 $('#ask').onsubmit = (e) => { e.preventDefault(); safely(() => busy && !text.value.trim() && !shots.length ? call('stop') : send(text.value))() }
 let readied = 0
@@ -175,7 +191,18 @@ text.oninput = () => { if (text.value.trim()) ready(); buttons() }
 text.onkeydown = (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); safely(send)(text.value) }
 }
-document.querySelectorAll('#ideas button').forEach((b) => { b.onclick = () => safely(send)(b.textContent) })
+const examples = [...document.querySelectorAll('#ideas button')]
+examples.forEach((b) => { b.onclick = () => safely(send)(b.textContent) })
+const startOf = (s) => s.said || `배운 일 "${s.name}" 해줘`
+function start (s) { // a task with a blank: the word that may be another one is marked, ready to be written over
+  if (!s.words.length || !s.said) return send(startOf(s))
+  text.value = s.said; buttons(); text.focus()
+  const at = s.said.indexOf(s.words[0]); text.setSelectionRange(at, at + s.words[0].length)
+}
+async function mine () { // the user's own tasks in place of the examples, the newest first
+  const own = (await call('skills')).slice(-6).reverse()
+  $('#ideas').replaceChildren(...(own.length ? own.map((s) => el('button', { textContent: s.name, title: s.name, onclick: () => safely(start)(s) })) : examples))
+}
 $('#b-new').onclick = safely(async () => { await call('new_chat'); show(null) })
 $('#b-big').onclick = safely(() => call('expand'))
 let hearing = false
@@ -218,12 +245,12 @@ function mode (live) { $('#mode').value = live ? 'live' : 'dry'; document.body.c
 // what happens ------------------------------------------------------------------------------------------------
 const on = {
   began (e) {
-    document.querySelectorAll('.keep').forEach((b) => b.remove())
+    document.querySelectorAll('.after').forEach((b) => b.remove())
     busy = e.chat; past(e.chats)
     if (e.here && !$('#page').hidden) page(null)
     if (e.here && open !== e.chat) { talk.replaceChildren(); open = e.chat }
     if (open === e.chat) {
-      document.body.classList.remove('empty'); addMe(e.text, e.pictures); newAnswer(); talk.scrollTop = talk.scrollHeight
+      document.body.classList.remove('empty'); addMe(e.text, e.pictures, e.quote); newAnswer(); talk.scrollTop = talk.scrollHeight
     }
     live.last = ''; $('#live-said').textContent = e.text; $('#live-answer').textContent = ''; paintLive()
     mark(); buttons()
@@ -241,7 +268,7 @@ const on = {
     if (e.chat === open && answer) {
       follow(() => {
         finishStep(); if (e.problem) answer.append(el('div', { className: 'problem', textContent: e.problem }))
-        if (e.keep) answer.append(keepButton())
+        if (e.keep || e.undo) answer.append(el('div', { className: 'btns after' }, ...(e.keep ? [keepButton()] : []), ...(e.undo ? [undoButton()] : [])))
       })
     }
     if (/log ?in|authentic|401|OAuth/i.test(e.problem || '')) safely(setup)()
@@ -249,7 +276,7 @@ const on = {
   },
   note (e) { note(e.text) },
   new () { show(null); safely(() => call('new_chat'))() },
-  write () { page(null); if (!live.on) text.focus() },
+  write (e) { page(null); if (live.on) return; if (e.quote) setQuote(e.quote); text.focus() },
   small () { talk.scrollTop = talk.scrollHeight },
   voice (e) {
     if (e.state !== 'starting' || live.state === 'starting') live.state = e.state
@@ -281,11 +308,11 @@ function row (title, about, ...right) { return el('div', { className: 'row' }, e
 function btn (label, fn, main) { return el('button', { className: 'btn' + (main ? ' main' : ''), textContent: label, type: 'button', onclick: safely(fn) }) }
 
 const pages = {
-  async schedules (rows) {
+  async schedules (rows, what) {
     rows = rows || await call('schedules')
     const when = el('input', { placeholder: '매일 9시' }), task = el('input', { placeholder: '메일 정리해줘' })
     when.setAttribute('aria-label', '언제'); task.setAttribute('aria-label', '할 일')
-    const live = el('input', { type: 'checkbox' })
+    const live = el('input', { type: 'checkbox', checked: !!what }); task.value = what || ''
     const form = el('form', { className: 'form' }, when, task, el('label', null, live, '실제로 하기'), el('button', { className: 'btn main', textContent: '예약하기' }))
     form.onsubmit = (e) => { e.preventDefault(); safely(async () => pages.schedules(await call('add_schedule', when.value, task.value, live.checked)))() }
     $('#page').replaceChildren(el('h1', { textContent: '예약' }),
@@ -296,9 +323,10 @@ const pages = {
   async skills (rows) {
     rows = rows || await call('skills')
     $('#page').replaceChildren(el('h1', { textContent: '배운 일' }),
-      el('p', { textContent: '한 번 보여주면 다음부터 Triple이 그대로 해요. 대화에서 "이거 배워줘"라고 하면 시작해요.' }),
-      ...(rows.length ? rows.map((r) => row(r.name, `${r.steps}단계`, btn('하기', () => { page(null); return send(`배운 일 "${r.name}" 해줘`) }, true),
-        btn('지우기', async () => { if (confirm(`"${r.name}"을(를) 지울까요?`)) await pages.skills(await call('forget_skill', r.name)) })))
+      el('p', { textContent: '한 번 보여주거나 "다음부터 바로 하기"를 누르면 여기에 남고, 다음부터 바로 해요. 보여주려면 대화에서 "이거 배워줘"라고 하세요.' }),
+      ...(rows.length ? rows.map((r) => row(r.name, `${r.steps}단계`, btn('하기', () => { page(null); return start(r) }, true),
+        btn('예약', async () => { await pages.schedules(null, startOf(r)); page('schedules') }),
+        btn('지우기', async () => { if (confirm(`"${r.name}"을(를) 지울까요?`)) { await pages.skills(await call('forget_skill', r.name)); mine() } })))
         : [el('p', { textContent: '아직 배운 일이 없어요.' })]))
   },
   async settings (data) {
@@ -346,7 +374,7 @@ async function setup () {
 async function begin () {
   const s = await call('start')
   mode(s.live); $('#model').value = s.model; busy = s.busy; past(s.chats); show(null)
-  events(); await setup()
+  events(); safely(mine)(); await setup()
 }
 if (window.pywebview && window.pywebview.api) safely(begin)()
 else window.addEventListener('pywebviewready', safely(begin), { once: true })
