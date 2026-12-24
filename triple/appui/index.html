@@ -44,6 +44,9 @@
     <h1 id="hello">무엇을 해드릴까요?</h1>
     <div id="talk" role="log" aria-live="polite"></div>
     <form id="ask">
+      <div id="shots" hidden></div>
+      <button type="button" class="round" id="b-add" title="사진 넣기" aria-label="사진 넣기"><svg><use href="#new"/></svg></button>
+      <input type="file" id="file" accept="image/*" multiple hidden>
       <textarea id="text" rows="1" placeholder="컴퓨터로 할 일을 적거나 말해 주세요" aria-label="할 일"></textarea>
       <button type="button" class="round" id="b-mic" title="말하기" aria-label="말하기"><svg><use href="#mic"/></svg></button>
       <button type="button" id="b-live" title="라이브: 말로 이어서 대화하기"><svg><use href="#wave"/></svg>라이브</button>

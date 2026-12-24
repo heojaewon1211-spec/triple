@@ -73,13 +73,22 @@ function addText (text) {
   if (!words) { words = el('div'); written = ''; finishStep(); answer.append(words) }
   written += text; words.replaceChildren(...markdown(written))
 }
+function keepButton () { // the same words the next time: done at once, without Claude
+  const b = el('button', { className: 'btn keep', textContent: '다음부터 바로 하기', title: '같은 말을 하면 Claude를 기다리지 않고 바로 해요' })
+  b.onclick = safely(async () => { await call('keep_task'); b.remove(); note('기억했어요. 같은 말을 하면 바로 할게요. 지우려면 배운 일에서 지워요.') })
+  return b
+}
 function newAnswer () { answer = el('div', { className: 'triple' }); words = null; talk.append(answer) }
-function addMe (text) { talk.append(el('div', { className: 'me', textContent: text })) }
+function addMe (text, pictures) {
+  const e = el('div', { className: 'me', textContent: text })
+  if (pictures) e.prepend(el('small', { textContent: `사진 ${pictures}장` }))
+  talk.append(e)
+}
 function show (chat) {
   page(null); open = chat ? chat.id : null
   talk.replaceChildren(); answer = words = null
   for (const m of chat ? chat.messages : []) {
-    if (m.role === 'user') { addMe(m.text); continue }
+    if (m.role === 'user') { addMe(m.text, m.pictures); continue }
     newAnswer()
     for (const p of m.parts) p.step ? addStep(p.step, false) : (words = null, addText(p.text || ''))
     if (m.problem) answer.append(el('div', { className: 'problem', textContent: m.problem }))
@@ -88,7 +97,7 @@ function show (chat) {
   if (chat && busy === open && !answer) newAnswer()
   talk.scrollTop = talk.scrollHeight
   mark(); buttons()
-  $('#text').focus()
+  $('#text').focus(); readied = 0
 }
 function mark () { document.querySelectorAll('.past').forEach((p) => p.classList.toggle('on', p.dataset.id === open && $('#page').hidden)) }
 function past (chats) {
@@ -109,24 +118,60 @@ function past (chats) {
 // asking ----------------------------------------------------------------------------------------------------
 const text = $('#text')
 function buttons () {
-  const stop = busy && !text.value.trim(), go = $('#b-go')
+  const none = !text.value.trim() && !shots.length, stop = busy && none, go = $('#b-go')
   go.querySelector('use').setAttribute('href', stop ? '#stop' : '#up')
   go.title = stop ? '멈추기' : '보내기'; go.setAttribute('aria-label', go.title)
-  go.disabled = !busy && !text.value.trim()
+  go.disabled = !busy && none
   text.style.height = 'auto'; text.style.height = Math.min(text.scrollHeight, 200) + 'px'
   text.placeholder = open ? '이어서 할 일 적기' : '컴퓨터로 할 일을 적거나 말해 주세요'
   $('#mode').disabled = $('#model').disabled = !!busy
 }
-async function send (what) {
-  if (!what.trim()) return
-  text.value = ''; buttons()
-  try {
-    const r = await call('send', what)
-    if (r.waiting) note('지금 하는 일이 끝나면 이어서 할게요.')
-  } catch (e) { text.value = what; buttons() }
+// pictures: pasted, dropped or picked; made small here, sent with the next message
+let shots = []
+function paintShots () {
+  $('#shots').hidden = !shots.length
+  $('#shots').replaceChildren(...shots.map((url, i) => {
+    const b = el('button', { type: 'button', title: '사진 빼기' }, el('img', { src: url, alt: '' }), icon('x'))
+    b.setAttribute('aria-label', '사진 빼기'); b.onclick = () => { shots.splice(i, 1); paintShots() }
+    return b
+  }))
+  buttons()
 }
-$('#ask').onsubmit = (e) => { e.preventDefault(); safely(() => busy && !text.value.trim() ? call('stop') : send(text.value))() }
-text.oninput = buttons
+async function addPictures (files) {
+  for (const f of [...files].filter((f) => f.type.startsWith('image/'))) {
+    if (shots.length >= 4) { note('사진은 한 번에 4장까지예요.'); break }
+    let bmp
+    try { bmp = await createImageBitmap(f) } catch (e) { note('열 수 없는 사진이에요.'); continue }
+    const s = Math.min(1, 1568 / Math.max(bmp.width, bmp.height))
+    const c = el('canvas', { width: Math.max(1, Math.round(bmp.width * s)), height: Math.max(1, Math.round(bmp.height * s)) })
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(bmp, 0, 0, c.width, c.height)
+    shots.push(c.toDataURL('image/jpeg', 0.88)); ready()
+  }
+  paintShots()
+}
+document.addEventListener('paste', (e) => { if (e.clipboardData.files.length) { e.preventDefault(); safely(addPictures)(e.clipboardData.files) } })
+document.addEventListener('dragover', (e) => e.preventDefault())
+document.addEventListener('drop', (e) => { e.preventDefault(); safely(addPictures)(e.dataTransfer.files) })
+$('#b-add').onclick = () => $('#file').click()
+$('#file').onchange = (e) => { safely(addPictures)([...e.target.files]); e.target.value = '' }
+
+async function send (what) {
+  if (!what.trim() && shots.length) what = '이 사진을 봐줘.'
+  if (!what.trim()) return
+  const sent = shots; shots = []
+  text.value = ''; paintShots()
+  try {
+    const r = await call('send', what, false, sent)
+    if (r.waiting) note('지금 하는 일이 끝나면 이어서 할게요.')
+  } catch (e) { text.value = what; shots = sent; paintShots() }
+}
+$('#ask').onsubmit = (e) => { e.preventDefault(); safely(() => busy && !text.value.trim() && !shots.length ? call('stop') : send(text.value))() }
+let readied = 0
+function ready () { // Claude starts while the user still writes; asked for at most every ten seconds
+  if (busy || Date.now() - readied < 10000) return
+  readied = Date.now(); api().get_ready().catch(() => {})
+}
+text.oninput = () => { if (text.value.trim()) ready(); buttons() }
 text.onkeydown = (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); safely(send)(text.value) }
 }
@@ -134,7 +179,7 @@ document.querySelectorAll('#ideas button').forEach((b) => { b.onclick = () => sa
 $('#b-new').onclick = safely(async () => { await call('new_chat'); show(null) })
 $('#b-big').onclick = safely(() => call('expand'))
 let hearing = false
-$('#b-mic').onclick = safely(() => call(hearing ? 'talk_off' : 'talk'))
+$('#b-mic').onclick = safely(() => (hearing || ready(), call(hearing ? 'talk_off' : 'talk')))
 
 // the live talk -------------------------------------------------------------------------------------------------
 const live = { on: false, state: 'starting', acting: false, speaking: false, muted: false, last: '' }
@@ -155,6 +200,7 @@ const setLive = (on) => call('live_talk', on)
 $('#b-live').onclick = safely(async () => {
   Object.assign(live, { on: true, state: 'starting', acting: false, speaking: false, muted: false, last: '' })
   $('#live-said').textContent = $('#live-answer').textContent = ''; paintLive()
+  ready()
   try { await setLive(true) } catch (e) { live.on = false; paintLive() }
 })
 $('#b-end').onclick = safely(() => setLive(false))
@@ -172,11 +218,12 @@ function mode (live) { $('#mode').value = live ? 'live' : 'dry'; document.body.c
 // what happens ------------------------------------------------------------------------------------------------
 const on = {
   began (e) {
+    document.querySelectorAll('.keep').forEach((b) => b.remove())
     busy = e.chat; past(e.chats)
     if (e.here && !$('#page').hidden) page(null)
     if (e.here && open !== e.chat) { talk.replaceChildren(); open = e.chat }
     if (open === e.chat) {
-      document.body.classList.remove('empty'); addMe(e.text); newAnswer(); talk.scrollTop = talk.scrollHeight
+      document.body.classList.remove('empty'); addMe(e.text, e.pictures); newAnswer(); talk.scrollTop = talk.scrollHeight
     }
     live.last = ''; $('#live-said').textContent = e.text; $('#live-answer').textContent = ''; paintLive()
     mark(); buttons()
@@ -192,13 +239,17 @@ const on = {
     busy = null; live.acting = false; paintLive()
     if (e.problem) liveAnswer(e.problem)
     if (e.chat === open && answer) {
-      follow(() => { finishStep(); if (e.problem) answer.append(el('div', { className: 'problem', textContent: e.problem })) })
+      follow(() => {
+        finishStep(); if (e.problem) answer.append(el('div', { className: 'problem', textContent: e.problem }))
+        if (e.keep) answer.append(keepButton())
+      })
     }
     if (/log ?in|authentic|401|OAuth/i.test(e.problem || '')) safely(setup)()
     buttons()
   },
   note (e) { note(e.text) },
   new () { show(null); safely(() => call('new_chat'))() },
+  write () { page(null); if (!live.on) text.focus() },
   small () { talk.scrollTop = talk.scrollHeight },
   voice (e) {
     if (e.state !== 'starting' || live.state === 'starting') live.state = e.state

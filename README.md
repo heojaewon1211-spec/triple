@@ -40,6 +40,10 @@ The page is a local file in Windows' WebView2: no port is opened and nothing is 
 and you can talk over it. While Triple acts on the screen only "트리플, ..." and stop words count. It ends with "대화 끝",
 Esc, the X, or five minutes of silence. Speech is recognised on this PC; Claude gets the words, never the sound.
 
+Simple sentences ("메모장 열어줘") are done at once, without Claude (1.5.2). Under a task Claude has just done, **다음부터 바로
+하기** keeps its steps: the same words do them again without Claude, and Claude takes over where the screen differs. Paying,
+deleting and sending are never done that way. Paste or drop pictures to ask about them; Ctrl+Alt+T brings the window up.
+
 ## The Triple pane inside Claude
 
 Triple also lives inside the Claude app (Claude Code in the desktop app's Code tab, or the terminal), as a

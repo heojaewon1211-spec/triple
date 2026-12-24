@@ -18,14 +18,18 @@ class Session:
         self.turns, self.session_id, self.sent, self.closed = turns, resume or "s1", [], False
         self.cut = threading.Event()
 
-    def send(self, text):
+    def send(self, text, pictures=None):
         self.sent.append(text)
+        self.pictures = pictures
         for event in self.turns.pop(0):
             if event == "wait":
                 self.cut.wait(5)
                 yield TurnEnd(False, "stopped")
                 return
             yield event
+
+    def warm(self):
+        self.warmed = True
 
     def interrupt(self):
         self.cut.set()
@@ -54,7 +58,7 @@ class Ears:
 
 @pytest.fixture
 def make(tmp_path):
-    def build(*turns, sessions=None):
+    def build(*turns, sessions=None, hands=None):
         made = sessions if sessions is not None else [Session(list(turns))]
         resumes, window, ears = [], Window(), []
 
@@ -63,7 +67,8 @@ def make(tmp_path):
             return made[min(len(resumes), len(made)) - 1]
 
         a = App(folder=tmp_path, session_factory=factory, window=window, mode_path=tmp_path / "runtime.json",
-                ears_factory=lambda on: ears.append(Ears(on)) or ears[-1])
+                ears_factory=lambda on: ears.append(Ears(on)) or ears[-1], hands_factory=lambda: hands)
+        a._hands = hands
         a.sessions, a.resumes, a.window, a.ears = made, resumes, window, ears
         return a
     return build
@@ -208,7 +213,7 @@ def test_the_page_can_call_only_what_it_should(make):
     assert names == {"next_events", "start", "setup", "install_claude", "sign_in", "chats", "open_chat", "new_chat",
                      "delete_chat", "set_mode", "set_model", "send", "stop", "talk", "talk_off", "listen", "schedules",
                      "add_schedule", "remove_schedule", "skills", "forget_skill", "facts", "forget_fact", "settings",
-                     "set_setting", "more_settings", "check", "expand", "live_talk", "live_pause"}
+                     "set_setting", "more_settings", "check", "expand", "live_talk", "live_pause", "get_ready", "keep_task"}
 
 
 def test_signed_in_or_not():
@@ -277,3 +282,96 @@ def test_no_microphone_ends_the_talk(make):
     a.live_talk(True)
     a.ears[0].hear({"event": "error", "message": "microphone: none"})
     assert [e["type"] for e in a.next_events(0.1)][-2:] == ["live", "note"] and not a._talking
+
+
+# without waiting for Claude (1.5.2) ------------------------------------------------------------------------
+class PretendHands:
+    def __init__(self, *known, done="메모장 열기"):
+        self.known, self.done, self.did = known, done, []
+
+    def knows(self, text, goes_on):
+        return text in self.known
+
+    def do(self, text):
+        self.did.append(text)
+        return self.done
+
+    def close(self): ...
+
+
+def test_a_simple_sentence_is_done_without_claude_who_hears_of_it_later(make):
+    hands = PretendHands("메모장 열어줘")
+    a = make([TextDelta("네."), TurnEnd(True)], hands=hands)
+    a.set_mode(True)
+    a.send("메모장 열어줘")
+    seen = until_ended(a)
+    assert [e["type"] for e in seen] == ["began", "step", "text", "ended"] and a.resumes == []
+    assert "step_aside" in a.window.did and "come_back" in a.window.did
+    a.send("거기에 뭐라고 쓸까?")
+    until_ended(a)
+    assert "Triple itself did, without you: 메모장 열어줘 (메모장 열기)" in a.sessions[0].sent[0]
+    a.sessions[0].turns.append([TurnEnd(True)])
+    a.send("고마워")
+    until_ended(a)
+    assert a.sessions[0].sent[1] == "고마워"
+
+
+def test_the_preview_and_an_unfinished_step_are_claudes(make):
+    from triple.reflex import Handoff
+
+    a = make([TurnEnd(True)], [TurnEnd(True)], hands=PretendHands("메모장 열어줘", done=Handoff("rest")))
+    a.set_mode(False)
+    a.send("메모장 열어줘")
+    until_ended(a)
+    assert a._hands.did == [] and a.sessions[0].sent == ["메모장 열어줘"]
+    a.set_mode(True)
+    a.send("메모장 열어줘")
+    until_ended(a)
+    assert a.sessions[0].sent[1] == "rest"
+
+
+def test_claude_is_started_while_the_user_still_writes(make):
+    first, second = Session([[TurnEnd(True)]]), Session([[TurnEnd(True)]], "s2")
+    a = make(sessions=[first, second])
+    a._start_ahead()
+    a._start_ahead()
+    assert first.warmed and a.resumes == [None]
+    a.send("안녕")
+    until_ended(a)
+    assert first.sent == ["안녕"] and a.resumes == [None]
+    a.new_chat()
+    a._start_ahead()
+    assert second.warmed
+    a.set_mode(True)  # what was started in the preview must not act
+    assert second.closed and first.closed and a._spare is None
+
+
+def test_a_task_claude_did_is_kept_and_starts_from_the_same_words(make, tmp_path, monkeypatch):
+    monkeypatch.setattr("triple.learn.skills_path", lambda: tmp_path / "skills.json")
+    from triple.claude_session import ToolDone
+    from triple.learn import Skills
+
+    turn = [ToolUse("mcp__triple__open_app", {"name": "메모장"}, "1"), ToolDone("1", True, "opened 메모장"),
+            ToolUse("mcp__triple__press_element", {"text": "없는 것"}, "2"), ToolDone("2", True, "No element"),
+            ToolUse("mcp__triple__type_text", {"text": "우유"}, "3"), ToolDone("3", True, "OK"), TurnEnd(True)]
+    a = make(turn)
+    a.set_mode(True)
+    a.send("메모장에 우유 적어줘")
+    assert until_ended(a)[-1]["keep"]
+    a.keep_task()
+    kept = Skills().all()[0]
+    assert kept["said"] == "메모장에 우유 적어줘" and [s["tool"] for s in kept["steps"]] == ["open_app", "type_text"]
+    with pytest.raises(ValueError):
+        a.keep_task()
+
+
+def test_pictures_go_with_the_message_and_are_not_kept(make, tmp_path):
+    a = make([TurnEnd(True)], hands=PretendHands("이거 열어줘"))
+    a.set_mode(True)
+    chat = a.send("이거 열어줘", False, ["data:image/jpeg;base64,/9j/"])["chat"]  # it needs eyes: Claude's
+    until_ended(a)
+    assert a.sessions[0].pictures == [b"\xff\xd8\xff"] and a._hands.did == []
+    assert Chats(tmp_path / "chats").get(chat)["messages"][0] == {"role": "user", "text": "이거 열어줘", "pictures": 1}
+    for bad in ("data:text/html;base64,AAAA", "file:///c:/x.jpg", "data:image/jpeg;base64,***"):
+        with pytest.raises(ValueError):
+            a.send("x", False, [bad])

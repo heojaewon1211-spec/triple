@@ -66,6 +66,14 @@ header { display: flex; align-items: center; gap: 6px; height: 56px; padding: 0 
 #ideas button, .btn { border: 1px solid var(--line); border-radius: 20px; padding: 6px 15px; }
 #ideas button { color: var(--mut); }
 #ideas button:hover, .btn:hover { background: var(--soft); }
+#ask { flex-wrap: wrap; }
+#ask:has(#b-add) { padding-left: 8px; }
+#shots { flex-basis: 100%; display: flex; gap: 8px; padding: 4px 4px 2px; }
+#shots button { position: relative; padding: 0; line-height: 0; }
+#shots img { width: 64px; height: 64px; object-fit: cover; border-radius: 12px; border: 1px solid var(--line); }
+#shots svg { position: absolute; right: 3px; top: 3px; width: 18px; height: 18px; padding: 3px; border-radius: 18px; background: var(--ink); color: var(--bg); stroke-width: 3; }
+.me small { display: block; color: var(--mut); font-size: 13px; }
+.triple .keep { color: var(--mut); font-size: 14px; padding: 4px 13px; }
 .btn.main { background: var(--ink); color: var(--bg); border-color: var(--ink); font-weight: 600; }
 .empty #talk { display: none; }
 body:not(.empty) #hello, body:not(.empty) #ideas { display: none; }

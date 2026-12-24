@@ -8,6 +8,7 @@ settings and the acting mode are the same files, so both always know the same th
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -20,7 +21,7 @@ import uuid
 from collections import deque
 from pathlib import Path
 
-from .claude_session import (ClaudeSession, TextDelta, ToolUse, TurnEnd, billing_risks, claude_command, plan_only_env,
+from .claude_session import (ClaudeSession, TextDelta, ToolDone, ToolUse, TurnEnd, billing_risks, claude_command, plan_only_env,
                              write_mcp_config)
 from .config import default_config_path, load_config, save_settings
 from .filelock import read_json, write_json
@@ -30,6 +31,7 @@ MODELS = ("opus", "sonnet", "haiku")
 INSTALL_PAGE = "https://code.claude.com/docs/en/setup"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
+MOST_PICTURES = 4
 ALOUD = ("\n\n(Said aloud, and your answer is read aloud: one or two short spoken sentences, no lists, no symbols. "
          "Say in a few words what you are about to do before you act.)")
 PROMPT = """\
@@ -198,6 +200,19 @@ class Ears:
             self._proc.kill()
 
 
+def _pictures(urls: list[str] | None) -> list[bytes]:
+    out = []
+    for url in (urls or [])[:MOST_PICTURES]:
+        head, _, data = str(url).partition(",")
+        if head != "data:image/jpeg;base64" or len(data) > 6_000_000:
+            raise ValueError("이 사진은 보낼 수 없어요.")
+        try:
+            out.append(base64.b64decode(data, validate=True))
+        except ValueError:
+            raise ValueError("이 사진은 보낼 수 없어요.") from None
+    return out
+
+
 class NoWindow:
     """What the window does while Triple works; the real one is triple.app_window.Window."""
 
@@ -211,7 +226,7 @@ class App:
     """Everything without a leading underscore can be called by the page."""
 
     def __init__(self, folder: Path | None = None, session_factory=None, window=None, ears_factory=Ears,
-                 mode_path: Path | None = None) -> None:
+                 mode_path: Path | None = None, hands_factory=None) -> None:
         self._folder = Path(folder) if folder else default_config_path().parent
         self._chats = Chats(self._folder / "chats")
         self._window = window or NoWindow()
@@ -224,8 +239,13 @@ class App:
         self._lock = threading.RLock()
         self._session = None
         self._session_of: str | None = None  # the chat the running Claude session belongs to
+        self._spare = None  # Claude started ahead, for a chat that does not exist yet
+        self._starting = threading.RLock()  # one session is made at a time
+        self._make_hands = hands_factory or self._own_hands
+        self._hands = None  # what is done at once, without Claude (triple.hands)
+        self._keepable: tuple[str, list[dict]] | None = None  # the last task, when it can be done again without Claude
         self._running: dict | None = None  # the chat being worked on
-        self._waiting: deque[tuple[str | None, str, bool]] = deque()
+        self._waiting: deque[tuple[str | None, str, bool, list[bytes]]] = deque()
         self._stopping = False
         self._current: str | None = None
         self._closed = False
@@ -271,6 +291,7 @@ class App:
         from . import __version__
 
         threading.Thread(target=self._look_for_update, daemon=True).start()
+        threading.Thread(target=self._get_hands, daemon=True).start()
         return {"version": __version__, "live": self._live, "model": self._model, "chats": self._chats.all(),
                 "busy": self._running["id"] if self._running else None}
 
@@ -360,37 +381,123 @@ class App:
 
     def _drop_session(self) -> None:
         with self._lock:
-            session, self._session, self._session_of = self._session, None, None
-        if session is not None:
-            session.close()
+            sessions = [self._session, self._spare]
+            self._session = self._session_of = self._spare = None
+        for session in sessions:
+            if session is not None:
+                session.close()
 
     def _session_for(self, chat: dict):
         with self._lock:
             if self._session is not None and self._session_of == chat["id"]:
                 return self._session
-        self._drop_session()
-        session = self._make_session(chat.get("session"))
-        with self._lock:
-            self._session, self._session_of = session, chat["id"]
+        with self._starting:
+            with self._lock:
+                ahead = None if chat.get("session") else self._spare
+                if ahead is not None:
+                    self._spare = None
+            self._drop_session()
+            session = ahead or self._make_session(chat.get("session"))
+            with self._lock:
+                self._session, self._session_of = session, chat["id"]
         return session
+
+    def get_ready(self) -> None:
+        """The user began to write or to talk: start Claude now, not when the sentence is done."""
+        threading.Thread(target=self._start_ahead, daemon=True).start()
+
+    def _start_ahead(self) -> None:
+        with self._starting:
+            with self._lock:
+                cid = self._current
+                if self._closed or self._running or (self._session_of == cid if cid else self._spare is not None):
+                    return
+            try:
+                if cid:
+                    session = self._session_for(self._chats.get(cid))
+                else:
+                    session = self._make_session(None)
+                    with self._lock:
+                        self._spare = session
+                session.warm()
+            except Exception:  # noqa: BLE001 - the request itself says what is wrong
+                pass
+
+    # without Claude ----------------------------------------------------------------------------------------
+    def _own_hands(self):
+        from .hands import make_hands
+
+        return make_hands(self._cfg(), self._mode_path)
+
+    def _get_hands(self) -> None:
+        try:
+            hands = self._make_hands()
+        except Exception as exc:  # noqa: BLE001 - everything goes to Claude then
+            print(f"[triple] no hands: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+            return
+        with self._lock:
+            old, self._hands = self._hands, hands
+        if old is not None:
+            old.close()
+
+    def _at_once(self, chat: dict, answer: dict, text: str, spoken: bool) -> str | None:
+        """A sentence that needs no Claude is done here: None. Else what Claude gets."""
+        hands = self._hands
+        try:
+            if not self._live or hands is None or not hands.knows(text, goes_on=len(chat["messages"]) > 2):
+                return text
+            self._acting = True
+            self._window.step_aside()
+            done = hands.do(text)
+        except Exception as exc:  # noqa: BLE001 - Claude does it instead
+            print(f"[triple] at once: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+            return text
+        from .reflex import Handoff
+
+        if done is None or isinstance(done, Handoff):
+            return str(done or text)
+        for label in done.split(" → "):
+            answer["parts"].append({"step": label})
+            self._emit("step", chat=chat["id"], text=label)
+        if not self._stopping:
+            said = "하지 않았어요." if done.endswith("하지 않았어요") else "했어요."
+            answer["parts"].append({"text": said})
+            self._emit("text", chat=chat["id"], text=said)
+            if spoken:
+                self._say([said])
+        chat["untold"] = [*chat.get("untold", []), f"{text} ({done})"][-10:]  # Claude hears of it with the next message
+        return None
+
+    def keep_task(self) -> str:
+        """다음부터 바로 하기: the task just done is done again from the same words, without Claude."""
+        from .learn import Skills
+
+        with self._lock:
+            kept, self._keepable = self._keepable, None
+        if kept is None:
+            raise ValueError("바로 할 수 있는 일이 아니에요.")
+        Skills().save(kept[0], kept[1], said=kept[0])
+        return kept[0]
 
     def set_mode(self, live: bool) -> bool:
         """실제 조작 or 미리보기. The tools are started again with it, so nothing half-changes."""
-        with self._lock:
-            self._not_while_working()
-            self._live = bool(live)
-            self._keep()
-        self._drop_session()
+        with self._starting:  # nothing started ahead in the old mode is left
+            with self._lock:
+                self._not_while_working()
+                self._live = bool(live)
+                self._keep()
+            self._drop_session()
         return self._live
 
     def set_model(self, model: str) -> str:
         if model not in MODELS:
             raise ValueError("그런 모델은 없어요.")
-        with self._lock:
-            self._not_while_working()
-            self._model = model
-            self._keep()
-        self._drop_session()
+        with self._starting:
+            with self._lock:
+                self._not_while_working()
+                self._model = model
+                self._keep()
+            self._drop_session()
         return model
 
     def _not_while_working(self) -> None:
@@ -398,30 +505,32 @@ class App:
             raise ValueError("지금 하는 일이 끝난 뒤에 바꿔 주세요.")
 
     # one request at a time ---------------------------------------------------------------------------------
-    def send(self, text: str, spoken: bool = False) -> dict:
-        """A message in the open chat. While Triple works it waits its turn."""
+    def send(self, text: str, spoken: bool = False, pictures: list[str] | None = None) -> dict:
+        """A message in the open chat, with pictures (data URLs the page made). While Triple works it waits its turn."""
+        shown = _pictures(pictures)
         text = str(text).strip()[:20000]
         if not text:
             raise ValueError("할 일을 적어 주세요.")
         with self._lock:
             if self._running:
-                self._waiting.append((self._current, text, bool(spoken)))
+                self._waiting.append((self._current, text, bool(spoken), shown))
                 return {"waiting": True, "chat": self._current}
             chat = self._chats.get(self._current) if self._current else self._chats.new()
             self._current = chat["id"]
-            self._begin(chat, text, bool(spoken))
+            self._begin(chat, text, bool(spoken), shown)
             return {"waiting": False, "chat": chat["id"]}
 
-    def _begin(self, chat: dict, text: str, spoken: bool) -> None:
+    def _begin(self, chat: dict, text: str, spoken: bool, pictures: list[bytes]) -> None:
         chat["title"] = chat["title"] or " ".join(text.split())[:40]
         chat["at"] = time.time()
-        chat["messages"].append({"role": "user", "text": text})
+        # The pictures themselves are not kept on this PC; Claude has them in its talk.
+        chat["messages"].append({"role": "user", "text": text, **({"pictures": len(pictures)} if pictures else {})})
         self._running, self._stopping = chat, False
         self._chats.save(chat)
-        self._emit("began", chat=chat["id"], text=text, chats=self._chats.all(), here=self._current == chat["id"])
-        threading.Thread(target=self._turn, args=(chat, text, spoken), name="triple-app-turn", daemon=True).start()
+        self._emit("began", chat=chat["id"], text=text, pictures=len(pictures), chats=self._chats.all(), here=self._current == chat["id"])
+        threading.Thread(target=self._turn, args=(chat, text, spoken, pictures), name="triple-app-turn", daemon=True).start()
 
-    def _turn(self, chat: dict, text: str, spoken: bool) -> None:
+    def _turn(self, chat: dict, text: str, spoken: bool, pictures: list[bytes]) -> None:
         answer = {"role": "triple", "parts": []}
         chat["messages"].append(answer)
         begun, over = time.time(), threading.Event()
@@ -434,7 +543,7 @@ class App:
             if self._ears and not self._talking:  # in a talk only once it really acts: until then the user may cut in
                 self._ears.tell("busy on")
             threading.Thread(target=self._watch_stop, args=(begun, over), daemon=True).start()
-            problem = self._talk(chat, answer, text, spoken)
+            problem = self._talk(chat, answer, text, spoken, pictures)
         except Exception as exc:  # noqa: BLE001 - said in the chat
             problem = str(exc) or type(exc).__name__
         finally:
@@ -457,28 +566,36 @@ class App:
         self._window.come_back()
         with self._lock:
             self._running = None
-            self._emit("ended", chat=chat["id"], problem=problem)
+            self._emit("ended", chat=chat["id"], problem=problem, keep=bool(self._keepable) and not problem)
             following = None if self._closed or not self._waiting else self._waiting.popleft()
             if following:
-                cid, more, aloud = following
+                cid, more, aloud, shown = following
                 try:
                     following = self._chats.get(cid) if cid else self._chats.new()
                     if cid is None and self._current is None:  # asked from an empty page: it is still open
                         self._current = following["id"]
-                    self._begin(following, more, aloud)
+                    self._begin(following, more, aloud, shown)
                 except ValueError as exc:  # that chat was deleted meanwhile
                     self._emit("note", text=str(exc))
 
-    def _talk(self, chat: dict, answer: dict, text: str, spoken: bool) -> str:
+    def _talk(self, chat: dict, answer: dict, text: str, spoken: bool, pictures: list[bytes]) -> str:
         """Runs one turn; "" or what went wrong."""
         from .speech import SentenceSplitter
 
+        self._keepable = None
+        asked, text = text, text if pictures else self._at_once(chat, answer, text, spoken)
+        if text is None:
+            return ""
+        untold = chat.get("untold")
+        if untold:
+            text += "\n(Since your last answer Triple itself did, without you: " + "; ".join(untold) + ")"
+        calls: dict[str, list] = {}
         for again in (False, True):
             session = self._session_for(chat)
             if self._stopping:
                 return ""
             sentences, parts = SentenceSplitter(), answer["parts"]
-            for event in session.send(text + ALOUD if spoken else text):
+            for event in session.send(text + ALOUD if spoken else text, *([pictures] if pictures else [])):
                 if isinstance(event, TextDelta):
                     if not parts or "text" not in parts[-1]:
                         parts.append({"text": ""})
@@ -486,7 +603,11 @@ class App:
                     self._emit("text", chat=chat["id"], text=event.text)
                     if spoken:
                         self._say(sentences.feed(event.text))
+                elif isinstance(event, ToolDone):
+                    if event.id in calls:
+                        calls[event.id][2:] = [event.ok, event.text]
                 elif isinstance(event, ToolUse):
+                    calls[event.id or str(len(calls))] = [event.name, event.given, None, ""]
                     if tool_name(event.name) not in _OFF_SCREEN:
                         if self._talking and self._ears and not self._acting:
                             self._ears.tell("busy on")
@@ -505,6 +626,8 @@ class App:
                         self._say(sentences.flush())
                     chat["session"] = session.session_id or chat.get("session")
                     if event.ok:
+                        chat.pop("untold", None)
+                        self._can_keep(asked, text, list(calls.values()), pictures)
                         if not any(p.get("text", "").strip() for p in parts) and event.text.strip():
                             parts.append({"text": event.text})  # nothing was streamed
                             self._emit("text", chat=chat["id"], text=event.text)
@@ -515,6 +638,14 @@ class App:
             chat["session"] = None
             self._drop_session()
         return "Claude와 이어지지 않았어요. 다시 해 주세요."
+
+    def _can_keep(self, asked: str, sent: str, calls: list, pictures: list[bytes]) -> None:
+        """Only a task Claude did from its first step to its last, really and from words that say all of it."""
+        from .hands import steps_to_keep
+
+        if self._live and sent == asked and len(asked) <= 80 and not pictures:
+            steps = steps_to_keep(asked, calls)
+            self._keepable = (asked, steps) if steps else None
 
     def _say(self, sentences: list[str]) -> None:
         if self._ears and (self._talking or self._cfg().voice_speak_replies):
@@ -704,7 +835,9 @@ class App:
         elif key in [k for k, _, _ in self._SWITCHES]:
             save_settings({key: bool(on)})
             if not self._running:
-                self._drop_session()  # Triple's tools read the settings when they start
+                with self._starting:
+                    self._drop_session()  # Triple's tools read the settings when they start
+                threading.Thread(target=self._get_hands, daemon=True).start()
         else:
             raise ValueError("그런 설정은 없어요.")
         return self.settings()
@@ -726,6 +859,8 @@ class App:
         if self._running:
             self.stop()
         self._drop_session()
+        if self._hands is not None:
+            self._hands.close()
         if self._ears:
             self._ears.close()
         with self._news:
