@@ -73,16 +73,6 @@ def title(hwnd) -> str:
     return buf.value
 
 
-def follow_front(seen: list, over: threading.Event) -> None:
-    """Every change of the window in front, with when it came."""
-    begun, last = time.perf_counter(), None
-    while not over.wait(0.003):
-        now = user32.GetForegroundWindow()
-        if now != last:
-            seen.append(f"{(time.perf_counter() - begun) * 1000:.0f} {title(now) or now}")
-            last = now
-
-
 def without_claude(js, app, claude, h, window) -> None:
     """1.5.2: a simple sentence, and a task Claude did before, are done here in a moment."""
     from triple.learn import Skills
@@ -97,21 +87,14 @@ def without_claude(js, app, claude, h, window) -> None:
         before, talk = claude.asked, len(js("$('#talk').innerText") or "")
         window.expand()
         time.sleep(0.5)
-        seen, over = [], threading.Event()
-        threading.Thread(target=follow_front, args=(seen, over), daemon=True).start()
         t = time.perf_counter()
         js(f"$('#text').value = '{words}'; $('#ask').requestSubmit(); 0")
         until(lambda: app._running, 3)
         done = until(lambda: app._running is None, 20)
         ms = (time.perf_counter() - t) * 1000
         said = (js("$('#talk').innerText") or "")[talk:]
-        time.sleep(0.6)
+        time.sleep(0.6)  # what comes back must not take the keyboard, a moment later either
         front = title(user32.GetForegroundWindow())
-        over.set()
-        from triple.steps import StepLog
-
-        print("  front:", " | ".join(seen), flush=True)
-        print("  steps:", [(x.get("action"), x.get("result")) for x in StepLog().all()[-4:]], flush=True)
         row(f"{what}, without Claude", done and claude.asked == before and "했어요." in said and "otepad" in front,
             f"{ms:.0f} ms; {front}; {said!r}")
         time.sleep(0.5)
