@@ -226,3 +226,14 @@ def test_billing_risks(tmp_path):
     assert billing_risks(tmp_path) == []
     (tmp_path / ".claude" / "settings.local.json").write_text("{not json", encoding="utf-8")
     assert billing_risks(tmp_path) == []
+
+
+def test_the_model_changes_from_one_answer_to_the_next_without_starting_again():
+    s, procs = make_session(([INIT, result(), result(), result()], None, ""))
+    s._starts_with = s._model = s._wanted = "opus"
+    for model in ("haiku", "haiku", "opus"):
+        s.use_model(model)
+        list(s.send("x"))
+    asked = [json.loads(line) for line in procs[0].stdin.getvalue().splitlines()]
+    assert [a["request"]["model"] if a["type"] == "control_request" else "-" for a in asked] == ["haiku", "-", "-", "opus", "-"]
+    assert len(procs) == 1

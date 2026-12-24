@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.5.3
+
+Less waiting:
+
+- **자동** (the new default beside the mode): one short everyday command goes to Haiku, everything else to Opus, in the same
+  talk. When two steps of an easy one fail, Opus takes over. Sending, paying, deleting and posting are never "easy".
+- A request about the screen ("이 버튼 눌러줘") takes the screen along, so Claude acts at once instead of looking first:
+  the first click after 1.3-1.8 s instead of 2.5-3.4 s (the real Claude in the preview on Linux, a page with three buttons).
+- Claude no longer takes a turn at the end of each task to write it into the history: Triple does. The same request with both
+  changes was over in 4.7 s instead of 6.5 s (one run each).
+
+New in the window:
+
+- **The same sentence with other words**: a task kept with 다음부터 바로 하기 as "장보기에 우유 적어줘" also does "장보기에 계란
+  적어줘", without Claude. Only words Triple typed exactly as they were said, and only when the rest of the sentence is the same.
+- **Your own tasks on the first screen** in place of the examples. One with a word that may change is written into the
+  box with that word marked.
+- **되돌리기** under an answer takes the last typed text or moved files back, when nothing has changed them since.
+- **Ctrl+Alt+T brings the marked text along** from the program in front, to ask about it. Nothing is copied, so the clipboard stays.
+- **예약** on the 배운 일 page. A kept task or a simple sentence on a schedule runs without Claude; Claude goes on where it
+  cannot. Only for schedules that really act.
+
 ## 1.5.2
 
 Triple's window waits for Claude only when it has to:

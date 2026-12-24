@@ -173,9 +173,11 @@ def parse_events(line: str) -> list[Event]:
 
 class ClaudeSession:
     def __init__(self, command_factory: Callable[[str | None], list[str]], env: dict[str, str] | None = None,
-                 popen=subprocess.Popen, cwd: str | None = None, kill_tree=_kill_tree, resume: str | None = None) -> None:
+                 popen=subprocess.Popen, cwd: str | None = None, kill_tree=_kill_tree, resume: str | None = None,
+                 model: str = "") -> None:
         self._command = command_factory
         self._cwd = cwd
+        self._starts_with = self._model = self._wanted = model  # what the command names, what runs, what is wanted
         self._kill_tree = kill_tree
         self._session: str | None = resume  # an earlier talk to go on with
         self._env = plan_only_env(dict(os.environ) if env is None else env)
@@ -198,6 +200,7 @@ class ClaudeSession:
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
                            errors="replace", env=self._env, cwd=self._cwd, **extra)
         self._started_once = True
+        self._model = self._starts_with
         self._proc, self._lines, self._stderr = proc, queue.Queue(), deque(maxlen=20)
 
         def pump(stream, sink):
@@ -211,6 +214,23 @@ class ClaudeSession:
         threading.Thread(target=lambda: (pump(proc.stdout, lines.put), lines.put(None)), daemon=True).start()
         self._stderr_thread = threading.Thread(target=pump, args=(proc.stderr, self._stderr.append), daemon=True)
         self._stderr_thread.start()
+
+    def use_model(self, model: str) -> None:
+        """From the next answer on, without starting again (the talk stays)."""
+        with self._lock:
+            self._wanted = model
+            if self._proc is not None and self._proc.poll() is None:
+                self._switch()
+
+    def _switch(self) -> None:
+        if self._wanted and self._wanted != self._model:
+            try:
+                self._proc.stdin.write(json.dumps({"type": "control_request", "request_id": f"model-{self._wanted}",
+                                                   "request": {"subtype": "set_model", "model": self._wanted}}) + "\n")
+                self._proc.stdin.flush()
+                self._model = self._wanted
+            except (OSError, ValueError):
+                pass  # it ended; the next start says so
 
     def warm(self) -> None:
         """Start Claude Code (and with it Triple's MCP server) now, so the first request doesn't wait."""
@@ -231,6 +251,7 @@ class ClaudeSession:
             self._interrupted.clear()
             if self._proc is None or self._proc.poll() is not None:
                 self._start()
+            self._switch()
             proc, lines = self._proc, self._lines
             try:
                 proc.stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": content}},

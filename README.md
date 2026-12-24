@@ -44,6 +44,10 @@ Simple sentences ("메모장 열어줘") are done at once, without Claude (1.5.2
 하기** keeps its steps: the same words do them again without Claude, and Claude takes over where the screen differs. Paying,
 deleting and sending are never done that way. Paste or drop pictures to ask about them; Ctrl+Alt+T brings the window up.
 
+Since 1.5.3: **자동** picks Haiku for one easy command and Opus for the rest; a kept task also works with another word
+("장보기에 계란 적어줘"); kept tasks are buttons on the first screen and can be put on a schedule, without Claude;
+**되돌리기** takes the last typed text or moved files back; Ctrl+Alt+T brings the text you marked along.
+
 ## The Triple pane inside Claude
 
 Triple also lives inside the Claude app (Claude Code in the desktop app's Code tab, or the terminal), as a

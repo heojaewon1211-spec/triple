@@ -565,6 +565,27 @@ class WindowsUIA:
         return r.GetText(-1).replace("\r\n", "\n").replace("\r", "\n")
 
     @_com
+    def selected_text(self) -> str:
+        """The text marked in the field or page with the focus ("" when there is none or it does not tell)."""
+        control = self.auto.GetFocusedControl()
+        if control is None or control.IsPassword:
+            return ""
+        if control.ClassName == "Edit" and control.NativeWindowHandle:
+            packed = self.auto.SendMessage(control.NativeWindowHandle, 0x00B0, 0, 0) & 0xFFFFFFFF  # EM_GETSEL
+            return control.GetValuePattern().Value[packed & 0xFFFF:packed >> 16]
+        for _ in range(4):  # a page tells through the document around the part with the focus
+            if control is None:
+                break
+            try:
+                parts = [r.GetText(-1) for r in control.GetTextPattern().GetSelection()]
+                if any(parts):
+                    return "\n".join(p for p in parts if p)
+            except Exception:  # noqa: BLE001 - this one has no text: the one around it may
+                pass
+            control = control.GetParentControl()
+        return ""
+
+    @_com
     def value_of(self, element: Element) -> str | None:
         """What a text field holds now (None when it cannot be read)."""
         c = element.handle

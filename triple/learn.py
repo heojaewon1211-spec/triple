@@ -122,14 +122,15 @@ class Skills:
     def _save(self, items: list[dict]) -> None:
         write_json(self.path, items)
 
-    def save(self, name: str, steps: list[dict], said: str = "") -> None:
+    def save(self, name: str, steps: list[dict], said: str = "", blanks: dict | None = None) -> None:
         """`said`: the sentence that starts it, word for word, when it is not only a name."""
         name = " ".join(name.split())[:80]
         if not name:
             raise ValueError("a skill needs a name")
         with locked(self.path):
             items = [x for x in self._load() if x["name"] != name]
-            items.append({"name": name, "at": time.strftime("%Y-%m-%d %H:%M"), "steps": steps, **({"said": said} if said else {})})
+            items.append({"name": name, "at": time.strftime("%Y-%m-%d %H:%M"), "steps": steps, **({"said": said} if said else {}),
+                          **({"blanks": blanks} if blanks else {})})
             self._save(items)
 
     def all(self) -> list[dict]:
@@ -174,8 +175,14 @@ def fill(skill: dict, values: dict) -> list[dict]:
     def put(text: str) -> str:
         return re.sub(r"\{([^{}]+)\}", lambda m: blanks.get(m.group(1), m.group(0)), text)
 
-    return [{**s, "text": put(s["text"])} if blanks and s["action"] == "type" and "text" in s else s
-            for s in skill["steps"]]
+    def filled(s: dict) -> dict:
+        if s["action"] == "type" and "text" in s:
+            return {**s, "text": put(s["text"])}
+        if s["action"] == "tool" and "text" in s["given"] and s["tool"] in ("type_text", "type_into"):
+            return {**s, "given": {**s["given"], "text": put(s["given"]["text"])}}
+        return s
+
+    return [filled(s) if blanks else s for s in skill["steps"]]
 
 
 def describe_steps(steps: list[dict]) -> str:

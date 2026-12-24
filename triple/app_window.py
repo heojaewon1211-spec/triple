@@ -173,6 +173,24 @@ def _only_one():
     return None if ctypes.get_last_error() == 183 else (handle or True)
 
 
+def marked_text(limit: int = 8000) -> str:
+    """What the user has marked in the program in front; nothing is pressed or copied for it."""
+    from .uia import make_uia
+
+    out: list[str] = []
+
+    def read() -> None:
+        try:
+            out.append((make_uia().selected_text() or "").replace("\r\n", "\n").replace("\r", "\n").strip()[:limit])
+        except Exception:  # noqa: BLE001 - a program that does not tell: Triple opens without it
+            pass
+
+    t = threading.Thread(target=read, daemon=True)
+    t.start()
+    t.join(0.8)  # a program that hangs does not keep the window away
+    return out[0] if out else ""
+
+
 def _shortcut(keys: str, press) -> None:
     """The shortcut that brings Triple up from any program (settings: type_hotkey). Taken by another one: none."""
     import ctypes
@@ -267,7 +285,7 @@ def run(hidden: bool = False, on_ready=None) -> int:
             time.sleep(0.05)
         window.attach(page)
         state["tray"] = _tray(app, window, leave)
-        _shortcut(app._cfg().type_hotkey, lambda: (window.expand(), app._emit("write")))
+        _shortcut(app._cfg().type_hotkey, lambda: app._write(marked_text(), window.expand))
         if on_ready is not None:
             threading.Thread(target=on_ready, args=(page, app, window, leave), daemon=True).start()
         while not state["leaving"]:

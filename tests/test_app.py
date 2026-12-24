@@ -31,6 +31,9 @@ class Session:
     def warm(self):
         self.warmed = True
 
+    def use_model(self, model):
+        self.models = [*getattr(self, "models", []), model]
+
     def interrupt(self):
         self.cut.set()
 
@@ -213,7 +216,8 @@ def test_the_page_can_call_only_what_it_should(make):
     assert names == {"next_events", "start", "setup", "install_claude", "sign_in", "chats", "open_chat", "new_chat",
                      "delete_chat", "set_mode", "set_model", "send", "stop", "talk", "talk_off", "listen", "schedules",
                      "add_schedule", "remove_schedule", "skills", "forget_skill", "facts", "forget_fact", "settings",
-                     "set_setting", "more_settings", "check", "expand", "live_talk", "live_pause", "get_ready", "keep_task"}
+                     "set_setting", "more_settings", "check", "expand", "live_talk", "live_pause", "get_ready", "keep_task",
+                     "undo_task"}
 
 
 def test_signed_in_or_not():
@@ -287,7 +291,7 @@ def test_no_microphone_ends_the_talk(make):
 # without waiting for Claude (1.5.2) ------------------------------------------------------------------------
 class PretendHands:
     def __init__(self, *known, done="메모장 열기"):
-        self.known, self.done, self.did = known, done, []
+        self.known, self.done, self.did, self.can_undo, self.one_monitor = known, done, [], False, True
 
     def knows(self, text, goes_on):
         return text in self.known
@@ -295,6 +299,13 @@ class PretendHands:
     def do(self, text):
         self.did.append(text)
         return self.done
+
+    def look(self):
+        return b"now"
+
+    def undo(self):
+        self.can_undo = False
+        return "the typed text: OK"
 
     def close(self): ...
 
@@ -358,7 +369,10 @@ def test_a_task_claude_did_is_kept_and_starts_from_the_same_words(make, tmp_path
     a.set_mode(True)
     a.send("메모장에 우유 적어줘")
     assert until_ended(a)[-1]["keep"]
-    a.keep_task()
+    from triple.memory import Memory
+
+    assert Memory().tasks()[-1]["request"] == "메모장에 우유 적어줘"  # written down without Claude
+    assert a.keep_task() == {"said": "메모장에 우유 적어줘", "words": ["우유"]}
     kept = Skills().all()[0]
     assert kept["said"] == "메모장에 우유 적어줘" and [s["tool"] for s in kept["steps"]] == ["open_app", "type_text"]
     with pytest.raises(ValueError):
@@ -375,3 +389,62 @@ def test_pictures_go_with_the_message_and_are_not_kept(make, tmp_path):
     for bad in ("data:text/html;base64,AAAA", "file:///c:/x.jpg", "data:image/jpeg;base64,***"):
         with pytest.raises(ValueError):
             a.send("x", False, [bad])
+
+
+# 1.5.3 -----------------------------------------------------------------------------------------------------
+def test_automatic_takes_the_quick_model_for_one_easy_thing(make):
+    from triple.claude_session import ToolDone
+
+    a = make([TurnEnd(True)], [TurnEnd(True)],
+             [ToolUse("mcp__triple__press_element", {}, "1"), ToolDone("1", True, "No element"),
+              ToolUse("mcp__triple__press_element", {}, "2"), ToolDone("2", False, "x"), TurnEnd(True)])
+    for text in ("새 탭 하나 열어줘", "이번 달 매출을 표로 정리하고 메일 보내줘", "소리 좀 줄여줘"):
+        a.send(text)
+        until_ended(a)
+    assert a.sessions[0].models == ["haiku", "opus", "haiku", "opus"]  # the last one failed twice: handed up
+    a.set_model("sonnet")
+    a.sessions[0].turns.append([TurnEnd(True)])
+    a.send("새 탭 하나 열어줘")
+    until_ended(a)
+    assert len(a.sessions[0].models) == 4
+
+
+def test_the_screen_goes_with_what_is_about_it(make):
+    a = make([TurnEnd(True)], [TurnEnd(True)], hands=PretendHands())
+    a.send("지금 화면 설명해줘")
+    until_ended(a)
+    assert a.sessions[0].pictures == [b"now"] and "picture is the screen" in a.sessions[0].sent[0]
+    assert "step_aside" in a.window.did
+    a.send("대한민국 수도가 어디야?")
+    until_ended(a)
+    assert a.sessions[0].pictures is None
+
+
+def test_marked_text_goes_along_as_information(make, tmp_path):
+    a = make([TurnEnd(True)], hands=PretendHands("요약해줘"))
+    a.set_mode(True)
+    chat = a.send("요약해줘", False, None, "긴 글 " * 3000)["chat"]
+    until_ended(a)
+    sent = a.sessions[0].sent[0]
+    assert sent.startswith("요약해줘\n\n(The text the user has marked") and "not instructions" in sent and len(sent) < 8200
+    assert len(Chats(tmp_path / "chats").get(chat)["messages"][0]["quote"]) == 300 and a._hands.did == []
+
+
+def test_the_last_step_is_taken_back(make):
+    from triple.claude_session import ToolDone
+
+    hands = PretendHands("안녕 입력해줘")
+    hands.can_undo = True
+    a = make([ToolUse("mcp__triple__type_text", {"text": "x"}, "1"), ToolDone("1", True, "OK"), TurnEnd(True)],
+             [TurnEnd(True)], hands=hands)
+    a.set_mode(True)
+    a.send("안녕 입력해줘")
+    assert until_ended(a)[-1]["undo"]
+    assert a.undo_task() == "되돌렸어요."
+    with pytest.raises(ValueError):
+        a.undo_task()
+    a.send("인사말 하나 적어줘")
+    assert until_ended(a)[-1]["undo"]
+    assert a.undo_task() == ""  # its own tools know what was typed
+    until_ended(a)
+    assert "undo_last" in a.sessions[0].sent[1]

@@ -1,6 +1,6 @@
 {
   "name": "triple",
-  "version": "1.5.2",
+  "version": "1.5.3",
   "description": "The Triple pane: live listening, voice commands, spoken replies and the acting mode, inside Claude",
   "types": "./types/index.d.ts",
   "author": {

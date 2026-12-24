@@ -17,13 +17,35 @@ from .overlay import BaseOverlay
 SAME_AGAIN = {"open_app": ("name",), "press_element": ("text",), "type_into": ("field", "text"), "type_text": ("text",),
               "press_key": ("keys",), "open_shortcut": ("name",), "use_window": ("title",), "wait_until": ("text",),
               "wait": ()}
-_ONLY_LOOKS = {"screenshot", "zoom", "list_elements", "find_element", "note_task", "show_status", "task_steps",
+ONLY_LOOKS = {"screenshot", "zoom", "list_elements", "find_element", "note_task", "show_status", "task_steps",
                "recent_changes", "wait_for_change", "recall", "speak", "list_skills", "past_tasks"}
 _FAILED = ("Blocked", "Error", "The user", "Dry run", "Guide mode", "Stopped", "Background mode", "No ", "More than one",
            "Accessibility", "That is a password")
 # These want an answer, not only the doing.
 _ASKS = re.compile(r"\?|뭐|무엇|무슨|어때|언제|어디|누구|왜|얼마|몇|알려|설명|요약|정리해서 말|읽어|찾아|비교|확인|봐줘|보여|추천|골라")
 MOST_STEPS = 20
+_ONE_THING = re.compile(r"(열어|켜|꺼|닫아|내려|올려|눌러|클릭해|저장해|입력해|적어|써|줄여|키워|틀어|검색해|기억해|실행해|옮겨|바꿔|복사해)"
+                        r"\s*(줘|줘요|주세요|봐|요)?$")
+_CAREFUL = re.compile(r"보내|전송|결제|구매|주문|삭제|지워|지우|설치|게시|올려|제출|송금|이체|탈퇴|초기화|예약|전부|모두|정리")
+_JOINED = re.compile(r"\S(?:고|서|면|다음|뒤에)\s|그리고|하고\s|각각|마다")
+_ON_THE_SCREEN = re.compile(r"화면|여기|이거|이걸|눌러|클릭|버튼|창(?:을|이|에|\s|$)|검색창|입력해|스크롤|선택해|메뉴|페이지")
+
+
+def is_one_easy_thing(text: str) -> bool:
+    """One short everyday command: a small, quick model does it as well (measured on twelve: the same tools)."""
+    text = text.strip().rstrip(".!~ ")
+    return len(text) <= 30 and bool(_ONE_THING.search(text)) and not _CAREFUL.search(text) and not _JOINED.search(text)
+
+
+def wants_the_screen(text: str) -> bool:
+    """Whether Claude would look first: then the picture goes along, and it can act at once."""
+    return bool(_ON_THE_SCREEN.search(text))
+
+
+def plain_words(text: str) -> str:
+    """The page's own '배운 일 "보고" 해줘' as the user would say it."""
+    named = re.fullmatch(r"배운 일 \"(.+)\" 해줘", text.strip())
+    return f"{named.group(1)} 해줘" if named else text
 
 
 def _name(tool: str) -> str:
@@ -38,7 +60,7 @@ def steps_to_keep(request: str, calls: list[tuple[str, dict, bool | None, str]])
     steps: list[dict] = []
     for tool, given, ok, said in calls:
         tool = _name(tool)
-        if tool in _ONLY_LOOKS:
+        if tool in ONLY_LOOKS:
             continue
         failed = ok is not True or said.startswith(_FAILED)
         if tool == "do_steps":
@@ -62,6 +84,58 @@ def steps_to_keep(request: str, calls: list[tuple[str, dict, bool | None, str]])
             steps.append({"action": "tool", "tool": name, "given": what})
     doing = [s for s in steps if s["tool"] not in ("wait", "wait_until", "use_window")]
     return steps if doing and len(steps) <= MOST_STEPS else []
+
+
+# What follows a word in Korean changes with its last letter: 우유를, 계란을.
+_PARTICLES = ("이라고|라고", "을|를", "으로|로", "이랑|랑", "과|와", "은|는", "이|가")
+# A new word that carries more than itself ("우유 적고 메일도 ...") or points at something is Claude's to understand.
+_MORE = re.compile(r"\S(?:고|서|면|다음|뒤에)\s|그리고|하고\s|그거|이거|저거|아까|방금|어제|오늘|내일|\n"
+                   # something to be written, not the words to type: "생일 축하 편지 적어줘"
+                   r"|(?:편지|글|시|소설|목록|리스트|내용|메일|이메일|문장|인사말|보고서|요약|일기|코드|표|답장|소개|계획|아이디어)\s*$")
+
+
+def blanks_in(request: str, steps: list[dict]) -> tuple[list[dict], dict[str, str]]:
+    """The words of the request that Triple typed as they stand may be others the next time:
+    "장보기에 우유 적어줘" also does "장보기에 계란 적어줘". (the steps with places for them, {place: the word then})"""
+    blanks: dict[str, str] = {}
+    out = [{**s, "given": dict(s["given"])} for s in steps]
+    for s in out:
+        if s["tool"] not in ("type_text", "type_into"):
+            continue
+        word = str(s["given"].get("text", "")).strip()
+        elsewhere = any(word in str(o["given"]) for o in steps if o["given"] != s["given"] or o["tool"] != s["tool"])
+        if len(blanks) >= 2 or elsewhere or not word or re.search(r"[{}\n]", word) or word in blanks.values() \
+                or len(re.findall(rf"(?<!\S)[\"'“‘]?{re.escape(word)}", request)) != 1 or request.count(word) != 1:
+            continue
+        name = "쓸 말" if not blanks else "쓸 말 2"
+        blanks[name] = word
+        s["given"]["text"] = s["given"]["text"].replace(word, "{" + name + "}")
+    return out, blanks
+
+
+def words_for(said: str, blanks: dict[str, str], text: str) -> dict[str, str] | None:
+    """What stands in the blanks when `text` is the kept sentence with other words, else None."""
+    def plain(s: str) -> str:
+        return " ".join(s.split()).strip(".!?~ ")
+
+    places = sorted(blanks.items(), key=lambda kv: said.find(kv[1]))
+    pattern, rest = "", plain(said)
+    for i, (_, word) in enumerate(places):
+        before, found, rest = rest.partition(word)
+        if not found:
+            return None
+        pattern += re.escape(before) + f"(?P<w{i}>\\S(?:.{{0,60}}?\\S)?)"
+        particle = next((p for p in _PARTICLES if re.match(rf"(?:{p})(?:\s|$)", rest)), None)
+        if particle:
+            rest = re.sub(rf"^(?:{particle})", "", rest)
+            pattern += f"(?:{particle})"
+    hit = re.fullmatch(pattern + re.escape(rest), plain(text))
+    if hit is None:
+        return None
+    values = {name: hit[f"w{i}"] for i, (name, _) in enumerate(places)}
+    if any(v != blanks[k] and (_MORE.search(v + " ") or looks_secret(v)) for k, v in values.items()):
+        return None
+    return values
 
 
 class NoCards(BaseOverlay):
@@ -88,7 +162,7 @@ class Hands:
         it knows what the talk is about."""
         if goes_on and " " not in text.strip():
             return False
-        return self._reflex.plan(text) is not None
+        return self._reflex.plan(plain_words(text)) is not None
 
     def do(self, text: str) -> str | None:
         """As triple.reflex: what was done, a Handoff for Claude, or None when nothing happened."""
@@ -96,11 +170,44 @@ class Hands:
 
         self._overlay.asked = False
         self._reflex.direct.rt.guard.reset()  # the Enter that sent this is not the user taking over
-        done = self._reflex(text)
+        done = self._reflex(plain_words(text))
         if self._overlay.asked and not isinstance(done, Handoff):
             return Handoff(f"{text}\n(Triple did what it could and stopped before a step that needs the user's OK: "
                            f"{done}. Look at the screen and do only what is left; the card will ask.)")
         return done
+
+    def undo(self) -> str:
+        """The last step done here, taken back when that can be done."""
+        self._reflex.direct.rt.guard.reset()
+        return self._reflex.direct.undo_last()
+
+    @property
+    def one_monitor(self) -> bool:
+        try:
+            from .screen import list_monitors
+
+            return len(list_monitors()) == 1
+        except Exception:  # noqa: BLE001 - not known
+            return False
+
+    @property
+    def can_undo(self) -> bool:
+        return self._reflex.direct._undo is not None
+
+    def look(self) -> bytes:
+        """The screen now as a JPEG, as Claude's own screenshot shows it (passwords covered)."""
+        import io
+
+        from .screen import Screen
+
+        direct, out = self._reflex.direct, io.BytesIO()
+        screen = Screen(long_edge=direct.cfg.screenshot_long_edge, monitor_index=direct.cfg.monitor)
+        try:  # a capture belongs to the thread that made it
+            img = direct._private(screen.screenshot(), screen.geometry)
+        finally:
+            screen.close()
+        img.convert("RGB").save(out, format="JPEG", quality=direct.cfg.jpeg_quality)
+        return out.getvalue()
 
     def close(self) -> None:
         self._reflex.direct.close()
