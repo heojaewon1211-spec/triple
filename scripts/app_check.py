@@ -105,6 +105,7 @@ def without_claude(js, app, claude, h, window) -> None:
         done = until(lambda: app._running is None, 20)
         ms = (time.perf_counter() - t) * 1000
         said = (js("$('#talk').innerText") or "")[talk:]
+        time.sleep(0.6)
         front = title(user32.GetForegroundWindow())
         over.set()
         from triple.steps import StepLog

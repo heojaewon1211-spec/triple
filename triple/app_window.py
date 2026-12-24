@@ -116,10 +116,24 @@ class Window(NoWindow):
             area = w.RECT()
             u.SystemParametersInfoW(0x30, 0, ctypes.byref(area), 0)  # the screen without the taskbar
             x, y, wide, high = small_place((area.left, area.top, area.right, area.bottom), u.GetDpiForWindow(h) / 96)
+            front = u.GetForegroundWindow()
             u.ShowWindow(h, 4)  # shown, the keyboard stays where it is
             u.SetWindowPos(h, w.HWND(-1), x, y, wide, high, 0x10 | 0x40)
             self._small = True
         self._tell(True)
+        if front and front != h:
+            threading.Thread(target=self._leave_the_keyboard, args=(front,), daemon=True).start()
+
+    def _leave_the_keyboard(self, front: int) -> None:
+        """After Triple typed something itself Windows lets it take the front, and the page takes it as it comes back."""
+        from .apps import bring_forward
+
+        for _ in range(40):
+            if self._u.GetAsyncKeyState(1) & 0x8000 or not self._small:  # the user went to it
+                return
+            if self._u.GetForegroundWindow() == self._hwnd:
+                bring_forward(front)
+            time.sleep(0.01)
 
     def expand(self) -> None:
         with self._lock:
