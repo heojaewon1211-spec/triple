@@ -49,7 +49,7 @@ class Scripted:
         self.t = tools
         self.done = threading.Event()
 
-    def _do(self, name: str, **given):
+    def _do(self, name: str, /, **given):
         yield ToolUse("mcp__triple__" + name, given)
         at(f"{name} start")
         said = str(getattr(self.t, name)(**given))
@@ -66,8 +66,11 @@ class Scripted:
         time.sleep(0.7)
         if "장보기" in text:
             yield from self._say("메모장을 열고 적을게요.\n\n")
+            self.t.status("메모장 여는 중")
             yield from self._do("open_app", name="메모장")
-            time.sleep(0.5)
+            front(240, 130, 1000, 600)
+            time.sleep(0.6)
+            self.t.status("장보기 목록 적는 중")
             for line in ("장보기 목록", "우유 2개", "달걀 한 판", "사과 5개", "식빵"):
                 yield from self._do("type_text", text=line + "\n")
             time.sleep(1.2)
@@ -77,20 +80,24 @@ class Scripted:
             yield from self._do("list_files", folder="다운로드")
             yield from self._do("use_window", title="Downloads")
             time.sleep(0.8)
+            self.t.status("파일 9개 정리하는 중")
             yield from self._do("move_files", moves=[{"from": f"다운로드/{f}", "to": f"다운로드/{KIND[Path(f).suffix]}/{f}"}
                                                      for f in FILES])
             time.sleep(2.2)
             yield from self._say("파일 9개를 정리했어요.\n\n- 문서 3개\n- 사진 4개\n- 영상 2개")
         else:
             yield from self._say("계산기로 계산할게요.\n\n")
+            self.t.status("계산기 여는 중")
             yield from self._do("open_app", name="계산기")
-            time.sleep(0.8)
+            front(560, 140, 420, 600)
+            time.sleep(0.9)
+            self.t.status("1,250 × 12 누르는 중")
             for keys in ("1", "2", "5", "0", "Multiply", "1", "2", "Equals"):
                 yield from self._do("press_element", text=keys)
             time.sleep(1.2)
             yield from self._say("1,250 × 12 = **15,000**이에요.")
-        yield TurnEnd(True)
         self.done.set()
+        yield TurnEnd(True)
 
     def interrupt(self):
         pass
@@ -159,13 +166,16 @@ def desktop() -> None:
 
     w, h = user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
     print("screen", w, h, flush=True)
-    top, low = (222, 234, 232), (176, 203, 199)
-    img = Image.new("RGB", (1, h))
+    path = Path(os.environ.get("PUBLIC", "C:\\Users\\Public")) / "triple-wall.jpg"
+    top, low = (222, 234, 232), (160, 194, 189)
+    img = Image.new("RGB", (w, h))
     for y in range(h):
-        img.putpixel((0, y), tuple(round(a + (b - a) * y / h) for a, b in zip(top, low)))
-    path = Path(tempfile.mkdtemp()) / "wall.bmp"
-    img.resize((w, h)).save(path)
-    user32.SystemParametersInfoW(20, 0, str(path), 3)
+        img.paste(tuple(round(a + (b - a) * y / h) for a, b in zip(top, low)), (0, y, w, y + 1))
+    img.save(path, quality=95)
+    subprocess.run(["reg", "add", r"HKCU\\Control Panel\\Desktop", "/v", "WallpaperStyle", "/d", "10", "/f"])
+    user32.SetSysColors(1, ctypes.byref(ctypes.c_int(1)), ctypes.byref(wintypes.DWORD(0xCAD2C0)))
+    print("wallpaper", user32.SystemParametersInfoW(20, 0, str(path), 3), flush=True)
+    time.sleep(2)
     shell = user32.FindWindowW("Progman", None)
     view = user32.FindWindowExW(shell, 0, "SHELLDLL_DefView", None)
     if view:
@@ -177,18 +187,10 @@ def desktop() -> None:
         (downloads / f).write_bytes(b"demo")
 
 
-def place(title: str, x: int, y: int, w: int, h: int) -> bool:
-    end = time.time() + 8
-    while time.time() < end:
-        for klass in ("CabinetWClass", None):
-            hwnd = user32.FindWindowW(klass, title)
-            if hwnd:
-                user32.ShowWindow(hwnd, 9)
-                user32.SetWindowPos(hwnd, 0, x, y, w, h, 0x40)
-                return True
-        time.sleep(0.2)
-    print("no window", title)
-    return False
+def front(x: int, y: int, w: int, h: int) -> None:
+    hwnd = user32.GetForegroundWindow()
+    user32.ShowWindow(hwnd, 9)
+    user32.SetWindowPos(hwnd, 0, x, y, w, h, 0x40)
 
 
 def film(tools, claude, page, app, window, leave) -> None:
@@ -242,8 +244,9 @@ def film(tools, claude, page, app, window, leave) -> None:
         ask("메모장에 장보기 목록 적어줘")
         subprocess.run(["taskkill", "/im", "notepad.exe", "/f"], capture_output=True)
         subprocess.Popen(["explorer.exe", str(Path.home() / "Downloads")])
-        place("Downloads", 200, 90, 1100, 640)
-        time.sleep(1.5)
+        time.sleep(3)
+        front(230, 120, 1100, 620)
+        time.sleep(0.8)
         hand.press("#b-big")
         time.sleep(1)
         ask("다운로드 폴더 정리해줘", card)
@@ -313,8 +316,9 @@ def main() -> None:
     desktop()
     from triple.config import Config
     from triple.direct import DirectTools
+    from triple.runtime import default_mode_path
 
-    tools = DirectTools(Config(live=True, confirm_seconds=12, mouse_speed="normal"))
+    tools = DirectTools(Config(live=True, confirm_seconds=12, mouse_speed="normal"), mode_file=default_mode_path())
     claude = Scripted(tools)
     app_module.App._claude = lambda self, resume: claude
     app_module.find_claude = lambda: "claude"
