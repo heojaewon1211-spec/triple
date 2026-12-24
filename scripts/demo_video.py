@@ -11,6 +11,7 @@ import base64
 import ctypes
 import hashlib
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -38,6 +39,33 @@ KIND = {".docx": "문서", ".pdf": "문서", ".jpg": "사진", ".png": "사진",
 
 def at(what: str) -> None:
     print(f"AT {time.time() - START[0]:.2f} {what}", flush=True)
+
+
+def title(hwnd) -> str:
+    buf = ctypes.create_unicode_buffer(300)
+    user32.GetWindowTextW(hwnd, buf, 300)
+    return buf.value
+
+
+def browser(url: str, words: str) -> int:
+    """A window of Edge on a web page, loaded and put away until its turn."""
+    exe = next(p for p in (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                           r"C:\Program Files\Microsoft\Edge\Application\msedge.exe") if Path(p).exists())
+    subprocess.Popen([exe, "--no-first-run", "--no-default-browser-check", "--new-window", "--lang=ko",
+                      "--force-renderer-accessibility", f"--user-data-dir={tempfile.gettempdir()}\\demo-edge", url])
+    end = time.time() + 25
+    while time.time() < end:
+        time.sleep(1)
+        hwnd = user32.GetForegroundWindow()
+        if words in title(hwnd):
+            user32.ShowWindow(hwnd, 9)
+            user32.SetWindowPos(hwnd, 0, 160, 60, 1290, 800, 0x40)
+            time.sleep(4)
+            user32.ShowWindow(hwnd, 6)
+            print("page ready:", title(hwnd), flush=True)
+            return hwnd
+    print("page not ready:", title(user32.GetForegroundWindow()), flush=True)
+    return user32.GetForegroundWindow()
 
 
 class Scripted:
@@ -85,6 +113,10 @@ class Scripted:
                                                      for f in FILES])
             time.sleep(2.2)
             yield from self._say("파일 9개를 정리했어요.\n\n- 문서 3개\n- 사진 4개\n- 영상 2개")
+        elif "위키백과" in text:
+            yield from self._web()
+        elif "시안" in text:
+            yield from self._design()
         else:
             yield from self._say("계산기로 계산할게요.\n\n")
             self.t.status("계산기 여는 중")
@@ -98,6 +130,78 @@ class Scripted:
             yield from self._say("1,250 × 12 = **15,000**이에요.")
         self.done.set()
         yield TurnEnd(True)
+
+    def _web(self):
+        yield from self._say("위키백과에서 찾아볼게요.\n\n")
+        self.t.status("검색 칸 찾는 중")
+        x, y = self._where("위키백과 검색") or (700, 165)
+        yield from self._do("click", x=x, y=y)
+        time.sleep(0.6)
+        self.t.status("세종대왕 검색하는 중")
+        yield from self._do("type_text", text="세종대왕")
+        time.sleep(1.4)
+        yield from self._do("press_key", keys="Return")
+        time.sleep(3)
+        self.t.status("글 읽는 중")
+        at("title: " + title(user32.GetForegroundWindow()))
+        for _ in range(3):
+            yield from self._do("scroll", x=760, y=520, direction="down", amount=3)
+            time.sleep(0.7)
+        time.sleep(0.8)
+        yield from self._say("세종은 조선의 **제4대 왕**이에요.\n\n- 재위: 1418~1450년\n- 1443년 훈민정음 창제")
+
+    def _where(self, name: str):
+        said = self.t.find_element(name)
+        at(f"find {name}: {said[:300]!r}")
+        m = re.search(r"at \((\d+), (\d+)\)", said)
+        return (int(m[1]), int(m[2])) if m else None
+
+    def _design(self):
+        yield from self._say("홈페이지 첫 화면을 그릴게요.\n\n")
+
+        def pick(name):  # a colour or a size in the panel on the left
+            spot = self._where(name)
+            if spot:
+                yield from self._do("click", x=spot[0], y=spot[1])
+                time.sleep(0.15)
+
+        def box(key, colour, x0, y0, x1, y1):
+            yield from self._do("press_key", keys=key)
+            time.sleep(0.15)
+            if colour:
+                yield from pick(colour)
+            yield from self._do("drag", x0=x0, y0=y0, x1=x1, y1=y1)
+            time.sleep(0.2)
+
+        def words(text, x, y, bigger=0):
+            yield from self._do("press_key", keys="t")
+            yield from self._do("click", x=x, y=y)
+            time.sleep(0.2)
+            yield from self._do("type_text", text=text)
+            yield from self._do("press_key", keys="Escape")
+            if bigger:
+                yield from self._do("press_key", keys="ctrl+shift+period", repeat=bigger)
+            time.sleep(0.2)
+
+        self.t.status("화면 틀 그리는 중")
+        yield from self._do("press_key", keys="r")
+        time.sleep(0.6)
+        at("panel: " + self.t.list_elements()[:3500].replace("\n", " / "))
+        yield from box("r", "transparent", 450, 215, 1400, 745)
+        yield from box("r", "#b2f2bb", 450, 215, 1400, 275)
+        self.t.status("글자 넣는 중")
+        yield from words("동네 빵집", 480, 245)
+        yield from words("오늘 구운 빵,\n아침 7시에 만나요", 500, 340, 5)
+        self.t.status("버튼과 그림 넣는 중")
+        yield from box("r", "#ffec99", 500, 500, 680, 555)
+        yield from words("예약하기", 550, 528)
+        yield from box("o", "#ffc9c9", 1050, 305, 1330, 545)
+        for i, x in enumerate((500, 780, 1060)):
+            yield from box("r", "#a5d8ff" if i == 0 else None, x, 610, x + 250, 720)
+        time.sleep(0.4)
+        yield from self._do("press_key", keys="Escape")
+        time.sleep(1)
+        yield from self._say("**홈페이지 첫 화면 시안**을 그렸어요. 색이나 글자는 말하면 바꿀게요.")
 
     def interrupt(self):
         pass
@@ -242,7 +346,7 @@ def film(tools, claude, page, app, window, leave) -> None:
             hand.press("#b-go")
             if during:
                 threading.Thread(target=during, daemon=True).start()
-            claude.done.wait(60)
+            claude.done.wait(90)
             time.sleep(0.5)
             at("answered")
             time.sleep(3)
@@ -258,6 +362,19 @@ def film(tools, claude, page, app, window, leave) -> None:
                 at("pressing the card")
                 hand.click(*tk_at)
 
+        if WEB:
+            for n, (hwnd, text) in enumerate(zip(PAGES, ("위키백과에서 세종대왕 찾아줘", "빵집 홈페이지 시안 그려줘"))):
+                user32.ShowWindow(hwnd, 9)
+                time.sleep(0.5)
+                window.expand()
+                time.sleep(0.8)
+                if n:
+                    hand.press("#b-new")
+                    time.sleep(0.6)
+                ask(text)
+                user32.ShowWindow(hwnd, 6)
+            at("end")
+            return
         ask("메모장에 장보기 목록 적어줘")
         subprocess.run(["taskkill", "/im", "notepad.exe", "/f"], capture_output=True)
         folder = user32.FindWindowW("CabinetWClass", None)
@@ -304,10 +421,12 @@ def film(tools, claude, page, app, window, leave) -> None:
 
 
 CARD: dict = {}
+PAGES: list[int] = []
+WEB = "web" in sys.argv
 
 
 def main() -> None:
-    threading.Timer(240, lambda: os._exit(3)).start()
+    threading.Timer(330, lambda: os._exit(3)).start()
     try:
         set_size()
     except Exception as exc:  # noqa: BLE001 - filmed in the size there is
@@ -333,6 +452,9 @@ def main() -> None:
 
     overlay.Overlay._button = noted
     desktop()
+    if WEB:
+        PAGES.append(browser("https://ko.wikipedia.org/", "위키백과"))
+        PAGES.append(browser("https://excalidraw.com/", "Excalidraw"))
     from triple.config import Config
     from triple.direct import DirectTools
     from triple.runtime import default_mode_path
