@@ -131,9 +131,14 @@ def _session_id(line: str) -> str | None:
 
 
 def _first_text(content) -> str:
-    if isinstance(content, str):
-        return content
-    return next((str(c.get("text") or "") for c in content or [] if isinstance(c, dict) and c.get("type") == "text"), "")
+    text = content if isinstance(content, str) else next(
+        (str(c.get("text") or "") for c in content or [] if isinstance(c, dict) and c.get("type") == "text"), "")
+    if text.startswith('{"result":'):  # a tool that only answers in words comes wrapped
+        try:
+            return str(json.loads(text)["result"])
+        except (ValueError, KeyError, TypeError):
+            pass
+    return text
 
 
 def parse_events(line: str) -> list[Event]:

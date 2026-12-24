@@ -83,3 +83,20 @@ def test_what_needs_the_users_ok_goes_to_claude(tmp_path):
 def test_one_bare_word_in_a_talk_is_claudes(tmp_path):
     h = hands(tmp_path, Direct())
     assert h.knows("올려줘", goes_on=False) and not h.knows("올려줘", goes_on=True)
+
+
+def test_a_tools_answer_is_read_as_claude_code_sends_it():
+    import json
+
+    from triple.claude_session import ToolDone, parse_events
+
+    def line(content, **more):
+        return json.dumps({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "t1", "content": content, **more}]}})
+
+    for content in ('{"result":"No program called"}', "No program called",
+                    [{"type": "text", "text": "No program called"}, {"type": "image"}]):
+        (done,) = parse_events(line(content))
+        assert isinstance(done, ToolDone) and (done.id, done.ok, done.text) == ("t1", True, "No program called")
+    assert parse_events(line("x", is_error=True))[0].ok is False
+    assert parse_events('{"type": "user", "message": {"content": "words"}}') == []
