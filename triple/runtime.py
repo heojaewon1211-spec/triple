@@ -60,6 +60,25 @@ def reset_mode(live: bool, path: str | Path | None = None) -> None:
     _change(path, mode="drive" if live else "dry", monitor=None)
 
 
+def write_busy(on: bool, path: str | Path | None = None) -> None:
+    """Triple's own window: is it at work? Its bar on the screen is there only then."""
+    _change(path, app_busy=bool(on))
+
+
+def read_busy(path: str | Path | None = None) -> bool:
+    return _load(path).get("app_busy") is True
+
+
+def show_app(path: str | Path | None = None) -> None:
+    """Triple was started again while it runs: the window that is there comes to the front."""
+    _change(path, app_show=time.time())
+
+
+def show_app_after(t: float, path: str | Path | None = None) -> bool:
+    at = _load(path).get("app_show")
+    return isinstance(at, (int, float)) and at > t
+
+
 def request_stop(path: str | Path | None = None) -> None:
     _change(path, stop_at=time.time())
 

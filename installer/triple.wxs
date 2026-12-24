@@ -29,6 +29,8 @@
       <Directory Id="MENUDIR" Name="Triple" />
     </StandardDirectory>
 
+    <StandardDirectory Id="DesktopFolder" />
+
     <ComponentGroup Id="PythonFiles" Directory="PYTHONDIR">
       <Files Include="$(StageDir)\python\**" />
     </ComponentGroup>
@@ -46,28 +48,23 @@
     </Component>
 
     <Component Id="Shortcuts" Directory="MENUDIR">
-      <!-- 0.2.3: no console window; the tray icon (and the log, triple report) take its place. -->
-      <Shortcut Id="ShortcutPreview" Name="Triple (Preview)" Description="Listens; shows what it would do, clicks nothing"
-                Target="[PYTHONDIR]pythonw.exe" Arguments="-I -m triple voice --always"
-                WorkingDirectory="INSTALLFOLDER" Icon="triple.ico" />
-      <Shortcut Id="ShortcutLive" Name="Triple Live" Description="Listens and really clicks and types"
-                Target="[PYTHONDIR]pythonw.exe" Arguments="-I -m triple voice --always --live"
-                WorkingDirectory="INSTALLFOLDER" Icon="triple.ico" />
-      <Shortcut Id="ShortcutFastest" Name="Triple Fastest" Description="Acts on the fastest settings"
-                Target="[PYTHONDIR]pythonw.exe" Arguments="-I -m triple voice --always --live --fastest"
-                WorkingDirectory="INSTALLFOLDER" Icon="triple.ico" />
-      <Shortcut Id="ShortcutConsole" Name="Triple (console)" Description="Preview, with its messages in a console window"
-                Target="[INSTALLFOLDER]Triple.cmd" WorkingDirectory="INSTALLFOLDER" Icon="triple.ico" />
-      <Shortcut Id="ShortcutReport" Name="Triple Report" Description="A file with the check, speeds and log, to share when asking for help"
-                Target="[INSTALLFOLDER]Triple-Report.cmd" WorkingDirectory="INSTALLFOLDER" Icon="triple.ico" />
-      <Shortcut Id="ShortcutCheck" Name="Triple Check" Description="Is this PC ready for Triple?"
-                Target="[INSTALLFOLDER]Triple-Check.cmd" WorkingDirectory="INSTALLFOLDER" Icon="triple.ico" />
-      <Shortcut Id="ShortcutSettings" Name="Triple Settings" Description="Open Triple's settings window"
-                Target="[INSTALLFOLDER]Triple-Settings.cmd" WorkingDirectory="INSTALLFOLDER" Icon="triple.ico" />
-      <Shortcut Id="ShortcutGuide" Name="Triple Getting Started" Description="Getting started (Korean)"
-                Target="[INSTALLFOLDER]Getting-Started-ko.txt" WorkingDirectory="INSTALLFOLDER" />
+      <!-- 1.5.0: one icon, Triple's own window. The .cmd files in Program Files\Triple still start the older ways. -->
+      <Shortcut Id="ShortcutApp" Name="Triple" Description="Chat with Claude and let it work on this PC"
+                Target="[PYTHONDIR]pythonw.exe" Arguments="-I -m triple app"
+                WorkingDirectory="INSTALLFOLDER" Icon="triple.ico">
+        <ShortcutProperty Key="System.AppUserModel.ID" Value="Triple.App" />
+      </Shortcut>
       <RemoveFolder Id="RemoveMenuDir" On="uninstall" />
       <RegistryValue Root="HKLM" Key="Software\Triple" Name="Shortcuts" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <Component Id="DesktopShortcut" Directory="DesktopFolder">
+      <Shortcut Id="ShortcutDesktop" Name="Triple" Description="Chat with Claude and let it work on this PC"
+                Target="[PYTHONDIR]pythonw.exe" Arguments="-I -m triple app"
+                WorkingDirectory="INSTALLFOLDER" Icon="triple.ico">
+        <ShortcutProperty Key="System.AppUserModel.ID" Value="Triple.App" />
+      </Shortcut>
+      <RegistryValue Root="HKLM" Key="Software\Triple" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
     </Component>
 
     <Feature Id="Main" Title="Triple" Level="1">
@@ -76,6 +73,7 @@
       <ComponentGroupRef Id="BinFiles" />
       <ComponentRef Id="Environment" />
       <ComponentRef Id="Shortcuts" />
+      <ComponentRef Id="DesktopShortcut" />
     </Feature>
   </Package>
 </Wix>

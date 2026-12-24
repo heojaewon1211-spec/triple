@@ -33,7 +33,7 @@ $py = Join-Path $pydir "python.exe"
 Run $py @("-m", "ensurepip", "--upgrade")
 Run $py @("-m", "pip", "install", "--no-warn-script-location", "--disable-pip-version-check", "${root}[mcp,voice,windows,edge]")
 $version = (& $py -I -c "import importlib.metadata as m; print(m.version('triple'))").Trim()
-Run $py @("-I", "-c", "import triple, faster_whisper, sounddevice, mcp, tkinter, uiautomation, edge_tts; print('imports ok')")
+Run $py @("-I", "-c", "import triple, triple.app, faster_whisper, sounddevice, mcp, tkinter, uiautomation, edge_tts, webview; print('imports ok')")
 & $py -m compileall -q -j 0 (Join-Path $pydir "Lib") | Out-Null  # faster starts; Program Files is read-only
 # pip's Scripts\*.exe point at this build folder, not the installed one: the launchers use python -m.
 Get-ChildItem (Join-Path $pydir "Scripts") -Filter "*.exe" -ErrorAction SilentlyContinue | Remove-Item -Force
@@ -44,8 +44,7 @@ Copy-Item (Join-Path $PSScriptRoot "bin\*.cmd") (Join-Path $stage "bin")
 Copy-Item (Join-Path $root "LICENSE") (Join-Path $stage "app\LICENSE.txt")
 # docs\(getting started, Korean).md: named by Python so this script stays ASCII for Windows PowerShell.
 Run $py @("-I", "-c", "import shutil, sys; shutil.copy(sys.argv[1] + '/docs/\uc2dc\uc791\ud558\uae30.md', sys.argv[2])", $root, (Join-Path $stage "app\Getting-Started-ko.txt"))
-$icon = Join-Path $root "plugins\triple\.claude-plugin\icon.png"
-Run $py @("-I", "-c", "import sys; from PIL import Image; Image.open(sys.argv[1]).save(sys.argv[2], sizes=[(16,16),(32,32),(48,48),(64,64),(256,256)])", $icon, (Join-Path $stage "triple.ico"))
+Copy-Item (Join-Path $root "triple\appui\triple.ico") $stage
 
 # 4. The MSI.
 New-Item -ItemType Directory -Force $OutDir | Out-Null

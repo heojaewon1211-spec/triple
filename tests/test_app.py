@@ -1,0 +1,239 @@
+"""1.5.0: Triple's own window, without the window."""
+
+import json
+import threading
+import time
+
+import pytest
+
+import triple.app as app_module
+from triple.app import App, Chats, step_label
+from triple.app_window import small_place
+from triple.claude_session import ClaudeSession, TextDelta, ToolUse, TurnEnd
+from triple.runtime import read_busy, read_mode, request_stop
+
+
+class Session:
+    def __init__(self, turns, resume=None):
+        self.turns, self.session_id, self.sent, self.closed = turns, resume or "s1", [], False
+        self.cut = threading.Event()
+
+    def send(self, text):
+        self.sent.append(text)
+        for event in self.turns.pop(0):
+            if event == "wait":
+                self.cut.wait(5)
+                yield TurnEnd(False, "stopped")
+                return
+            yield event
+
+    def interrupt(self):
+        self.cut.set()
+
+    def close(self):
+        self.closed = True
+
+
+class Window:
+    def __init__(self):
+        self.did = []
+
+    def __getattr__(self, name):
+        return lambda: self.did.append(name)
+
+
+class Ears:
+    def __init__(self, on_event):
+        self.told, self.hear = [], on_event
+
+    def tell(self, line):
+        self.told.append(line)
+
+    def close(self): ...
+
+
+@pytest.fixture
+def make(tmp_path):
+    def build(*turns, sessions=None):
+        made = sessions if sessions is not None else [Session(list(turns))]
+        resumes, window, ears = [], Window(), []
+
+        def factory(resume):
+            resumes.append(resume)
+            return made[min(len(resumes), len(made)) - 1]
+
+        a = App(folder=tmp_path, session_factory=factory, window=window, mode_path=tmp_path / "runtime.json",
+                ears_factory=lambda on: ears.append(Ears(on)) or ears[-1])
+        a.sessions, a.resumes, a.window, a.ears = made, resumes, window, ears
+        return a
+    return build
+
+
+def until_ended(a, n=1):
+    seen, end = [], time.time() + 5
+    while time.time() < end:
+        seen += a.next_events(0.2)
+        if sum(e["type"] == "ended" for e in seen) >= n:
+            return seen
+    raise AssertionError(seen)
+
+
+OPEN = [TextDelta("메모장을 "), TextDelta("열게요."), ToolUse("mcp__triple__open_app", {"name": "메모장"}),
+        ToolUse("mcp__triple__note_task", {"request": "x"}), TextDelta("열었어요."), TurnEnd(True, "열었어요.")]
+
+
+def test_a_task_from_the_first_word_to_the_answer(make, tmp_path):
+    a = make(OPEN)
+    a.set_mode(True)
+    r = a.send("메모장 열어줘")
+    seen = until_ended(a)
+    assert [e["type"] for e in seen] == ["began", "text", "text", "step", "text", "ended"]
+    assert a.window.did == ["begin", "step_aside", "come_back"]
+    assert read_mode(tmp_path / "runtime.json") == "drive" and not read_busy(tmp_path / "runtime.json")
+    chat = Chats(tmp_path / "chats").get(r["chat"])
+    assert chat["title"] == "메모장 열어줘" and chat["session"] == "s1"
+    assert chat["messages"][1]["parts"] == [{"text": "메모장을 열게요."}, {"step": "열기: 메모장"}, {"text": "열었어요."}]
+
+
+def test_only_talking_leaves_the_window_where_it_is(make):
+    a = make([TextDelta("안녕하세요!"), TurnEnd(True)])
+    a.send("안녕")
+    until_ended(a)
+    assert "step_aside" not in a.window.did
+
+
+def test_an_older_chat_goes_on_where_it_was(make):
+    a = make(sessions=[Session([OPEN]), Session([OPEN], "s2"), Session([OPEN], "s1")])
+    first = a.send("하나")["chat"]
+    until_ended(a)
+    a.new_chat()
+    a.send("둘")
+    until_ended(a)
+    a.open_chat(first)
+    a.send("셋")
+    until_ended(a)
+    assert a.resumes == [None, None, "s1"] and a.sessions[0].closed
+    assert [c["title"] for c in a.chats()] == ["하나", "둘"]
+
+
+def test_a_talk_claude_no_longer_has_starts_again(make):
+    a = make(sessions=[Session([OPEN]), Session([[TurnEnd(False, "No conversation found with session ID: s1")]]),
+                       Session([OPEN], "s9")])
+    cid = a.send("하나")["chat"]
+    until_ended(a)
+    a.set_model("sonnet")  # the tools and Claude start again
+    a.send("둘")
+    assert until_ended(a)[-1]["problem"] == ""
+    assert a.resumes == [None, "s1", None] and a._chats.get(cid)["session"] == "s9"
+
+
+def test_stopping_ends_the_request_and_what_waited(make, tmp_path):
+    a = make([TextDelta("네"), "wait"])
+    a.send("오래 걸리는 일")
+    assert a.send("그다음 일")["waiting"]
+    time.sleep(0.1)
+    request_stop(tmp_path / "runtime.json")  # the bar's ■, or a spoken 멈춰
+    assert until_ended(a)[-1]["problem"] == "멈췄어요."
+    time.sleep(0.1)
+    assert a.sessions[0].sent == ["오래 걸리는 일"] and a._running is None
+
+
+def test_the_next_request_waits_its_turn_in_its_own_chat(make):
+    a = make(sessions=[Session([[TextDelta("하나"), TurnEnd(True)]]), Session([[TextDelta("둘"), TurnEnd(True)]])])
+    gate = threading.Event()
+    real = a._make_session
+    a._make_session = lambda r: gate.wait(5) and real(r)
+    first = a.send("일 하나")["chat"]
+    a.new_chat()
+    assert a.send("일 둘")["waiting"]
+    gate.set()
+    began = [e for e in until_ended(a, 2) if e["type"] == "began"]
+    assert [(e["text"], e["here"]) for e in began] == [("일 하나", True), ("일 둘", True)] and began[1]["chat"] != first
+
+
+def test_nothing_changes_under_work_that_goes_on(make):
+    a = make(["wait"])
+    cid = a.send("일")["chat"]
+    for change in (lambda: a.set_mode(True), lambda: a.set_model("haiku"), lambda: a.delete_chat(cid)):
+        with pytest.raises(ValueError):
+            change()
+    a.stop()
+    until_ended(a)
+    assert a.delete_chat(cid) == []
+
+
+def test_a_spoken_request_is_answered_aloud(make):
+    a = make([TextDelta("**메모장**을 열었어요."), TurnEnd(True)])
+    a.talk()
+    ears = a.ears[0]
+    ears.hear({"event": "heard", "text": "메모장 열어줘"})
+    until_ended(a)
+    assert ears.told == ["once", "busy on", "say 메모장을 열었어요.", "busy off"]
+    ears.hear({"event": "gone"})
+    a.talk()
+    assert len(a.ears) == 2
+
+
+def test_what_was_typed_is_not_in_the_steps():
+    assert step_label("mcp__triple__type_text", {"text": "secret"}) == "입력"
+    assert step_label("mcp__triple__type_into", {"field": "이름", "text": "secret"}) == "칸에 입력: 이름"
+    assert step_label("mcp__triple__read_sheet", {"file": r"C:\Users\me\매출.xlsx"}) == "표 읽기: 매출.xlsx"
+    assert step_label("mcp__triple__show_status", {"text": "x"}) is None
+
+
+def test_every_tool_has_a_name_in_the_chat():
+    import re
+    from pathlib import Path
+
+    source = Path(app_module.__file__).with_name("mcp_server.py").read_text(encoding="utf-8")
+    tools = set(re.findall(r"@server\.tool\(\)\n\s+def (\w+)", source))
+    others = {"triple_run_task", "triple_task_status", "triple_stop", "listen", "wait_learning", "stop_learning",
+              "set_blank", "forget_skill"}
+    assert tools - set(app_module._STEPS) - app_module._SILENT <= others
+
+
+def test_chat_files_only_by_their_own_names(tmp_path):
+    chats = Chats(tmp_path)
+    for bad in ("../config", "", "a" * 31, None):
+        with pytest.raises(ValueError):
+            chats.get(bad)
+    chat = chats.new()
+    chats.save(chat)
+    (tmp_path / ("0" * 32 + ".json")).write_text("broken", encoding="utf-8")
+    assert [c["id"] for c in chats.all()] == [chat["id"]]
+
+
+def test_the_page_can_call_only_what_it_should(make):
+    names = {n for n in dir(App) if not n.startswith("_")}
+    assert names == {"next_events", "start", "setup", "install_claude", "sign_in", "chats", "open_chat", "new_chat",
+                     "delete_chat", "set_mode", "set_model", "send", "stop", "talk", "talk_off", "listen", "schedules",
+                     "add_schedule", "remove_schedule", "skills", "forget_skill", "facts", "forget_fact", "settings",
+                     "set_setting", "more_settings", "check", "expand"}
+
+
+def test_signed_in_or_not():
+    class R:
+        def __init__(self, out):
+            self.stdout = out
+
+    for out, said in ((json.dumps({"loggedIn": True}), True), (json.dumps({"loggedIn": False}), False), ("?", None)):
+        assert app_module.signed_in("claude", run=lambda *a, **k: R(out)) is said
+
+
+def test_a_session_goes_on_with_an_earlier_talk():
+    seen = []
+
+    def popen(cmd, **kw):
+        seen.append(cmd)
+        raise OSError
+
+    s = ClaudeSession(lambda rid: ["claude", rid], popen=popen, env={}, resume="abc")
+    with pytest.raises(OSError):
+        s.warm()
+    assert seen == [["claude", "abc"]] and s.session_id == "abc"
+
+
+def test_the_small_window_stays_on_the_screen():
+    assert small_place((0, 0, 1920, 1040), 1) == (1484, 684, 420, 340)
+    x, y, w, h = small_place((0, 0, 400, 300), 1.5)
+    assert x >= 0 and y >= 0 and x + w <= 400 and y + h <= 300

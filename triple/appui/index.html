@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src file: 'unsafe-inline' 'unsafe-eval'; style-src file: 'unsafe-inline'; font-src file:; img-src file: data:">
+<meta name="viewport" content="width=device-width">
+<title>Triple</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<svg hidden>
+  <symbol id="mark" viewBox="12 10 76 86"><g fill="currentColor" stroke="currentColor" stroke-width="5" stroke-linejoin="round"><path d="M23 20 L23 74 L41 57 Z"/><path d="M33 17 L78 50 L50 51 Z"/><path d="M52 64 L62 82" stroke-width="16" stroke-linecap="round" fill="none"/></g></symbol>
+  <symbol id="new" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></symbol>
+  <symbol id="learned" viewBox="0 0 24 24"><path d="M5 5h11l3 3v11H5zM9 11h6M9 15h4"/></symbol>
+  <symbol id="gear" viewBox="0 0 24 24"><path d="M5 8h1.5M11.5 8H19M5 16h7.5M17.5 16H19"/><circle cx="9" cy="8" r="2.4"/><circle cx="15" cy="16" r="2.4"/></symbol>
+  <symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="4" width="6" height="10" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v3"/></symbol>
+  <symbol id="up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+  <symbol id="stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></symbol>
+  <symbol id="ok" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></symbol>
+  <symbol id="x" viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></symbol>
+  <symbol id="big" viewBox="0 0 24 24"><path d="M14 5h5v5M19 5l-6 6M10 19H5v-5M5 19l6-6"/></symbol>
+</svg>
+<nav id="side">
+  <div class="brand"><svg class="mark"><use href="#mark"/></svg>Triple</div>
+  <button class="item" id="b-new"><svg><use href="#new"/></svg>새 대화</button>
+  <button class="item" data-page="schedules"><svg><use href="#clock"/></svg>예약</button>
+  <button class="item" data-page="skills"><svg><use href="#learned"/></svg>배운 일</button>
+  <div class="label" id="past-label" hidden>지난 대화</div>
+  <div id="past"></div>
+  <button class="item last" data-page="settings"><svg><use href="#gear"/></svg>설정</button>
+</nav>
+<main>
+  <header>
+    <span class="small-only brand"><svg class="mark"><use href="#mark"/></svg>Triple</span>
+    <label class="pick"><i id="dot"></i><select id="mode" aria-label="조작 방식"><option value="live">실제 조작</option><option value="dry">미리보기</option></select></label>
+    <label class="pick quiet"><select id="model" aria-label="Claude 모델"><option value="opus">Opus</option><option value="sonnet">Sonnet</option><option value="haiku">Haiku</option></select></label>
+    <button class="round small-only" id="b-big" title="크게 보기" aria-label="크게 보기"><svg><use href="#big"/></svg></button>
+  </header>
+  <section id="chat">
+    <div id="setup" hidden></div>
+    <h1 id="hello">무엇을 해드릴까요?</h1>
+    <div id="talk" role="log" aria-live="polite"></div>
+    <form id="ask">
+      <textarea id="text" rows="1" placeholder="컴퓨터로 할 일을 적거나 말해 주세요" aria-label="할 일"></textarea>
+      <button type="button" class="round" id="b-mic" title="말하기" aria-label="말하기"><svg><use href="#mic"/></svg></button>
+      <button class="round go" id="b-go" title="보내기" aria-label="보내기"><svg><use href="#up"/></svg></button>
+    </form>
+    <div id="ideas"><button>다운로드 폴더 정리해줘</button><button>메모장 열어줘</button><button>지금 화면 설명해줘</button></div>
+  </section>
+  <section id="page" hidden></section>
+</main>
+<div id="note" role="status"></div>
+<script src="app.js"></script>
+</body>
+</html>

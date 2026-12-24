@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import gc
 import math
+import os
 import queue
 import sys
 import threading
@@ -228,6 +229,10 @@ class BaseOverlay:
     interactive = True
     live = False
     state = "working"
+    quiet = False  # under Triple's own window: the bar shows only while something is being done
+    on_stop: Callable[[], None] | None = None  # what the bar's stop button does
+
+    def set_busy(self, on: bool) -> None: ...
 
     @property
     def can_ask(self) -> bool:
@@ -302,6 +307,11 @@ class Overlay(BaseOverlay):
         self._asking = False
         self._level = 0.0
         self._state_at = time.monotonic()
+        self.quiet = os.environ.get("TRIPLE_APP") == "1"
+        self._busy = True
+        self._stop_win = None
+        self._stop_box: tuple[int, int, int, int] | None = None  # on the overlay, while the button is there
+        self._way_until = 0.0
 
     # lifecycle ---------------------------------------------------------------
     def start(self) -> None:
@@ -360,7 +370,7 @@ class Overlay(BaseOverlay):
         # Drop Tk references in this thread so the interpreter is freed where it was created. Widgets caught
         # in reference cycles (callbacks that close over them) are collected here too: if another thread's
         # garbage collection freed them, Tcl would abort the whole process ("deleted by the wrong thread").
-        self._root = self._canvas = self._tk = None
+        self._root = self._canvas = self._tk = self._stop_win = None
         del root, canvas
         gc.collect()
 
@@ -474,6 +484,11 @@ class Overlay(BaseOverlay):
         c = self._canvas
         for item in self._status_items:
             c.delete(item)
+        if self.quiet and (not self._busy or self.state in ("stopped", "idle", "live")):
+            self._status_items = []
+            self._draw_glyph()
+            self._place_stop(None)
+            return
         word, color = mode_style(self.live, self.state)
         mid = self.area[2] // 2
         cy = 30 if self.pill_at == "top" else self.area[3] - 90
@@ -493,10 +508,61 @@ class Overlay(BaseOverlay):
         self._status_items = [pill, *dividers, *items]
         self._glyph_at = (x0 + layout["glyph_x"], cy)
         self._draw_glyph()
+        self._place_stop((x0 + layout["width"] + 8, cy - 18))
+
+    def set_busy(self, on: bool) -> None:
+        if on != self._busy:
+            self._busy = on
+            self._post(self._draw_status)
+
+    def _place_stop(self, at: tuple[int, int] | None) -> None:
+        """The round ■ beside the bar: a small window of its own, because the overlay lets every click through."""
+        if at is None or self.on_stop is None or time.monotonic() < self._way_until:
+            self._stop_box = None
+            if self._stop_win is not None:
+                self._stop_win.withdraw()
+            return
+        size = 36
+        if self._stop_win is None:
+            tk = self._tk
+            previous = _foreground()
+            win = tk.Toplevel(self._root)
+            win.overrideredirect(True)
+            win.attributes("-topmost", True)
+            win.configure(bg=_KEY_COLOR)
+            if sys.platform == "win32":
+                win.attributes("-transparentcolor", _KEY_COLOR)
+            b = tk.Canvas(win, width=size, height=size, bg=_KEY_COLOR, highlightthickness=0, cursor="hand2")
+            b.create_oval(1, 1, size - 2, size - 2, fill=PALETTE["paper"], outline=PALETTE["ink"])
+            b.create_rectangle(13, 13, size - 14, size - 14, fill=PALETTE["ink"], width=0)
+            b.pack()
+            b.bind("<Button-1>", lambda e: self.on_stop and self.on_stop())
+            win.update_idletasks()
+            _exclude_from_capture(win.winfo_id())
+            if sys.platform == "win32":
+                _no_activate(_toplevel_hwnd(win.winfo_id()))
+                _return_focus(previous, {_toplevel_hwnd(win.winfo_id())})
+            self._stop_win = win
+        x, y = at
+        self._stop_win.geometry(f"{size}x{size}+{self.area[0] + x}+{self.area[1] + y}")
+        self._stop_win.deiconify()
+        self._stop_box = (x, y, x + size, y + size)
+
+    def _make_way(self, x: int, y: int) -> None:
+        """Claude cannot see the stop button, so a click meant for what is under it must not land on it."""
+        box = self._stop_box
+        if box is None or not (box[0] - 6 <= x <= box[2] + 6 and box[1] - 6 <= y <= box[3] + 6):
+            return
+        self._way_until = time.monotonic() + 1.5
+        gone = threading.Event()
+        self._post(lambda: (self._place_stop(None), self._root.update_idletasks(), gone.set(),
+                            self._root.after(1600, self._draw_status)))
+        gone.wait(0.3)
 
     # the agent's cursor -------------------------------------------------------------
     def mark(self, x: int, y: int, label: str = "", color: str | None = None, seconds: float = 1.5) -> None:
         tx, ty = self._local(x, y)
+        self._make_way(tx, ty)
         word, dry = action_words(label)
         color = color or (PALETTE["dry"] if dry else PALETTE["live"])
         self._post(lambda: self._fly(tx, ty, word, color, dry))
@@ -620,6 +686,7 @@ class Overlay(BaseOverlay):
         def wipe():
             self._canvas.delete("all")
             self._status_items, self._glyph_items, self._cursor_items = [], [], []
+            self._place_stop(None)
 
         self._post(wipe)
 

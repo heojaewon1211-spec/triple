@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "triple"
-version = "1.4.3"
+version = "1.5.0"
 description = "Triple: a Windows desktop computer-use agent powered by Claude, with a live on-screen overlay and safety gates."
 readme = "README.md"
 license = { text = "MIT" }
@@ -39,6 +39,8 @@ voice = ["faster-whisper>=1.0", "sounddevice>=0.4", "numpy>=1.24"]
 # voice_engine = "edge": Microsoft's natural neural voice (online, opt-in)
 edge = ["edge-tts>=6.1"]
 windows = ["uiautomation>=2.0; sys_platform == 'win32'", "pystray>=0.19; sys_platform == 'win32'",
+           # Triple's own window (triple app)
+           "pywebview>=5.3; sys_platform == 'win32'",
            "openpyxl>=3.1", "python-pptx>=1.0",
            # Windows' own text recognition (triple/ocr.py)
            "winrt-runtime>=2.3; sys_platform == 'win32'", "winrt-Windows.Media.Ocr>=2.3; sys_platform == 'win32'",
@@ -59,7 +61,7 @@ triple = "triple.cli:main"
 include = ["triple*"]
 
 [tool.setuptools.package-data]
-triple = ["config.example.toml"]
+triple = ["config.example.toml", "appui/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
