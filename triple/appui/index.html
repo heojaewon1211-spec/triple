@@ -15,6 +15,8 @@
   <symbol id="learned" viewBox="0 0 24 24"><path d="M5 5h11l3 3v11H5zM9 11h6M9 15h4"/></symbol>
   <symbol id="gear" viewBox="0 0 24 24"><path d="M5 8h1.5M11.5 8H19M5 16h7.5M17.5 16H19"/><circle cx="9" cy="8" r="2.4"/><circle cx="15" cy="16" r="2.4"/></symbol>
   <symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="4" width="6" height="10" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v3"/></symbol>
+  <symbol id="wave" viewBox="0 0 24 24"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></symbol>
+  <symbol id="nomic" viewBox="0 0 24 24"><rect x="9" y="4" width="6" height="10" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v3M4 4l16 16"/></symbol>
   <symbol id="up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
   <symbol id="stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></symbol>
   <symbol id="ok" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></symbol>
@@ -44,11 +46,22 @@
     <form id="ask">
       <textarea id="text" rows="1" placeholder="컴퓨터로 할 일을 적거나 말해 주세요" aria-label="할 일"></textarea>
       <button type="button" class="round" id="b-mic" title="말하기" aria-label="말하기"><svg><use href="#mic"/></svg></button>
+      <button type="button" id="b-live" title="라이브: 말로 이어서 대화하기"><svg><use href="#wave"/></svg>라이브</button>
       <button class="round go" id="b-go" title="보내기" aria-label="보내기"><svg><use href="#up"/></svg></button>
     </form>
     <div id="ideas"><button>다운로드 폴더 정리해줘</button><button>메모장 열어줘</button><button>지금 화면 설명해줘</button></div>
   </section>
   <section id="page" hidden></section>
+  <section id="live" hidden aria-label="라이브">
+    <div id="orb"><svg class="mark"><use href="#mark"/></svg></div>
+    <p id="live-state" role="status"></p>
+    <p id="live-said"></p>
+    <p id="live-answer"></p>
+    <div class="btns">
+      <button class="round" id="b-mute" title="마이크 끄기" aria-label="마이크 끄기"><svg><use href="#mic"/></svg></button>
+      <button class="round" id="b-end" title="라이브 끝내기" aria-label="라이브 끝내기"><svg><use href="#x"/></svg></button>
+    </div>
+  </section>
 </main>
 <div id="note" role="status"></div>
 <script src="app.js"></script>

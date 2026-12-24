@@ -30,6 +30,8 @@ MODELS = ("opus", "sonnet", "haiku")
 INSTALL_PAGE = "https://code.claude.com/docs/en/setup"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
+ALOUD = ("\n\n(Said aloud, and your answer is read aloud: one or two short spoken sentences, no lists, no symbols. "
+         "Say in a few words what you are about to do before you act.)")
 PROMPT = """\
 You are Triple. You operate the user's Windows desktop through the triple MCP tools, and you talk with the user in
 Triple's own chat window. Answer in the user's language, usually Korean.
@@ -231,6 +233,7 @@ class App:
         self._model = state.get("model") if state.get("model") in MODELS else "opus"
         self._live = bool(state["live"]) if isinstance(state.get("live"), bool) else self._cfg().live
         self._listening = False
+        self._talking = self._acting = self._cut_in = False  # the live talk; at work on the screen; talked over
 
     # small things ------------------------------------------------------------------------------------------
     @property
@@ -428,7 +431,7 @@ class App:
             write_mode("drive" if self._live else "dry", self._mode_path)
             write_busy(True, self._mode_path)
             self._window.begin()
-            if self._ears:
+            if self._ears and not self._talking:  # in a talk only once it really acts: until then the user may cut in
                 self._ears.tell("busy on")
             threading.Thread(target=self._watch_stop, args=(begun, over), daemon=True).start()
             problem = self._talk(chat, answer, text, spoken)
@@ -441,7 +444,8 @@ class App:
             except (OSError, RuntimeError):
                 pass
         if self._stopping:
-            problem = "멈췄어요."
+            problem = "" if self._cut_in else "멈췄어요."
+        self._acting = self._cut_in = False
         if problem:
             answer["problem"] = problem
         try:
@@ -474,7 +478,7 @@ class App:
             if self._stopping:
                 return ""
             sentences, parts = SentenceSplitter(), answer["parts"]
-            for event in session.send(text):
+            for event in session.send(text + ALOUD if spoken else text):
                 if isinstance(event, TextDelta):
                     if not parts or "text" not in parts[-1]:
                         parts.append({"text": ""})
@@ -484,6 +488,11 @@ class App:
                         self._say(sentences.feed(event.text))
                 elif isinstance(event, ToolUse):
                     if tool_name(event.name) not in _OFF_SCREEN:
+                        if self._talking and self._ears and not self._acting:
+                            self._ears.tell("busy on")
+                        if self._talking and not self._acting:
+                            self._emit("acting")
+                        self._acting = True
                         self._window.step_aside()
                     label = step_label(event.name, event.given)
                     if label:
@@ -508,7 +517,7 @@ class App:
         return "Claude와 이어지지 않았어요. 다시 해 주세요."
 
     def _say(self, sentences: list[str]) -> None:
-        if self._ears and self._cfg().voice_speak_replies:
+        if self._ears and (self._talking or self._cfg().voice_speak_replies):
             for s in sentences:
                 plain = re.sub(r"[*_`#>]+", "", s).strip()
                 if plain:
@@ -561,12 +570,45 @@ class App:
         self._listening = bool(on)
         return self._listening
 
+    def live_talk(self, on: bool) -> bool:
+        """The live talk: the microphone stays open, no name needed, and every answer is spoken."""
+        if on:
+            self._talking = True
+            self._hearing().tell("talk on")
+        elif self._ears:
+            self._ears.tell("talk off")
+        self._talking = bool(on)
+        self._emit("live", on=self._talking)
+        return self._talking
+
+    def live_pause(self, on: bool) -> None:
+        """The microphone closed for a while; the talk goes on."""
+        if self._talking and self._ears:
+            self._ears.tell("talk pause" if on else "talk resume")
+
+    def _hung_up(self) -> None:
+        if self._talking:
+            self._talking = False
+            self._emit("live", on=False)
+
     def _heard(self, event: dict) -> None:
         kind = event.get("event")
+        if kind in ("level", "words", "speaking"):
+            if self._talking:
+                self._emit(kind, **{k: v for k, v in event.items() if k != "event"})
+            return
+        if kind == "hangup":
+            self._hung_up()
+            if event.get("why") == "quiet":
+                self._emit("note", text="한동안 말이 없어서 라이브를 껐어요.")
+            return
         if kind == "state":
             self._emit("voice", state=str(event.get("state")))
         elif kind == "heard" and str(event.get("text", "")).strip():
             try:
+                if self._talking and self._running and not self._acting:  # talked over an answer: the new words count
+                    self._cut_in = True
+                    self._interrupt()
                 self.send(event["text"], spoken=True)
             except ValueError as exc:
                 self._emit("note", text=str(exc))
@@ -580,10 +622,12 @@ class App:
             message = str(event.get("message", ""))
             if message.startswith("microphone"):
                 self._listening = False
+                self._hung_up()
                 message = "마이크를 쓸 수 없어요. 윈도우 설정의 개인 정보에서 마이크를 켜 주세요."
             self._emit("note", text=message)
         elif kind == "gone":
             self._ears, self._listening = None, False
+            self._hung_up()
             self._emit("voice", state="off")
 
     # schedules, learned tasks, memory ------------------------------------------------------------------------

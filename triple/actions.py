@@ -242,6 +242,7 @@ class Executor:
                 for i in range(1, steps + 1):
                     self._check_stop()
                     self._move([sx + (ex - sx) * i / steps, sy + (ey - sy) * i / steps], glide=False)
+                time.sleep(0.12)  # a busy program takes the last place only now; let go sooner and it falls short
             finally:
                 self._mark()
                 self.mouse.release(Button.left)

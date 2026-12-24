@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.5.1
+
+- **Live talk in Triple's window**: press **라이브** and just talk. No "트리플" first, every answer is spoken, and talking
+  over an answer starts the new request. The window shows whether it listens, thinks, works or speaks.
+- While Triple works on the screen, only words with "트리플" in front and stop words count, so talk in the room does not
+  steer it. "대화 끝", Esc or the X ends the talk; so do five minutes without a word.
+- **Dragging fell short in some programs**: the button was let go the moment the pointer arrived, before a busy program had
+  taken the last place. Triple now rests there for a moment first.
+
 ## 1.5.0
 
 - **Triple's own window** (`triple app`): a simple chat window, light and dark, by typing or by voice, on your own Claude

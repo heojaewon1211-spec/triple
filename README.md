@@ -36,6 +36,10 @@ what is being done and has a stop button. The answer comes in a small window at 
 keyboard. Questions before paying, deleting or sending stay on the card at the top of the screen, which Claude cannot see.
 The page is a local file in Windows' WebView2: no port is opened and nothing is loaded from the internet.
 
+**라이브** beside the box (1.5.1) is a live talk: the microphone stays open, no "트리플" is needed, every answer is spoken,
+and you can talk over it. While Triple acts on the screen only "트리플, ..." and stop words count. It ends with "대화 끝",
+Esc, the X, or five minutes of silence. Speech is recognised on this PC; Claude gets the words, never the sound.
+
 ## The Triple pane inside Claude
 
 Triple also lives inside the Claude app (Claude Code in the desktop app's Code tab, or the terminal), as a
