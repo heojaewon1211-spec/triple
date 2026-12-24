@@ -506,8 +506,12 @@ class App:
                 said = self._hands.undo()
             finally:
                 self._window.come_back()
-        if said.startswith(("Error", "The last", "Nothing", "Dry run")) or re.search(r": (Error|Blocked|Stopped)", said):
+        if not re.search(r": OK|put back [1-9]", said):
             raise ValueError("되돌리지 못했어요. 그 사이에 바뀐 것이 있어요.")
+        chat = self._chats.get(self._current) if self._current else None
+        if chat:
+            chat["untold"] = [*chat.get("untold", []), "the user had the last step taken back"][-10:]
+            self._chats.save(chat)
         return "일부만 되돌렸어요. 나머지는 그 사이에 바뀌었어요." if "could not" in said else "되돌렸어요."
 
     def keep_task(self) -> dict:

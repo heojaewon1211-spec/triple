@@ -443,8 +443,12 @@ def test_the_last_step_is_taken_back(make):
     assert a.undo_task() == "되돌렸어요."
     with pytest.raises(ValueError):
         a.undo_task()
+    a._undo, a._hands.undo = "hands", lambda: "the typed text: Error: the cursor is not there"
+    with pytest.raises(ValueError):
+        a.undo_task()
     a.send("인사말 하나 적어줘")
     assert until_ended(a)[-1]["undo"]
     assert a.undo_task() == ""  # its own tools know what was typed
     until_ended(a)
+    assert "taken back" in a.sessions[0].sent[0]
     assert "undo_last" in a.sessions[0].sent[1]
