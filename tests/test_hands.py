@@ -40,6 +40,9 @@ class Direct:
         guard = type("G", (), {"stop_count": 0, "reset": lambda s: None})()
         self.rt = type("R", (), {"guard": guard})()
 
+    def _focus_now(self):
+        return "edit"
+
     def __getattr__(self, name):
         if name.startswith("_") or name in ("new_request",):
             raise AttributeError(name)
@@ -53,7 +56,11 @@ STEPS = [{"action": "tool", "tool": "open_app", "given": {"name": "메모장"}},
 def test_kept_steps_run_again_and_stop_where_it_differs():
     d = Direct()
     assert replay(STEPS, d).endswith("done: 2/2 steps")
-    assert d.did == [("open_app", "메모장"), ("settle",), ("press_element", "파일", 3.0)]
+    assert d.did == [("open_app", "메모장"), ("press_element", "파일", 3.0)]
+    keys = [{"action": "tool", "tool": "press_key", "given": {"keys": k}} for k in ("ctrl+n", "ctrl+a")]
+    d = Direct()
+    replay(keys, d)
+    assert d.did == [("press_key", "ctrl+n"), ("settle",), ("press_key", "ctrl+a")]  # the screen answers a key
     assert "stopped at step 2/2: look at the screen" in replay(STEPS, Direct(press_element="No element"))
     assert "stopped at step 1/1" in replay([{"action": "tool", "tool": "close", "given": {}}], Direct())
 

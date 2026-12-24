@@ -234,6 +234,16 @@ def _find(s: dict, direct):
     return "", f"something else is there now ('{at.name or at.window if at else ''}')"
 
 
+_ANSWERED = {"press_key", "press_element", "open_shortcut", "use_window"}  # the screen answers these: wait till it is still
+
+
+def _focused(direct, most_s: float = 0.4) -> None:
+    """A new window is there a moment before the place where typing goes."""
+    end = time.monotonic() + most_s
+    while direct._focus_now() is None and time.monotonic() < end:
+        time.sleep(0.02)
+
+
 def _tool(s: dict, direct, wait_s: float) -> str:
     from .hands import SAME_AGAIN
 
@@ -306,7 +316,12 @@ def replay(steps: list[dict], direct, start: int = 1, wait_s: float = 3.0) -> st
         done.append(f"{i}. {action}: {result}")
         if result.startswith(_STOPS):
             return stop(i)
-        if action != "type" and not (action == "tool" and i == total):
+        if action == "tool":
+            if i < total and s["tool"] in _ANSWERED:
+                direct.settle()
+            elif i < total and s["tool"] == "open_app":
+                _focused(direct)
+        elif action != "type":
             direct.settle()
     return "\n".join(done) + f"\ndone: {total}/{total} steps"
 
