@@ -1062,6 +1062,82 @@ def check_schedule() -> None:
     report("schedule: cancelled and gone", r.stdout.strip() == "" and Schedules().get(sid) is None)
 
 
+@guarded("Triple's own window")
+def check_app(shots: Path) -> None:
+    """The real window with a pretend Claude (scripts/app_check.py), in a process of its own as the user has it."""
+    r = subprocess.run([sys.executable, str(ROOT / "scripts" / "app_check.py"), "--shots", str(shots)],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=150)
+    rows = [json.loads(line[4:]) for line in r.stdout.splitlines() if line.startswith("ROW ")]
+    for name, ok, detail in rows:
+        report(name, ok, detail)
+    report("app: the window opened, worked and closed", r.returncode == 0 and len(rows) >= 9,
+           f"exit {r.returncode}, {len(rows)} checks; " + r.stderr[-700:].replace("\n", " | "))
+
+
+@guarded("Triple's own window: its tools")
+def check_app_tools() -> None:
+    """The very command the window gives Claude Code for its tools."""
+    import tempfile
+
+    from mcp import ClientSession
+    from mcp.client.stdio import StdioServerParameters, stdio_client
+
+    from triple.app import console_python
+    from triple.claude_session import write_mcp_config
+
+    path = write_mcp_config(Path(tempfile.mkdtemp()) / "mcp.json", live=True, speak=False, python=console_python(),
+                            extra_args=["--app", "--monitor", "1"])
+    server = json.loads(Path(path).read_text(encoding="utf-8"))["mcpServers"]["triple"]
+
+    async def go():
+        params = StdioServerParameters(command=server["command"], args=server["args"], env=dict(os.environ))
+        async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+            await session.initialize()
+            return kinds(await asyncio.wait_for(session.call_tool("screenshot", {}), 60))
+
+    report("app: Claude's tools start from it", "image" in asyncio.run(go()))
+
+
+@guarded("the bar's stop button")
+def check_stop_button() -> None:
+    from pynput.mouse import Button, Controller
+
+    from triple.overlay import make_overlay
+    from triple.screen import Screen
+
+    os.environ["TRIPLE_APP"] = "1"
+    try:
+        g = Screen().geometry
+        overlay = make_overlay(True, g.left, g.top, g.width, g.height, interactive=False)
+    finally:
+        del os.environ["TRIPLE_APP"]
+    pressed = []
+    try:
+        overlay.on_stop = lambda: pressed.append(1)
+        overlay.set_mode(True)
+        overlay.status("합계 넣는 중")
+        time.sleep(0.6)
+        box = overlay._stop_box
+        report("bar: a stop button while it works", box is not None, str(box))
+        if box:
+            x, y = g.left + (box[0] + box[2]) // 2, g.top + (box[1] + box[3]) // 2
+            mouse = Controller()
+            mouse.position = (x, y)
+            time.sleep(0.2)
+            mouse.click(Button.left)
+            time.sleep(0.4)
+            report("bar: pressing it stops", pressed == [1], str(pressed))
+            overlay.mark(x, y, "left_click")  # Claude's own click there
+            mouse.click(Button.left)
+            time.sleep(0.4)
+            report("bar: Claude's click goes past it", pressed == [1], str(pressed))
+        overlay.set_busy(False)
+        time.sleep(0.3)
+        report("bar: gone when nothing is being done", overlay._stop_box is None and not overlay._status_items)
+    finally:
+        overlay.close()
+
+
 @guarded("CLI")
 def check_cli() -> None:
     from triple.logs import log_path
@@ -1107,6 +1183,10 @@ def main() -> int:
     check_website(shots)
     print("\n[other apps: WordPad, Paint, File Explorer, Calculator]")
     check_apps(shots)
+    print("\n[Triple's own window]")
+    check_app(shots)
+    check_app_tools()
+    check_stop_button()
     print("\n[voice, keys, pane, CLI]")
     check_voice()
     check_mic()

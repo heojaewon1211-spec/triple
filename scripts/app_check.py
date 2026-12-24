@@ -1,0 +1,136 @@
+"""Triple's own window for real on Windows (WebView2), with a pretend Claude. Prints "ROW [name, ok, detail]" lines;
+scripts/windows_check.py runs it."""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if "--installed" not in sys.argv:
+    sys.path.insert(0, str(ROOT))
+os.environ["APPDATA"] = tempfile.mkdtemp()  # the user's own chats and settings stay out of it
+
+from triple import app as app_module  # noqa: E402
+from triple import app_window  # noqa: E402
+from triple.claude_session import TextDelta, ToolUse, TurnEnd  # noqa: E402
+
+user32 = ctypes.windll.user32
+
+
+FAILED: list[str] = []
+
+
+def row(name: str, ok, detail: str = "") -> None:
+    if not ok:
+        FAILED.append(name)
+    print("ROW " + json.dumps(["app: " + name, bool(ok), str(detail)[:300]], ensure_ascii=False), flush=True)
+
+
+class Pretend:
+    session_id = "pretend"
+
+    def __init__(self) -> None:
+        self.at_work, self.go_on = threading.Event(), threading.Event()
+
+    def send(self, text):
+        yield TextDelta("메모장을 볼게요.")
+        yield ToolUse("mcp__triple__screenshot", {})
+        self.at_work.set()
+        self.go_on.wait(20)
+        yield TextDelta("**다 했어요.**")
+        yield TurnEnd(True)
+
+    def interrupt(self):
+        self.go_on.set()
+
+    close = interrupt
+
+
+def until(fn, seconds: float = 10.0):
+    end = time.time() + seconds
+    while time.time() < end:
+        got = fn()
+        if got:
+            return got
+        time.sleep(0.1)
+    return fn()
+
+
+def title(hwnd) -> str:
+    buf = ctypes.create_unicode_buffer(200)
+    user32.GetWindowTextW(hwnd, buf, 200)
+    return buf.value
+
+
+def drive(shots: Path, claude: Pretend, page, app, window, leave) -> None:
+    try:
+        js = page.evaluate_js
+        ready = until(lambda: js("document.readyState === 'complete' && !!document.querySelector('#hello')"), 30)
+        row("the page is there", ready, js("document.querySelector('#hello')?.textContent"))
+        row("it reached Triple", until(lambda: js("$('#mode').value") == "dry"), js("$('#mode').value"))
+        row("its own letters", until(lambda: js("[...document.fonts].some(f => f.status === 'loaded')")))
+        h = window._hwnd
+        big = window._rect()
+        notepad = subprocess.Popen(["notepad.exe"])
+        time.sleep(2)
+        window.expand()
+        time.sleep(0.5)
+        from triple.screen import Screen
+
+        s = Screen()
+        s.screenshot().save(shots / "app-home.png")
+        js("$('#text').value = '메모장 봐줘'; $('#ask').requestSubmit(); 0")
+        working = claude.at_work.wait(10)
+        row("steps aside while it works", working and until(lambda: user32.IsIconic(h), 3))
+        front = title(user32.GetForegroundWindow())
+        row("the program behind it is in front again", front != "Triple", front)
+        claude.go_on.set()
+        row("comes back small with the answer", until(lambda: not user32.IsIconic(h) and window._small, 5),
+            str(window._rect()))
+        time.sleep(0.6)
+        front = title(user32.GetForegroundWindow())
+        row("without taking the keyboard", front != "Triple", front)
+        s.screenshot().save(shots / "app-small.png")
+        said = js("$('#talk').innerText")
+        row("the answer is in the chat", "다 했어요." in (said or "") and "화면 보기" in said, said)
+        r = subprocess.run([sys.executable, "-m", "triple", "app"], timeout=30)  # started once more
+        back = until(lambda: not window._small and window._rect() == big, 5)
+        row("starting it again brings the window back", r.returncode == 0 and back, f"{window._rect()} was {big}")
+        js("$('[data-page=settings]').click(); 0")
+        row("the settings page", until(lambda: "Claude 연결" in (js("$('#page').innerText") or ""), 40))
+        s.screenshot().save(shots / "app-settings.png")
+        user32.PostMessageW(h, 0x10, 0, 0)  # the X
+        row("the X puts it beside the clock", until(lambda: not user32.IsWindowVisible(h), 5))
+        s.close()
+        notepad.kill()
+    except Exception as exc:  # noqa: BLE001 - said, then the window closes
+        row("the check itself", False, f"{type(exc).__name__}: {exc}")
+    finally:
+        leave()
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--shots", default=".")
+    ap.add_argument("--installed", action="store_true", help="the Triple this Python has, not this folder's")
+    shots = Path(ap.parse_args().shots)
+    sys.stdout.reconfigure(encoding="utf-8")
+    threading.Timer(120, lambda: os._exit(3)).start()  # a window that hangs does not hold up the rest
+    claude = Pretend()
+    app_module.App._claude = lambda self, resume: claude
+    code = app_window.run(on_ready=lambda *a: drive(shots, claude, *a))
+    sys.stdout.flush()
+    os._exit(code or (1 if FAILED and "--installed" in sys.argv else 0))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.5.0
+
+- **Triple's own window** (`triple app`): a simple chat window, light and dark, by typing or by voice, on your own Claude
+  sign-in. Chats are kept and go on where they were; Opus, Sonnet or Haiku; preview or really acting.
+- It steps aside while Triple works: a bar with a stop button takes its place, and the answer comes in a small window.
+- Memory, schedules, learned tasks and settings are the same as in the Claude app.
+- A new logo: a mouse pointer made of three pieces.
+- The MSI adds one Triple icon (Start menu and desktop) in place of eight. The `.cmd` files are still in its folder.
+
 ## 1.4.3
 
 Design programs:

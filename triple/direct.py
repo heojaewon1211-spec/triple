@@ -160,10 +160,16 @@ class DirectTools:
         if self._mode_file is None:
             return
         since = _time.time()
+        if getattr(rt.overlay, "quiet", False):  # Triple's own window: its bar has a stop button
+            from .runtime import read_busy, request_stop
+
+            rt.overlay.on_stop = lambda: request_stop(self._mode_file)
 
         def loop():
             nonlocal since
             while self._rt is rt:
+                if getattr(rt.overlay, "quiet", False):
+                    rt.overlay.set_busy(read_busy(self._mode_file))
                 if stop_requested_after(since, self._mode_file):
                     since = _time.time()
                     rt.guard.request_stop()

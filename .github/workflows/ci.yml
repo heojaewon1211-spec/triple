@@ -168,7 +168,7 @@ jobs:
           $py = [Environment]::GetEnvironmentVariable("TRIPLE_PYTHON", "Machine")
           if ($py -ne "C:\Program Files\Triple\python\python.exe") { throw "TRIPLE_PYTHON is '$py'" }
           & $py -I -m triple --version; if ($LASTEXITCODE) { throw "python -m triple" }
-          & $py -I -c "import faster_whisper, sounddevice, mcp, tkinter, uiautomation, edge_tts, openpyxl, pptx; print('extras ok')"; if ($LASTEXITCODE) { throw "extras" }
+          & $py -I -c "import faster_whisper, sounddevice, mcp, tkinter, uiautomation, edge_tts, openpyxl, pptx, webview, triple.app; print('extras ok')"; if ($LASTEXITCODE) { throw "extras" }
           & "C:\Program Files\Triple\bin\triple.cmd" --version; if ($LASTEXITCODE) { throw "bin\triple.cmd" }
           & "C:\Program Files\Triple\bin\triple.cmd" config --path; if ($LASTEXITCODE) { throw "triple config" }
           $env:TRIPLE_PYTHON = $py
@@ -176,7 +176,9 @@ jobs:
           foreach ($f in "Triple.cmd", "Triple-Live.cmd", "Triple-Fastest.cmd", "Triple-Check.cmd", "Triple-Settings.cmd", "Triple-Report.cmd", "Getting-Started-ko.txt") {
             if (-not (Test-Path "C:\Program Files\Triple\$f")) { throw "missing $f" }
           }
-          if (-not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Triple\Triple (Preview).lnk")) { throw "no Start menu shortcut" }
+          if (-not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Triple\Triple.lnk")) { throw "no Start menu shortcut" }
+          if (-not (Test-Path "$env:PUBLIC\Desktop\Triple.lnk")) { throw "no desktop shortcut" }
+          & $py -I scripts\app_check.py --installed --shots .; if ($LASTEXITCODE) { throw "the installed window" }
           if (-not (Test-Path "C:\Program Files\Triple\python\pythonw.exe")) { throw "no pythonw.exe for the windowless shortcuts" }
           & $py -I scripts\settings_check.py $py "C:\Program Files\Triple\Triple-Settings.cmd"; if ($LASTEXITCODE) { throw "the settings window" }
           & "C:\Program Files\Triple\bin\triple.cmd" report --no-open --no-bench; if ($LASTEXITCODE) { throw "triple report" }

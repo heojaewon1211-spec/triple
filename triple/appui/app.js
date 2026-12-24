@@ -1,0 +1,266 @@
+'use strict'
+const $ = (q) => document.querySelector(q)
+const api = () => window.pywebview.api
+let open = null      // the chat on the screen
+let busy = null      // the chat Triple works on
+let answer = null    // where its words go now
+let words = null     // the piece of text being written
+let written = ''
+
+const SVG = 'http://www.w3.org/2000/svg'
+function icon (id) {
+  const s = document.createElementNS(SVG, 'svg'), u = document.createElementNS(SVG, 'use')
+  u.setAttribute('href', '#' + id); s.append(u); return s
+}
+function el (tag, props, ...kids) {
+  const e = Object.assign(document.createElement(tag), props || {}); e.append(...kids); return e
+}
+let noteTimer
+function note (text) {
+  $('#note').textContent = text; $('#note').classList.add('on')
+  clearTimeout(noteTimer); noteTimer = setTimeout(() => $('#note').classList.remove('on'), 5000)
+}
+async function call (name, ...args) {
+  try { return await api()[name](...args) } catch (e) { note(String(e.message || e)); throw e }
+}
+const safely = (fn) => (...a) => { Promise.resolve(fn(...a)).catch(() => {}) } // call() said it already
+
+// Claude's words: a little Markdown, always put in as text and never as HTML ------------------------------
+function inline (text, into) {
+  for (const part of text.split(/(`[^`]+`|\*\*[^*]+\*\*)/)) {
+    if (/^`[^`]+`$/.test(part)) into.append(el('code', { textContent: part.slice(1, -1) }))
+    else if (/^\*\*[^*]+\*\*$/.test(part)) into.append(el('b', { textContent: part.slice(2, -2) }))
+    else if (part) into.append(part)
+  }
+  return into
+}
+function markdown (text) {
+  const out = []; let list = null, para = null, code = null
+  for (const line of text.split('\n')) {
+    if (/^\s*```/.test(line)) {
+      if (code) code = null
+      else { code = el('code'); out.push(el('pre', null, code)); list = para = null }
+      continue
+    }
+    if (code) { code.append(line + '\n'); continue }
+    const item = /^\s*(?:[-*•]|(\d+)[.)])\s+(.*)$/.exec(line), head = /^#{1,6}\s+(.*)$/.exec(line)
+    if (item) {
+      const kind = item[1] ? 'ol' : 'ul'
+      if (!list || list.localName !== kind) { list = el(kind); if (item[1]) list.start = Number(item[1]); out.push(list) }
+      list.append(inline(item[2], el('li'))); para = null
+    } else if (head) { out.push(inline(head[1], el('h2'))); list = para = null }
+    else if (!line.trim()) { list = para = null }
+    else {
+      if (para) para.append(el('br')); else { para = el('div'); out.push(para) }
+      inline(line, para); list = null
+    }
+  }
+  return out
+}
+
+// the talk ------------------------------------------------------------------------------------------------
+const talk = $('#talk')
+function follow (fn) { // stay at the end unless the user scrolled up
+  const at = talk.scrollHeight - talk.scrollTop - talk.clientHeight < 60
+  fn(); if (at) talk.scrollTop = talk.scrollHeight
+}
+function finishStep () { talk.querySelectorAll('.step i').forEach((i) => i.replaceWith(icon('ok'))) }
+function addStep (label, running) {
+  words = null; finishStep()
+  answer.append(el('div', { className: 'step' }, running ? el('i') : icon('ok'), label))
+}
+function addText (text) {
+  if (!words) { words = el('div'); written = ''; finishStep(); answer.append(words) }
+  written += text; words.replaceChildren(...markdown(written))
+}
+function newAnswer () { answer = el('div', { className: 'triple' }); words = null; talk.append(answer) }
+function addMe (text) { talk.append(el('div', { className: 'me', textContent: text })) }
+function show (chat) {
+  page(null); open = chat ? chat.id : null
+  talk.replaceChildren(); answer = words = null
+  for (const m of chat ? chat.messages : []) {
+    if (m.role === 'user') { addMe(m.text); continue }
+    newAnswer()
+    for (const p of m.parts) p.step ? addStep(p.step, false) : (words = null, addText(p.text || ''))
+    if (m.problem) answer.append(el('div', { className: 'problem', textContent: m.problem }))
+  }
+  document.body.classList.toggle('empty', !chat)
+  if (chat && busy === open && !answer) newAnswer()
+  talk.scrollTop = talk.scrollHeight
+  mark(); buttons()
+  $('#text').focus()
+}
+function mark () { document.querySelectorAll('.past').forEach((p) => p.classList.toggle('on', p.dataset.id === open && $('#page').hidden)) }
+function past (chats) {
+  $('#past-label').hidden = !chats.length
+  $('#past').replaceChildren(...chats.map((c) => {
+    const go = el('button', { className: 'item', textContent: c.title, title: c.title })
+    go.onclick = safely(async () => show(await call('open_chat', c.id)))
+    const del = el('button', { className: 'del', title: '대화 지우기' }, icon('x')); del.setAttribute('aria-label', '대화 지우기')
+    del.onclick = safely(async () => {
+      if (!confirm(`"${c.title}" 대화를 지울까요?`)) return
+      past(await call('delete_chat', c.id)); if (open === c.id) show(null)
+    })
+    const row = el('div', { className: 'past' }, go, del); row.dataset.id = c.id; return row
+  }))
+  mark()
+}
+
+// asking ----------------------------------------------------------------------------------------------------
+const text = $('#text')
+function buttons () {
+  const stop = busy && !text.value.trim(), go = $('#b-go')
+  go.querySelector('use').setAttribute('href', stop ? '#stop' : '#up')
+  go.title = stop ? '멈추기' : '보내기'; go.setAttribute('aria-label', go.title)
+  go.disabled = !busy && !text.value.trim()
+  text.style.height = 'auto'; text.style.height = Math.min(text.scrollHeight, 200) + 'px'
+  text.placeholder = open ? '이어서 할 일 적기' : '컴퓨터로 할 일을 적거나 말해 주세요'
+  $('#mode').disabled = $('#model').disabled = !!busy
+}
+async function send (what) {
+  if (!what.trim()) return
+  text.value = ''; buttons()
+  try {
+    const r = await call('send', what)
+    if (r.waiting) note('지금 하는 일이 끝나면 이어서 할게요.')
+  } catch (e) { text.value = what; buttons() }
+}
+$('#ask').onsubmit = (e) => { e.preventDefault(); safely(() => busy && !text.value.trim() ? call('stop') : send(text.value))() }
+text.oninput = buttons
+text.onkeydown = (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); safely(send)(text.value) }
+}
+document.querySelectorAll('#ideas button').forEach((b) => { b.onclick = () => safely(send)(b.textContent) })
+$('#b-new').onclick = safely(async () => { await call('new_chat'); show(null) })
+$('#b-big').onclick = safely(() => call('expand'))
+let hearing = false
+$('#b-mic').onclick = safely(() => call(hearing ? 'talk_off' : 'talk'))
+$('#mode').onchange = safely(async (e) => {
+  const live = e.target.value === 'live'
+  if (live && !confirm('실제로 클릭하고 입력하게 할까요?\n언제든 Esc를 두 번 누르면 멈춰요.')) { e.target.value = 'dry'; return }
+  try { mode(await call('set_mode', live)) } catch (err) { mode(!live) }
+})
+$('#model').onchange = safely((e) => call('set_model', e.target.value))
+function mode (live) { $('#mode').value = live ? 'live' : 'dry'; document.body.classList.toggle('dry', !live) }
+
+// what happens ------------------------------------------------------------------------------------------------
+const on = {
+  began (e) {
+    busy = e.chat; past(e.chats)
+    if (e.here && !$('#page').hidden) page(null)
+    if (e.here && open !== e.chat) { talk.replaceChildren(); open = e.chat }
+    if (open === e.chat) {
+      document.body.classList.remove('empty'); addMe(e.text); newAnswer(); talk.scrollTop = talk.scrollHeight
+    }
+    mark(); buttons()
+  },
+  text (e) { if (e.chat === open && answer) follow(() => addText(e.text)) },
+  step (e) { if (e.chat === open && answer) follow(() => addStep(e.text, true)) },
+  ended (e) {
+    busy = null
+    if (e.chat === open && answer) {
+      follow(() => { finishStep(); if (e.problem) answer.append(el('div', { className: 'problem', textContent: e.problem })) })
+    }
+    if (/log ?in|authentic|401|OAuth/i.test(e.problem || '')) safely(setup)()
+    buttons()
+  },
+  note (e) { note(e.text) },
+  new () { show(null); safely(() => call('new_chat'))() },
+  small () { talk.scrollTop = talk.scrollHeight },
+  voice (e) {
+    hearing = e.state === 'listening'
+    $('#b-mic').classList.toggle('hearing', hearing)
+    $('#b-mic').classList.toggle('waiting', e.state === 'starting' || e.state === 'transcribing')
+    if (e.state === 'starting') note('마이크를 준비하고 있어요. 처음에는 조금 걸려요.')
+  }
+}
+async function events () {
+  for (;;) {
+    let list
+    try { list = await api().next_events() } catch (e) { await new Promise((r) => setTimeout(r, 500)); continue }
+    for (const e of list) { try { on[e.type] && on[e.type](e) } catch (err) { console.error(err) } }
+  }
+}
+
+// the other pages -----------------------------------------------------------------------------------------------
+function page (name) {
+  $('#page').hidden = !name; $('#chat').hidden = !!name
+  document.querySelectorAll('[data-page]').forEach((b) => b.classList.toggle('on', b.dataset.page === name))
+  mark()
+}
+document.querySelectorAll('[data-page]').forEach((b) => {
+  b.onclick = safely(async () => { await pages[b.dataset.page](); page(b.dataset.page) })
+})
+function row (title, about, ...right) { return el('div', { className: 'row' }, el('div', null, title, el('small', { textContent: about })), ...right) }
+function btn (label, fn, main) { return el('button', { className: 'btn' + (main ? ' main' : ''), textContent: label, type: 'button', onclick: safely(fn) }) }
+
+const pages = {
+  async schedules (rows) {
+    rows = rows || await call('schedules')
+    const when = el('input', { placeholder: '매일 9시' }), task = el('input', { placeholder: '메일 정리해줘' })
+    when.setAttribute('aria-label', '언제'); task.setAttribute('aria-label', '할 일')
+    const live = el('input', { type: 'checkbox' })
+    const form = el('form', { className: 'form' }, when, task, el('label', null, live, '실제로 하기'), el('button', { className: 'btn main', textContent: '예약하기' }))
+    form.onsubmit = (e) => { e.preventDefault(); safely(async () => pages.schedules(await call('add_schedule', when.value, task.value, live.checked)))() }
+    $('#page').replaceChildren(el('h1', { textContent: '예약' }),
+      el('p', { textContent: '정한 시간에 Triple이 알아서 해요. "평일 오전 8시 30분", "내일 15:00"처럼 적어 주세요.' }), form,
+      ...(rows.length ? rows.map((r) => row(r.task, `${r.when}, ${r.status}`, btn('지우기', async () => pages.schedules(await call('remove_schedule', r.id)))))
+        : [el('p', { textContent: '아직 예약이 없어요.' })]))
+  },
+  async skills (rows) {
+    rows = rows || await call('skills')
+    $('#page').replaceChildren(el('h1', { textContent: '배운 일' }),
+      el('p', { textContent: '한 번 보여주면 다음부터 Triple이 그대로 해요. 대화에서 "이거 배워줘"라고 하면 시작해요.' }),
+      ...(rows.length ? rows.map((r) => row(r.name, `${r.steps}단계`, btn('하기', () => { page(null); return send(`배운 일 "${r.name}" 해줘`) }, true),
+        btn('지우기', async () => { if (confirm(`"${r.name}"을(를) 지울까요?`)) await pages.skills(await call('forget_skill', r.name)) })))
+        : [el('p', { textContent: '아직 배운 일이 없어요.' })]))
+  },
+  async settings (data) {
+    const [set, facts, claude] = await Promise.all([data || call('settings'), call('facts'), call('setup')])
+    const switches = set.rows.map((r) => {
+      const box = el('input', { type: 'checkbox', checked: r.on }); box.setAttribute('aria-label', r.label)
+      box.onchange = safely(async () => { try { await call('set_setting', r.key, box.checked) } catch (e) { box.checked = !box.checked } })
+      return row(r.label, r.about, box)
+    })
+    const state = !claude.claude ? 'Claude Code가 아직 없어요' : claude.signed_in === false ? '로그인이 필요해요' : '내 Claude 요금제로 연결됐어요. API 키는 쓰지 않아요'
+    $('#page').replaceChildren(el('h1', { textContent: '설정' }),
+      ...(set.problem ? [el('p', { className: 'problem', textContent: '설정 파일에 잘못된 곳이 있어요: ' + set.problem })] : []),
+      el('h2', { textContent: 'Claude 연결' }),
+      row('Claude', state, ...(claude.claude ? (claude.signed_in === false ? [btn('로그인', () => call('sign_in'), true)] : []) : [btn('설치 방법', () => call('install_claude'), true)])),
+      row('클로드 앱과 함께', '기억, 예약, 배운 일, 설정은 클로드 앱의 Triple과 같이 써요'),
+      el('h2', { textContent: '사용' }), ...switches,
+      el('h2', { textContent: '기억하고 있는 것' }),
+      ...(facts.length ? facts.map((f) => row(f.text, '', btn('지우기', async () => { await call('forget_fact', f.id); await pages.settings() })))
+        : [el('p', { textContent: '"기억해줘"라고 하면 여기에 남아요.' })]),
+      el('div', { className: 'btns' }, btn('자세한 설정', () => call('more_settings')), btn('점검', () => call('check'))))
+  }
+}
+
+// the first time ----------------------------------------------------------------------------------------------------
+async function setup () {
+  const box = $('#setup'), s = await call('setup')
+  box.hidden = s.claude && s.signed_in !== false && !s.billing.length
+  if (box.hidden) return
+  const again = btn('다 했어요', setup)
+  if (!s.claude) {
+    box.replaceChildren(el('b', { textContent: '먼저 Claude Code를 설치해 주세요' }),
+      el('p', { textContent: 'Triple은 Claude로 생각해요. 설치한 뒤 돌아와서 "다 했어요"를 눌러 주세요.' }),
+      el('div', { className: 'btns' }, btn('설치 방법 보기', () => call('install_claude'), true), again))
+  } else if (s.signed_in === false) {
+    box.replaceChildren(el('b', { textContent: 'Claude에 로그인해 주세요' }),
+      el('p', { textContent: '새 창에서 로그인해요. 쓰던 Claude 요금제를 그대로 쓰고 API 키는 필요 없어요.' }),
+      el('div', { className: 'btns' }, btn('로그인', () => call('sign_in'), true), again))
+  } else {
+    box.replaceChildren(el('b', { textContent: 'API 키 설정을 지워 주세요' }),
+      el('p', { textContent: '이대로면 요금이 따로 나올 수 있어서 Triple이 시작하지 않아요: ' + s.billing.join(', ') }),
+      el('div', { className: 'btns' }, again))
+  }
+}
+
+async function begin () {
+  const s = await call('start')
+  mode(s.live); $('#model').value = s.model; busy = s.busy; past(s.chats); show(null)
+  events(); await setup()
+}
+if (window.pywebview && window.pywebview.api) safely(begin)()
+else window.addEventListener('pywebviewready', safely(begin), { once: true })

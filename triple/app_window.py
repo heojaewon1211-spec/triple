@@ -1,0 +1,244 @@
+"""The window of `triple app`: Windows' own web view (WebView2) with the page in triple/appui.
+
+No port is opened and nothing is loaded from the internet: the page is a file, and it talks to triple.app through
+the web view. While Triple works the window is minimised and left out of screenshots; the answer comes in a small
+window at the bottom right, which never takes the keyboard from the program the user is in.
+"""
+
+from __future__ import annotations
+
+import sys
+import threading
+import time
+from pathlib import Path
+
+from .app import App, NoWindow
+from .runtime import show_app, show_app_after
+
+UI = Path(__file__).with_name("appui")
+SMALL = (420, 340)
+_CLIENT = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"  # the WebView2 runtime, in Windows' list of programs
+
+
+def has_webview2() -> bool:
+    import winreg
+
+    places = ((winreg.HKEY_LOCAL_MACHINE, rf"SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{_CLIENT}"),
+              (winreg.HKEY_LOCAL_MACHINE, rf"SOFTWARE\Microsoft\EdgeUpdate\Clients\{_CLIENT}"),
+              (winreg.HKEY_CURRENT_USER, rf"Software\Microsoft\EdgeUpdate\Clients\{_CLIENT}"))
+    for root, path in places:
+        try:
+            with winreg.OpenKey(root, path) as key:
+                if winreg.QueryValueEx(key, "pv")[0] not in ("", "0.0.0.0"):
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def small_place(work: tuple[int, int, int, int], scale: float) -> tuple[int, int, int, int]:
+    """x, y, width, height of the small window: bottom right of the part of the screen that is free."""
+    left, top, right, bottom = work
+    gap = round(16 * scale)
+    w, h = min(round(SMALL[0] * scale), right - left - 2 * gap), min(round(SMALL[1] * scale), bottom - top - 2 * gap)
+    return right - w - gap, bottom - h - gap, w, h
+
+
+class Window(NoWindow):
+    """The real window. All of it is plain Win32 on the window's handle, so any thread may ask."""
+
+    def __init__(self, tell) -> None:
+        self._tell = tell  # the page: small or not
+        self._window = None
+        self._hwnd = 0
+        self._aside = self._small = False
+        self._was: tuple[int, int, int, int] | None = None
+        self._was_zoomed = False
+        self._lock = threading.RLock()
+        self._u = None
+
+    def attach(self, window) -> None:
+        import ctypes
+        from ctypes import wintypes as w
+
+        self._window = window
+        self._hwnd = int(window.native.Handle.ToInt64())
+        u = self._u = ctypes.WinDLL("user32")
+        u.SetWindowPos.argtypes = [w.HWND, w.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, w.UINT]
+        u.SetWindowDisplayAffinity.argtypes = [w.HWND, w.DWORD]
+        u.GetWindowRect.argtypes = [w.HWND, ctypes.POINTER(w.RECT)]
+        for name in ("IsIconic", "IsZoomed", "IsWindowVisible", "SetForegroundWindow", "GetDpiForWindow"):
+            getattr(u, name).argtypes = [w.HWND]
+        u.ShowWindow.argtypes = [w.HWND, ctypes.c_int]
+        u.LoadImageW.argtypes = [w.HINSTANCE, w.LPCWSTR, w.UINT, ctypes.c_int, ctypes.c_int, w.UINT]
+        u.LoadImageW.restype = w.HANDLE
+        u.SendMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
+        for which, size in ((0, 16), (1, 32)):  # the title bar's icon and the taskbar's
+            icon = u.LoadImageW(None, str(UI / "triple.ico"), 1, size, size, 0x10)
+            if icon:
+                u.SendMessageW(self._hwnd, 0x80, which, icon)
+
+    # while Triple works ------------------------------------------------------------------------------------
+    def begin(self) -> None:
+        """A request starts: from here on Claude's screenshots leave this window out."""
+        with self._lock:
+            self._aside = False
+            if self._hwnd:
+                self._u.SetWindowDisplayAffinity(self._hwnd, 0x11)
+
+    def step_aside(self) -> None:
+        with self._lock:
+            if not self._hwnd:
+                return
+            u, h = self._u, self._hwnd
+            if not self._aside and u.IsWindowVisible(h) and not u.IsIconic(h) and not self._small:
+                self._was, self._was_zoomed = self._rect(), bool(u.IsZoomed(h))
+            self._aside = True
+            if u.IsWindowVisible(h) and not u.IsIconic(h):
+                u.ShowWindow(h, 6)  # minimised, and the window before it comes to the front
+
+    def come_back(self) -> None:
+        with self._lock:
+            if not self._hwnd:
+                return
+            self._u.SetWindowDisplayAffinity(self._hwnd, 0)
+            if not self._aside:
+                return
+            self._aside = False
+            import ctypes
+            from ctypes import wintypes as w
+
+            u, h = self._u, self._hwnd
+            area = w.RECT()
+            u.SystemParametersInfoW(0x30, 0, ctypes.byref(area), 0)  # the screen without the taskbar
+            x, y, wide, high = small_place((area.left, area.top, area.right, area.bottom), u.GetDpiForWindow(h) / 96)
+            u.ShowWindow(h, 4)  # shown, the keyboard stays where it is
+            u.SetWindowPos(h, w.HWND(-1), x, y, wide, high, 0x10 | 0x40)
+            self._small = True
+        self._tell(True)
+
+    def expand(self) -> None:
+        with self._lock:
+            if not self._hwnd:
+                return
+            u, h = self._u, self._hwnd
+            from ctypes import wintypes as w
+
+            was_small, self._small = self._small, False
+            if u.IsIconic(h) or not u.IsWindowVisible(h):
+                self._window.show()
+                u.ShowWindow(h, 9)
+            if was_small:
+                x, y, wide, high = self._was or (80, 60, 1160, 780)
+                u.SetWindowPos(h, w.HWND(-2), x, y, wide, high, 0x40)
+                if self._was_zoomed:
+                    u.ShowWindow(h, 3)
+            u.SetForegroundWindow(h)
+        self._tell(False)
+
+    def _rect(self) -> tuple[int, int, int, int]:
+        import ctypes
+        from ctypes import wintypes as w
+
+        r = w.RECT()
+        self._u.GetWindowRect(self._hwnd, ctypes.byref(r))
+        return r.left, r.top, r.right - r.left, r.bottom - r.top
+
+
+def _only_one():
+    """A name Windows gives to one Triple at a time; None when another has it."""
+    import ctypes
+
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateMutexW.restype = ctypes.c_void_p
+    handle = k.CreateMutexW(None, False, "Local\\TripleAppWindow")
+    return None if ctypes.get_last_error() == 183 else (handle or True)
+
+
+def _tray(app: App, window: Window, leave):
+    try:
+        import pystray
+        from PIL import Image
+
+        def new(icon, item):
+            window.expand()
+            app._emit("new")
+
+        menu = pystray.Menu(
+            pystray.MenuItem("Triple 열기", lambda icon, item: window.expand(), default=True),
+            pystray.MenuItem("새 대화", new),
+            pystray.MenuItem("\"트리플\" 부르면 듣기", lambda icon, item: app.listen(not app._listening),
+                             checked=lambda item: app._listening),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("종료", lambda icon, item: leave()))
+        icon = pystray.Icon("triple-app", Image.open(UI / "icon.png"), "Triple", menu)
+        icon.run_detached()
+        return icon
+    except Exception as exc:  # noqa: BLE001 - no notification area: closing the window ends Triple then
+        print(f"[triple] no tray icon: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return None
+
+
+def run(hidden: bool = False, on_ready=None) -> int:
+    if sys.platform != "win32":
+        print("[triple] Triple's own window is for Windows.", file=sys.stderr)
+        return 1
+    try:
+        import webview
+    except ImportError:
+        raise RuntimeError("창에 필요한 것이 설치되지 않았어요. 설치 파일(MSI)로 다시 설치하거나 "
+                           'pip install "triple[windows,mcp,voice]" 를 해 주세요.') from None
+    mine = _only_one()
+    if mine is None:
+        show_app()
+        return 0
+    if not has_webview2():
+        import webbrowser
+
+        webbrowser.open("https://developer.microsoft.com/microsoft-edge/webview2/consumer/")
+        raise RuntimeError("Microsoft Edge WebView2가 필요해요. 열린 페이지에서 설치한 뒤 다시 켜 주세요.")
+    import ctypes
+
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Triple.App")  # its own place on the taskbar
+    holder: dict = {}
+    window = Window(lambda small: holder["app"]._emit("small", on=small))
+    app = holder["app"] = App(window=window)
+    page = webview.create_window("Triple", (UI / "index.html").resolve().as_uri(), js_api=app, width=1160, height=780,
+                                 min_size=(360, 280), hidden=hidden, background_color="#FFFFFF", text_select=True)
+    state = {"leaving": False, "tray": None}
+
+    def leave() -> None:
+        state["leaving"] = True
+        page.destroy()
+
+    def closing():
+        if state["leaving"] or state["tray"] is None:
+            return True
+        page.hide()  # still there for schedules and "트리플, ..."; the tray's 종료 ends it
+        return False
+
+    def shown() -> None:
+        started = time.time()
+        for _ in range(100):  # the handle comes with the window
+            if getattr(page, "native", None) is not None:
+                break
+            time.sleep(0.05)
+        window.attach(page)
+        state["tray"] = _tray(app, window, leave)
+        if on_ready is not None:
+            threading.Thread(target=on_ready, args=(page, app, window, leave), daemon=True).start()
+        while not state["leaving"]:
+            time.sleep(0.4)
+            if show_app_after(started):
+                started = time.time()
+                window.expand()
+
+    page.events.closing += closing
+    try:
+        webview.start(shown, gui="edgechromium")
+    finally:
+        state["leaving"] = True
+        app._close()
+        if state["tray"] is not None:
+            state["tray"].stop()
+    return 0

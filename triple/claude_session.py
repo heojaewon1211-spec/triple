@@ -16,7 +16,7 @@ import subprocess
 import sys
 import threading
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterator
 
@@ -32,6 +32,7 @@ class TextDelta:
 @dataclass(frozen=True)
 class ToolUse:
     name: str
+    given: dict = field(default_factory=dict, compare=False)  # what the tool was called with
 
 
 @dataclass(frozen=True)
@@ -137,7 +138,7 @@ def parse_events(line: str) -> list[Event]:
             return [TextDelta(d["text"])]
     elif kind == "assistant":
         content = (msg.get("message") or {}).get("content") or []
-        return [ToolUse(str(b.get("name", ""))) for b in content
+        return [ToolUse(str(b.get("name", "")), b["input"] if isinstance(b.get("input"), dict) else {}) for b in content
                 if isinstance(b, dict) and b.get("type") == "tool_use"]
     elif kind == "result":
         ok = not msg.get("is_error") and msg.get("subtype") == "success"
@@ -147,20 +148,24 @@ def parse_events(line: str) -> list[Event]:
 
 class ClaudeSession:
     def __init__(self, command_factory: Callable[[str | None], list[str]], env: dict[str, str] | None = None,
-                 popen=subprocess.Popen, cwd: str | None = None, kill_tree=_kill_tree) -> None:
+                 popen=subprocess.Popen, cwd: str | None = None, kill_tree=_kill_tree, resume: str | None = None) -> None:
         self._command = command_factory
         self._cwd = cwd
         self._kill_tree = kill_tree
-        self._session: str | None = None
+        self._session: str | None = resume  # an earlier talk to go on with
         self._env = plan_only_env(dict(os.environ) if env is None else env)
         self._popen = popen
         self._proc = None
         self._lines: queue.Queue = queue.Queue()
         self._stderr: deque[str] = deque(maxlen=20)
         self._stderr_thread: threading.Thread | None = None
-        self._started_once = False
+        self._started_once = resume is not None
         self._interrupted = threading.Event()
         self._lock = threading.Lock()
+
+    @property
+    def session_id(self) -> str | None:
+        return self._session
 
     def _start(self) -> None:
         extra = {"creationflags": 0x08000000} if sys.platform == "win32" else {}  # CREATE_NO_WINDOW

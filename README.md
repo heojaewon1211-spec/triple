@@ -25,6 +25,17 @@ What you get: voice in and out (`triple voice`, or inside the Claude app), a Tri
 four modes (미리보기 dry run, 실행 drive, 백그라운드 background, 안내 guide), and all of it on your own Claude
 plan, with no API key.
 
+## Triple's own window (1.5.0)
+
+`triple app`, or the **Triple** icon after installing the MSI: a simple chat window. Type or say what to do; every step
+shows in the chat, and the chats are kept on this PC. It runs on your own Claude Code sign-in, never an API key, and
+shares memory, schedules, learned tasks and settings with the pane in the Claude app.
+
+While Triple works the window steps aside and is left out of Claude's screenshots; a bar at the top of the screen says
+what is being done and has a stop button. The answer comes in a small window at the bottom right that does not take the
+keyboard. Questions before paying, deleting or sending stay on the card at the top of the screen, which Claude cannot see.
+The page is a local file in Windows' WebView2: no port is opened and nothing is loaded from the internet.
+
 ## The Triple pane inside Claude
 
 Triple also lives inside the Claude app (Claude Code in the desktop app's Code tab, or the terminal), as a
@@ -142,8 +153,8 @@ the background. So you can keep talking while it works:
 ## Install
 
 **Easiest:** download `Triple-<version>-x64.msi` from the [latest release](https://github.com/heojaewon1211-spec/triple/releases/latest)
-and run it. It brings its own Python 3.11 with every extra, adds Start menu shortcuts (Triple (Preview), Triple
-Live, Triple Fastest, Triple Check), puts `triple` on PATH and sets `TRIPLE_PYTHON`, which the Claude app's
+and run it. It brings its own Python 3.11 with every extra, adds one **Triple** icon
+(Start menu and desktop), puts `triple` on PATH and sets `TRIPLE_PYTHON`, which the Claude app's
 plugin uses in any folder. `installer/build-msi.ps1` builds it; CI installs and uninstalls it on every change.
 
 From source: requires Windows 10 2004 or later and **Python 3.10 or newer** (3.10 to 3.14 are tested; 3.11 is

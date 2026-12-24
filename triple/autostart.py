@@ -16,11 +16,13 @@ def _reg():
     return winreg
 
 
-def command(python: str | None = None, live: bool = False) -> str:
+def command(python: str | None = None, live: bool = False, app: bool = False) -> str:
     exe = PureWindowsPath(python or sys.executable)  # Windows paths, also when tested elsewhere
     windowless = exe.with_name("pythonw.exe")
     if exe.name.lower() == "python.exe":
         exe = windowless  # beside python.exe in every Windows install, the MSI's included
+    if app:  # Triple's own window, waiting in the notification area
+        return f'"{exe}" -I -m triple app --hidden'
     return f'"{exe}" -I -m triple voice --always' + (" --live" if live else "")
 
 
@@ -34,11 +36,11 @@ def is_on(reg=None) -> bool:
         return False
 
 
-def set_on(on: bool, reg=None, python: str | None = None, live: bool = False) -> None:
+def set_on(on: bool, reg=None, python: str | None = None, live: bool = False, app: bool = False) -> None:
     reg = reg or _reg()
     with reg.CreateKey(reg.HKEY_CURRENT_USER, RUN_KEY) as key:
         if on:
-            reg.SetValueEx(key, NAME, 0, reg.REG_SZ, command(python, live))
+            reg.SetValueEx(key, NAME, 0, reg.REG_SZ, command(python, live, app))
         else:
             try:
                 reg.DeleteValue(key, NAME)

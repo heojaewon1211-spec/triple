@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import threading
 import time
@@ -115,6 +116,8 @@ def cmd_daemon(args) -> int:
 
 
 def cmd_mcp(args) -> int:
+    if args.app:
+        os.environ["TRIPLE_APP"] = "1"  # the overlay shows its bar only while the window's chat is at work
     from .mcp_server import serve
 
     serve(_cfg_from_args(args), task_tools=not args.no_task_tools)
@@ -380,6 +383,12 @@ def cmd_voice(args) -> int:
     return 0
 
 
+def cmd_app(args) -> int:
+    from .app_window import run
+
+    return run(hidden=args.hidden)
+
+
 def cmd_bridge(args) -> int:
     from .bridge import run
 
@@ -642,7 +651,12 @@ def main(argv: list[str] | None = None) -> int:
                        help="voice inside the Claude app: the listen tool, and speak turned on")
     p_mcp.add_argument("--no-task-tools", action="store_true",
                        help="leave out triple_run_task and friends (Triple's own Claude API agent)")
+    p_mcp.add_argument("--app", action="store_true", help="started by Triple's own window (triple app)")
     p_mcp.set_defaults(fn=cmd_mcp)
+
+    p_app = sub.add_parser("app", help="Triple's own window: chat with Claude and let it work on this PC (your plan)")
+    p_app.add_argument("--hidden", action="store_true", help="start in the notification area")
+    p_app.set_defaults(fn=cmd_app)
 
     p_voice = sub.add_parser("voice", help="hold the hotkey and talk; Claude acts on your Claude plan")
     common(p_voice)
@@ -708,7 +722,8 @@ def main(argv: list[str] | None = None) -> int:
 
     remember_python()  # so /triple in the Claude app finds this install by itself
     windowless = sys.stderr is None  # pythonw (Start menu, tray): nobody would see an error
-    if name in ("cmd_voice", "cmd_mcp", "cmd_bridge", "cmd_daemon", "cmd_run", "cmd_scheduled", "cmd_config"):
+    if name in ("cmd_voice", "cmd_mcp", "cmd_bridge", "cmd_daemon", "cmd_run", "cmd_scheduled", "cmd_config",
+                "cmd_app"):
         from .logs import start_log
 
         start_log(name[4:])  # what it says on the console also goes to the log file
