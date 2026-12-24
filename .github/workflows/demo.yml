@@ -3,7 +3,7 @@ name: Demo recording
 on:
   push:
     branches: ["claude/**"]
-    paths: ["scripts/demo_video.py", ".github/workflows/demo.yml"]
+    paths: ["scripts/demo_video.py", ".github/workflows/demo.yml", "triple/actions.py"]
 permissions:
   contents: read
 jobs:
