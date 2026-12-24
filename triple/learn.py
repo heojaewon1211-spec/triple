@@ -122,13 +122,14 @@ class Skills:
     def _save(self, items: list[dict]) -> None:
         write_json(self.path, items)
 
-    def save(self, name: str, steps: list[dict]) -> None:
+    def save(self, name: str, steps: list[dict], said: str = "") -> None:
+        """`said`: the sentence that starts it, word for word, when it is not only a name."""
         name = " ".join(name.split())[:80]
         if not name:
             raise ValueError("a skill needs a name")
         with locked(self.path):
             items = [x for x in self._load() if x["name"] != name]
-            items.append({"name": name, "at": time.strftime("%Y-%m-%d %H:%M"), "steps": steps})
+            items.append({"name": name, "at": time.strftime("%Y-%m-%d %H:%M"), "steps": steps, **({"said": said} if said else {})})
             self._save(items)
 
     def all(self) -> list[dict]:
@@ -183,6 +184,8 @@ def describe_steps(steps: list[dict]) -> str:
 
 def _describe(s: dict) -> str:
     action = s["action"]
+    if action == "tool":
+        return f"{s['tool']} " + ", ".join(repr(v) for v in s["given"].values())
     where = f" in {s['window']}" if s.get("window") else ""
     what = f"'{s['name']}' ({s.get('kind', '')})" if s.get("name") else "a place"
     if action == "click":
@@ -229,6 +232,30 @@ def _find(s: dict, direct):
     if here and (s["action"] == "scroll" or not at.name) or (at is None and _same_window(want, direct.window_in_front())):
         return "at", (s["x"], s["y"])
     return "", f"something else is there now ('{at.name or at.window if at else ''}')"
+
+
+_ANSWERED = {"press_key", "press_element", "open_shortcut", "use_window"}  # the screen answers these: wait till it is still
+
+
+def _focused(direct, most_s: float = 0.4) -> None:
+    """A new window is there a moment before the place where typing goes."""
+    end = time.monotonic() + most_s
+    while direct._focus_now() is None and time.monotonic() < end:
+        time.sleep(0.02)
+
+
+def _tool(s: dict, direct, wait_s: float) -> str:
+    from .hands import SAME_AGAIN
+
+    name, given = str(s.get("tool")), s.get("given")
+    if name not in SAME_AGAIN or not isinstance(given, dict):
+        return f"Error: {name} cannot be done again"
+    if name in ("press_element", "type_into"):
+        given = {**given, "wait_s": wait_s}
+    try:
+        return str(getattr(direct, name)(**given))
+    except TypeError as exc:
+        return f"Error: {exc}"
 
 
 def replay(steps: list[dict], direct, start: int = 1, wait_s: float = 3.0) -> str:
@@ -279,12 +306,22 @@ def replay(steps: list[dict], direct, start: int = 1, wait_s: float = 3.0) -> st
                 result = direct.scroll(*direct.screen_to_shot(*spot), direction=s["direction"], amount=s["amount"])
         elif action == "type":
             result = direct.type_text(s["text"])
+        elif action == "tool":  # a step Claude took, by name (triple.hands)
+            result = _tool(s, direct, wait_s)
+            if result.startswith(("No ", "More than one", "Accessibility", "started", "That is a password")):
+                done.append(f"{i}. {_describe(s)}: {result}")
+                return stop(i, resume=True)
         else:
             result = direct.press_key(s["keys"])
         done.append(f"{i}. {action}: {result}")
         if result.startswith(_STOPS):
             return stop(i)
-        if action != "type":
+        if action == "tool":
+            if i < total and s["tool"] in _ANSWERED:
+                direct.settle()
+            elif i < total and s["tool"] == "open_app":
+                _focused(direct)
+        elif action != "type":
             direct.settle()
     return "\n".join(done) + f"\ndone: {total}/{total} steps"
 

@@ -33,6 +33,14 @@ class TextDelta:
 class ToolUse:
     name: str
     given: dict = field(default_factory=dict, compare=False)  # what the tool was called with
+    id: str = field(default="", compare=False)
+
+
+@dataclass(frozen=True)
+class ToolDone:
+    id: str
+    ok: bool
+    text: str = ""
 
 
 @dataclass(frozen=True)
@@ -41,7 +49,7 @@ class TurnEnd:
     text: str = ""
 
 
-Event = TextDelta | ToolUse | TurnEnd
+Event = TextDelta | ToolUse | ToolDone | TurnEnd
 
 
 def plan_only_env(env: dict[str, str]) -> dict[str, str]:
@@ -122,6 +130,17 @@ def _session_id(line: str) -> str | None:
     return sid if isinstance(sid, str) and sid else None
 
 
+def _first_text(content) -> str:
+    text = content if isinstance(content, str) else next(
+        (str(c.get("text") or "") for c in content or [] if isinstance(c, dict) and c.get("type") == "text"), "")
+    if text.startswith('{"result":'):  # a tool that only answers in words comes wrapped
+        try:
+            return str(json.loads(text)["result"])
+        except (ValueError, KeyError, TypeError):
+            pass
+    return text
+
+
 def parse_events(line: str) -> list[Event]:
     """Events from one stream-json line; anything unknown or malformed yields nothing."""
     try:
@@ -138,8 +157,14 @@ def parse_events(line: str) -> list[Event]:
             return [TextDelta(d["text"])]
     elif kind == "assistant":
         content = (msg.get("message") or {}).get("content") or []
-        return [ToolUse(str(b.get("name", "")), b["input"] if isinstance(b.get("input"), dict) else {}) for b in content
+        return [ToolUse(str(b.get("name", "")), b["input"] if isinstance(b.get("input"), dict) else {},
+                        str(b.get("id") or "")) for b in content
                 if isinstance(b, dict) and b.get("type") == "tool_use"]
+    elif kind == "user":
+        content = (msg.get("message") or {}).get("content")
+        return [ToolDone(str(b.get("tool_use_id") or ""), not b.get("is_error"), _first_text(b.get("content")))
+                for b in (content if isinstance(content, list) else [])
+                if isinstance(b, dict) and b.get("type") == "tool_result"]
     elif kind == "result":
         ok = not msg.get("is_error") and msg.get("subtype") == "success"
         return [TurnEnd(ok, str(msg.get("result") or ""))]

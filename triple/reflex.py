@@ -65,10 +65,14 @@ class Reflex:
                 from .learn import Skills
 
                 self._skills = Skills
-            names = [s["name"] for s in self._skills().all() if not s.get("blanks")]  # a blank: Claude asks
+            known = [s for s in self._skills().all() if not s.get("blanks")]  # a blank: Claude asks
+            names = [s["name"] for s in known]
         except Exception:  # noqa: BLE001 - nothing learned that can be read
             return None
         said = _squash(piece)
+        whole = [s["name"] for s in known if s.get("said") and _squash(s["said"]) == said]
+        if whole:
+            return whole[-1]
         bare = _SKILL.sub("", said)
         hits = [n for n in names if _squash(n) in (said, bare)]
         return hits[0] if len(hits) == 1 and bare != said else None

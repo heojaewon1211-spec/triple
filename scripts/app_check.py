@@ -39,9 +39,11 @@ class Pretend:
     session_id = "pretend"
 
     def __init__(self) -> None:
+        self.asked = 0
         self.at_work, self.go_on = threading.Event(), threading.Event()
 
     def send(self, text):
+        self.asked += 1
         yield TextDelta("메모장을 볼게요.")
         yield ToolUse("mcp__triple__screenshot", {})
         self.at_work.set()
@@ -69,6 +71,38 @@ def title(hwnd) -> str:
     buf = ctypes.create_unicode_buffer(200)
     user32.GetWindowTextW(hwnd, buf, 200)
     return buf.value
+
+
+def without_claude(js, app, claude, h, window) -> None:
+    """1.5.2: a simple sentence, and a task Claude did before, are done here in a moment."""
+    from triple.learn import Skills
+
+    row("ready to work without Claude", until(lambda: app._hands is not None, 30))
+    app.set_mode(True)
+    Skills().save("장보기 메모 적어줘", [
+        {"action": "tool", "tool": "open_app", "given": {"name": "메모장"}},
+        {"action": "tool", "tool": "type_text", "given": {"text": "우유 계란"}},
+        {"action": "tool", "tool": "press_key", "given": {"keys": "ctrl+a"}}], said="장보기 메모 적어줘")
+    for words, what in (("메모장 열어줘", "a simple sentence"), ("장보기 메모 적어줘", "a task it kept, 3 steps")):
+        before, talk = claude.asked, len(js("$('#talk').innerText") or "")
+        window.expand()
+        time.sleep(0.5)
+        t = time.perf_counter()
+        js(f"$('#text').value = '{words}'; $('#ask').requestSubmit(); 0")
+        until(lambda: app._running, 3)
+        done = until(lambda: app._running is None, 20)
+        ms = (time.perf_counter() - t) * 1000
+        said = (js("$('#talk').innerText") or "")[talk:]
+        time.sleep(0.6)  # what comes back must not take the keyboard, a moment later either
+        front = title(user32.GetForegroundWindow())
+        row(f"{what}, without Claude", done and claude.asked == before and "했어요." in said and "otepad" in front,
+            f"{ms:.0f} ms; {front}; {said!r}")
+        time.sleep(0.5)
+    user32.ShowWindow(h, 6)
+    for key, up in ((0x11, 0), (0x12, 0), (0x54, 0), (0x54, 2), (0x12, 2), (0x11, 2)):
+        user32.keybd_event(key, 0, up, 0)
+    row("ctrl+alt+t brings it up", until(lambda: not user32.IsIconic(h) and user32.GetForegroundWindow() == h, 5))
+    app.set_mode(False)
 
 
 def drive(shots: Path, claude: Pretend, page, app, window, leave) -> None:
@@ -108,6 +142,7 @@ def drive(shots: Path, claude: Pretend, page, app, window, leave) -> None:
         js("$('[data-page=settings]').click(); 0")
         row("the settings page", until(lambda: "Claude 연결" in (js("$('#page').innerText") or ""), 40))
         s.screenshot().save(shots / "app-settings.png")
+        without_claude(js, app, claude, h, window)
         js("$('#b-live').click(); 0")
         row("the live talk opens", until(lambda: js("$('#live').hidden") is False, 10))
         s.screenshot().save(shots / "app-live.png")

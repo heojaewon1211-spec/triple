@@ -96,6 +96,10 @@ class Window(NoWindow):
             self._aside = True
             if u.IsWindowVisible(h) and not u.IsIconic(h):
                 u.ShowWindow(h, 6)  # minimised, and the window before it comes to the front
+                for _ in range(30):  # what is pressed next must not land here
+                    if u.GetForegroundWindow() != h:
+                        break
+                    time.sleep(0.01)
 
     def come_back(self) -> None:
         with self._lock:
@@ -112,10 +116,24 @@ class Window(NoWindow):
             area = w.RECT()
             u.SystemParametersInfoW(0x30, 0, ctypes.byref(area), 0)  # the screen without the taskbar
             x, y, wide, high = small_place((area.left, area.top, area.right, area.bottom), u.GetDpiForWindow(h) / 96)
+            front = u.GetForegroundWindow()
             u.ShowWindow(h, 4)  # shown, the keyboard stays where it is
             u.SetWindowPos(h, w.HWND(-1), x, y, wide, high, 0x10 | 0x40)
             self._small = True
         self._tell(True)
+        if front and front != h:
+            threading.Thread(target=self._leave_the_keyboard, args=(front,), daemon=True).start()
+
+    def _leave_the_keyboard(self, front: int) -> None:
+        """After Triple typed something itself Windows lets it take the front, and the page takes it as it comes back."""
+        from .apps import bring_forward
+
+        for _ in range(40):
+            if self._u.GetAsyncKeyState(1) & 0x8000 or not self._small:  # the user went to it
+                return
+            if self._u.GetForegroundWindow() == self._hwnd:
+                bring_forward(front)
+            time.sleep(0.01)
 
     def expand(self) -> None:
         with self._lock:
@@ -153,6 +171,30 @@ def _only_one():
     k.CreateMutexW.restype = ctypes.c_void_p
     handle = k.CreateMutexW(None, False, "Local\\TripleAppWindow")
     return None if ctypes.get_last_error() == 183 else (handle or True)
+
+
+def _shortcut(keys: str, press) -> None:
+    """The shortcut that brings Triple up from any program (settings: type_hotkey). Taken by another one: none."""
+    import ctypes
+    from ctypes import wintypes as w
+
+    parts = [p.strip("<> ").lower() for p in keys.split("+")]
+    mods = sum({"alt": 1, "ctrl": 2, "shift": 4, "cmd": 8}.get(p, 0) for p in parts[:-1])
+    if not mods or len(parts[-1]) != 1 or not parts[-1].isalnum() or not parts[-1].isascii():
+        return
+    u = ctypes.WinDLL("user32", use_last_error=True)
+    u.GetMessageW.argtypes = [ctypes.POINTER(w.MSG), w.HWND, w.UINT, w.UINT]
+
+    def wait() -> None:
+        if not u.RegisterHotKey(None, 1, mods | 0x4000, ord(parts[-1].upper())):
+            print(f"[triple] {keys} belongs to another program", file=sys.stderr, flush=True)
+            return
+        msg = w.MSG()
+        while u.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            if msg.message == 0x312:
+                press()
+
+    threading.Thread(target=wait, name="triple-shortcut", daemon=True).start()
 
 
 def _tray(app: App, window: Window, leave):
@@ -225,6 +267,7 @@ def run(hidden: bool = False, on_ready=None) -> int:
             time.sleep(0.05)
         window.attach(page)
         state["tray"] = _tray(app, window, leave)
+        _shortcut(app._cfg().type_hotkey, lambda: (window.expand(), app._emit("write")))
         if on_ready is not None:
             threading.Thread(target=on_ready, args=(page, app, window, leave), daemon=True).start()
         while not state["leaving"]:

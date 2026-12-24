@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.5.2
+
+Triple's window waits for Claude only when it has to:
+
+- **Simple sentences are done at once** ("메모장 열어줘", "저장 버튼 눌러줘", "크롬 열고 새 탭 열어줘"), when acting for real.
+  Typed in the window they went to Claude before, which takes seconds. Claude hears of them with the next message.
+- **다음부터 바로 하기**: under a task Claude has just done. The same words then do the same steps without Claude. It is offered
+  only for steps that go by name (no points on the screen, no private text) and for tasks that want no answer. If the
+  screen differs, Claude goes on from there. 배운 일 lists them and deletes them.
+- Claude starts while you write or press the microphone, not when you press Enter.
+- A press that pays, deletes or sends always goes through Claude and its card.
+
+New in the window:
+
+- **Pictures**: paste, drop or + up to four, and ask about them. They are not kept on this PC.
+- **Ctrl+Alt+T** brings Triple up from any program (`type_hotkey` in the settings file).
+
 ## 1.5.1
 
 - **Live talk in Triple's window**: press **라이브** and just talk. No "트리플" first, every answer is spoken, and talking
