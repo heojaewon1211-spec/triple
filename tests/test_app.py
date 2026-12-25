@@ -259,8 +259,8 @@ def test_live_talk_speaks_every_answer_and_ends(make, monkeypatch):
     ears = a.ears[0]
     ears.hear({"event": "heard", "text": "화면 봐줘"})
     seen = until_ended(a)
-    assert ears.told == ["talk on", "busy on", "say 네, 볼게요.", "say 다 했어요.", "busy off"] or \
-        ears.told == ["talk on", "say 네, 볼게요.", "busy on", "say 다 했어요.", "busy off"]
+    assert ears.told == ["acts off", "talk on", "busy on", "say 네, 볼게요.", "say 다 했어요.", "busy off"] or \
+        ears.told == ["acts off", "talk on", "say 네, 볼게요.", "busy on", "say 다 했어요.", "busy off"]
     assert "acting" in [e["type"] for e in seen]
     assert a.sessions[0].sent[0].startswith("화면 봐줘") and "read aloud" in a.sessions[0].sent[0]
     ears.hear({"event": "level", "value": 0.4})

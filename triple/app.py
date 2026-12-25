@@ -599,7 +599,7 @@ class App:
                 self._keep()
             self._drop_session()
             if self._talking or self._listening:
-                write_mode("drive" if self._live else "dry", self._mode_path)
+                self._ears_may_act()
         return self._live
 
     def set_model(self, model: str) -> str:
@@ -981,6 +981,12 @@ class App:
                 self._ears = self._ears_factory(self._heard)
             return self._ears
 
+    def _ears_may_act(self) -> None:
+        """The ears act by themselves too. The user chose 실제 조작 in this window: they are told so here, else they
+        would ask on the screen at the first step, and go back to the preview for everyone when nobody answers."""
+        self._hearing().tell("acts " + ("on" if self._live else "off"))
+        write_mode("drive" if self._live else "dry", self._mode_path)
+
     def talk(self) -> None:
         """The microphone button: one sentence."""
         self._hearing().tell("once")
@@ -992,7 +998,7 @@ class App:
     def listen(self, on: bool) -> bool:
         """Always listening for "트리플, ..."."""
         if on:
-            write_mode("drive" if self._live else "dry", self._mode_path)
+            self._ears_may_act()
         if on or self._ears:
             self._hearing().tell("live on" if on else "live off")
         self._listening = bool(on)
@@ -1001,7 +1007,7 @@ class App:
     def live_talk(self, on: bool) -> bool:
         """The live talk: the microphone stays open, no name needed, and every answer is spoken."""
         if on:
-            write_mode("drive" if self._live else "dry", self._mode_path)  # the ears act by themselves too
+            self._ears_may_act()
             self._talking = True
             self._hearing().tell("talk on")
         elif self._ears:
