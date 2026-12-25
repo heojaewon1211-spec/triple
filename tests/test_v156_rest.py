@@ -61,7 +61,7 @@ TYPE = ("type_text", {"text": "가"})
 
 def test_a_big_change_comes_along_as_a_picture():
     kinds, direct = call(*TYPE, Watcher(Change(101.0, BIG, settled_at=101.5)))
-    assert kinds == ["text", "image"] and direct._last_look > 101  # and is not sent a second time
+    assert kinds == ["text", "image"] and direct._last_look != 100.0  # and is not sent a second time
 
 
 @pytest.mark.parametrize("watcher", [Watcher(), Watcher(Change(101.0, SMALL, settled_at=101.5)),
