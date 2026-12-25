@@ -203,6 +203,9 @@ def whisper_device(cuda_devices: int) -> tuple[str, str]:
     return ("cuda", "float16") if cuda_devices > 0 else ("cpu", "int8")
 
 
+# "틀어줘" at the end of a request is often written "틀어져": the most common mistake of all (seven of eleven).
+_ASKED = re.compile(r"(?<=[어아해여려켜겨춰꿔워내])져(?=(?:요)?[\s.,!?~…]*$)")
+
 # Phrases Whisper invents on noise or silence (subtitle credits of its training videos).
 HALLUCINATIONS = ("시청해 주셔서 감사합니다", "시청해주셔서 감사합니다", "구독과 좋아요", "구독 좋아요",
                   "다음 영상에서 만나요", "자막 제공", "자막 by", "thank you for watching", "thanks for watching")
@@ -241,7 +244,8 @@ class Transcriber:
     """Local Whisper (faster-whisper). The model loads on first use; `small` is about 460 MB once."""
 
     def __init__(self, model: str = "small", language: str = "ko", factory=_whisper, to_audio=_pcm_to_float,
-                 cpu_factory=_cpu_whisper, prompt: str | None = None) -> None:
+                 cpu_factory=_cpu_whisper, prompt: str | None = None, window_s: float = 30.0) -> None:
+        self.window_s = window_s
         self.model_name, self.language = model, language
         self.prompt = prompt  # Triple's words, so Whisper writes "트리플" and app names right more often
         self._factory, self._to_audio, self._cpu_factory = factory, to_audio, cpu_factory
@@ -263,16 +267,18 @@ class Transcriber:
             return "cpu"
         return str(getattr(getattr(self._model, "model", None), "device", "cpu"))
 
-    def transcribe(self, audio: bytes, window_s: float = 30.0) -> str:
-        """Whisper pads whatever it hears to 30 s and works on all of it; with a shorter window it is done sooner."""
+    def transcribe(self, audio: bytes, window_s: float | None = None) -> str:
+        """Whisper pads whatever it hears to 30 s and works on all of it; with a shorter window it is done sooner.
+        Forty requests by two natural voices on a four core Windows PC (scripts/ears_check.py): 30 s took 2.78 s with 2.8%
+        of the letters wrong, 10 s took 0.94 s with 3.3%."""
         self.load()
         with self._busy:
-            self._window = max(window_s, len(audio) / 32000 + 1.0)
+            self._window = max(window_s or self.window_s, len(audio) / 32000 + 1.0)
             return self._transcribe(audio)
 
     def quick(self, audio: bytes) -> str:
-        """The words so far, less than half the wait on a CPU; the whole sentence is still heard the exact way."""
-        text = self.transcribe(audio, 10.0)
+        """The words so far."""
+        text = self.transcribe(audio, min(self.window_s, 10.0))
         letters = sum(c.isalnum() for c in text)
         return "" if letters > 4 + 10 * len(audio) / 32000 else text  # more than anyone can say in that time: invented
 
@@ -289,7 +295,7 @@ class Transcriber:
         plain = text.replace(" ", "").lower()
         if any(h.replace(" ", "").lower() in plain for h in HALLUCINATIONS) and len(plain) < 40:
             return ""
-        return text
+        return _ASKED.sub("줘", text)
 
     def _run(self, audio: bytes) -> list:
         # beam 1 and no timestamps or carried-over context: one short utterance, as fast as possible.
@@ -356,7 +362,8 @@ def voice_prompt(cfg) -> str | None:
 
 def make_transcriber(cfg) -> "Transcriber":
     """The Transcriber as configured: model, language and Triple's words."""
-    return Transcriber(cfg.voice_model, cfg.voice_language, prompt=voice_prompt(cfg))
+    return Transcriber(cfg.voice_model, cfg.voice_language, prompt=voice_prompt(cfg),
+                       window_s=cfg.voice_window_s)
 
 
 _MODEL_MB = {"tiny": 75, "base": 145, "small": 460, "medium": 1500, "large-v3": 3100, "turbo": 1600}

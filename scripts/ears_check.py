@@ -3,7 +3,7 @@
 Speaks Korean requests with Microsoft's natural voices (so: online, `pip install -e ".[voice,edge]"`), adds a little room
 noise, and transcribes each with every window. No microphone, nothing is done with the words.
 
-    python scripts/ears_check.py [--windows 30,20,15,10] [--voices ko-KR-SunHiNeural,ko-KR-InJoonNeural]
+    python scripts/ears_check.py [--windows 30,10] [--voices ko-KR-SunHiNeural,ko-KR-InJoonNeural]
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ def main() -> int:
     from triple.speech import _edge_synth, decode_mp3
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--windows", default="30,20,15,10")
+    ap.add_argument("--windows", default="30,10")
     ap.add_argument("--voices", default="ko-KR-SunHiNeural,ko-KR-InJoonNeural")
     args = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")

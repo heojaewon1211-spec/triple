@@ -100,7 +100,7 @@ def test_a_pause_in_the_middle_gives_its_words_at_once():
     assert got == ["크롬 들어가서"] and Vad.ended == [2]
 
 
-def test_the_words_so_far_use_a_short_window_and_the_sentence_the_whole():
+def test_the_words_so_far_use_a_short_window_and_the_sentence_its_own():
     import numpy as np
 
     from triple.hearing import Transcriber
@@ -120,6 +120,20 @@ def test_the_words_so_far_use_a_short_window_and_the_sentence_the_whole():
     t.transcribe(b"\0" * 32000)
     t.quick(b"\0" * 32000 * 15)  # longer speech is never cut
     assert seen == [1000, 3000, 1600]
+
+
+def test_a_request_misheard_as_a_statement_is_put_right():
+    from types import SimpleNamespace as NS
+
+    from triple.hearing import Transcriber
+    from triple.live import sounds_finished
+
+    for said, want in (("트리플, 유튜브에서 음악 틀어져.", "트리플, 유튜브에서 음악 틀어줘."), ("창 최소화해져", "창 최소화해줘"),
+                       ("소리 줄여져요.", "소리 줄여줘요."), ("글자가 커져", "글자가 커져"),
+                       ("틀어져 있는 그림 찾아줘", "틀어져 있는 그림 찾아줘")):
+        t = Transcriber(factory=lambda name: NS(transcribe=lambda a, **k: ([NS(text=said)], None)))
+        assert t.transcribe(b"\0" * 32000) == want
+        assert sounds_finished(want) or want.endswith("커져")
 
 
 def test_in_a_talk_the_first_words_come_within_the_first_half_second_or_so():

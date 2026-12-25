@@ -98,6 +98,8 @@ class Config:
     # Live: transcribe during the first live_early_ms of the closing pause, and end at once when the words
     # already read as a finished sentence (0 turns it off).
     live_early_ms: int = 260
+    # How much sound Whisper works on at least, in seconds (30 is its own way: three times as slow on a CPU).
+    voice_window_s: float = 10.0
     # While speaking: the words so far are transcribed about this often, so a registered site named
     # after "트리플" opens the moment it is heard (`triple voice` only; 0 turns it off).
     live_partial_ms: int = 400
@@ -199,6 +201,8 @@ def validate(cfg: Config) -> None:
         raise ValueError(f"effort must be one of {sorted(_VALID_EFFORT)}, got {cfg.effort!r}")
     if not 0 <= cfg.spoken_click_confirm_ms <= 3000:
         raise ValueError("spoken_click_confirm_ms must be between 0 and 3000")
+    if not 5 <= cfg.voice_window_s <= 30:
+        raise ValueError("voice_window_s must be from 5 to 30")
     if not 0 <= cfg.screen_watch_size <= 1:
         raise ValueError("screen_watch_size must be between 0 and 1 (a share of the screen)")
     if cfg.max_steps < 1:
