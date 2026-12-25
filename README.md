@@ -154,8 +154,10 @@ the background. So you can keep talking while it works:
   then instead of waiting out the whole pause (`live_early_ms`, 0 turns it off).
 - **Sites open the moment you name them** (`triple voice`): ten sites are built in (이메일, 지메일, 캘린더,
   구글 드라이브, 구글, 네이버, 유튜브, 깃허브, 지도, 번역). Say "트리플, 이메일 …" and the site opens as soon
-  as the word is heard, while you are still talking (`live_partial_ms`, 0 turns it off). Only opening is
-  done early: sending, deleting or clicking waits for the whole sentence and the confirmation. Your own
+  as the word is heard, while you are still talking (`live_partial_ms`, 0 turns it off). Since 1.5.6 whatever
+  is said comes first is done first: opening, scrolling, easy keys and pressing a button that is on the screen
+  (`early_actions`, `spoken_click`). Paying, deleting, sending and answers to a question still wait for the whole
+  sentence and the confirmation; taking it back ("아니 취소") undoes what can be undone. Your own
   `[shortcuts]` in `config.toml` add to the ten or replace one. Opening follows the mode (미리보기 only shows).
   Works in the Claude app too (the live mode and 🎤 popup): in 실행 and 백그라운드 the site opens, in
   미리보기 and 안내 the pane only notes "이메일 열기 (미리보기)". With an NVIDIA GPU the words so far are

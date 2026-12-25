@@ -139,6 +139,9 @@ class Config:
     # use): Claude hears what changed while it was thinking, and recent_changes shows the key frames.
     # 0 turns it off.
     screen_watch_fps: float = 5.0
+    # 1.5.6: a change of at least this share of the screen (another window, a page that finished loading, a popup) goes
+    # along with the next answer to Claude as a new picture, where there would be none. 0: only its words.
+    screen_watch_size: float = 0.05
     # A tray icon while `triple voice` runs (Windows): live listening, settings, check, quit.
     tray: bool = True
     jpeg_quality: int = 80
@@ -196,6 +199,8 @@ def validate(cfg: Config) -> None:
         raise ValueError(f"effort must be one of {sorted(_VALID_EFFORT)}, got {cfg.effort!r}")
     if not 0 <= cfg.spoken_click_confirm_ms <= 3000:
         raise ValueError("spoken_click_confirm_ms must be between 0 and 3000")
+    if not 0 <= cfg.screen_watch_size <= 1:
+        raise ValueError("screen_watch_size must be between 0 and 1 (a share of the screen)")
     if cfg.max_steps < 1:
         raise ValueError("max_steps must be >= 1")
     if not 0 <= cfg.confirm_seconds <= 60:

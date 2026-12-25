@@ -370,7 +370,7 @@ const pages = {
       ...(s.said ? [el('p', { textContent: `"${s.said}"(이)라고 하면 시작해요. {쓸 말} 자리에는 그때 말한 것이 들어가요.` })] : []), form)
   },
   async settings (data) {
-    const [set, facts, claude, speed] = await Promise.all([data || call('settings'), call('facts'), call('setup'), call('speed')])
+    const [set, facts, claude, speed, often] = await Promise.all([data || call('settings'), call('facts'), call('setup'), call('speed'), call('often')])
     const switches = set.rows.map((r) => {
       const box = el('input', { type: 'checkbox', checked: r.on }); box.setAttribute('aria-label', r.label)
       box.onchange = safely(async () => { try { await call('set_setting', r.key, box.checked) } catch (e) { box.checked = !box.checked } })
@@ -386,6 +386,8 @@ const pages = {
       el('h2', { textContent: '속도' }),
       ...(speed.length ? [el('p', { textContent: '이 PC에서 걸린 시간의 가운데 값이에요. 무엇을 시켰는지는 적지 않아요.' }), speedTable(speed)]
         : [el('p', { textContent: '일을 시키면 걸린 시간이 여기에 나와요.' })]),
+      ...(often.length ? [el('h2', { textContent: '자주 시키는 말' }), ...often.map((o) => row(o.said, o.can ? `Claude가 ${o.times}번 했어요. 바로 하게 하면 기다리지 않아요` : `Claude가 ${o.times}번 했어요. 할 때마다 화면을 봐야 해서 Claude가 필요해요`,
+        ...(o.can ? [btn('바로 하게 하기', async () => { await call('keep_often', o.said); await pages.settings(); mine(); note('다음부터 바로 할게요.') })] : [])))] : []),
       el('h2', { textContent: '기억하고 있는 것' }),
       ...(facts.length ? facts.map((f) => row(f.text, '', btn('지우기', async () => { await call('forget_fact', f.id); await pages.settings() })))
         : [el('p', { textContent: '"기억해줘"라고 하면 여기에 남아요.' })]),

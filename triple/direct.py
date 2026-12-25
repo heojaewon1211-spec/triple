@@ -614,6 +614,15 @@ class DirectTools:
             return ""
         return w.note(w.events_since(self._last_look), time.monotonic())
 
+    def much_changed(self) -> bool:
+        """Did much of the screen change since Claude last looked, and is it still again?"""
+        w = self.watcher()
+        if w is None or not self.cfg.screen_watch_size or w.busy():
+            return False
+        wide, high = self.rt.screen.geometry.shot_size
+        return any(e.settled_at and (e.box[2] - e.box[0]) * (e.box[3] - e.box[1]) >= self.cfg.screen_watch_size * wide * high
+                   for e in w.events_since(self._last_look))
+
     def looked(self) -> None:
         self._last_look = time.monotonic()
 

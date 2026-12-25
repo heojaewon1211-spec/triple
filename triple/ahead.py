@@ -168,6 +168,7 @@ class Ahead:
         self._hands = hands or threading.Lock()  # one thing at a time; the end of the sentence waits for it
         self.now = Sentence(begun=clock())
         self._names: tuple[object, list] | None = None  # (window, what has a name there)
+        self.on_ready: Callable[[float], None] = lambda after: None  # what is on the screen is known
         self.in_the_way: Callable[[], bool] = lambda: False  # Triple's own window is in front
         self.step_aside: Callable[[], None] = lambda: None
 
@@ -182,9 +183,14 @@ class Ahead:
             self.now.over = True
             self.now = Sentence(begun=self._clock())
             self._names = None
+            now = self.now
         if self._cfg().spoken_click:
-            self._run_async(lambda: self.in_the_way() or self._read_names())
-        return self.now
+            self._run_async(lambda: self._get_ready(now))
+        return now
+
+    def _get_ready(self, now: Sentence) -> None:
+        if not self.in_the_way() and self._read_names():
+            self.on_ready(self._clock() - now.begun)
 
     def words(self, text: str, called: bool = False) -> None:
         """The words so far (without "트리플")."""

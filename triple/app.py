@@ -226,7 +226,10 @@ class Ears:
                 continue
             if isinstance(event, dict):
                 self._on_event(event)
-        self._on_event({"event": "gone"})
+        if not self._closing:
+            self._on_event({"event": "gone"})
+
+    _closing = False  # by Triple itself: nobody need hear of it
 
     def tell(self, line: str) -> None:
         with self._lock:
@@ -237,6 +240,7 @@ class Ears:
                 pass
 
     def close(self) -> None:
+        self._closing = True
         self.tell("quit")
         try:
             self._proc.wait(3)
@@ -846,6 +850,52 @@ class App:
         if whole and len(asked) <= 80:
             steps = steps_to_keep(asked, calls)
             self._keepable = (asked, steps) if steps else None
+            if did:
+                self._went_to_claude(asked, steps)
+
+    # what the user keeps asking Claude for, to be done without it ---------------------------------------------
+    _OFTEN = 3
+
+    @property
+    def _asked_path(self) -> Path:
+        return self._folder / "asked.json"
+
+    def _went_to_claude(self, asked: str, steps: list[dict]) -> None:
+        """Short requests Claude did, with their steps: on this PC only, the last 200."""
+        from .memory import looks_secret
+
+        if len(asked) > 40 or looks_secret(asked) or self._cfg().private_app:
+            return
+        try:
+            with locked(self._asked_path):
+                write_json(self._asked_path, [*read_json(self._asked_path, []), {"said": asked, "steps": steps}][-200:], None)
+        except (OSError, RuntimeError):
+            pass
+
+    def often(self) -> list[dict]:
+        """What went to Claude again and again: said, how many times, and whether it can be done at once from now on."""
+        from .instant import _squash
+        from .learn import Skills
+
+        known = {_squash(s.get("said") or s["name"]) for s in Skills().all()}
+        groups: dict[str, list] = {}
+        for r in read_json(self._asked_path, []):
+            groups.setdefault(_squash(r["said"]), []).append(r)
+        rows = [{"said": g[-1]["said"], "times": len(g), "can": bool(g[-1]["steps"])} for k, g in groups.items()
+                if len(g) >= self._OFTEN and k not in known]
+        return sorted(rows, key=lambda r: (not r["can"], -r["times"]))[:8]
+
+    def keep_often(self, said: str) -> list[dict]:
+        """바로 하게 하기: from now on these words are done without Claude, by the steps it took last."""
+        row = next((r for r in reversed(read_json(self._asked_path, [])) if r["said"] == said and r["steps"]), None)
+        if row is None:
+            raise ValueError("바로 할 수 있는 일이 아니에요.")
+        with self._lock:
+            before, self._keepable = self._keepable, (said, row["steps"])
+        self.keep_task()
+        with self._lock:
+            self._keepable = before
+        return self.often()
 
     def _learn_the_way(self, calls: list) -> None:
         """Claude finished a learned task whose button was not there. The same new button twice: the user is asked."""
@@ -1109,6 +1159,8 @@ class App:
 
     # settings ------------------------------------------------------------------------------------------------
     _SWITCHES = (("voice_speak_replies", "소리 내어 대답하기", "말로 시킨 일에는 목소리로 대답해요"),
+                 ("early_actions", "말하는 중에 먼저 하기", "\"크롬 들어가서\"가 들리면 말이 끝나기 전에 바로 열어요"),
+                 ("spoken_click", "말하는 중에 버튼 누르기", "화면에 있는 버튼 이름을 말하면 바로 눌러요. 결제, 삭제, 보내기는 누르지 않아요"),
                  ("confirm_final_presses", "되돌릴 수 없는 버튼 확인", "결제, 삭제, 보내기, 게시 전에 화면에서 물어봐요"),
                  ("mask_passwords", "비밀번호 칸 가리기", "Claude가 보는 화면에서 비밀번호 칸을 가려요"),
                  ("check_updates", "새 버전 알림", "하루 한 번 새 버전을 확인해요"))
@@ -1139,6 +1191,11 @@ class App:
             autostart.set_on(bool(on), app=True)
         elif key in [k for k, _, _ in self._SWITCHES]:
             save_settings({key: bool(on)})
+            if key in ("early_actions", "spoken_click", "confirm_final_presses") and self._ears and not self._talking:
+                ears, self._ears = self._ears, None  # it reads the settings when it starts
+                ears.close()
+                if self._listening:
+                    self.listen(True)
             if not self._running:
                 with self._starting:
                     self._drop_session()  # Triple's tools read the settings when they start

@@ -266,6 +266,7 @@ def cmd_voice(args) -> int:
     from .ahead import Ahead
 
     loop.ahead = Ahead(loop.instant, lambda: cfg, on_done=loop.did_early)
+    loop.ahead.on_ready = lambda after: loop.latency.early("ready", after)
     if cfg.voice_attach_screen:
         import io
 

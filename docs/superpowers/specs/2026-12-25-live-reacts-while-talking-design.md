@@ -103,3 +103,9 @@ Common: config.toml early_actions, spoken_click, spoken_click_confirm_ms, prewar
 [지연] line: "먼저 동작 Xs", "말중 클릭 Xs", "준비 시작 Xs". Tests: "로그인 눌러줘" (clicked at the verb), "로그인 누르지 마" / "저장 말고 취소 눌러"
 (save not pressed), two "확인" (no click), "보내기 눌러" (the card), preview (no click), "메일 보내지 마" (nothing sent), names over
 budget (as before), the preparing worker tries to click (blocked).
+
+## Step 3 as built (2026-12-25)
+
+The names on the screen are read when speech begins ("준비 시작"). The message to Claude ("준비만") is not sent: measured with the real
+Claude on the pretend desktop, eight runs each, four tasks: 3.34 s and 3.49 s without it, 3.79 s with a head start of 2.5 s,
+3.36 s with Claude completely ready. It costs one turn of the plan per sentence and saves nothing, so there is no `prewarm_worker`.

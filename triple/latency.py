@@ -2,7 +2,7 @@
 
 Steps: 글자 (the words are transcribed), 네 (the quick acknowledgement), 첫마디 (Claude's first spoken
 sentence), 작업 시작 (the worker got its task), 첫 동작 (the first action on screen). Before the end of the speech,
-counted from its start: 먼저 동작 (the first thing done early), 말중 클릭 (a button pressed), 준비 시작 (Claude looks ahead).
+counted from its start: 먼저 동작 (the first thing done early), 말중 클릭 (a button pressed), 준비 시작 (the names on the screen are read).
 """
 
 from __future__ import annotations
