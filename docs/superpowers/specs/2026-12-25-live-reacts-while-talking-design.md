@@ -70,3 +70,13 @@ heard, both while the user is still speaking; the rest of the sentence goes on f
 - "크롬 들어가지 말고", "크롬 들어가면 안 돼", "크롬 들어가서 뭐 하는 거야?" open nothing, or what was opened is taken back.
 - Reading and opening go ahead; writing or sending the mail waits for the whole sentence, and sending for the card.
 - Measured: from the end of each piece to its window, on a PC with and without a GPU.
+
+## As general as possible (the user, 2026-12-25); playing games is taken as out of scope
+
+- No list of apps or sites decides what works: names come from what is there (Start menu, open windows, the buttons, fields,
+  tabs and links of the window in front, registered sites, learned tasks). The user's e-mail example is only one case.
+- One rule for verbs and endings ("들어가서", "켜고", "누른 다음에", "가 가지고"), not whole sentences written down one by one.
+- Where a window gives no names (a drawn page, a remote desktop), the words read from the screen on this PC are used, only
+  shown until the sentence is over; what is still unknown goes to Claude as before.
+- Tested on kinds, not on favourites: a browser page, a classic Windows program, a modern Windows app, an Electron app, File
+  Explorer, an Office program; with sentences not used while building it.
