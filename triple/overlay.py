@@ -761,8 +761,13 @@ class Overlay(BaseOverlay):
                 _return_focus(previous, {_toplevel_hwnd(win.winfo_id())})
             tick()
 
-        self._post(build)
-        self._wait(done)
+        from .claims import MAIN, me, one_card
+
+        if me() != MAIN:
+            message = f"[도우미] {message}"
+        with one_card(seconds):  # not on top of the question of another Triple
+            self._post(build)
+            self._wait(done)
         return result["ok"]
 
     def ask_task(self) -> str | None:

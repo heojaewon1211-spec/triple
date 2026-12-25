@@ -45,6 +45,15 @@ header { display: flex; align-items: center; gap: 6px; height: 56px; padding: 0 
 .dry #dot { background: var(--dry); }
 .small-only, .round.small-only { display: none; }
 
+#crew { width: calc(100% - 48px); max-width: 680px; margin: 0 auto 8px; border: 1px solid var(--line); border-radius: 14px; padding: 4px 6px 4px 14px; flex: none; }
+#crew div { display: flex; align-items: center; gap: 9px; min-height: 34px; }
+#crew i { width: 8px; height: 8px; border-radius: 8px; background: var(--live); flex: none; animation: beat 1.4s ease-in-out infinite; }
+#crew .waiting i { background: var(--mut); animation: none; }
+#crew b { font-weight: 600; flex: none; max-width: 45%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#crew span { flex: 1; color: var(--mut); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#crew button { width: 30px; height: 30px; border-radius: 30px; display: grid; place-items: center; padding: 0; color: var(--mut); }
+#crew button:hover { background: var(--soft); color: var(--ink); }
+
 #chat { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 #talk { flex: 1; overflow-y: auto; padding: 8px 24px 24px; }
 #talk > * { max-width: 680px; margin: 0 auto 22px; }
@@ -99,7 +108,7 @@ body:not(.empty) #hello, body:not(.empty) #ideas { display: none; }
 .step i { width: 20px; height: 20px; flex: none; display: grid; place-items: center; }
 .step i::after { content: ""; width: 9px; height: 9px; border-radius: 9px; background: var(--live); animation: beat 1.1s ease-in-out infinite; }
 @keyframes beat { 50% { opacity: .25; } }
-@media (prefers-reduced-motion: reduce) { .step i::after, #orb svg { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .step i::after, #orb svg, #crew i { animation: none !important; } }
 .problem { color: var(--bad); }
 
 #page { flex: 1; overflow-y: auto; padding: 0 24px 40px; }

@@ -48,6 +48,13 @@ Since 1.5.3: **자동** picks Haiku for one easy command and Opus for the rest; 
 ("장보기에 계란 적어줘"); kept tasks are buttons on the first screen and can be put on a schedule, without Claude;
 **되돌리기** takes the last typed text or moved files back; Ctrl+Alt+T brings the text you marked along.
 
+Since 1.7.0 several Triples work at once: longer work on files (Excel, Word, Hangul, PowerPoint, many files) goes to up to two
+**helpers**, each a Claude of its own with the file tools only, while the first one stays free for you and the screen. Each stands
+above the chat with what it does and its own stop button; its answer comes into the chat, and the first Triple puts the parts
+together. No two change one file, every write asks as before, and "멈춰" stops them when nothing else is at work. They use your
+plan like any other talk. In a live talk the screen goes along with your words when it changed (settings: 라이브에서 화면 같이 보기),
+the first steps are done while Claude is still writing the rest, and **자동** gives short tasks on the screen to Sonnet.
+
 Since 1.5.5 a task ends with its last step, without waiting for one more answer from Claude. Since 1.5.4: searches, folders, other windows and "소리 30으로" are done at once too; "멈춰" stops Claude without closing it;
 a learned task whose button has a new name offers to mend itself, and can be changed by hand (**고치기**); past talks can be
 searched; a written Excel or PowerPoint file can be taken back; the settings show how long things took.

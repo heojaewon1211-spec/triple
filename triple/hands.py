@@ -12,6 +12,7 @@ import re
 
 from .memory import looks_secret
 from .overlay import BaseOverlay
+from .safety import final_press
 
 # Tools that mean the same the next time: they name what they act on. A point on the screen does not.
 SAME_AGAIN = {"open_app": ("name",), "press_element": ("text",), "type_into": ("field", "text"), "type_text": ("text",),
@@ -28,13 +29,24 @@ _ONE_THING = re.compile(r"(열어|켜|꺼|닫아|내려|올려|눌러|클릭해|
                         r"\s*(줘|줘요|주세요|봐|요)?$")
 _CAREFUL = re.compile(r"보내|전송|결제|구매|주문|삭제|지워|지우|설치|게시|올려|제출|송금|이체|탈퇴|초기화|예약|전부|모두|정리")
 _JOINED = re.compile(r"\S(?:고|서|면|다음|뒤에)\s|그리고|하고\s|각각|마다")
-_ON_THE_SCREEN = re.compile(r"화면|여기|이거|이걸|눌러|클릭|버튼|창(?:을|이|에|\s|$)|검색창|입력해|스크롤|선택해|메뉴|페이지")
+_ON_THE_SCREEN = re.compile(r"화면|여기|이거|이걸|눌러|클릭|버튼|창(?:을|이|에|\s|$)|검색창|입력해|스크롤|선택해|메뉴|페이지|채워|빈칸|신청서|양식|체크해|탭")
 
 
 def is_one_easy_thing(text: str) -> bool:
     """One short everyday command that names its thing: a small, quick model does it as well (tried on twelve)."""
     text = text.strip().rstrip(".!~ ")
     return " " in text and len(text) <= 30 and bool(_ONE_THING.search(text)) and not _CAREFUL.search(text) and not _JOINED.search(text)
+
+
+# What takes more than pressing and filling in: programs with a canvas, code, files, texts to be made up.
+_HARDER = re.compile(r"피그마|캔바|포토샵|디자인|코드|코딩|프로그램 짜|vs\s?code|엑셀|워드|한글\s?(?:파일|문서)|파워포인트|\bppt\b|슬라이드|보고서|문서|"
+                     r"파일|폴더|표(?:를|에|로)|편지|글을|초안|요약|번역|분석|비교|계획|모두|전부|각각|마다", re.I)
+
+
+def is_a_screen_task(text: str) -> bool:
+    """A short task on the screen as it is: Sonnet did twelve such tasks as well as Opus did, and began a third sooner."""
+    text = text.strip()
+    return len(text) <= 120 and "\n" not in text and wants_the_screen(text) and not _HARDER.search(text) and not _CAREFUL.search(text)
 
 
 def wants_the_screen(text: str) -> bool:
@@ -53,6 +65,10 @@ _TO_SAVE = re.compile(r"저장\s*(?:안|하지)|don.?t\s*save", re.I)
 
 def _name(tool: str) -> str:
     return tool.rsplit("__", 1)[-1]
+
+
+def pays_sends_or_deletes(steps: list[dict]) -> bool:
+    return any(s.get("tool") == "press_element" and final_press(str((s.get("given") or {}).get("text"))) for s in steps)
 
 
 def steps_to_keep(request: str, calls: list[tuple[str, dict, bool | None, str]]) -> list[dict]:
@@ -83,6 +99,8 @@ def steps_to_keep(request: str, calls: list[tuple[str, dict, bool | None, str]])
                 continue
             if name == "press_element" and _TO_SAVE.search(str(what.get("text"))):
                 return []  # whether to save is asked each time
+            if name == "press_element" and final_press(str(what.get("text"))):
+                return []  # it pays, sends or deletes, whatever the words of the request were
             need = SAME_AGAIN.get(name)
             if need is None or any(not str(what.get(k, "")).strip() for k in need) or looks_secret(json.dumps(
                     what, ensure_ascii=False)):
@@ -255,6 +273,16 @@ class Hands:
             return Handoff(f"{text}\n(Triple did what it could and stopped before a step that needs the user's OK: "
                            f"{done}. Look at the screen and do only what is left; the card will ask.)")
         return done
+
+    def words(self) -> list[str] | None:
+        """Every name in the window in front, None when that is not known."""
+        found = self._reflex.direct.words_in_front()
+        return None if found is None else sorted(found)
+
+    def step(self, step: dict) -> str:
+        """One step of Claude's do_steps, as its own tool would do it, but nothing that needs the user's OK."""
+        self._overlay.asked = False
+        return re.sub(r"^1\. \w+: ", "", self._reflex.direct.do_steps([step]))
 
     def undo(self) -> str:
         """The last step done here, taken back when that can be done."""

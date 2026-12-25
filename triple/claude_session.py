@@ -249,6 +249,7 @@ class ClaudeSession:
         self._flow = threading.Lock()  # which turn the lines that come belong to
         self._over = threading.Event()  # no turn is running in Claude Code
         self._over.set()
+        self.watch: Callable[[str], None] | None = None  # each line of the turn that runs, at the moment it comes
 
     @property
     def session_id(self) -> str | None:
@@ -273,13 +274,20 @@ class ClaudeSession:
                 pass
 
         def sort_in(line: str | None) -> None:
+            watch = None
             with self._flow:
                 if self._proc is proc and self._lines is not None:
                     self._lines.put(line)
+                    watch = self.watch
                 elif line is not None:  # what is left of a turn that was stopped: nobody hears it
                     self._session = _session_id(line) or self._session
                 if line is None or _ends_a_turn(line):
                     over.set()
+            if watch is not None and line is not None:
+                try:
+                    watch(line)
+                except Exception as exc:  # noqa: BLE001 - only a head start: the turn itself goes on
+                    print(f"[triple] head start: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
 
         lines = self._lines
         threading.Thread(target=lambda: (pump(proc.stdout, sort_in), sort_in(None), lines.put(None)), daemon=True).start()

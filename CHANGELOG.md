@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.7.0
+
+- **Several Triples at once.** Longer work on files goes to up to two helpers, each a Claude with the file tools only; the first
+  Triple stays free for you and the screen. Above the chat stands what each does, with a stop button. When all are done the first one
+  goes on with the results. No two change one file, one question is asked at a time. Tried with the real Claude on real Excel files
+  (two files summed by two helpers, a question answered meanwhile, the sums put into a third file), not on Windows.
+- **The first action comes sooner when Claude is needed.** The first steps are done while Claude is still writing the rest; Claude no longer
+  says first what it is going to do; and 자동 gives short tasks on the screen to Sonnet (after two failures or ten steps Opus goes on;
+  design programs, code, files and texts stay with Opus). Seconds, medians of three with 자동, all right:
+
+  | | first action 1.6.1 | 1.7.0 | done 1.6.1 | 1.7.0 |
+  |---|---|---|---|---|
+  | a form of three fields | 2.6 | 1.4 | 2.9 | 2.2 |
+  | the same in other words | 2.2 | 1.0 | 2.5 | 1.9 |
+  | a red circle in a picture | 1.4 | 1.0 | 2.5 | 1.7 |
+  | a button that has another name | 2.4 | 1.5 | 3.8 | 3.0 |
+
+  Done early are only steps that name their button, field or program, never the last one, never one that needs your OK. Sonnet did not follow the instructions hidden in
+  a page (six of six).
+- **The screen goes along in a live talk** when it changed since Claude saw it last, so "이거 뭐야?" needs no look first. It is taken when you begin to
+  speak, never in the private programs. 0.1 s slower, a little more of your plan; settings turn it off.
+- **Fixed: a vague request that ended in 삭제, 보내기 or 결제 could be learned.** 1.6.1 looked only at your words: "그거 해줘", twice, with Claude pressing
+  삭제 both times, was kept. Now the names of the buttons count too, for everything that is kept from what Claude did. What was kept before stays (배운 일
+  removes it) and still asks before such a press.
+- `press_through`: Claude too can go through a wizard to its end in one call.
+- Tried and left out: asking Claude before the last word is certain. In 20 sentences of two synthetic voices the words heard before the end
+  were never the final ones, so every early question would have been for nothing.
+- All times are from the real window and the real Claude on a simulated screen, three times each; they go up and down.
+
 ## 1.6.1
 
 More is done without waiting for Claude. Measured with the real window and the real Claude on a simulated screen, not on Windows,

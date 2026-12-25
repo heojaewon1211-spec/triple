@@ -11,6 +11,7 @@ the server's actions stop as they do on Esc Esc.
 
 from __future__ import annotations
 
+import os
 import time
 from pathlib import Path
 
@@ -21,7 +22,8 @@ MODES = ("dry", "drive", "guide", "background")
 
 
 def default_mode_path() -> Path:
-    return default_config_path().parent / "runtime.json"
+    helper = os.environ.get("TRIPLE_HELPER")  # one of Triple's helpers has its own (triple.helpers)
+    return default_config_path().parent / (f"helper-{helper}.json" if helper else "runtime.json")
 
 
 def _load(path: str | Path | None) -> dict:

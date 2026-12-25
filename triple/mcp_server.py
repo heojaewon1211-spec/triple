@@ -16,6 +16,7 @@ import time
 
 from .config import Config
 from .direct import STOPPED, DirectTools
+from .headstart import Unclear, take, went_on
 from .hands import SAY_AFTER, TOLD, TOLD_STILL, surely_done
 
 try:  # mcp 2.x
@@ -163,6 +164,12 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
     ))
     server._triple_direct = direct  # for tests
 
+    if os.environ.get("TRIPLE_HELPER"):  # files only: the screen belongs to the first Triple
+        from .helpers import TOOLS
+
+        real = server.tool
+        server.tool = lambda *a, **k: lambda fn: real(*a, **k)(fn) if fn.__name__ in TOOLS else fn
+
     @server.tool()
     def screenshot():
         """See the screen now. Also says what changed while you were not looking."""
@@ -202,13 +209,14 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         except Exception:  # noqa: BLE001 - Claude can still take a screenshot
             return result
 
-    def with_screen(action, whole: bool = False, over=None):
+    def with_screen(action, whole: bool = False, over=None, begun: bool = False):
         """Run the action; when it really ran, add the screen once it has settled (one turn less). Only what
         changed goes back when that is a small part of the screen, nothing when nothing changed; `whole`: all of it,
         after a wait (what was waited for may have come before the call). `over`: asked with the
-        action's answer whether the task is done with it; then no picture is needed."""
+        action's answer whether the task is done with it; then no picture is needed. `begun`: a part of it was done
+        before, so the screen as it is now is no measure of what changed."""
         before = None
-        if direct.is_live() and cfg.action_screenshots and cfg.action_changed_only and not whole:
+        if direct.is_live() and cfg.action_screenshots and cfg.action_changed_only and not whole and not begun:
             try:
                 before = direct.raw_screenshot()  # compared only, never sent
             except Exception:  # noqa: BLE001 - no comparison: the whole screen goes back
@@ -264,15 +272,42 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
     # In Triple's own window the closing words can go along: the task is then over without one more answer.
     in_window = os.environ.get("TRIPLE_APP") == "1"
 
+    if in_window and not os.environ.get("TRIPLE_HELPER"):
+        @server.tool()
+        def give_to_helper(name: str, task: str, then: str = ""):
+            """Give work on files (Excel, Word, Hangul, PowerPoint, many files) to a helper, another Claude that does it in the
+            background while you are free for the user and the screen. Up to two work at once, more wait their turn. Good for
+            work of several calls, and for parts that do not need each other: one helper for each part (hand them all out in one answer), never two for one file.
+            name: two or three words for the user, in their language. task: all of it - the helper sees neither this talk nor
+            the screen: full file names, what to do, what to report. then: what you will do with the results when all of
+            them are done, if anything; you are called again for it. Afterwards tell the user in a few words who does what and
+            end your turn: never wait for them, never do their part."""
+            if not task.strip():
+                return "Error: say what to do"
+            return "Given. The user sees it and hears when it is done."
+
     def and_say(steps: list, say_after: str, action):
+        # What Triple's window has done of it already, while the rest was being written (triple.headstart).
+        try:
+            first, words = take(direct._mode_file, steps) if direct.is_live() else ([], None)
+        except Unclear as exc:
+            return f"Error: Triple may have done the first of these steps already ({exc}). Look at the screen and do only what is left."
+        if first:
+            left = steps[len(first):]
+            action = lambda: went_on(first, steps, direct.do_steps(left) if left else "")  # noqa: E731
         if not say_after.strip():
-            return with_screen(action)
+            return with_screen(action, begun=bool(first))
         last = steps[-1] if isinstance(steps, list) and steps and isinstance(steps[-1], dict) else {}
         expect = str(last.get("expect") or "").strip()
-        new_then = bool(expect) and not direct._there(expect)  # there before: it would prove nothing
+        if first:
+            def was_there(name: str) -> bool:
+                return words is None or any(name.casefold() in w.casefold() for w in words)
+        else:
+            was_there = direct._there
+        new_then = bool(expect) and not was_there(expect)  # there before: it would prove nothing
         named = str(last.get("text" if last.get("action") == "press_element" else "field") or "").strip()
-        led_there = bool(named) and not direct._there(named)
-        before = direct.words_in_front()
+        led_there = bool(named) and not was_there(named)
+        before = words if first else direct.words_in_front()
 
         def over(raw: str) -> bool:
             now = direct.words_in_front()
@@ -280,7 +315,7 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
             return before is not None and now is not None and surely_done(lines, len(steps), now - before, new_then, led_there) \
                 and not direct.asks_to_save()
 
-        return with_screen(action, over=over)
+        return with_screen(action, over=over, begun=bool(first))
 
     def do_steps_and_say(steps: list[dict], say_after: str = ""):
         return and_say(steps, say_after, lambda: direct.do_steps(steps))
@@ -291,9 +326,11 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         return with_screen(lambda: direct.press_element(text))
 
     def press_element_and_say(text: str, say_after: str = ""):
-        return and_say([{}], say_after, lambda: direct.press_element(text))
+        return and_say([{"action": "press_element", "text": text}], say_after, lambda: direct.press_element(text))
 
     for plain, with_words in ((do_steps, do_steps_and_say), (press_element, press_element_and_say)):
+        if os.environ.get("TRIPLE_HELPER"):
+            break
         server.add_tool(with_words if in_window else plain, name=plain.__name__, description=inspect.getdoc(plain) + (
             "" if not in_window else SAY_AFTER if plain is do_steps else "\nsay_after: as in do_steps."))
 
@@ -536,6 +573,13 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
     def annotate(x: float, y: float, text: str) -> str:
         """Circle (x, y) on the user's screen with a short note, to show them where something is."""
         return direct.annotate(x, y, text)
+
+    @server.tool()
+    def press_through():
+        """Go through a wizard, a setup or a tour by itself: presses 다음 / 계속 / Next page after page and then 마침 / 완료 /
+        Finish, in one call, whatever the pages are called. It stops where something has to be chosen or filled in, and says
+        where. Use it when the user wants to get to the end of such pages. Returns the screen after."""
+        return with_screen(direct.press_through)
 
     @server.tool()
     def find_element(text: str) -> str:
