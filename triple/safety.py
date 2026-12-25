@@ -76,7 +76,7 @@ _FINAL = [
     ("삭제", re.compile(r"삭제|지우기|비우기|탈퇴|초기화|포맷|제거|휴지통(으로|에)"
                       r"|\b(delete|remove|erase|uninstall|empty\s+(the\s+)?(recycle|trash)|format|factory\s+reset|wipe"
                       r"|close\s+account|discard|move\s+to\s+(the\s+)?(trash|bin|recycle\s+bin))\b", re.I)),
-    ("보내기", re.compile(r"보내기|전송|발송|답장\s*보내|회신\s*보내|제출|신청\s*(하기|완료)|\b(send|submit)\b", re.I)),
+    ("보내기", re.compile(r"(?<!내)보내기|전송|발송|답장\s*보내|회신\s*보내|제출|신청\s*(하기|완료)|\b(send|submit)\b", re.I)),
     ("게시", re.compile(r"게시|발행|올리기|업로드\s*하기|^댓글\s*달기$|\b(publish|post|tweet|go\s+live)\b", re.I)),
 ]
 # The same words where nothing final happens yet: a folder, a key that rubs out one character, an option.

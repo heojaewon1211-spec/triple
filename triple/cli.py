@@ -190,6 +190,7 @@ def cmd_voice(args) -> int:
     from .duplex import worker_prompt
 
     from .memory import Memory
+    from .runtime import default_mode_path
 
     remembered = Memory().summary()
     remembered = f"\n\n{remembered}" if remembered else ""
@@ -200,7 +201,8 @@ def cmd_voice(args) -> int:
     worker_effort = cfg.duplex_worker_effort if cfg.voice_duplex else cfg.voice_effort
     # A private working folder: no project CLAUDE.md, hooks or settings, and no other conversation to resume.
     session = ClaudeSession(lambda resume_id: claude_command(mcp, resume_id, prompt, claude=claude,
-                                                             model=worker_model, effort=worker_effort), cwd=work)
+                                                             model=worker_model, effort=worker_effort), cwd=work,
+                            mode_path=default_mode_path())
     talker = None
     if cfg.voice_duplex:  # a second, tool-free session that only talks
         talk_prompt = prompt_file("talker.txt", TALKER_PROMPT + remembered)
@@ -244,8 +246,6 @@ def cmd_voice(args) -> int:
     executor = Executor(screen.geometry, on_inject=guard.mark_injected, should_stop=lambda: guard.stopped,
                         move_seconds=MOUSE_SPEEDS[cfg.mouse_speed], should_yield=guard.user_active,
                         type_delay=cfg.type_delay_ms / 1000)
-    from .runtime import default_mode_path
-
     direct = DirectTools(cfg, lambda c: Runtime(screen, executor, overlay, guard), mode_file=default_mode_path())
     w, h = screen.geometry.shot_size
     direct.follow_monitors = False  # the overlay is this program's own

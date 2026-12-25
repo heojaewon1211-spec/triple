@@ -8,6 +8,7 @@ here is plain geometry, so it is tested anywhere with a fake backend.
 from __future__ import annotations
 
 import functools
+import queue
 import re
 import sys
 import threading
@@ -168,6 +169,41 @@ def _com(fn):
             _COM.holder = holder
         return fn(self, *args, **kwargs)
     return wrapper
+
+
+class _Aside:
+    """One thread of its own for a search that must come back in time. Windows has been seen never to answer the very
+    first call of a program (once on the test PC); whoever waits here then goes on, and the stuck thread is left behind."""
+
+    def __init__(self) -> None:
+        self._jobs: queue.SimpleQueue = queue.SimpleQueue()
+        threading.Thread(target=self._run, name="triple-uia", daemon=True).start()
+
+    def _run(self) -> None:
+        try:  # what Microsoft asks of a UI Automation client: no windows on its thread, and the multithreaded kind
+            import comtypes
+
+            comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
+            _COM.holder = self
+        except (ImportError, OSError, AttributeError):
+            pass  # not on Windows, or this thread was set up by the import: _com does it
+        while True:
+            fn, answer = self._jobs.get()
+            try:
+                answer.put((True, fn()))
+            except Exception as exc:  # noqa: BLE001 - handed to the one who asked
+                answer.put((False, exc))
+
+    def ask(self, fn, seconds: float):
+        answer: queue.SimpleQueue = queue.SimpleQueue()
+        self._jobs.put((fn, answer))
+        try:
+            ok, got = answer.get(timeout=seconds)
+        except queue.Empty:
+            raise TimeoutError("Windows did not answer") from None
+        if not ok:
+            raise got
+        return got
 
 
 class WindowsUIA:
@@ -409,8 +445,22 @@ class WindowsUIA:
                     pass
         return found
 
+    LOOK_S = (5.0, 10.0)  # the first try, and one more on a new thread
+    _aside = None
+
+    def password_rects(self) -> list[Rect]:
+        """See _find_passwords; TimeoutError when Windows does not answer (privacy_mask then shows nothing)."""
+        for seconds in self.LOOK_S:
+            aside = self._aside = self._aside or _Aside()
+            try:
+                return aside.ask(self._find_passwords, seconds)
+            except TimeoutError:
+                if self._aside is aside:
+                    self._aside = None
+        raise TimeoutError("Windows did not say where the password fields are")
+
     @_com
-    def password_rects(self, max_windows: int = 10) -> list[Rect]:
+    def _find_passwords(self, max_windows: int = 10) -> list[Rect]:
         """Every password field (flagged, or a text field labelled like one) in the visible windows, found
         by UI Automation itself (FindAll): no cap on how many elements a window has, unlike a walk."""
         auto = self.auto

@@ -1,5 +1,7 @@
 import io
 import json
+import queue
+import threading
 import time
 
 from triple.claude_session import (ClaudeSession, TextDelta, ToolUse, TurnEnd, claude_command,
@@ -101,10 +103,10 @@ def test_process_exit_mid_turn_reports_error_with_stderr():
     assert events[-1].ok is False and "login" in events[-1].text
 
 
-def test_after_interrupt_next_send_resumes_the_conversation():
+def test_a_closed_claude_is_started_again_with_the_same_talk():
     s, procs = make_session(([INIT, result()], None, ""), ([result()], None, ""))  # a live process stays up
     list(s.send("first"))
-    s.interrupt()
+    s.close()
     assert procs[0].killed
     list(s.send("second"))
     assert procs[0].args == ["claude", "-p"] and procs[1].args == ["claude", "-p", "--resume", "sess-1"]
@@ -175,18 +177,116 @@ INIT = json.dumps({"type": "system", "subtype": "init", "session_id": "sess-1"})
 def test_restart_resumes_the_same_session_in_a_private_folder():
     s, procs, _ = session_with_ids(([INIT, result()], None, ""), ([result()], None, ""))
     list(s.send("first"))
-    s.interrupt()
+    s.close()
     list(s.send("second"))
     assert procs[0].args == ["claude"] and procs[1].args == ["claude", "--resume", "sess-1"]
     assert procs[0].kw["cwd"] == "C:/work"
 
 
-def test_interrupt_kills_the_whole_tree_and_closes_stdin():
-    s, procs, killed = session_with_ids(([delta("x")], None, ""))
+def test_a_claude_that_does_not_stop_in_time_is_closed_with_its_whole_tree():
+    s, procs, killed = session_with_ids(([INIT, delta("x")], None, ""), ([result()], None, ""))
+    s.CUT_WAIT_S = 0.2
     gen = s.send("x")
     next(gen)
     s.interrupt()
+    assert list(gen) == [TurnEnd(False, "stopped")] and not killed
+    time.sleep(0.4)
     assert killed == [procs[0]] and procs[0].stdin.closed
+    list(s.send("again"))
+    assert procs[1].args == ["claude", "--resume", "sess-1"]
+
+
+class TalkingClaude:
+    """Answers what is written to it, line by line, as `claude -p` does: `turns` are the answers, "wait" holds
+    one until it is interrupted (which ends the turn with a failed result, seen with the real one)."""
+
+    def __init__(self, *turns):
+        self.turns, self.out, self.heard = list(turns), queue.Queue(), []
+        self.cut, self.killed = threading.Event(), False
+        self.stdin, self.stderr = self, io.StringIO()
+        self.stdout = iter(self.out.get, None)
+
+    def write(self, line):
+        said = json.loads(line)
+        self.heard.append(said)
+        if said["type"] == "user":
+            threading.Thread(target=self.answer, args=(self.turns.pop(0),), daemon=True).start()
+        elif said["request"]["subtype"] == "interrupt":
+            self.cut.set()
+
+    def answer(self, lines):
+        for line in lines:
+            if line != "wait":
+                self.out.put(line)
+                continue
+            self.cut.wait(5)
+            self.cut.clear()
+            time.sleep(0.05)
+            self.out.put(delta("left over"))  # still on its way when it was stopped
+            self.out.put(result(ok=False, text=""))
+            return
+
+    def flush(self): ...
+    def close(self): ...
+
+    def poll(self):
+        return -9 if self.killed else None
+
+
+def talking(*turns, **more):
+    started = []
+
+    def popen(args, **kw):
+        started.append(TalkingClaude(*turns))
+        return started[-1]
+
+    return ClaudeSession(lambda r: ["claude"], env={}, popen=popen, kill_tree=lambda p: setattr(p, "killed", True), **more), started
+
+
+def test_a_stopped_claude_stays_up_and_the_next_answer_has_nothing_of_the_old_one():
+    s, started = talking([INIT, delta("길게"), "wait"], [delta("둘"), result()], [delta("셋"), result()])
+    gen = s.send("하나")
+    assert next(gen) == TextDelta("길게")
+    s.interrupt()
+    assert list(gen) == [TurnEnd(False, "stopped")]
+    assert list(s.send("둘")) == [TextDelta("둘"), TurnEnd(True, "끝")]
+    s.interrupt()  # nothing runs: nothing to stop
+    assert list(s.send("셋")) == [TextDelta("셋"), TurnEnd(True, "끝")]
+    assert len(started) == 1 and not started[0].killed
+    assert [h["type"] for h in started[0].heard] == ["user", "control_request", "user", "user"]
+
+
+def test_an_answer_that_was_complete_but_not_read_is_not_the_next_one():
+    s, _ = talking([delta("하나"), delta("더"), result()], [delta("둘"), result()])
+    gen = s.send("하나")
+    next(gen)
+    time.sleep(0.1)  # all of it has come by now
+    s.interrupt()
+    assert list(gen) == [TurnEnd(False, "stopped")]
+    assert list(s.send("둘")) == [TextDelta("둘"), TurnEnd(True, "끝")]
+
+
+def test_a_stop_reaches_the_hands_and_the_next_request_lets_them_go_on(tmp_path):
+    from triple.runtime import asked_after, last_stop
+
+    mode = tmp_path / "r.json"
+    s, _ = talking([INIT, delta("길게"), "wait"], [result()], mode_path=mode)
+    gen = s.send("하나")
+    next(gen)
+    s.interrupt()
+    list(gen)
+    cut = last_stop(mode, cuts=True)
+    assert cut and not last_stop(mode) and not asked_after(cut, mode)  # only Claude's own tools
+    list(s.send("둘"))
+    assert asked_after(cut, mode)
+
+
+def test_a_stop_just_before_the_message_went_out_counts(tmp_path):
+    from triple.runtime import last_stop
+
+    s, started = talking([result()], mode_path=tmp_path / "r.json")
+    assert list(s.send("하나", still_wanted=lambda: False)) == [TurnEnd(False, "stopped")]
+    assert not started and last_stop(tmp_path / "r.json", cuts=True)  # a tool that still runs ends as well
 
 
 class EndsOnInterrupt(io.StringIO):
@@ -229,11 +329,11 @@ def test_billing_risks(tmp_path):
 
 
 def test_the_model_changes_from_one_answer_to_the_next_without_starting_again():
-    s, procs = make_session(([INIT, result(), result(), result()], None, ""))
+    s, procs = talking([INIT, result()], [result()], [result()])
     s._starts_with = s._model = s._wanted = "opus"
     for model in ("haiku", "haiku", "opus"):
         s.use_model(model)
         list(s.send("x"))
-    asked = [json.loads(line) for line in procs[0].stdin.getvalue().splitlines()]
+    asked = procs[0].heard
     assert [a["request"]["model"] if a["type"] == "control_request" else "-" for a in asked] == ["haiku", "-", "-", "opus", "-"]
     assert len(procs) == 1

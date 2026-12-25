@@ -16,7 +16,7 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from .files import resolve
+from .files import keep_write, resolve
 
 MAX_CELLS, MAX_READ = 200_000, 5000
 _START = re.compile(r"^[A-Za-z]{1,3}[1-9]\d{0,6}$")
@@ -313,6 +313,7 @@ def write(job: Job) -> str:
         tmp.replace(path)  # whole or not at all
     finally:
         tmp.unlink(missing_ok=True)
+    keep_write(path, copy)
     return f"wrote {job.cells} cell(s) into {path.name}" + (f"; the file as it was: {copy.name}" if copy else "") + (
         "; formulas are worked out when Excel opens it")
 
@@ -348,4 +349,5 @@ def _write_csv(job: Job) -> str:
         tmp.replace(path)  # whole or not at all
     finally:
         tmp.unlink(missing_ok=True)
+    keep_write(path, copy)
     return f"wrote {job.cells} cell(s) into {path.name}" + (f"; the file as it was: {copy.name}" if copy else "")

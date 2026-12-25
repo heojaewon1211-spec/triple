@@ -81,6 +81,11 @@ function keepButton () { // the same words the next time: done at once, without 
   })
   return b
 }
+function mendButton (m) {
+  const b = el('button', { className: 'btn keep', textContent: `다음부터 "${m.new}" 누르기`, title: `"${m.old}" 버튼이 없어져서 Claude가 두 번 이렇게 했어요` })
+  b.onclick = safely(async () => { await call('mend_task'); b.remove(); note(`"${m.name}"을(를) 고쳤어요. 다음부터 바로 할게요.`) })
+  return b
+}
 function undoButton () {
   const b = el('button', { className: 'btn keep', textContent: '되돌리기' })
   b.onclick = safely(async () => { b.disabled = true; try { const said = await call('undo_task'); if (said) note(said) } finally { b.remove() } })
@@ -109,10 +114,19 @@ function show (chat) {
   $('#text').focus(); readied = 0
 }
 function mark () { document.querySelectorAll('.past').forEach((p) => p.classList.toggle('on', p.dataset.id === open && $('#page').hidden)) }
-function past (chats) {
-  $('#past-label').hidden = !chats.length
+const find = $('#find')
+let looking = 0
+async function search () { // the last thing typed counts, also when an earlier answer comes later
+  const n = ++looking, found = find.value.trim() ? await call('find_chats', find.value) : await call('chats')
+  if (n === looking) past(found, true)
+}
+find.oninput = () => { clearTimeout(find.soon); find.soon = setTimeout(safely(search), 150) }
+function past (chats, searched) {
+  if (!searched && find.value.trim()) return safely(search)()
+  $('#past-label').hidden = find.hidden = !chats.length && !find.value.trim()
+  if (!chats.length && find.value.trim()) return $('#past').replaceChildren(el('p', { className: 'none', textContent: '찾는 말이 있는 대화가 없어요.' }))
   $('#past').replaceChildren(...chats.map((c) => {
-    const go = el('button', { className: 'item', textContent: c.title, title: c.title })
+    const go = el('button', { className: 'item', title: c.title }, el('span', { textContent: c.title }, ...(c.found ? [el('small', { textContent: c.found })] : [])))
     go.onclick = safely(async () => show(await call('open_chat', c.id)))
     const del = el('button', { className: 'del', title: '대화 지우기' }, icon('x')); del.setAttribute('aria-label', '대화 지우기')
     del.onclick = safely(async () => {
@@ -268,7 +282,7 @@ const on = {
     if (e.chat === open && answer) {
       follow(() => {
         finishStep(); if (e.problem) answer.append(el('div', { className: 'problem', textContent: e.problem }))
-        if (e.keep || e.undo) answer.append(el('div', { className: 'btns after' }, ...(e.keep ? [keepButton()] : []), ...(e.undo ? [undoButton()] : [])))
+        if (e.keep || e.undo || e.mend) answer.append(el('div', { className: 'btns after' }, ...(e.mend ? [mendButton(e.mend)] : []), ...(e.keep ? [keepButton()] : []), ...(e.undo ? [undoButton()] : [])))
       })
     }
     if (/log ?in|authentic|401|OAuth/i.test(e.problem || '')) safely(setup)()
@@ -307,6 +321,14 @@ document.querySelectorAll('[data-page]').forEach((b) => {
 function row (title, about, ...right) { return el('div', { className: 'row' }, el('div', null, title, el('small', { textContent: about })), ...right) }
 function btn (label, fn, main) { return el('button', { className: 'btn' + (main ? ' main' : ''), textContent: label, type: 'button', onclick: safely(fn) }) }
 
+const KINDS = { 바로: 'Triple이 바로 한 일', Claude: 'Claude가 한 일', 대화: '대화만' }
+function speedTable (rows) {
+  const line = (tag, ...cells) => el('tr', null, ...cells.map((c) => el(tag, { textContent: c })))
+  const s = (n) => n === null ? '-' : `${n}초`
+  return el('table', { className: 'speed' }, line('th', '', '버전', '첫 동작', '전체', '도구', '횟수'),
+    ...rows.map((r) => line('td', KINDS[r.kind], r.version, s(r.first), s(r.all), `${r.calls}번`, r.times)))
+}
+
 const pages = {
   async schedules (rows, what) {
     rows = rows || await call('schedules')
@@ -325,12 +347,29 @@ const pages = {
     $('#page').replaceChildren(el('h1', { textContent: '배운 일' }),
       el('p', { textContent: '한 번 보여주거나 "다음부터 바로 하기"를 누르면 여기에 남고, 다음부터 바로 해요. 보여주려면 대화에서 "이거 배워줘"라고 하세요.' }),
       ...(rows.length ? rows.map((r) => row(r.name, `${r.steps}단계`, btn('하기', () => { page(null); return start(r) }, true),
+        btn('고치기', () => pages.skill(r.name)),
         btn('예약', async () => { await pages.schedules(null, startOf(r)); page('schedules') }),
         btn('지우기', async () => { if (confirm(`"${r.name}"을(를) 지울까요?`)) { await pages.skills(await call('forget_skill', r.name)); mine() } })))
         : [el('p', { textContent: '아직 배운 일이 없어요.' })]))
   },
+  async skill (name) { // another name, a step left out, other words in one
+    const s = await call('skill', name), title = el('input', { value: s.name }); title.setAttribute('aria-label', '이름')
+    const steps = s.steps.map((x, i) => {
+      const words = x.text === null ? null : el('input', { value: x.text }); if (words) words.setAttribute('aria-label', `${i + 1}단계 ${x.label}`)
+      const line = el('div', { className: 'row' }, el('div', null, `${i + 1}. ${x.label}`), ...(words ? [words] : []),
+        btn('빼기', () => { line.classList.toggle('out'); line.lastChild.textContent = line.classList.contains('out') ? '다시 넣기' : '빼기' }))
+      return { line, get: () => line.classList.contains('out') ? null : { i, ...(words ? { text: words.value } : {}) } }
+    })
+    const form = el('form', { className: 'edit' }, el('div', { className: 'form' }, title), ...steps.map((x) => x.line),
+      el('div', { className: 'btns' }, el('button', { className: 'btn main', textContent: '저장' }), btn('그만두기', () => pages.skills())))
+    form.onsubmit = (e) => { e.preventDefault(); safely(async () => {
+      const rows = await call('change_skill', s.name, title.value, steps.map((x) => x.get()).filter(Boolean)); await pages.skills(rows); mine(); note('고쳤어요.')
+    })() }
+    $('#page').replaceChildren(el('h1', { textContent: '배운 일 고치기' }),
+      ...(s.said ? [el('p', { textContent: `"${s.said}"(이)라고 하면 시작해요. {쓸 말} 자리에는 그때 말한 것이 들어가요.` })] : []), form)
+  },
   async settings (data) {
-    const [set, facts, claude] = await Promise.all([data || call('settings'), call('facts'), call('setup')])
+    const [set, facts, claude, speed] = await Promise.all([data || call('settings'), call('facts'), call('setup'), call('speed')])
     const switches = set.rows.map((r) => {
       const box = el('input', { type: 'checkbox', checked: r.on }); box.setAttribute('aria-label', r.label)
       box.onchange = safely(async () => { try { await call('set_setting', r.key, box.checked) } catch (e) { box.checked = !box.checked } })
@@ -343,6 +382,9 @@ const pages = {
       row('Claude', state, ...(claude.claude ? (claude.signed_in === false ? [btn('로그인', () => call('sign_in'), true)] : []) : [btn('설치 방법', () => call('install_claude'), true)])),
       row('클로드 앱과 함께', '기억, 예약, 배운 일, 설정은 클로드 앱의 Triple과 같이 써요'),
       el('h2', { textContent: '사용' }), ...switches,
+      el('h2', { textContent: '속도' }),
+      ...(speed.length ? [el('p', { textContent: '이 PC에서 걸린 시간의 가운데 값이에요. 무엇을 시켰는지는 적지 않아요.' }), speedTable(speed)]
+        : [el('p', { textContent: '일을 시키면 걸린 시간이 여기에 나와요.' })]),
       el('h2', { textContent: '기억하고 있는 것' }),
       ...(facts.length ? facts.map((f) => row(f.text, '', btn('지우기', async () => { await call('forget_fact', f.id); await pages.settings() })))
         : [el('p', { textContent: '"기억해줘"라고 하면 여기에 남아요.' })]),

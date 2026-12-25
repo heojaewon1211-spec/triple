@@ -306,11 +306,29 @@ _VOCABULARY = ("메모장", "계산기", "탐색기", "설정", "크롬", "엣�
                "붙여넣기", "되돌리기", "새로고침")
 
 
+_NOT_A_NAME = re.compile(r"(?:줘|줘요|주세요|해|하기|(?:열|적|하|쓰|누르|켜|보내|내리|올리)고|[어아해러여켜려]서|좀|까지|부터|다시|전부|모두|오늘|내일|지금)$")
+
+
+def learned_words(most: int = 12) -> list[str]:
+    """The short names in the user's own learned tasks ("장보기", "주간보고"), the newest first: words, not sentences,
+    so that a noise does not turn into one of the tasks."""
+    from .learn import Skills
+    from .memory import looks_secret
+
+    try:
+        said = [str(s.get("said") or s["name"]) for s in reversed(Skills().all())]
+    except Exception:  # noqa: BLE001 - nothing learned that can be read
+        return []
+    words = [re.sub(r"(?:에서|에다가?|으로|에|로|을|를)$", "", w) for text in said if not looks_secret(text) for w in text.split()]
+    good = [w for w in words if 2 <= len(w) <= 8 and re.fullmatch(r"[가-힣A-Za-z]+", w) and not _NOT_A_NAME.search(w)]
+    return list(dict.fromkeys(good))[:most]
+
+
 def voice_prompt(cfg) -> str | None:
     """Whisper's initial prompt: an example call and the names Triple knows, your [shortcuts] included."""
     if not getattr(cfg, "voice_hint", True) or not str(cfg.voice_language).lower().startswith("ko"):
         return None
-    names = list(dict.fromkeys([*getattr(cfg, "shortcuts", {}), *_VOCABULARY]))
+    names = list(dict.fromkeys([*getattr(cfg, "shortcuts", {}), *learned_words(), *_VOCABULARY]))
     return "트리플, 메모장 열어줘. " + ", ".join(names) + "."
 
 

@@ -39,6 +39,9 @@ _COMMANDS: dict[str, tuple[str, dict, str]] = {
     "음소거": ("key", {"keys": "audiomute"}, "음소거"), "소리꺼": ("key", {"keys": "audiomute"}, "음소거"),
     "엔터": ("key", {"keys": "Return"}, "엔터"), "엔터쳐": ("key", {"keys": "Return"}, "엔터"),
     "저장": ("key", {"keys": "ctrl+s"}, "저장"), "일시정지": ("key", {"keys": "playpause"}, "재생/일시정지"),
+    "잘라내기": ("key", {"keys": "ctrl+x"}, "잘라내기"), "다시실행": ("key", {"keys": "ctrl+y"}, "다시 실행"),
+    "인쇄": ("key", {"keys": "ctrl+p"}, "인쇄"), "전체화면": ("key", {"keys": "F11"}, "전체 화면"),
+    "창최소화": ("key", {"keys": "super+Down", "repeat": 2}, "창 최소화"), "창바꿔": ("key", {"keys": "alt+Tab"}, "창 바꾸기"),
     "다음곡": ("key", {"keys": "nexttrack"}, "다음 곡"), "이전곡": ("key", {"keys": "prevtrack"}, "이전 곡"),
 }
 for _same, _words in {  # other everyday words for the same
@@ -46,7 +49,10 @@ for _same, _words in {  # other everyday words for the same
         "소리키워": "소리올려 소리높여 소리크게 볼륨키워 볼륨높여 볼륨크게", "뒤로": "뒤로가기 이전페이지로 이전페이지로가",
         "소리줄여": "소리내려 소리낮춰 소리작게 볼륨줄여 볼륨낮춰 볼륨작게", "다음탭": "다음탭으로 다음탭으로가",
         "이전탭": "이전탭으로 이전탭으로가", "다음곡": "다음노래 다음곡틀어 다음노래틀어", "이전곡": "이전노래 이전곡틀어 이전노래틀어",
-        "화면캡처": "캡처 캡쳐", "창최대화": "창크게", "전체선택": "모두선택", "음소거": "소리음소거"}.items():
+        "화면캡처": "캡처 캡쳐", "창최대화": "창크게", "전체선택": "모두선택", "음소거": "소리음소거",
+        "되돌리기": "되돌려", "닫은탭다시열어": "방금닫은탭다시열어 방금닫은탭열어 닫은탭열어", "인쇄": "프린트 출력",
+        "전체화면": "전체화면으로 전체화면으로바꿔", "창바꿔": "다른창으로 다른창으로바꿔 다른창으로가 이전창으로 이전창으로가 창전환",
+        "창최소화": "창내려 창작게", "화면캡쳐": "스크린샷 스크린샷찍어 화면캡처찍어"}.items():
     _COMMANDS.update(dict.fromkeys(_words.split(), _COMMANDS[_same]))
 _FILLER = {"좀", "조금", "하나", "지금", "한번", "빨리", "페이지", "페이지를", "이", "여기서"}  # words that change nothing
 
@@ -63,6 +69,86 @@ def match_instant(text: str) -> tuple[str, dict, str] | None:
         if plain.endswith(ending) and plain[: -len(ending)] in _COMMANDS:
             return _COMMANDS[plain[: -len(ending)]]
     return None
+
+
+# A sentence that forbids it starts nothing: "소리 키우지 마", "열지 말고 ...".
+_NOT = re.compile(r"지\s*(?:마(?=$|[\s.,!~]|세|라|요|십|시)|말(?=$|[\s.,!~]|고|아|라|자))|(?:안|못)\s*(?:해|돼|되|하게)|(?:하|되|열|누르)면\s*안")
+
+
+def forbids(text: str) -> bool:
+    return bool(_NOT.search(text))
+
+
+_PLEASE = r"\s*(?:줘요|줘|주세요|줄래|봐|요)?$"
+_LOUD = re.compile(r"^(?:소리|볼륨|음량)(?:를|을)?(\d{1,3})(?:퍼센트|프로|%)?(으로|로)?(?:해|맞춰|설정해|바꿔|줄여|낮춰|내려|올려|높여|키워)?(?:줘요|줘|주세요|요)?$")
+_BY = re.compile(r"(?:줄여|낮춰|내려|올려|높여|키워)")
+
+
+def volume_in(text: str) -> int | None:
+    """30 in "소리 30으로 줄여줘". "소리 30 줄여줘" may be by 30 or to 30: not here."""
+    plain = _squash(text).replace("좀", "")
+    hit = None if re.search(r"\d[.,]\d", text) else _LOUD.match(plain)
+    if hit is None or (_BY.search(plain) and not hit.group(2)):
+        return None
+    return int(hit.group(1)) if int(hit.group(1)) <= 100 else None
+
+
+_MUSIC = re.compile(r"^(?:노래|음악|영상|동영상)(?:을|를)?(?:(다시)(?:틀어|재생해|켜)|(?:멈춰|정지해?|일시정지해?|꺼|중지해?))(?:줘요|줘|주세요|요)?$")
+
+
+def music_in(text: str) -> bool | None:
+    """False: pause what plays, True: go on. (What to play is Claude's.)"""
+    hit = _MUSIC.match(_squash(text).replace("좀", ""))
+    return None if hit is None else bool(hit.group(1))
+
+
+_FOLDER = re.compile(r"^(다운로드|문서|내문서|바탕화면|사진|음악|동영상|비디오)폴더(?:를|을|로)?(?:열어|켜|보여|가|띄워)(?:줘요|줘|주세요|요)?$")
+_PLACE = re.compile(r"^(내pc|내컴퓨터|휴지통)(?:를|을|으로|로)?(?:열어|켜|보여|가|띄워)(?:줘요|줘|주세요|요)?$")
+
+
+def folder_in(text: str) -> str | None:
+    plain = _squash(text).replace("좀", "")
+    hit = _FOLDER.match(plain) or _PLACE.match(plain)
+    return hit.group(1) if hit else None
+
+
+_WINDOW = re.compile(r"^(.{1,20}?)\s*(?:창)?(?:으로|로)\s*(?:좀\s*)?(?:바꿔|가|전환해|넘어가|돌아가|이동해)" + _PLEASE)
+_NOT_WINDOWS = re.compile(r"(?:모드|화면|페이지|위|아래|옆|앞|뒤|탭|글자|영어|한글|한국어|폰트|색|배경|말투|반말|존댓말|폴더|사이트)$|\d$")
+
+
+def window_in(text: str) -> str | None:
+    """"크롬" in "크롬으로 바꿔줘": a name; whether there is such a window is seen when it is done."""
+    hit = _WINDOW.match(text.strip().rstrip(".!~ "))
+    name = hit.group(1).strip() if hit else ""
+    return name if name and not _NOT_WINDOWS.search(name) and len(name.split()) <= 3 else None
+
+
+SEARCHES = {"구글": "https://www.google.com/search?q={}", "네이버": "https://search.naver.com/search.naver?query={}",
+            "다음": "https://search.daum.net/search?q={}", "유튜브": "https://www.youtube.com/results?search_query={}",
+            "위키백과": "https://ko.wikipedia.org/w/index.php?search={}", "쿠팡": "https://www.coupang.com/np/search?q={}"}
+_ON_THE_WEB = ("인터넷", "웹", "새탭", "크롬", "엣지", "웨일")  # the browser itself: Google
+_SEARCH = re.compile(r"^(?P<where>" + "|".join([*SEARCHES, "인터넷", "웹", r"새\s*탭", "크롬", "엣지", "웨일"]) +
+                     r")\s*(?:에서|에다가?|에|으로|로)\s+(?P<what>\S.{0,59}?)\s*(?:좀\s*)?(?:검색|검색해)" + _PLEASE)
+_MORE_THAN_WORDS = re.compile(r"\S(?:고|서|면)\s|그거|이거|저거|아까|방금|\n|(?:다음|그리고)\s")
+
+
+def search_in(text: str) -> tuple[str, str] | None:
+    """("유튜브", "아이유") in "유튜브에서 아이유 검색해줘". Without a place it may be the page's own search: Claude's."""
+    from .memory import looks_secret
+
+    hit = _SEARCH.match(" ".join(text.split()).rstrip(".!?~ "))
+    if hit is None:
+        return None
+    what = hit["what"].strip().strip("\"'“”‘’")
+    last = what[-2:-1]
+    if "가" <= last <= "힣" and what[-1] == ("을" if (ord(last) - 0xAC00) % 28 else "를"):  # 여름을, 아이유를; not 가을
+        what = what[:-1]
+    if not what.strip() or _MORE_THAN_WORDS.search(what + " ") or looks_secret(what):
+        return None
+    where = hit["where"].replace(" ", "")
+    if where == "다음" and not re.match(r"다음\s*에서", text.strip()):  # "다음에 ...": next time
+        return None
+    return ("구글" if where in _ON_THE_WEB else where), what.strip()
 
 
 _OPEN_ENDINGS = ("열어줘요", "열어줘", "열어요", "열어", "켜줘", "켜", "가줘", "가", "이동해줘", "이동해", "보여줘", "보여")

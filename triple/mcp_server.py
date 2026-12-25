@@ -112,6 +112,7 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
 
     runner = TaskRunner(cfg, runtime_factory)
     direct = DirectTools(cfg, direct_factory) if direct_factory else DirectTools(cfg)
+    direct.claudes = True
     mode = "LIVE: actions really click and type" if cfg.live else (
         "DRY RUN: actions are drawn on the user's screen but not executed, so the screen will not change")
     server = _Server("triple", instructions=(
@@ -173,11 +174,12 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         (a handle, an icon, a shape on a canvas) zoom, then click or drag with in_zoom=true and this picture's points."""
         return encode_image(direct.show_zoom(x0, y0, x1, y1), cfg.screenshot_format, cfg.jpeg_quality)
 
-    def with_screen(action):
+    def with_screen(action, whole: bool = False):
         """Run the action; when it really ran, add the screen once it has settled (one turn less). Only what
-        changed goes back when that is a small part of the screen, nothing when nothing changed."""
+        changed goes back when that is a small part of the screen, nothing when nothing changed; `whole`: all of it,
+        after a wait (what was waited for may have come before the call)."""
         before = None
-        if direct.is_live() and cfg.action_screenshots and cfg.action_changed_only:
+        if direct.is_live() and cfg.action_screenshots and cfg.action_changed_only and not whole:
             try:
                 before = direct.raw_screenshot()  # compared only, never sent
             except Exception:  # noqa: BLE001 - no comparison: the whole screen goes back
@@ -248,14 +250,33 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         return direct.wait(seconds)
 
     @server.tool()
+    def search_web(site: str, words: str):
+        """Open the results of a search in the user's browser. site: 구글, 네이버, 다음, 유튜브, 위키백과 or 쿠팡.
+        Returns the screen after, in live mode."""
+        return with_screen(lambda: direct.search_web(site, words))
+
+    @server.tool()
+    def open_folder(name: str):
+        """Open one of the user's folders: 다운로드, 문서, 바탕화면, 사진, 음악, 동영상, 내 PC, 휴지통, or a path in them."""
+        return with_screen(lambda: direct.open_folder(name))
+
+    @server.tool()
+    def set_volume(percent: int) -> str:
+        """Set the PC's volume, 0 to 100."""
+        return direct.set_volume(percent)
+
+    @server.tool()
     def do_steps(steps: list[dict]):
         """Several actions in one call, for speed: e.g. [{"action": "click", "x": 410, "y": 120},
         {"action": "type_text", "text": "날씨"}, {"action": "press_key", "keys": "Return"}]. Actions: click,
         move, drag, scroll, type_text, press_key, wait, wait_for_change, press_element, press_number, type_into,
-        open_app, with the
+        open_app, open_folder, search_web, set_volume, with the
         same arguments as those tools. Up to 20; the first blocked, failed or stopped step ends the run.
         Between steps the screen is let settle. Returns each step's result and, in live mode, the screen
-        after. A step may have "expect": "text that should come up"; when it does not, the run stops there. Use it when you already know the next few steps; call confirm on its own first for anything
+        after. A step may have "expect": "text that should come up"; when it does not, the run stops there.
+        A press_element or type_into step may have "or": {"action": ..., ...}, one plain step done in its place only when
+        nothing of that name comes up: for a button whose name you are not sure of, or a window that may not appear
+        (e.g. {"action": "press_element", "text": "다음", "or": {"action": "press_element", "text": "계속"}}). Use do_steps when you already know the next few steps; call confirm on its own first for anything
         consequential."""
         return with_screen(lambda: direct.do_steps(steps))
 
@@ -429,16 +450,16 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         return [text, encode_image(strip, cfg.screenshot_format, cfg.jpeg_quality)] if strip is not None else text
 
     @server.tool()
-    def wait_until(text: str, timeout_seconds: float = 15) -> str:
+    def wait_until(text: str, timeout_seconds: float = 15):
         """Wait until something named `text` appears in the window in front (a button, a message such as
-        "download complete"), up to 120 s, and say where it is. Returns at once when it appears."""
-        return direct.wait_until(text, timeout_seconds)
+        "download complete"), up to 120 s, and say where it is. Returns at once when it appears, in live mode with the screen."""
+        return with_screen(lambda: direct.wait_until(text, timeout_seconds), whole=True)
 
     @server.tool()
-    def wait_for_change(timeout_seconds: float = 10) -> str:
+    def wait_for_change(timeout_seconds: float = 10):
         """Wait until the screen changes and then settles (a page loads, a download ends, a reply arrives),
-        at most timeout_seconds (up to 120). Faster than wait: it returns the moment the change is done."""
-        return direct.wait_for_change(timeout_seconds)
+        at most timeout_seconds (up to 120). Faster than wait: it returns the moment the change is done, in live mode with the screen."""
+        return with_screen(lambda: direct.wait_for_change(timeout_seconds), whole=True)
 
     @server.tool()
     def annotate(x: float, y: float, text: str) -> str:
@@ -495,7 +516,7 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
 
     @server.tool()
     def undo_files() -> str:
-        """Put the files of the last move_files back where they were."""
+        """Put the files of the last move_files back where they were, or the last written sheet or slides file as it was."""
         return direct.undo_files()
 
     @server.tool()

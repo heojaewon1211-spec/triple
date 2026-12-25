@@ -1,5 +1,42 @@
 # Changelog
 
+## 1.5.4
+
+Fewer turns of Claude. Measured with the real Claude (Opus) on a pretend desktop on Linux; on Windows itself the times and the
+success rate of the tasks that need Claude are not measured yet (`scripts/scorecard.py tasks` does it on your own PC):
+
+- **More is done at once, without Claude**: 26 of 30 everyday commands instead of 7 (the list is ours: tests/test_v154.py).
+  Searches ("유튜브에서 아이유 검색해줘"), folders ("다운로드 폴더 열어줘"), other windows ("크롬으로 바꿔줘"), the volume as a number
+  ("소리 30으로"), "노래 멈춰줘" (only pauses, never starts), "되돌려줘", "방금 닫은 탭 다시 열어줘", 인쇄, 전체 화면. A sentence with
+  "하지 마" starts nothing, and a window that asks whether to save is left to you.
+- **The names of the buttons go along with the picture** of the screen: eight tasks took 59 s and 16 tool calls together,
+  with the picture alone 67 s and 18, and as many succeeded (medians of three).
+- **"Or this" in a step**: `do_steps` can name what to press when the first button is not there. Four tasks took 11 tool calls
+  instead of 15, 16 of 16 succeeded (15 of 16 without). Only for a button that is not found: a refusal, a block, a password
+  or several matches still end the run.
+- After waiting for something the screen comes back with the answer, and where a learned task got stuck Claude gets the screen
+  at once.
+- **"멈춰" no longer closes Claude**: the turn and its hands stop, nothing is clicked after it, and the first word of the next
+  answer came after 0.6 s instead of 1.8-1.9 s. A Claude that does not stop within two seconds is closed, as before.
+
+New:
+
+- **A learned task mends itself, with your OK**: when its button has another name now and Claude pressed the same new one twice,
+  a button under the answer offers to keep it. From then on it runs without Claude again (0.3 s instead of 8-10 s in our try).
+- **고치기** on the 배운 일 page: another name, a step left out, other words.
+- **찾기** in past talks, on this PC only.
+- **되돌리기** also takes back a written Excel, CSV or PowerPoint file, unless it was changed since or stands open in Excel.
+- **속도** in the settings: how long things took on this PC. What was asked is not written down.
+- Hearing knows the names in your learned tasks ("장보기", "거래처"). 30 noises started nothing.
+
+Fixed:
+
+- "메모장에 계란 좀 적어줘" typed "계란 좀" in a kept task.
+- "내보내기" (export) was taken for 보내기 (send) and asked each time.
+- A stop pressed while the screen was being photographed for Claude could be lost.
+- Windows could leave the first look at the screen without an answer for ever (seen once on the test PC). It is given up
+  after 5 seconds and done again; without an answer Claude sees black, as whenever the password fields cannot be found.
+
 ## 1.5.3
 
 Less waiting:

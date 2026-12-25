@@ -114,6 +114,15 @@ body:not(.empty) #hello, body:not(.empty) #ideas { display: none; }
 .row input[type=checkbox]::after { content: ""; position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 18px; background: #fff; transition: left .15s; }
 .row input[type=checkbox]:checked { background: var(--live); }
 .row input[type=checkbox]:checked::after { left: 19px; }
+.row.out > div { text-decoration: line-through; color: var(--mut); }
+.row input:not([type=checkbox]) { border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; min-width: 0; flex: 1 1 160px; }
+.speed { border-collapse: collapse; width: 100%; font-size: 14px; }
+.speed td, .speed th { text-align: left; padding: 8px 10px 8px 0; border-bottom: 1px solid var(--line); font-weight: 400; }
+.speed th { color: var(--mut); }
+#find { border: 1px solid var(--line); border-radius: 12px; padding: 6px 12px; margin: 2px 4px 6px; min-width: 0; font-size: 14px; }
+.past .item span { overflow: hidden; text-overflow: ellipsis; }
+.past .item small { display: block; color: var(--mut); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+#past .none { color: var(--mut); font-size: 13px; padding: 4px 12px; }
 .form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0 12px; }
 .form input:not([type=checkbox]) { border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; min-width: 0; flex: 1 1 160px; }
 .form label { display: flex; gap: 6px; align-items: center; }

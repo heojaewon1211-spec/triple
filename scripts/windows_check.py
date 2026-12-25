@@ -1138,6 +1138,29 @@ def check_stop_button() -> None:
         overlay.close()
 
 
+@guarded("the first look of a new program")
+def check_first_look() -> None:
+    """Windows once never answered the first search for password fields: a new Triple each time, four at once."""
+    code = ("import time; from triple.config import Config; from triple.direct import DirectTools; "
+            "t = time.perf_counter(); got = DirectTools(Config()).screenshot(); "
+            "print('LOOK', round((time.perf_counter() - t) * 1000), flush=True); import os; os._exit(0)")
+    times, stuck = [], 0
+    for _ in range(6):
+        ps = [subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                               encoding="utf-8", errors="replace") for _ in range(4)]
+        for p in ps:
+            try:
+                out = p.communicate(timeout=30)[0]
+                times += [int(line.split()[1]) for line in out.splitlines() if line.startswith("LOOK")]
+            except subprocess.TimeoutExpired:
+                p.kill()
+                stuck += 1
+    late = sum(ms > 4900 for ms in times)
+    report("the first look always comes", len(times) == 24 and not stuck,
+           f"{len(times)} of 24, middle {sorted(times)[len(times) // 2] if times else 0} ms, slowest {max(times, default=0)} ms, "
+           f"{late} after a second try")
+
+
 @guarded("CLI")
 def check_cli() -> None:
     from triple.logs import log_path
@@ -1187,6 +1210,7 @@ def main() -> int:
     check_app(shots)
     check_app_tools()
     check_stop_button()
+    check_first_look()
     print("\n[voice, keys, pane, CLI]")
     check_voice()
     check_mic()

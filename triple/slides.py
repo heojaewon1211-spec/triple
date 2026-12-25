@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from .files import resolve
+from .files import keep_write, resolve
 from .sheets import _copy_beside
 
 MAX_CHANGES, MAX_READ = 200, 20000
@@ -359,6 +359,7 @@ def write(job: Job) -> str:
         raise ValueError(f"{path.name} is in use by another program; nothing was changed") from None
     finally:
         tmp.unlink(missing_ok=True)
+    keep_write(path, copy)
     return (f"{done} change(s) in {path.name}, now {len(deck.slides)} slide(s)"
             + (f"; the file as it was: {copy.name}" if copy else "")
             + "; open it and look at it: words can run over their box")

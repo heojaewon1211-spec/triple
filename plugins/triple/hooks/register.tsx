@@ -6,7 +6,7 @@ import type { Child, EngineInterface, Register } from 'claude-code'
 
 import type { Entry } from '../types'
 
-const VERSION = '1.5.3' // this plugin's own (tests/test_versions.py keeps it equal to plugin.json and Triple)
+const VERSION = '1.5.4' // this plugin's own (tests/test_versions.py keeps it equal to plugin.json and Triple)
 const RELEASES = 'https://github.com/heojaewon1211-spec/triple/releases/latest'
 const PANE = 'triple'
 const VOICE = 'triple-voice' // the voice popup: one request, then it closes

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import functools
 import re
+import subprocess
 import threading
 import time
 import unicodedata
@@ -150,32 +151,45 @@ class DirectTools:
             self._rt.overlay.status("Claude와 연결됨")
         return self._rt
 
+    claudes = False  # these are the tools of a Claude Code that Triple runs: they stop when its turn is cut
+
     def _watch_stop(self, rt) -> None:
         """A spoken 멈춰 (written by the voice bridge) stops actions the way Esc Esc does."""
         import threading
         import time as _time
 
-        from .runtime import stop_requested_after
-
         if self._mode_file is None:
             return
-        since = _time.time()
+        self._stops_since = _time.time()
         if getattr(rt.overlay, "quiet", False):  # Triple's own window: its bar has a stop button
             from .runtime import read_busy, request_stop
 
             rt.overlay.on_stop = lambda: request_stop(self._mode_file)
 
         def loop():
-            nonlocal since
             while self._rt is rt:
                 if getattr(rt.overlay, "quiet", False):
                     rt.overlay.set_busy(read_busy(self._mode_file))
-                if stop_requested_after(since, self._mode_file):
-                    since = _time.time()
-                    rt.guard.request_stop()
+                self._look_for_stop(rt)
                 _time.sleep(0.1)
 
         threading.Thread(target=loop, name="triple-stop-file", daemon=True).start()
+
+    _stops_since = float("inf")
+    _stop_lock = threading.Lock()
+
+    def _look_for_stop(self, rt) -> None:
+        """Also right before every action: none may begin after the stop, not even in the moment until the next look."""
+        from .runtime import last_stop
+
+        if self._mode_file is None:
+            return
+        with self._stop_lock:
+            at = last_stop(self._mode_file, cuts=self.claudes)
+            if at > self._stops_since:
+                self._stops_since = at
+                rt.guard.request_stop()
+                rt.guard.stopped_at = at  # what is asked for after it goes on
 
     def close(self) -> None:
         if self._rt is not None:
@@ -198,6 +212,9 @@ class DirectTools:
         from .uia import privacy_mask
 
         return privacy_mask(img, geo, self.cfg, self.uia)
+
+    def _stop_count(self) -> int:
+        return getattr(getattr(getattr(self, "_rt", None), "guard", None), "stop_count", 0)
 
     def settle(self) -> None:
         """After an action: watch until the screen stops changing (at most action_settle_max_ms)."""
@@ -239,7 +256,16 @@ class DirectTools:
         return f"{what}: {how()}"
 
     # another window, another monitor, behind the user's own ------------------------------------------
-    def use_window(self, title: str = "") -> str:
+    def switch_window(self, name: str) -> str:
+        """To the open window of a program by the name people use for it."""
+        from . import apps
+
+        hwnd = apps.window_called(name)
+        if not hwnd or self.cfg.private_app:
+            return f"No window of {name!r} is open."
+        return self.use_window(name, hwnd)
+
+    def use_window(self, title: str = "", hwnd: int = 0) -> str:
         """Work in the window whose title has `title`, on whichever monitor it is. In background mode it stays
         where it is, behind the user's own; otherwise it comes to the front."""
         from . import apps
@@ -254,7 +280,7 @@ class DirectTools:
                 self.uia.target = 0
             return "Windows:\n" + "\n".join(f"{t} (monitor {self._monitor_of(h, monitors)})" for h, t in windows.items())
         want = title.strip().casefold()
-        hits = [h for h, t in windows.items() if t.casefold() == want] or \
+        hits = [hwnd] if hwnd in windows else [h for h, t in windows.items() if t.casefold() == want] or \
             [h for h, t in windows.items() if want in t.casefold()]
         if len(hits) != 1:
             return (f"No window titled like {title!r}." if not hits else "More than one matches; use the exact title: "
@@ -379,14 +405,22 @@ class DirectTools:
         actions = {"click": self.click, "move": self.move, "drag": self.drag, "scroll": self.scroll,
                    "type_text": self.type_text, "press_key": self.press_key, "wait": self.wait,
                    "wait_for_change": lambda timeout_seconds=10: self.wait_for_change(timeout_seconds),
-                   "press_element": lambda text: self.press_element(text, wait_s=self._STEP_WAIT_S),
-                   "type_into": lambda field, text: self.type_into(field, text, wait_s=self._STEP_WAIT_S),
-                   "press_number": self.press_number, "open_app": self.open_app}
+                   "press_element": lambda text: self.press_element(text, wait_s=wait_s),
+                   "type_into": lambda field, text: self.type_into(field, text, wait_s=wait_s),
+                   "press_number": self.press_number, "open_app": self.open_app,
+                   "open_folder": self.open_folder, "search_web": self.search_web, "set_volume": self.set_volume}
         lines = []
+        stops = self._stop_count()
         for i, step in enumerate(steps, 1):
+            if getattr(self, "_rt", None) is not None:
+                self._look_for_stop(self._rt)
+            if self._stop_count() != stops:  # between two steps; also when something new was asked since
+                lines.append(f"{STOPPED}\nsteps {i}-{len(steps)} were not done")
+                break
             step = dict(step) if isinstance(step, dict) else {}
             name = step.pop("action", None)
             expect = str(step.pop("expect", "") or "")
+            instead, wait_s = step.pop("or", None), self._STEP_WAIT_S
             fn = actions.get(name)
             if fn is None:
                 lines.append(f"{i}. {name}: Error: unknown action (use one of {', '.join(actions)})")
@@ -395,6 +429,15 @@ class DirectTools:
             target = {"press_element": following.get("text"), "type_into": following.get("field")}.get(
                 following.get("action"))
             own = step.get({"press_element": "text", "type_into": "field"}.get(name, ""))
+            if instead is not None:
+                other = dict(instead) if isinstance(instead, dict) else {}
+                other_name = other.pop("action", None)
+                if not own or other_name not in actions or "or" in other or "expect" in other:
+                    lines.append(f"{i}. {name}: Error: \"or\" is one plain step, for press_element and type_into")
+                    break
+                if self.uia is not None:
+                    self._until_either(str(own), str(other.get("text" if other_name == "press_element" else "field") or ""))
+                    wait_s = 0.0  # it is there now, or it will not come
             if target and own and self.uia is not None:
                 self._look_ahead(str(own), str(target))
             # A named target that is not there yet shows by appearing that this step is done: no other wait.
@@ -403,6 +446,11 @@ class DirectTools:
             monitor = getattr(self.cfg, "monitor", 0)
             try:
                 result = fn(**step)
+                # Only when nothing of that name is there. Refused, blocked, a password or several of them: it ends here.
+                if instead is not None and str(result).startswith(("No element named", "No field named")):
+                    lines.append(f"{i}. {name}: {result} Instead:")
+                    name = other_name
+                    result = actions[other_name](**other)
             except TypeError as exc:
                 result = f"Error: {exc}"
             except Exception as exc:  # noqa: BLE001 - the steps before it are done: say so
@@ -526,7 +574,9 @@ class DirectTools:
         if missing:
             return "Error: this task has blanks; ask the user, then call again with values: " + ", ".join(
                 f"{b} (when shown: {skill['blanks'][b]!r})" for b in missing)
-        return replay(fill(skill, values or {}), self, start=int(start))
+        said = replay(fill(skill, values or {}), self, start=int(start))
+        given = f" values={values!r}" if values else ""
+        return said.replace("run_skill with start=", f"run_skill name={skill['name']!r}{given} start=")
 
     # watching the screen, like video ------------------------------------------------------------
     def watcher(self):
@@ -618,7 +668,7 @@ class DirectTools:
                 return f"{e.name} ({e.kind}) appeared at {g.to_shot(*e.center)}"
             if time.monotonic() > deadline:
                 return f"Nothing named like {text!r} appeared in {timeout:.0f}s."
-            time.sleep(0.3)
+            time.sleep(0.1)
 
     def raw_screenshot(self):
         """The screen as it is, for comparing before and after an action only: never sent to Claude."""
@@ -718,6 +768,14 @@ class DirectTools:
             return
         if found is not None:
             self._ahead, self._ahead_at = {a.casefold(): found, b.casefold(): found}, time.monotonic()
+
+    def _until_either(self, one: str, other: str) -> None:
+        """Wait, as a step does for its button, until one of the two is there."""
+        guard = self.rt.guard
+        deadline, stops = time.monotonic() + self._STEP_WAIT_S, guard.stop_count
+        while not self._there(one) and not (other and self._there(other)) and time.monotonic() < deadline \
+                and guard.stop_count == stops:
+            time.sleep(0.05)
 
     def _there(self, text: str) -> bool:
         """Is something of that name in the window in front right now? (No search down long lists.)"""
@@ -970,6 +1028,25 @@ class DirectTools:
         except Exception:  # noqa: BLE001 - its title then
             return self.window_in_front()
 
+    def names_in_front(self, limit: int = 40) -> str:
+        """The first `limit` things with a name in the window in front, a line each; "" when there are none or it
+        may not be seen. Without numbers: press_number knows only what list_elements numbered."""
+        from .uia import looks_like_password
+
+        if self.uia is None or self.cfg.private_app or not self._may_see():
+            return ""
+        g, rows = self.rt.screen.geometry, []
+        w, h = g.shot_size
+        for e in self.uia.elements_in_foreground():
+            x, y = g.to_shot(*e.center)
+            name = " ".join(e.name.split())[:60]
+            if name and e.kind in self._PRESSABLE | self._TYPABLE and not getattr(e, "hidden", False) \
+                    and 0 <= x < w and 0 <= y < h:
+                rows.append(f"{name} ({'password field' if looks_like_password(e) else e.kind}) at ({x}, {y})")
+                if len(rows) >= limit:
+                    break
+        return "\n".join(rows)
+
     def list_elements(self, read_text: bool = False) -> str:
         """Everything that can be pressed or filled in the window in front, numbered."""
         from .uia import inside, looks_like_password
@@ -1124,10 +1201,104 @@ class DirectTools:
             shown += f" on monitor {number} (coordinates are of this monitor now, take a screenshot)"
         return f"opened {shown}: {title!r} is in front" + (f"\n{known}" if known else "")
 
+    def _may_open(self, what: str) -> str | None:
+        """None when something harmless may be opened or set now, else the answer."""
+        rt = self.rt
+        if self._stopped():
+            return STOPPED
+        mode = self.mode()
+        if mode == "guide":
+            return "Guide mode: show the user how instead."
+        rt.overlay.status(what)
+        if mode == "dry":
+            return f"Dry run: {what}; nothing was done."
+        return STOPPED if self._wait_then_stopped(rt, rt.guard.stop_count) else None
+
+    @_recorded
+    def open_folder(self, name: str) -> str:
+        """One of the user's own folders in File Explorer."""
+        from . import files
+        from .apps import open_and_wait
+
+        places = {"내pc": "shell:MyComputerFolder", "내컴퓨터": "shell:MyComputerFolder", "휴지통": "shell:RecycleBinFolder"}
+        target = places.get(name.replace(" ", "").casefold())
+        if target is None:
+            try:
+                path = files.resolve("문서" if name == "내문서" else name)
+            except ValueError as exc:
+                return f"Error: {exc}"
+            if not path.is_dir():
+                return f"No folder {path}"
+            target = str(path)
+        no = self._may_open(f"열기: {name}")
+        if no:
+            return no
+        rt = self.rt
+        started = rt.guard.stop_count
+        try:
+            title = open_and_wait(target, should_stop=lambda: rt.guard.stop_count != started,
+                                  start=lambda t: subprocess.Popen(["explorer.exe", t]))
+        except OSError as exc:
+            return f"Error: {name} did not open: {exc}"
+        if rt.guard.stop_count != started:
+            return STOPPED
+        return f"opened {name}: {title!r} is in front" if title else f"started {name}; its window has not come yet"
+
+    @_recorded
+    def search_web(self, site: str, words: str) -> str:
+        """The results page of a search, in the user's own browser."""
+        from urllib.parse import quote_plus
+
+        from .instant import SEARCHES
+
+        if site not in SEARCHES:
+            return f"No search on {site!r}; there are: {', '.join(SEARCHES)}."
+        no = self._may_open(f"검색: {words[:40]}")
+        if no:
+            return no
+        self._opener(SEARCHES[site].format(quote_plus(words[:200])))
+        return f"opened the results for {words[:60]!r} on {site}"
+
+    @_recorded
+    def set_volume(self, percent: int) -> str:
+        from . import sound
+
+        percent = int(percent)
+        if not 0 <= percent <= 100:
+            return "Error: the volume is 0 to 100"
+        no = self._may_open(f"소리 {percent}")
+        if no:
+            return no
+        try:
+            before = sound.set_volume(percent)
+        except OSError as exc:
+            return f"Error: {exc}"
+        self._undo_next = ("the volume", lambda: f"OK, {before}" if sound.set_volume(before) >= 0 else "")
+        return f"the volume is {percent} (it was {before})"
+
+    def play_music(self, play: bool) -> str:
+        """Pause the player that plays, or go on with the one that was paused: never the other way round."""
+        from . import sound
+
+        no = self._may_open("이어서 재생" if play else "재생 멈춤")
+        if no:
+            return no
+        try:
+            did = sound.music(play)
+        except OSError as exc:
+            return f"Error: {exc}"
+        return "OK" if did else "No player is paused" if play else "No player is playing"
+
+    def asks_to_save(self) -> bool:
+        """Does the window in front ask whether to save?"""
+        try:
+            return self.uia is not None and any(self._matches(w, deep=False) for w in ("저장 안 함", "Don't save"))
+        except Exception:  # noqa: BLE001 - not known: the user is asked
+            return True
+
     @_recorded
     def open_code(self, file: str, line: int = 1, editor: str = "") -> str:
         """Open a file (or a folder) in the user's code editor, at a line."""
-        import subprocess
 
         from . import apps, workapps
 
@@ -1248,9 +1419,19 @@ class DirectTools:
             return refused
         self.log.append("write_sheet")
         try:
-            return sheets.write(job)
+            return self._wrote(lambda: sheets.write(job))
         except (ValueError, OSError, KeyError) as exc:
             return f"Error: {exc}"
+
+    def _wrote(self, write) -> str:
+        from . import files
+
+        before = files.last_batch()
+        said = write()
+        batch = files.last_batch()
+        if batch and batch != before:  # (a sheet open in Excel is not: nothing is saved there yet)
+            self._undo_next = ("the file", lambda: files.undo(batch))
+        return said
 
     # slides, without clicking ------------------------------------------------------------------------
     def read_slides(self, file: str, slides: str = "") -> str:
@@ -1274,7 +1455,7 @@ class DirectTools:
             return refused
         self.log.append("edit_slides")
         try:
-            return deck.write(job)
+            return self._wrote(lambda: deck.write(job))
         except (ValueError, OSError, KeyError) as exc:
             return f"Error: {exc}"
 
@@ -1724,6 +1905,7 @@ class DirectTools:
         The stop counter catches an Esc Esc even if another part (the voice loop) already cleared the flag.
         """
         self._wait_for_user(rt)
+        self._look_for_stop(rt)
         if rt.guard.stopped or rt.guard.stop_count != started:
             self._stop_seen(rt)
             rt.overlay.set_state("stopped")
@@ -1740,8 +1922,8 @@ class DirectTools:
         return self._mode_file is not None and asked_after(at, self._mode_file)
 
     def _stop_seen(self, rt) -> None:
+        self._held_at = getattr(rt.guard, "stopped_at", 0.0) or time.time()
         rt.guard.reset()
-        self._held_at = time.time()
         self._held_until = time.monotonic() + self.STOP_HOLDS
 
     def new_request(self) -> None:
@@ -1750,6 +1932,7 @@ class DirectTools:
 
     def _stopped(self) -> bool:
         rt = self.rt
+        self._look_for_stop(rt)
         if rt.guard.stopped:
             if self._asked_since(getattr(rt.guard, "stopped_at", float("inf"))):
                 rt.guard.reset()  # it was for what came before; this is a new request
