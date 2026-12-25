@@ -652,6 +652,16 @@ class WindowsUIA:
         return self._element(self.auto.ControlFromPoint(x, y))
 
     @_com
+    def leads_to(self, element: Element) -> str:
+        """Where a link goes ("" when it is not one, or does not say)."""
+        if element.kind != "Hyperlink":
+            return ""
+        try:
+            return str(element.handle.GetValuePattern().Value or "").strip()
+        except Exception:  # noqa: BLE001
+            return ""
+
+    @_com
     def invoke(self, element: Element) -> bool:
         c = element.handle
         for pattern, action in (("GetInvokePattern", "Invoke"), ("GetTogglePattern", "Toggle"),

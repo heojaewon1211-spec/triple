@@ -340,7 +340,7 @@ const pages = {
     form.onsubmit = (e) => { e.preventDefault(); safely(async () => pages.schedules(await call('add_schedule', when.value, task.value, live.checked)))() }
     $('#page').replaceChildren(el('h1', { textContent: '예약' }),
       el('p', { textContent: '정한 시간에 Triple이 알아서 해요. "평일 오전 8시 30분", "내일 15:00"처럼 적어 주세요.' }), form,
-      ...(rows.length ? rows.map((r) => row(r.task, `${r.when}, ${r.status}`, btn('지우기', async () => pages.schedules(await call('remove_schedule', r.id)))))
+      ...(rows.length ? rows.map((r) => row(r.task, `${r.when}, ${r.status}`, ...(r.missed ? [btn('지금 하기', async () => { pages.schedules(await call('missed_schedule', r.id, true)); note('시작했어요. 끝나면 알려 드릴게요.') }, true), btn('건너뛰기', async () => pages.schedules(await call('missed_schedule', r.id, false)))] : []), btn('지우기', async () => pages.schedules(await call('remove_schedule', r.id)))))
         : [el('p', { textContent: '아직 예약이 없어요.' })]))
   },
   async skills (rows) {

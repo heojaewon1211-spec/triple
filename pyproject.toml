@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "triple"
-version = "1.5.7"
+version = "1.5.8"
 description = "Triple: a Windows desktop computer-use agent powered by Claude, with a live on-screen overlay and safety gates."
 readme = "README.md"
 license = { text = "MIT" }
@@ -35,13 +35,15 @@ dependencies = [
 mcp = ["mcp>=1.0"]
 dev = ["pytest>=8"]
 design = ["python-pptx>=1.0"]
-voice = ["faster-whisper>=1.0", "sounddevice>=0.4", "numpy>=1.24"]
+voice = ["faster-whisper>=1.0", "sounddevice>=0.4", "numpy>=1.24",
+         # triple/fastears.py; not needed, and only where there is a ready build of it
+         "sherpa-onnx>=1.12; platform_machine == 'AMD64' or platform_machine == 'x86_64'"]
 # voice_engine = "edge": Microsoft's natural neural voice (online, opt-in)
-edge = ["edge-tts>=6.1"]
+edge = ["edge-tts>=6.1", "av>=11", "numpy>=1.24", "sounddevice>=0.4"]
 windows = ["uiautomation>=2.0; sys_platform == 'win32'", "pystray>=0.19; sys_platform == 'win32'",
            # Triple's own window (triple app)
            "pywebview>=5.3; sys_platform == 'win32'",
-           "openpyxl>=3.1", "python-pptx>=1.0",
+           "openpyxl>=3.1", "python-pptx>=1.0", "python-docx>=1.1",
            # Windows' own text recognition (triple/ocr.py)
            "winrt-runtime>=2.3; sys_platform == 'win32'", "winrt-Windows.Media.Ocr>=2.3; sys_platform == 'win32'",
            # pausing the player that plays (triple/sound.py)

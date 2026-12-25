@@ -339,12 +339,24 @@ class EdgeSpeaker:
             return self.fallback.say(text, should_stop)
 
 
+def missing_for_edge() -> list[str]:
+    """What the neural voice needs and is not installed. Looked at before any sentence is sent to Microsoft."""
+    from importlib.util import find_spec
+
+    return [package for module, package in (("edge_tts", "edge-tts"), ("av", "av"), ("numpy", "numpy"),
+                                            ("sounddevice", "sounddevice")) if find_spec(module) is None]
+
+
 def make_speaker(rate: int = 1, cfg=None) -> Speaker:
     """Windows' own voice, or with `voice_engine = "edge"` the neural voice in front of it."""
     if sys.platform != "win32":
         return UnavailableSpeaker()
     windows = PersistentSpeaker(rate=rate)
     if getattr(cfg, "voice_engine", "windows") == "edge":
+        if missing := missing_for_edge():
+            print(f"[triple] the neural voice needs {', '.join(missing)}: pip install -e \".[edge]\"; Windows' own voice speaks",
+                  file=sys.stderr, flush=True)
+            return windows
         return EdgeSpeaker(windows, rate=rate, voice=getattr(cfg, "voice_name", "") or EDGE_VOICE)
     return windows
 

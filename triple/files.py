@@ -126,8 +126,13 @@ def _mark(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def in_office(path: Path) -> bool:
+    """Is it open in Excel, PowerPoint or Word? They keep a file beside it; Word leaves out the first letters."""
+    return any(path.with_name("~$" + path.name[n:]).exists() for n in range(3 if path.suffix.lower() == ".docx" else 1))
+
+
 def keep_write(path: Path, copy: Path | None) -> None:
-    """A sheet or slides file was written; `copy` is the file as it was (None: there was none)."""
+    """A sheet, slides or Word file was written; `copy` is the file as it was (None: there was none)."""
     record = moves_path()
     try:
         batch = {"id": time.time_ns(), "at": time.strftime("%Y-%m-%d %H:%M"), "moves": [], "folders": [],
@@ -144,7 +149,7 @@ def _undo_write(path: str, copy: str, mark: str) -> str:
     try:
         if not file.exists() or _mark(file) != mark:
             return f"Error: {file.name} was changed since: it stays as it is" + (f"; the earlier one is {Path(copy).name}" if copy else "")
-        if file.with_name("~$" + file.name).exists():
+        if in_office(file):
             return f"Error: {file.name} is open: close it first"
         if not copy:
             file.unlink()  # Triple made it, and nobody has touched it

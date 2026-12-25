@@ -63,6 +63,7 @@ def test_the_engine_is_chosen_in_the_settings(monkeypatch):
     import triple.speech as speech
 
     monkeypatch.setattr(speech.sys, "platform", "win32")
+    monkeypatch.setattr(speech, "missing_for_edge", lambda: [])
     assert isinstance(make_speaker(1, Config(voice_engine="edge")), EdgeSpeaker)
     assert not isinstance(make_speaker(1, Config()), EdgeSpeaker)  # off unless chosen: text leaves the PC
 

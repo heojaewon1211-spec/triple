@@ -204,7 +204,31 @@ def whisper_device(cuda_devices: int) -> tuple[str, str]:
 
 
 # "틀어줘" at the end of a request is often written "틀어져": the most common mistake of all (seven of eleven).
-_ASKED = re.compile(r"(?<=[어아해여려켜겨춰꿔워내])져(?=(?:요)?[\s.,!?~…]*$)")
+_ASKED = re.compile(r"(?<=[어아해여려러켜겨춰꿔워내])져(?=(?:요)?[\s.,!?~…]*$)")
+
+# "눌러 줘" once in fourteen times as "물러 줘".
+_PRESS = re.compile(r"(?<![가-힣])물러(?=\s?(?:줘|주세요)(?:요)?[\s.,!?~…]*$)")
+MOST_NAMES = 60
+
+
+def names_to_hear(elements) -> list[str]:
+    """What on the screen may be said in "... 눌러 줘": short names of what can be pressed and is in sight."""
+    from .direct import DirectTools
+    from .memory import looks_secret
+
+    out = []
+    for e in elements:
+        name = " ".join(e.name.split())
+        if e.kind in DirectTools._PRESSABLE and not e.hidden and 2 <= len(name) <= 12 and re.fullmatch(r"[가-힣]+(?: [가-힣]+){0,2}", name) \
+                and not looks_secret(name):
+            out.append(name)
+    return list(dict.fromkeys(out))[:MOST_NAMES]
+
+
+def hear_names(transcriber, elements) -> None:
+    if transcriber is not None:
+        transcriber.names = names_to_hear(elements)
+
 
 # Phrases Whisper invents on noise or silence (subtitle credits of its training videos).
 HALLUCINATIONS = ("시청해 주셔서 감사합니다", "시청해주셔서 감사합니다", "구독과 좋아요", "구독 좋아요",
@@ -248,6 +272,7 @@ class Transcriber:
         self.window_s = window_s
         self.model_name, self.language = model, language
         self.prompt = prompt  # Triple's words, so Whisper writes "트리플" and app names right more often
+        self.names: list[str] = []  # what can be pressed on the screen now (set at the start of a sentence)
         self._factory, self._to_audio, self._cpu_factory = factory, to_audio, cpu_factory
         self._on_cpu = False
         self._window = 30.0
@@ -295,7 +320,7 @@ class Transcriber:
         plain = text.replace(" ", "").lower()
         if any(h.replace(" ", "").lower() in plain for h in HALLUCINATIONS) and len(plain) < 40:
             return ""
-        return _ASKED.sub("줘", text)
+        return _PRESS.sub("눌러", _ASKED.sub("줘", text))
 
     def _run(self, audio: bytes) -> list:
         # beam 1 and no timestamps or carried-over context: one short utterance, as fast as possible.
@@ -303,8 +328,13 @@ class Transcriber:
         self._shorten()
         segments, _info = self._model.transcribe(self._to_audio(audio), language=self.language, beam_size=1,
                                                  vad_filter=True, without_timestamps=True,
-                                                 condition_on_previous_text=False, initial_prompt=self.prompt)
+                                                 condition_on_previous_text=False, initial_prompt=self._told())
         return list(segments)
+
+    def _told(self) -> str | None:
+        """Triple's words and the names on the screen: with them 26 of 28 button names were written right, 15 without."""
+        names = [n for n in self.names if self.prompt and n not in self.prompt]
+        return f"{self.prompt[:-1]}, {', '.join(names)}." if names else self.prompt
 
     def _shorten(self) -> None:
         model, encode = self._model, getattr(self._model, "encode", None)

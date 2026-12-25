@@ -234,7 +234,10 @@ def cmd_voice(args) -> int:
         from .live import Partials
 
         loop.listener.partials = Partials(transcriber.quick, loop.on_partial_text)
+    from .fastears import make_fast_ears
     from .live import make_wake_gate
+
+    loop.listener.fast = make_fast_ears(cfg, loop.on_quick_text, notify=overlay.status)
 
     loop.listener.gate = make_wake_gate(cfg, loop.uncalled_counts_now, loop._show_live_idle)
     # Instant commands ("스크롤 내려") run here through Triple's own tools and safety gate.
@@ -264,8 +267,10 @@ def cmd_voice(args) -> int:
 
     loop.preopen = make_open_runner(direct)
     from .ahead import Ahead
+    from .hearing import hear_names
 
     loop.ahead = Ahead(loop.instant, lambda: cfg, on_done=loop.did_early)
+    loop.ahead.on_names = lambda elements: hear_names(transcriber, elements)
     loop.ahead.on_ready = lambda after: loop.latency.early("ready", after)
     if cfg.voice_attach_screen:
         import io
@@ -492,7 +497,7 @@ def cmd_phone(args) -> int:
 def cmd_scheduled(args) -> int:
     from .schedule import run_scheduled
 
-    return 0 if run_scheduled(args.id) is not None else 1
+    return 0 if run_scheduled(args.id, asked=args.now) is not None else 1
 
 
 def open_settings_window() -> None:
@@ -701,6 +706,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_run = sub.add_parser("scheduled", help="run schedule N now (Windows Task Scheduler calls this)")
     p_run.add_argument("id", type=int)
+    p_run.add_argument("--now", action="store_true", help="also when its time is long over")
     p_run.set_defaults(fn=cmd_scheduled)
 
     p_rep = sub.add_parser("report", help="one file with the check, speeds, settings and log, to share when asking for help")

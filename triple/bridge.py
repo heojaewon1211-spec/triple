@@ -122,8 +122,10 @@ class Bridge:
         self.ahead = self._said = None  # what is done while the user still speaks (triple.ahead)
         if reflex is not None:
             from .ahead import Ahead
+            from .hearing import hear_names
 
             self.ahead = Ahead(reflex, lambda: self.cfg, run_async, self._did_early, hands=self._acting)
+            self.ahead.on_names = lambda elements: hear_names(self.transcriber, elements)
             if os.environ.get("TRIPLE_APP") == "1":
                 self.ahead.in_the_way, self.ahead.step_aside = self._app_in_front, self._app_aside
 
@@ -252,6 +254,18 @@ class Bridge:
             return [s for t, s in self._spoken if t >= cutoff]
 
     # hearing ----------------------------------------------------------------------------
+    def on_quick_text(self, text: str) -> None:
+        """The same words from the faster ears, sooner and less sure: they only open what has exactly that name."""
+        request = wake(text)
+        if request is None and self.talking:
+            request = text.strip()
+        if not request or self.ahead is None or self.busy or is_echo(text, self._recent()) or is_stop(request) \
+                or self.mode_path is None or read_mode(self.mode_path) not in ("drive", "background"):
+            return
+        if self._said is None:
+            self._said = self.ahead.begin()
+        self.ahead.words(request, quick=True)
+
     def on_partial_text(self, text: str) -> None:
         """The words so far: a registered site named after "트리플" opens at once (only opening). In a
         preview or guide it is only shown, as everything else is."""
@@ -579,7 +593,7 @@ def run(cfg) -> int:
     try:
         from .hearing import _default_stream, make_transcriber
         from .live import EarlyEnd, EnergyVAD, capture_utterance, make_live_listener
-        from .speech import SpeechQueue, make_speaker
+        from .speech import SpeechQueue, make_speaker, missing_for_edge
 
         speaker = make_speaker(cfg.voice_rate, cfg)
         speech = SpeechQueue(speaker)
@@ -638,6 +652,11 @@ def run(cfg) -> int:
                 return li
 
             bridge.listener = attach(bridge.on_start, bridge.on_utterance)
+        if bridge.ahead is not None:
+            from .fastears import make_fast_ears
+
+            bridge.listener.fast = make_fast_ears(cfg, bridge.on_quick_text,
+                                                  notify=lambda message: emit({"event": "note", "message": message}))
         from .live import make_wake_gate
 
         bridge.listener.gate = make_wake_gate(cfg, bridge.uncalled_counts_now, bridge._back,
@@ -665,6 +684,8 @@ def run(cfg) -> int:
         emit({"event": "error", "message": f"{type(exc).__name__}: {exc}"})
         return 1
     emit({"event": "ready"})
+    if cfg.voice_engine == "edge" and (missing := missing_for_edge()):
+        emit({"event": "note", "message": f"자연스러운 목소리에 필요한 {', '.join(missing)}이(가) 없어서 윈도우 목소리로 말해요."})
     for line in sys.stdin:
         if not bridge.command(line):
             break
