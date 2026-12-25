@@ -267,8 +267,10 @@ def cmd_voice(args) -> int:
 
     loop.preopen = make_open_runner(direct)
     from .ahead import Ahead
+    from .hearing import hear_names
 
     loop.ahead = Ahead(loop.instant, lambda: cfg, on_done=loop.did_early)
+    loop.ahead.on_names = lambda elements: hear_names(transcriber, elements)
     loop.ahead.on_ready = lambda after: loop.latency.early("ready", after)
     if cfg.voice_attach_screen:
         import io

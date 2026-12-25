@@ -170,6 +170,7 @@ class Ahead:
         self._hands = hands or threading.Lock()  # one thing at a time; the end of the sentence waits for it
         self.now = Sentence(begun=clock())
         self._names: tuple[object, list] | None = None  # (window, what has a name there)
+        self.on_names: Callable[[list], None] = lambda elements: None  # the ears listen for what is there
         self.on_ready: Callable[[float], None] = lambda after: None  # what is on the screen is known
         self.in_the_way: Callable[[], bool] = lambda: False  # Triple's own window is in front
         self.step_aside: Callable[[], None] = lambda: None
@@ -186,6 +187,7 @@ class Ahead:
             self.now = Sentence(begun=self._clock())
             self._names = None
             now = self.now
+        self.on_names([])
         if self._cfg().spoken_click:
             self._run_async(lambda: self._get_ready(now))
         return now
@@ -350,6 +352,7 @@ class Ahead:
             if self._clock() - begun > self.NAMES_BUDGET_S * 1.5:
                 found = []
             self._names = (window, found)
+            self.on_names(found)
             return found
         except Exception:  # noqa: BLE001 - the window is changing: this sentence goes the old way
             return []

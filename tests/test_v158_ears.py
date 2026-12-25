@@ -129,3 +129,25 @@ def test_names_and_vocabulary():
     assert words.count("크롬") == 1 and "네이버 웨일 켜줘" in words and not any("Chrome" in w for w in words)
     piece = b"\x0a\x03" + "가".encode() + b"\x15" + struct.pack("<f", -1.5)
     assert bpe_vocab(b"\x0a" + bytes([len(piece)]) + piece + b"\x10\x05") == "가\t-1.5\n"
+
+
+# the names on the screen ------------------------------------------------------------------------------------
+def test_whisper_is_told_the_names_on_the_screen(tmp_path, reflex):  # noqa: F811
+    from triple.hearing import Transcriber
+
+    given = []
+
+    class Model:
+        def transcribe(self, audio, **kw):
+            given.append(kw["initial_prompt"])
+            return [type("S", (), {"text": "역사 보기 물러져", "no_speech_prob": 0, "avg_logprob": 0, "compression_ratio": 1})()], None
+
+    r = reflex(E("역사 보기", "Hyperlink"), E("비밀", "Edit"), E("숨은 것", hidden=True), E("Settings"), E("가" * 13), E("메모장"))[0]
+    t = Talk(tmp_path, r)
+    ears = t.b.transcriber = Transcriber(factory=lambda n: Model(), to_audio=lambda a: a, prompt="트리플, 메모장 열어줘.")
+    t.b.on_start()
+    assert ears.transcribe(b"\0" * 32000) == "역사 보기 눌러줘" and given == ["트리플, 메모장 열어줘, 역사 보기."]
+    r.direct.uia.elements = []
+    t.b.on_start()  # another screen: the names of the last one are gone
+    ears.transcribe(b"\0" * 32000)
+    assert given[1] == "트리플, 메모장 열어줘."

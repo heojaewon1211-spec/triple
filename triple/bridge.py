@@ -122,8 +122,10 @@ class Bridge:
         self.ahead = self._said = None  # what is done while the user still speaks (triple.ahead)
         if reflex is not None:
             from .ahead import Ahead
+            from .hearing import hear_names
 
             self.ahead = Ahead(reflex, lambda: self.cfg, run_async, self._did_early, hands=self._acting)
+            self.ahead.on_names = lambda elements: hear_names(self.transcriber, elements)
             if os.environ.get("TRIPLE_APP") == "1":
                 self.ahead.in_the_way, self.ahead.step_aside = self._app_in_front, self._app_aside
 
