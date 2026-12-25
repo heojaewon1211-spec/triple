@@ -1028,6 +1028,15 @@ class DirectTools:
         except Exception:  # noqa: BLE001 - its title then
             return self.window_in_front()
 
+    def words_in_front(self) -> set[str] | None:
+        """Every name in the window in front, buttons and plain words; None when that is not known."""
+        if self.uia is None or self.cfg.private_app or not self._may_see():
+            return None
+        try:
+            return {e.name for e in self.uia.elements_in_foreground() if e.name and not getattr(e, "hidden", False)}
+        except Exception:  # noqa: BLE001 - the window is changing
+            return None
+
     def names_in_front(self, limit: int = 40) -> str:
         """The first `limit` things with a name in the window in front, a line each; "" when there are none or it
         may not be seen. Without numbers: press_number knows only what list_elements numbered."""

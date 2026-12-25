@@ -177,6 +177,47 @@ def words_for(said: str, blanks: dict[str, str], text: str) -> dict[str, str] | 
     return values
 
 
+# The task is over with these steps ------------------------------------------------------------------------
+TOLD = "(Done. The user has been told your say_after, and your turn is over.)"
+TOLD_STILL = "(Done, and nothing changed on the screen. The user has been told both, and your turn is over.)"
+STILL = "화면에 달라진 것은 보이지 않았어요."
+SAY_AFTER = """
+say_after: when this finishes the whole request, the short sentence you would end with, in the user's language
+(e.g. "신청서 세 칸을 적었어요. 제출은 누르지 않았어요."). When it went as it should the user gets it at once and your
+turn is over; otherwise you see the screen as usual and go on. Say only what was done ("저장 버튼을 눌렀어요"), not what
+came of it, unless the last step has an "expect" that shows it. After a click by its point or a key an "expect" is
+needed. Leave say_after out when the user wants something read, found or checked, or when more may be left to do."""
+# After these the answer itself says that it is done; after any other last step only its "expect" does.
+_SURE_BY_ITSELF = {"type_into": "typed into", "press_element": "pressed", "set_volume": "the volume is",
+                   "open_app": "opened", "open_folder": "opened"}
+_BY_POINT = {"click", "drag", "move", "scroll", "type_text", "press_key", "press_number"}
+_TROUBLE = re.compile(r"오류|실패|경고|다시 시도|재시도|취소|확인|필수|입력해|입력하세요|선택해|선택하세요|로그인|비밀번호|올바르|"
+                      r"할 수 없|하지 못|않습니다|error|fail|retry|try again|cancel|warning|\bok\b|required|invalid|"
+                      r"sign in|log in|can.?t|cannot|unable", re.I)
+
+
+def surely_done(raw: str, count: int, new: set[str], came_up: bool, led_there: bool = False) -> bool:
+    """May the turn end here, without Claude looking at the screen? `raw`: the answer of do_steps with `count` steps,
+    `new`: the words in the window that were not there before, `came_up`: the last step's "expect" was not there before
+    and is now, `led_there`: what the last step names was not there before (so a click by its point before it was right).
+    A question or a complaint that came up is Claude's to read."""
+    said = re.findall(r"^\d+\. (\w+): (.*)$", raw, re.M)
+    if not said or len(said) != count or any(w in raw for w in ("were not done", "Error", "Instead:")) \
+            or any(s.startswith((*_FAILED, "started")) for _, s in said):
+        return False
+    name, answer = said[-1]
+    if not came_up and (not answer.startswith(_SURE_BY_ITSELF.get(name, "\0")) or any(n in _BY_POINT for n, _ in said) and not led_there):
+        return False
+    return name in ("set_volume", "open_app", "open_folder") or not any(_TROUBLE.search(w) for w in new)
+
+
+def last_words(answer: str, say: str) -> str:
+    """What to tell the user now that Claude's turn ended with this tool, "" when it goes on."""
+    say = say.strip()
+    still = answer.endswith(TOLD_STILL)
+    return (f"{say} {STILL}" if still else say) if say and (still or answer.endswith(TOLD)) else ""
+
+
 class NoCards(BaseOverlay):
     """Shows nothing (Claude's tools have the bar) and answers no question: what needs one is Claude's."""
 
