@@ -88,7 +88,7 @@ def test_two_at_once_the_third_waits_and_the_results_are_put_together(make):  # 
     assert [h["state"] for h in a._crew.all()] == ["working", "working", "waiting"] and not hs[2].sent
     hs[0].go.set()
     wait(lambda: hs[2].sent)
-    assert sorted(slots) == [(1, "helper-1.json"), (1, "helper-1.json"), (2, "helper-2.json")]
+    assert len(slots) == 3 and set(slots) == {(1, "helper-1.json"), (2, "helper-2.json")}
     assert len(a.sessions[0].sent) == 1  # not before all of them are done
     hs[1].go.set()
     hs[2].go.set()

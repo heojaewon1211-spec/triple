@@ -6,6 +6,7 @@ import time
 
 import pytest
 
+from test_app import make, until_ended  # noqa: F401
 from triple import headstart as H
 from triple.hands import is_a_screen_task
 
@@ -149,3 +150,53 @@ def test_the_end_of_the_request_ends_it(tmp_path):
                                          ("이 화면 보고 보고서 써줘", False), ("결제 버튼 눌러줘", False), ("왜 하늘은 파래?", False)])
 def test_the_quicker_model_is_for_short_tasks_on_the_screen(said, it_is):
     assert is_a_screen_task(said) is it_is
+
+
+# the screen goes along with what is said in a live talk --------------------------------------------------------
+class Eyes:
+    one_monitor, can_undo = True, False
+
+    def __init__(self):
+        self.shade, self.looks = 40, 0
+
+    def look(self):
+        import io
+
+        from PIL import Image
+
+        self.looks += 1
+        out = io.BytesIO()
+        Image.new("RGB", (320, 180), (self.shade,) * 3).save(out, format="JPEG")
+        return out.getvalue()
+
+    def names(self):
+        return ""
+
+    def __call__(self, text):
+        return None
+
+    def close(self): ...
+
+
+def test_a_changed_screen_goes_along_once(make, monkeypatch):  # noqa: F811
+    from triple.claude_session import TextDelta, TurnEnd
+    from triple.config import Config
+
+    a = make(*([TextDelta("네."), TurnEnd(True, "네.")] for _ in range(4)), hands=Eyes())
+    monkeypatch.setattr(a, "_at_once", lambda chat, answer, text, spoken: text)
+    a._live = True
+    a.live_talk(True)
+    had = []
+    for shade in (40, 40, 200):
+        a._hands.shade = shade
+        a._heard({"event": "state", "state": "listening"})
+        a._heard({"event": "heard", "text": "요즘 어떻게 지내"})
+        until_ended(a)
+        had.append(bool(a.sessions[0].pictures))
+    assert had == [True, False, True]
+    monkeypatch.setattr(a, "_cfg", lambda: Config(live_sees=False))
+    a._hands.shade, looks = 90, a._hands.looks
+    a._heard({"event": "state", "state": "listening"})
+    a._heard({"event": "heard", "text": "그렇구나"})
+    until_ended(a)
+    assert a._hands.looks == looks and not a.sessions[0].pictures

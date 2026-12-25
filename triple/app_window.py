@@ -101,6 +101,11 @@ class Window(NoWindow):
                         break
                     time.sleep(0.01)
 
+    def in_front(self) -> bool:
+        """Does it lie, in its full size, over what the user would be asking about?"""
+        with self._lock:
+            return bool(self._hwnd) and not self._small and self._u.GetForegroundWindow() == self._hwnd
+
     def come_back(self) -> None:
         with self._lock:
             if not self._hwnd:
