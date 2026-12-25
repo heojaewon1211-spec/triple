@@ -645,6 +645,75 @@ def check_website(shots: Path) -> None:
     asyncio.run(drive_website(shots))
 
 
+@guarded("moving while the user is still speaking")
+def check_ahead(shots: Path) -> None:
+    """1.5.6 on the real desktop: the words come as they do from the microphone, no sound and no Claude."""
+    from triple import apps
+    from triple.ahead import Ahead
+    from triple.config import Config
+    from triple.direct import DirectTools, build_default_runtime
+    from triple.reflex import Reflex
+
+    page = shots / "ahead.html"
+    page.write_text("<!doctype html><meta charset=utf-8><title>말하는 중 점검</title><h1>점검</h1>"
+                    + "".join(f"<p><button onclick=\"document.title+=' [{n}]'\">{n}</button>" for n in ("설정", "다음 단계", "보내기")),
+                    encoding="utf-8")
+    cfg = Config(live=True, overlay=False)
+    tools = DirectTools(cfg, build_default_runtime)
+    reflex, happened, ready = Reflex(tools, (400, 300)), [], []
+    ahead = Ahead(reflex, lambda: cfg, on_done=lambda done, after: happened.append((done.label, after)))
+    ahead.on_ready = ready.append
+
+    def say(*parts: str, wait: float = 6.0):
+        """The words so far, one part after another, then the end of the sentence: what had been done before it."""
+        happened.clear()
+        ready.clear()
+        now = ahead.begin()
+        time.sleep(1.0)
+        begun = time.perf_counter()
+        for part in parts:
+            told = ahead._clock() - now.begun
+            ahead.words(part, called=True)
+            time.sleep(0.4)
+        while time.perf_counter() - begun < wait and not (happened and not now.running):
+            time.sleep(0.05)
+        return now, [(label, round(after - told, 2)) for label, after in happened]  # seconds after its words were heard
+
+    browser, proc = find_browser(), None
+    try:
+        tools.rt
+        before = apps.visible_windows()
+        now, did = say("메모장", "메모장 열고")
+        report("ahead: a program opens before the sentence ends", len(did) == 1
+               and re.search("notepad|메모장", apps.visible_windows().get(apps.front_window(), ""), re.I) is not None,
+               f"{did} {apps.visible_windows().get(apps.front_window())!r}")
+        opened = apps.front_window()
+        out = ahead.finish(now, "메모장 열고 아니 취소")
+        time.sleep(1.0)
+        report("ahead: taken back when the user takes it back", opened not in apps.visible_windows(),
+               f"undone {out.undone}, left {out.left}, was there before: {opened in before}")
+        if not browser:
+            return
+        proc = subprocess.Popen([browser, "--no-first-run", "--no-default-browser-check", "--new-window",
+                                 "--force-renderer-accessibility", f"--user-data-dir={shots / 'ahead-profile'}",
+                                 page.resolve().as_uri()])
+        time.sleep(6)
+        bring_to_front("Chrome_WidgetWin_1")
+        now, did = say("설정", "설정 눌러")
+        out = ahead.finish(now, "설정 눌러줘")
+        time.sleep(0.5)
+        report("ahead: a spoken button is pressed before the sentence ends",
+               len(did) == 1 and browser_title().count("[설정]") == 1 and not out.rest,
+               f"{did}, names read after {ready}, {browser_title()[:60]!r}, rest {out.rest!r}")
+        now, did = say("보내기 버튼", "보내기 버튼 눌러", wait=2.5)
+        ahead.finish(now, "보내기 버튼 누르지 마")
+        report("ahead: 보내기 is never pressed early", not did and "[보내기]" not in browser_title(), f"{did}")
+    finally:
+        if proc is not None:
+            proc.kill()
+        tools.close()
+
+
 # other kinds of apps ----------------------------------------------------------------------------------
 def window_name(class_name: str) -> str:
     import uiautomation as auto
@@ -1204,6 +1273,8 @@ def main() -> int:
     check_table_typing()
     print("\n[a website in a real browser]")
     check_website(shots)
+    print("\n[moving while the user speaks]")
+    check_ahead(shots)
     print("\n[other apps: WordPad, Paint, File Explorer, Calculator]")
     check_apps(shots)
     print("\n[Triple's own window]")

@@ -133,7 +133,7 @@ def main(argv: list[str] | None = None) -> int:
         bridge = Bridge(cfg, events.append, transcriber, SpeechQueue(Voice()), listener,
                         mode_path=mode_path, opener=opened.append)
         if cfg.live_partial_ms and cfg.shortcuts:
-            bridge.listener.partials = Partials(transcriber.transcribe, bridge.on_partial_text)
+            bridge.listener.partials = Partials(transcriber.quick, bridge.on_partial_text)
         if gate_holder:
             gate = gate_holder[0]
         else:

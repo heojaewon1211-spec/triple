@@ -614,6 +614,15 @@ class DirectTools:
             return ""
         return w.note(w.events_since(self._last_look), time.monotonic())
 
+    def much_changed(self) -> bool:
+        """Did much of the screen change since Claude last looked, and is it still again?"""
+        w = self.watcher()
+        if w is None or not self.cfg.screen_watch_size or w.busy():
+            return False
+        wide, high = self.rt.screen.geometry.shot_size
+        return any(e.settled_at and (e.box[2] - e.box[0]) * (e.box[3] - e.box[1]) >= self.cfg.screen_watch_size * wide * high
+                   for e in w.events_since(self._last_look))
+
     def looked(self) -> None:
         self._last_look = time.monotonic()
 
@@ -1915,6 +1924,13 @@ class DirectTools:
         """
         self._wait_for_user(rt)
         self._look_for_stop(rt)
+        if self.claudes and self._mode_file is not None:
+            from .runtime import hands_held
+
+            while not (rt.guard.stopped or rt.guard.stop_count != started) and hands_held(self._mode_file):
+                rt.overlay.status("듣고 있어요")
+                time.sleep(0.05)
+                self._look_for_stop(rt)
         if rt.guard.stopped or rt.guard.stop_count != started:
             self._stop_seen(rt)
             rt.overlay.set_state("stopped")

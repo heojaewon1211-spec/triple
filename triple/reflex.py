@@ -150,9 +150,13 @@ class Reflex:
             return (f"{name} 누름", lambda: self._press(name)) if name else None
         return None
 
+    def is_an_answer(self, name: str) -> bool:
+        """Would pressing it answer a window that asks whether to save?"""
+        return bool(_TO_SAVE.search(name)) or (_squash(name) in _ANSWERS and self.direct.asks_to_save())
+
     def _press(self, name: str) -> str:
         """A window that asks whether to save is the user's to answer, with Claude's card at most."""
-        if _TO_SAVE.search(name) or (_squash(name) in _ANSWERS and self.direct.asks_to_save()):
+        if self.is_an_answer(name):
             return "No press here: the window asks whether to save; ask the user which"
         return self.direct.press_element(name, wait_s=self._wait)
 

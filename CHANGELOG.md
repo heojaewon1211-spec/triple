@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.5.6
+
+Triple moves while you are still speaking. Tested with sentences fed in word by word, not yet with a real microphone:
+
+- **What you said first is done first.** "크롬 들어가서 이메일에 들어간 후 …" opens Chrome when "들어가서" is heard and the mail when
+  "들어간 후" is. Opening, other windows, scrolling and easy keys, in any program (`early_actions`).
+- **A button you name is pressed while you speak**: it gets a frame, and 300 ms later it is pressed (`spoken_click`). Only when
+  exactly one button has that name; never paying, deleting, sending, or an answer to a question, and never in the preview.
+- **It hears sooner.** Whisper works on 10 s of sound instead of always 30 (`voice_window_s`): 0.94 s instead of 2.78 s for a
+  sentence on a four core Windows PC, with 3.3% instead of 2.8% of the letters wrong (forty requests, two natural voices).
+  Recordings played at their own speed on Linux: the first words 0.8 s after speech begins instead of 3.5 s, the whole
+  sentence 1.1 s after its last sound instead of 2.1 s (medians of five). "틀어져" at the end of a request is read as "틀어줘".
+- **Changed your mind?** "아니 취소", "열지 마", "아니 엣지": what was done too early is taken back where that can be done (its window
+  closed, scrolled back); a pressed button is not, and Claude is told.
+- **You can talk while it works.** Triple waits while it hears you, and goes on or changes course by what you said.
+- **A big change on the screen goes along with the next answer to Claude** where only words went before, so it need not ask for
+  a picture; nothing is sent when nothing changed (`screen_watch_size`).
+- **설정 → 자주 시키는 말** lists short requests that went to Claude three times or more. One press and they are done at once from
+  then on. The list stays on this PC.
+- Tried and left out: letting Claude get ready while you speak. With the real Claude it saved no time (3.4 s with it, 3.3 and
+  3.5 s without; four tasks twice each) and used up plan.
+
 ## 1.5.5
 
 Tasks that need Claude end sooner. Measured with the real Claude (Opus) on a pretend desktop on Linux, not on Windows yet:

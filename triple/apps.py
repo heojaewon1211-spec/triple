@@ -236,6 +236,13 @@ def bring_forward(hwnd: int) -> bool:
     return front_window() == hwnd
 
 
+def close_window(hwnd: int) -> bool:
+    """Ask a window to close, as its × does (it may still ask the user something)."""
+    import ctypes
+
+    return bool(ctypes.windll.user32.PostMessageW(hwnd, 0x0010, 0, 0))  # WM_CLOSE
+
+
 def open_and_wait(target: str, timeout: float = 6.0, should_stop=lambda: False, start=launch) -> str:
     """Start a program and wait only until its window is there and in front. Returns its title, or ""."""
     before, first = visible_windows(), front_window()

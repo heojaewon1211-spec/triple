@@ -308,19 +308,38 @@ def test_in_a_talk_no_name_is_needed(tmp_path):
     assert len(heard(out)) == 1 and not listener.running
 
 
-def test_while_triple_acts_a_talk_needs_the_name_again(tmp_path):
+def test_words_in_a_talk_count_while_triple_acts(tmp_path):
+    """1.5.6: "아니, 그거 말고" changes what is being done; "응 좋아" does not."""
+    from triple.runtime import hands_held, write_mode
+
+    mode = tmp_path / "r.json"
+    write_mode("drive", mode)
+    b, out, *_ = bridge("아니 그거 말고 두 번째 거", mode)
+    b.command("talk on")
+    b.command("busy on")
+    assert b.uncalled_counts_now()
+    b.on_partial_text("응 좋아")
+    assert not hands_held(mode)
+    b.on_partial_text("아니 그거")
+    assert hands_held(mode)  # the next step waits until the sentence is understood
+    b.on_utterance(b"\0" * 320)
+    assert heard(out) == ["아니 그거 말고 두 번째 거"]
+    b.transcriber.text = "응 좋아"
+    b.on_utterance(b"\0" * 320)
+    assert len(heard(out)) == 1
+    b.on_partial_text("멈춰")
+    assert {"event": "stop"} in out and not hands_held(mode)
+
+
+def test_outside_a_talk_the_name_is_still_needed_while_triple_acts(tmp_path):
     from triple.runtime import write_mode
 
     write_mode("drive", tmp_path / "r.json")
     b, out, *_ = bridge("아까 그 드라마 봤어", tmp_path / "r.json")
-    b.command("talk on")
     b.command("busy on")
     assert not b.uncalled_counts_now()
     b.on_utterance(b"\0" * 320)
     assert heard(out) == []
-    b.transcriber.text = "멈춰"
-    b.on_utterance(b"\0" * 320)
-    assert {"event": "stop"} in out
 
 
 def test_a_talk_ends_by_word_and_by_silence():

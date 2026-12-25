@@ -21,6 +21,7 @@ called Triple (or followed its reply within the window) is printed for the pane 
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 import threading
@@ -45,6 +46,14 @@ def hangs_up(text: str) -> bool:
 
 _SHOWN = {"live": "live", "listening": "listening", "transcribing": "transcribing", "off": "stopped",
           "idle": "stopped"}
+
+
+_GO_ON = re.compile(r"(?:(?:응|어|음|네|예|아|그래|좋아|오케이|맞아|그렇지|잘했어|잘하고있어|계속해?|고마워|됐어|오)(?:요|줘)?)+")
+
+
+def goes_on(text: str) -> bool:
+    """"응 좋아": said along with the work, not a change to it."""
+    return bool(_GO_ON.fullmatch(re.sub(r"[^\w]", "", text)))
 
 
 def json_emitter(write: Callable[[str], None]) -> Callable[[dict], None]:
@@ -110,6 +119,13 @@ class Bridge:
         self._talked_at = float("-inf")
         self._loud, self._speaking = 0.0, False
         self._acting = threading.Lock()  # one simple command at a time
+        self.ahead = self._said = None  # what is done while the user still speaks (triple.ahead)
+        if reflex is not None:
+            from .ahead import Ahead
+
+            self.ahead = Ahead(reflex, lambda: self.cfg, run_async, self._did_early, hands=self._acting)
+            if os.environ.get("TRIPLE_APP") == "1":
+                self.ahead.in_the_way, self.ahead.step_aside = self._app_in_front, self._app_aside
 
     # commands from the pane -------------------------------------------------------------
     def command(self, line: str) -> bool:
@@ -146,6 +162,8 @@ class Bridge:
         elif cmd:
             self.emit({"event": "error", "message": f"unknown command: {cmd}"})
         return True
+
+    _holding = False
 
     def set_fast(self, on: bool) -> None:
         """The ⚡ switch: hear the end of a sentence sooner and talk faster, or go back."""
@@ -218,7 +236,7 @@ class Bridge:
     def uncalled_counts_now(self) -> bool:
         """Would speech without "트리플" be taken now? (Then the wake check must not skip it.)"""
         now = self._clock()
-        if self.talking and not self.busy:
+        if self.talking:
             return True
         if now - self._called_at <= self.cfg.live_window_seconds:
             return True
@@ -234,31 +252,76 @@ class Bridge:
     def on_partial_text(self, text: str) -> None:
         """The words so far: a registered site named after "트리플" opens at once (only opening). In a
         preview or guide it is only shown, as everything else is."""
-        if self.talking and not self.busy and text.strip() and not is_echo(text, self._recent()):
+        if self.talking and text.strip() and not is_echo(text, self._recent()):
             self._raw_emit({"event": "words", "text": text.strip()})
-        early = self._early
-        if early.name is not None:
-            return
+            if self.busy:
+                self._talked_over(text)
         request = wake(text)
-        if not request or is_echo(text, self._recent()) or is_stop(request):
+        called = request is not None
+        if request is None and self.talking:
+            request = text.strip()  # the user opened this talk: no name needed
+        if not request or self.busy or is_echo(text, self._recent()) or is_stop(request):
             return
-        if any(w in request for w in ("멈춰", "그만", "하지마", "취소")):
+        acting = self.mode_path is not None and read_mode(self.mode_path) in ("drive", "background")
+        if self.ahead is not None and acting:
+            if self._said is None:
+                self._said = self.ahead.begin()
+            self.ahead.words(request, called)
+        elif called:
+            self._name_opens(request, acting)
+
+    def _talked_over(self, text: str) -> None:
+        """Words while Claude acts: "멈춰" counts at once, anything else holds its next step until it is understood."""
+        if is_stop(text):
+            self._stop_all()
+        elif self.mode_path is not None and not goes_on(text) and len(re.sub(r"\W", "", text)) > 1:
+            self._hold(True)
+
+    def _hold(self, on: bool) -> None:
+        from .runtime import hold_hands
+
+        if self.mode_path is None or (not on and not self._holding):
+            return
+        self._holding = on
+        try:
+            hold_hands(on, self.mode_path)
+        except (OSError, RuntimeError):
+            pass
+
+    def _stop_all(self) -> None:
+        self.speech.cut()
+        self._active_at = self._called_at = float("-inf")
+        if self.mode_path is not None:
+            try:
+                request_stop(self.mode_path)  # the MCP server's actions stop too, as on Esc Esc
+            except (OSError, RuntimeError):
+                pass
+        self._holding = True
+        self._hold(False)
+        self.emit({"event": "stop"})
+
+    @staticmethod
+    def _app_in_front() -> bool:
+        from . import apps
+
+        return apps.visible_windows().get(apps.front_window()) == "Triple"
+
+    def _app_aside(self) -> None:
+        """Triple's window is asked to make room; what is pressed next must not land in it."""
+        self._raw_emit({"event": "aside"})
+        until = time.monotonic() + 1.0
+        while self._app_in_front() and time.monotonic() < until:
+            time.sleep(0.02)
+
+    def _name_opens(self, request: str, acting: bool) -> None:
+        """Without hands of its own: only a registered site, at its name. In a preview it is only shown."""
+        early = self._early
+        if early.name is not None or any(w in request for w in ("멈춰", "그만", "하지마", "취소")):
             return
         from .instant import mentions_shortcut
 
         name = mentions_shortcut(request, self.cfg.shortcuts)
-        acting = self.mode_path is not None and read_mode(self.mode_path) in ("drive", "background")
         if name is None:
-            from .apps import finished_opening
-
-            app = self.reflex.direct.apps.asked(request) \
-                if self.reflex is not None and acting and not self.busy and finished_opening(request) else None
-            if app is None:
-                return
-            early.name = app[0]
-            begun = threading.Event()
-            self._run_async(lambda: self._open_early(early, begun))
-            begun.wait(1)  # the end of the sentence must not overtake it
             return
         early.name = name
         if acting:
@@ -272,25 +335,15 @@ class Bridge:
                 return
         self.emit({"event": "opened", "name": name, "dry": not acting})
 
-    def _open_early(self, early: Early, begun: threading.Event) -> None:
-        name = early.name
-        with self._acting:
-            begun.set()
-            self.reflex.direct.rt.guard.reset()
-            from .direct import STOPPED
-
-            getattr(self.reflex.direct, "new_request", lambda: None)()  # a stop from before is over
-            result = self.reflex.direct.open_app(name)
-            if result.startswith(("opened", "started")):
-                early.waiting = result.startswith("started")
-                self.emit({"event": "opened", "name": name, "dry": False})
-            elif result == STOPPED:  # by the user: so is the rest of the sentence
-                early.stopped = True
-            else:
-                early.name = None
+    def _did_early(self, done, after: float) -> None:
+        if done.label.endswith(" 열기"):
+            self.emit({"event": "opened", "name": done.label.removesuffix(" 열기"), "dry": False})
+        self._raw_emit({"event": "early", "label": done.label, "after": round(after, 2)})
 
     def on_start(self) -> None:
         self._early = Early()
+        if self.ahead is not None:
+            self._said = self.ahead.begin()
         self._talked_at = self._clock()
         self.speech.cut()  # the user talks over Triple: it stops talking
         self.emit({"event": "state", "state": "listening"})
@@ -301,11 +354,11 @@ class Bridge:
             from .live import OneAtATime
 
             self._transcribing = OneAtATime(self._run_async)
-        early = self._early
+        early, said = self._early, self._said
 
         def transcribe():
             text = self._text(audio)
-            self._run_async(lambda: self._decide(text, called_already=False, early=early))
+            self._run_async(lambda: self._decide(text, called_already=False, early=early, said=said))
 
         self._transcribing.submit(transcribe)
 
@@ -363,30 +416,29 @@ class Bridge:
             return ""
 
     def _back(self) -> None:
+        self._hold(False)
         self.emit({"event": "state", "state": "live" if getattr(self.listener, "running", False) else "idle"})
 
-    def _decide(self, text: str, called_already: bool, early: Early | None = None) -> None:
+    def _decide(self, text: str, called_already: bool, early: Early | None = None, said=None) -> None:
         early = early or self._early
+        if said is None and not called_already:
+            said = self._said
         if not text or (not called_already and is_echo(text, self._recent())):
             self._back()
             return
         request = (wake(text) or text) if called_already else wake(text)  # the popup needs no name
         if is_stop(text) or (request and is_stop(request)):
-            self.speech.cut()
-            self._active_at = self._called_at = float("-inf")
-            if self.mode_path is not None:
-                try:
-                    request_stop(self.mode_path)  # the MCP server's actions stop too, as on Esc Esc
-                except (OSError, RuntimeError):
-                    pass
-            self.emit({"event": "stop"})
+            self._stop_all()
             self._back()
             return
         if self.talking and hangs_up(request or text):
             self.set_talk("off")
             self.emit({"event": "hangup", "why": "said"})
             return
-        if request is None and self.talking and not self.busy:
+        if request is None and self.talking:
+            if self.busy and (goes_on(text) or len(re.sub(r"\W", "", text)) < 2):
+                self._back()
+                return
             request = text  # the user opened this talk: what is said in it is for Triple
         elif request is None:
             # Follow-ups without the wake word only while nothing really acts: in drive or background a
@@ -406,42 +458,68 @@ class Bridge:
             self._called_at = self._clock()
             self._back()
             return
-        waiting = False
+        ahead = self.ahead.finish(said, request) if self.ahead is not None and said is not None else None
+        if ahead is not None and ahead.stopped:  # by the user: so is the rest of the sentence
+            self._back()
+            return
+        if ahead is not None and (ahead.labels or ahead.undone or ahead.left):
+            self._what_is_left(request, ahead)
+            return
         if early.name is not None:
             from .apps import only_opens
             from .instant import find_shortcut
 
-            with self._acting:  # a program still opening: whether it did decides what is left
-                opened, early.name, waiting = early.name, None, early.waiting
-            if early.stopped:
-                self._back()
-                return
+            opened, early.name = early.name, None
             if opened and (find_shortcut(request, self.cfg.shortcuts) == opened or only_opens(request, opened)):
                 self._back()  # "이메일 열어줘": it is open already
                 return
         else:
             opened = None
-        if opened and waiting:
-            request += f"\n(Triple already started {opened}; its window had not come yet. Do only what is left.)"
-        elif self.reflex is not None and not self.busy and self._called_by_name(text, called_already or self.talking) and \
+        if self.reflex is not None and not self.busy and self._called_by_name(text, called_already or self.talking) and \
                 self.mode_path is not None and read_mode(self.mode_path) in ("drive", "background"):
-            from .reflex import Handoff
-
-            try:
-                with self._acting:
-                    self.reflex.direct.rt.guard.reset()  # an Esc Esc from before this command is over
-                    done = self.reflex(request, opened=opened)
-            except Exception as exc:  # noqa: BLE001 - Claude gets the sentence instead
-                print(f"[triple] reflex: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
-                done = None
-            if isinstance(done, Handoff):
-                request = str(done)
-            elif done is not None:
-                self.emit({"event": "acted", "text": request.split("\n")[0], "label": done})
+            done = self._do_at_once(request, opened)
+            if done is not None and not done[1]:
+                self.emit({"event": "acted", "text": request.split("\n")[0], "label": done[0]})
                 self._note(request)
                 self._back()
                 return
-        self._new_request()
+            if done is not None:
+                request = done[0]
+        self._hand_over(request)
+
+    def _do_at_once(self, request: str, opened: str | None = None) -> tuple[str, bool] | None:
+        """(what was done, False), (what Claude is to be told, True), or None: Claude's from the start."""
+        from .reflex import Handoff
+
+        try:
+            with self._acting:
+                if self.ahead.in_the_way():
+                    self.ahead.step_aside()
+                self.reflex.direct.rt.guard.reset()  # an Esc Esc from before this command is over
+                done = self.reflex(request, opened=opened)
+        except Exception as exc:  # noqa: BLE001 - Claude gets the sentence instead
+            print(f"[triple] reflex: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+            return None
+        return None if done is None else (str(done), isinstance(done, Handoff))
+
+    def _what_is_left(self, request: str, ahead) -> None:
+        """Some of the sentence was done while it was spoken: only its rest is done now."""
+        labels = [*ahead.labels, *(f"{u} 되돌림" for u in ahead.undone)]
+        done = ("", False) if not ahead.rest else None
+        if ahead.rest and not ahead.waiting and not self.busy:
+            done = self._do_at_once(ahead.rest)
+        if done is not None and not done[1]:
+            self.emit({"event": "acted", "text": request, "label": " → ".join([*labels, *([done[0]] if done[0] else [])])
+                       or "하지 않았어요"})
+            self._note(request)
+            self._back()
+            return
+        self._hand_over(request + ahead.note + (done[0][len(ahead.rest):] if done is not None else ""))
+
+    def _hand_over(self, request: str) -> None:
+        if not (self.talking and self.busy):  # else what is being done ends first (the app sees to it)
+            self._new_request()
+        self._holding = False  # the app ends it, once what was being done is stopped
         self.emit({"event": "heard", "text": request})
         self._note(request.split("\n")[0])
         self._back()
@@ -553,7 +631,7 @@ def run(cfg) -> int:
         if cfg.live_partial_ms and (cfg.shortcuts or bridge.reflex is not None):
             def attach(on_start, on_utterance):
                 li = listener(on_start, on_utterance)
-                li.partials = Partials(transcriber.transcribe, lambda t: bridge.on_partial_text(t))
+                li.partials = Partials(transcriber.quick, lambda t: bridge.on_partial_text(t))
                 return li
 
             bridge.listener = attach(bridge.on_start, bridge.on_utterance)

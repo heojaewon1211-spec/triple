@@ -27,7 +27,7 @@ from .claude_session import (ClaudeSession, TextDelta, ToolDone, ToolUse, TurnEn
                              write_mcp_config)
 from .config import default_config_path, load_config, save_settings
 from .filelock import locked, read_json, write_json
-from .runtime import default_mode_path, note_request, request_stop, stop_requested_after, write_busy, write_mode
+from .runtime import default_mode_path, hold_hands, note_request, request_stop, stop_requested_after, write_busy, write_mode
 
 MODELS = ("auto", "opus", "sonnet", "haiku")  # auto: Haiku for one easy thing, Opus for the rest
 INSTALL_PAGE = "https://code.claude.com/docs/en/setup"
@@ -226,7 +226,10 @@ class Ears:
                 continue
             if isinstance(event, dict):
                 self._on_event(event)
-        self._on_event({"event": "gone"})
+        if not self._closing:
+            self._on_event({"event": "gone"})
+
+    _closing = False  # by Triple itself: nobody need hear of it
 
     def tell(self, line: str) -> None:
         with self._lock:
@@ -237,6 +240,7 @@ class Ears:
                 pass
 
     def close(self) -> None:
+        self._closing = True
         self.tell("quit")
         try:
             self._proc.wait(3)
@@ -594,6 +598,8 @@ class App:
                 self._live = bool(live)
                 self._keep()
             self._drop_session()
+            if self._talking or self._listening:
+                write_mode("drive" if self._live else "dry", self._mode_path)
         return self._live
 
     def set_model(self, model: str) -> str:
@@ -699,9 +705,16 @@ class App:
 
         self._keepable, self._undo, self._handed, self._mend = None, "", None, None
         alone = not any(along)
-        asked, text = text, text if not alone else self._at_once(chat, answer, text, spoken)
+        corrects, self._corrects = self._corrects, False
+        asked, text = text, text if not alone or corrects else self._at_once(chat, answer, text, spoken)
         if text is None:
             return ""
+        if corrects:
+            text += ("\n(Said while you were acting; you were stopped in the middle for it. If it changes what you were "
+                     "doing, go on that way from where the screen is now; if it is only a remark, finish what you were doing.)")
+        did, self._by_itself = self._by_itself, []
+        if did:
+            chat["untold"] = [*chat.get("untold", []), *did][-10:]
         untold = chat.get("untold")
         if untold:
             text += "\n(Since your last answer Triple itself did, without you: " + "; ".join(untold) + ")"
@@ -837,6 +850,52 @@ class App:
         if whole and len(asked) <= 80:
             steps = steps_to_keep(asked, calls)
             self._keepable = (asked, steps) if steps else None
+            if did:
+                self._went_to_claude(asked, steps)
+
+    # what the user keeps asking Claude for, to be done without it ---------------------------------------------
+    _OFTEN = 3
+
+    @property
+    def _asked_path(self) -> Path:
+        return self._folder / "asked.json"
+
+    def _went_to_claude(self, asked: str, steps: list[dict]) -> None:
+        """Short requests Claude did, with their steps: on this PC only, the last 200."""
+        from .memory import looks_secret
+
+        if len(asked) > 40 or looks_secret(asked) or self._cfg().private_app:
+            return
+        try:
+            with locked(self._asked_path):
+                write_json(self._asked_path, [*read_json(self._asked_path, []), {"said": asked, "steps": steps}][-200:], None)
+        except (OSError, RuntimeError):
+            pass
+
+    def often(self) -> list[dict]:
+        """What went to Claude again and again: said, how many times, and whether it can be done at once from now on."""
+        from .instant import _squash
+        from .learn import Skills
+
+        known = {_squash(s.get("said") or s["name"]) for s in Skills().all()}
+        groups: dict[str, list] = {}
+        for r in read_json(self._asked_path, []):
+            groups.setdefault(_squash(r["said"]), []).append(r)
+        rows = [{"said": g[-1]["said"], "times": len(g), "can": bool(g[-1]["steps"])} for k, g in groups.items()
+                if len(g) >= self._OFTEN and k not in known]
+        return sorted(rows, key=lambda r: (not r["can"], -r["times"]))[:8]
+
+    def keep_often(self, said: str) -> list[dict]:
+        """바로 하게 하기: from now on these words are done without Claude, by the steps it took last."""
+        row = next((r for r in reversed(read_json(self._asked_path, [])) if r["said"] == said and r["steps"]), None)
+        if row is None:
+            raise ValueError("바로 할 수 있는 일이 아니에요.")
+        with self._lock:
+            before, self._keepable = self._keepable, (said, row["steps"])
+        self.keep_task()
+        with self._lock:
+            self._keepable = before
+        return self.often()
 
     def _learn_the_way(self, calls: list) -> None:
         """Claude finished a learned task whose button was not there. The same new button twice: the user is asked."""
@@ -859,8 +918,11 @@ class App:
         if not self._live and s["kind"] != "대화":
             return
         now = time.monotonic()
-        row = {"version": __version__, "kind": s["kind"], "calls": s["calls"], "all": round(now - s["begun"], 2),
-               "first": round(s["first"] - s["begun"], 2) if s["first"] else None}
+        self._keep_speed({"kind": s["kind"], "calls": s["calls"], "all": round(now - s["begun"], 2),
+                          "first": round(s["first"] - s["begun"], 2) if s["first"] else None})
+
+    def _keep_speed(self, row: dict) -> None:
+        row = {"version": __version__, **row}
         try:
             with locked(self._speed_path):
                 write_json(self._speed_path, [*read_json(self._speed_path, []), row][-500:], None)
@@ -878,7 +940,7 @@ class App:
         return [{"version": v, "kind": k, "times": len(rows), "all": round(median(r["all"] for r in rows), 1),
                  "first": round(median(firsts), 1) if (firsts := [r["first"] for r in rows if r["first"] is not None]) else None,
                  "calls": round(median(r["calls"] for r in rows), 1)}
-                for k in ("바로", "Claude", "대화") for v in versions if (rows := groups.get((v, k)))]
+                for k in ("말하는 중", "바로", "Claude", "대화") for v in versions if (rows := groups.get((v, k)))]
 
     def _say(self, sentences: list[str]) -> None:
         if self._ears and (self._talking or self._cfg().voice_speak_replies):
@@ -929,6 +991,8 @@ class App:
 
     def listen(self, on: bool) -> bool:
         """Always listening for "트리플, ..."."""
+        if on:
+            write_mode("drive" if self._live else "dry", self._mode_path)
         if on or self._ears:
             self._hearing().tell("live on" if on else "live off")
         self._listening = bool(on)
@@ -937,6 +1001,7 @@ class App:
     def live_talk(self, on: bool) -> bool:
         """The live talk: the microphone stays open, no name needed, and every answer is spoken."""
         if on:
+            write_mode("drive" if self._live else "dry", self._mode_path)  # the ears act by themselves too
             self._talking = True
             self._hearing().tell("talk on")
         elif self._ears:
@@ -970,14 +1035,29 @@ class App:
             self._emit("voice", state=str(event.get("state")))
         elif kind == "heard" and str(event.get("text", "")).strip():
             try:
-                if self._talking and self._running and not self._acting:  # talked over an answer: the new words count
+                self._made_way()
+                if self._talking and self._running:  # talked over it: the new words count
                     self._cut_in = True
+                    self._corrects = self._corrects or self._acting
                     self._interrupt()
+                    hold_hands(False, self._mode_path)
                 self.send(event["text"], spoken=True)
             except ValueError as exc:
                 self._emit("note", text=str(exc))
+        elif kind == "aside":  # Triple does something while the user still speaks: this window makes room
+            if not self._running:
+                self._window.begin()
+                self._window.step_aside()
+                self._aside = True
+        elif kind == "early":
+            self._emit("early", text=str(event.get("label", "")))
+            after = float(event.get("after") or 0)  # from the start of the speech
+            self._keep_speed({"kind": "말하는 중", "calls": 0, "all": after, "first": after})
         elif kind == "acted":
-            self._emit("note", text=str(event.get("label") or "했어요."))
+            self._made_way()
+            label = str(event.get("label") or "했어요.")
+            self._by_itself = [*self._by_itself, f"{event.get('text', '')} ({label})"][-10:]
+            self._emit("note", text=label)
         elif kind == "stop":
             self.stop()
         elif kind == "note":
@@ -993,6 +1073,15 @@ class App:
             self._ears, self._listening = None, False
             self._hung_up()
             self._emit("voice", state="off")
+
+    _aside = _corrects = False  # out of the way for what is done early; the next words change what was being done
+    _by_itself: list[str] = []  # done by the ears without Claude, which hears of it with the next message
+
+    def _made_way(self) -> None:
+        if self._aside:
+            self._aside = False
+            if not self._running:
+                self._window.come_back()
 
     # schedules, learned tasks, memory ------------------------------------------------------------------------
     def schedules(self) -> list[dict]:
@@ -1070,6 +1159,8 @@ class App:
 
     # settings ------------------------------------------------------------------------------------------------
     _SWITCHES = (("voice_speak_replies", "소리 내어 대답하기", "말로 시킨 일에는 목소리로 대답해요"),
+                 ("early_actions", "말하는 중에 먼저 하기", "\"크롬 들어가서\"가 들리면 말이 끝나기 전에 바로 열어요"),
+                 ("spoken_click", "말하는 중에 버튼 누르기", "화면에 있는 버튼 이름을 말하면 바로 눌러요. 결제, 삭제, 보내기는 누르지 않아요"),
                  ("confirm_final_presses", "되돌릴 수 없는 버튼 확인", "결제, 삭제, 보내기, 게시 전에 화면에서 물어봐요"),
                  ("mask_passwords", "비밀번호 칸 가리기", "Claude가 보는 화면에서 비밀번호 칸을 가려요"),
                  ("check_updates", "새 버전 알림", "하루 한 번 새 버전을 확인해요"))
@@ -1100,6 +1191,11 @@ class App:
             autostart.set_on(bool(on), app=True)
         elif key in [k for k, _, _ in self._SWITCHES]:
             save_settings({key: bool(on)})
+            if key in ("early_actions", "spoken_click", "confirm_final_presses") and self._ears and not self._talking:
+                ears, self._ears = self._ears, None  # it reads the settings when it starts
+                ears.close()
+                if self._listening:
+                    self.listen(True)
             if not self._running:
                 with self._starting:
                     self._drop_session()  # Triple's tools read the settings when they start

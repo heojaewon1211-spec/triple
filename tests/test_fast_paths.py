@@ -27,7 +27,7 @@ class UIA:
     def __init__(self, *elements):
         self.elements, self.invoked, self.title, self.focused = list(elements), [], "앱", None
 
-    def elements_in_foreground(self):
+    def elements_in_foreground(self, *_, **__):
         return self.elements
 
     def describe_at(self, x, y):

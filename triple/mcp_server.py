@@ -189,6 +189,19 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         told[:] = now
         return new
 
+    def with_news(action):
+        """For what answers in words only: when much of the screen changed meanwhile, the new picture goes along, so
+        Claude need not ask for it. Nothing changed: nothing is sent."""
+        result = action()
+        if result == STOPPED or not direct.is_live() or not direct.much_changed():
+            return result
+        try:
+            note, img = direct.take_note(), direct.screenshot()
+            direct.looked()
+            return [f"{result}\n{note}", encode_image(img, cfg.screenshot_format, cfg.jpeg_quality)]
+        except Exception:  # noqa: BLE001 - Claude can still take a screenshot
+            return result
+
     def with_screen(action, whole: bool = False, over=None):
         """Run the action; when it really ran, add the screen once it has settled (one turn less). Only what
         changed goes back when that is a small part of the screen, nothing when nothing changed; `whole`: all of it,
@@ -205,7 +218,7 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         result = f"{raw}\n{note}" if note else raw
         if not (direct.is_live() and cfg.action_screenshots) or raw == STOPPED or raw.startswith(
                 ("Blocked", "The user declined", "Error", "Dry run", "The user pressed")):
-            return result
+            return with_news(lambda: raw) if raw.startswith("Error") else result
         try:
             direct.settle()  # until the screen stops changing, like a live view: a loading page is waited for
             region = None
@@ -292,9 +305,9 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         return with_screen(lambda: direct.click(x, y, button, clicks, modifiers, in_zoom))
 
     @server.tool()
-    def move(x: float, y: float) -> str:
+    def move(x: float, y: float):
         """Move the mouse to (x, y) without clicking (hover)."""
-        return direct.move(x, y)
+        return with_news(lambda: direct.move(x, y))
 
     @server.tool()
     def drag(x0: float, y0: float, x1: float, y1: float, in_zoom: bool = False):
@@ -307,9 +320,9 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         return with_screen(lambda: direct.scroll(x, y, direction, amount))
 
     @server.tool()
-    def type_text(text: str) -> str:
+    def type_text(text: str):
         """Type text at the current keyboard focus (up to 1000 characters)."""
-        return direct.type_text(text)  # typing rarely changes the screen: no picture, less plan usage
+        return with_news(lambda: direct.type_text(text))  # typing rarely changes the screen: no picture, less plan usage
 
     @server.tool()
     def press_key(keys: str, repeat: int = 1):
@@ -318,9 +331,9 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         return with_screen(lambda: direct.press_key(keys, repeat))
 
     @server.tool()
-    def wait(seconds: float) -> str:
+    def wait(seconds: float):
         """Wait, e.g. while an app loads (up to 300 seconds)."""
-        return direct.wait(seconds)
+        return with_news(lambda: direct.wait(seconds))
 
     @server.tool()
     def search_web(site: str, words: str):

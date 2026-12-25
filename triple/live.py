@@ -111,6 +111,7 @@ class EnergyVAD:
         if self.early_frames >= self.end_frames:
             self.early_frames = 0
         self.partial_frames = max(2, partial_ms // frame_ms) if partial_ms else 0
+        self._told = 0  # how much of this speech the last ("partial",) had
         self._pause_seq = 0
         self._paused = False
         self._end_seq = -1  # set from another thread by request_end
@@ -177,7 +178,7 @@ class EnergyVAD:
             self._pre.append(frame)
             self._loud = self._loud + 1 if loud else 0
             if self._loud >= needed:
-                self._speech, self._quiet = list(self._pre), 0
+                self._speech, self._quiet, self._told = list(self._pre), 0, 0
                 self._pre.clear()
                 return [("start",)]
             return []
@@ -186,8 +187,9 @@ class EnergyVAD:
         self._speech.append(frame)
         self._quiet = 0 if loud else self._quiet + 1
         events: list[tuple] = []
-        if (self.partial_frames and loud and not self._paused and len(self._speech) % self.partial_frames == 0
+        if (self.partial_frames and loud and not self._paused and len(self._speech) - self._told >= self.partial_frames
                 and len(self._speech) >= self.start_frames + self.partial_frames):
+            self._told = len(self._speech)
             events.append(("partial", b"".join(self._speech)))  # the words so far, while still speaking
         if loud and self._paused:  # the speaker went on: the guess made in the pause is stale
             self._paused, self._pause_seq = False, self._pause_seq + 1
@@ -226,7 +228,8 @@ class EarlyEnd:
         self._lock = threading.Lock()
         self._job: dict | None = None
 
-    def pause(self, audio: bytes, seq: int) -> None:
+    def pause(self, audio: bytes, seq: int, on_words: Callable[[str], None] | None = None) -> None:
+        """`on_words` gets the words when the sentence does not sound finished: what they ask for may be done now."""
         job = {"audio": audio, "done": threading.Event(), "text": None}
         with self._lock:
             self._job = job
@@ -240,6 +243,8 @@ class EarlyEnd:
                 job["done"].set()
             if job["text"] and self._finished(job["text"]):
                 self.vad.request_end(seq)
+            elif job["text"] and on_words is not None:
+                on_words(job["text"])
 
         self._run_async(guess)
 
@@ -258,28 +263,57 @@ class EarlyEnd:
 
 
 class Partials:
-    """The words so far, while the user is still speaking: one transcription at a time, never queued."""
+    """The words so far, while the user is still speaking: one transcription at a time, then the newest sound that
+    came meanwhile."""
 
     def __init__(self, transcribe: Callable[[bytes], str], on_text: Callable[[str], None],
                  run_async: Callable[[Callable[[], None]], None] = _spawn_early) -> None:
         self._transcribe, self._on_text, self._run_async = transcribe, on_text, run_async
-        self._busy = threading.Lock()
+        self._lock = threading.Lock()
+        self._running = False
+        self._next: bytes | None = None
+        self._sentence = 0
 
     def feed(self, audio: bytes) -> None:
-        if not self._busy.acquire(blocking=False):
-            return  # still working on the earlier piece: the next one has more words anyway
+        with self._lock:
+            self._next = audio
+            if self._running:
+                return
+            self._running = True
+        self._run_async(self._work)
 
-        def work() -> None:
+    def _work(self) -> None:
+        while True:
+            with self._lock:
+                audio, self._next = self._next, None
+                if audio is None:
+                    self._running = False
+                    return
+            tell = self.teller()
             try:
-                text = self._transcribe(audio).strip()
-                if text:
-                    self._on_text(text)
+                tell(self._transcribe(audio).strip())
             except Exception:  # noqa: BLE001 - a preview is never worth an error
                 pass
-            finally:
-                self._busy.release()
 
-        self._run_async(work)
+    def teller(self) -> Callable[[str], None]:
+        """Passes words on, unless the sentence they belong to has ended meanwhile."""
+        sentence = self._sentence
+
+        def tell(text: str) -> None:
+            if text and sentence == self._sentence:
+                self._on_text(text)
+
+        return tell
+
+    def rest(self) -> None:
+        """The user paused: nothing waits in line before the words of the pause."""
+        with self._lock:
+            self._next = None
+
+    def end(self) -> None:
+        with self._lock:
+            self._sentence += 1
+            self._next = None
 
 
 _CALLED_START = ("트리", "테리", "프리플", "트리프", "트리풀", "트리블", "triple")
@@ -410,6 +444,7 @@ class LiveListener:
         return self._stream is not None
 
     gate: WakeGate | None = None
+    GATE_BYTES = 48000  # 1.5 s: the small model needs the whole name
 
     def _callback(self, indata, frames, time_info, status) -> None:
         gate = self.gate
@@ -419,13 +454,18 @@ class LiveListener:
                     gate.start()
                 self._on_start()
             elif event[0] == "end":
+                if self.partials is not None:
+                    self.partials.end()
                 if gate is not None and not gate.finish():
                     gate.on_ignored()  # not for Triple: the big model never runs on it
                     continue
                 self._on_utterance(event[1])
             elif event[0] == "partial":
                 if gate is not None:
-                    gate.check(event[1])
+                    if len(event[1]) >= self.GATE_BYTES:
+                        gate.check(event[1])
+                    elif not gate.counts_anyway():
+                        continue  # too short to tell whether Triple was called
                     if not gate.allows():
                         continue
                 if self.partials is not None:
@@ -434,7 +474,9 @@ class LiveListener:
                 if event[0] == "pause":
                     if gate is not None and not gate.allows():
                         continue
-                    self.early.pause(event[1], event[2])
+                    if self.partials is not None:
+                        self.partials.rest()
+                    self.early.pause(event[1], event[2], self.partials.teller() if self.partials is not None else None)
                 else:
                     self.early.resume()
 

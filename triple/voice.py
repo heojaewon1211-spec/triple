@@ -78,6 +78,7 @@ class VoiceLoop:
         self.listener = None  # LiveListener, when live mode is available
         self.preopen: Callable[..., str | None] | None = None  # opens a registered site named mid-sentence
         self._opening = threading.Lock()
+        self.ahead = self._said = None  # what is done while the user still speaks (triple.ahead)
         self.on_request: Callable[[], None] | None = None  # a new request: a stop before it is over
         self._instant_now = False
         self._opened_early: str | None = None
@@ -182,9 +183,11 @@ class VoiceLoop:
             self.overlay.set_state("stopped")
             self.overlay.status("멈췄어요")
 
-    def handle(self, text: str, called: bool = True) -> None:
+    def handle(self, text: str, called: bool = True, whole: str = "", note: str = "") -> None:
         """Run one request. `called` is False for speech that did not use the wake word (follow-ups):
-        those always go to Claude, never straight to an instant command."""
+        those always go to Claude, never straight to an instant command. `whole`: the sentence `text` is the rest of;
+        `note`: what Claude is told of the part that is done."""
+        begins = len(text)
         if not is_stop(text):
             try:  # the user's request, in Triple's history (on this PC)
                 from .memory import Memory
@@ -224,6 +227,8 @@ class VoiceLoop:
                     self.overlay.set_state("done")
                     self.overlay.status(done)
                     return  # no touch(): a key press does not open a follow-up window
+            if whole:
+                text = whole + note + text[begins:]
             self._last_request = (text, self._clock())
             if self.cfg.voice_ack:
                 self.latency.mark("ack")
@@ -342,6 +347,8 @@ class VoiceLoop:
         """The voice detector heard speech start: if Triple is talking, it stops (barge-in)."""
         self.speech.cut()
         self._early = Early()
+        if self.ahead is not None:
+            self._said = self.ahead.begin()
         self.overlay.set_state("listening")
         self.overlay.status("듣는 중")
 
@@ -349,6 +356,9 @@ class VoiceLoop:
         """The words so far of the sentence being spoken. A registered site named after "트리플" opens at
         once (only opening: everything else waits for the whole sentence)."""
         early = self._early
+        if self.ahead is not None:
+            self._ahead_words(text)
+            return
         if self.preopen is None or early.name is not None:
             return
         request = wake(text)
@@ -371,6 +381,19 @@ class VoiceLoop:
         self.overlay.set_state("working")
         self.overlay.status(opened)
 
+    def _ahead_words(self, text: str) -> None:
+        request = wake(text)
+        if request and self._said is not None and not (is_echo(text, self.recent_spoken()) or is_stop(text)
+                or is_stop(request) or self._turn_running or (self.conductor is not None and self.conductor.busy)):
+            self.ahead.words(request, called=True)
+
+    def did_early(self, done, after: float) -> None:
+        self.latency.early("early", after)
+        if done.key.startswith("press:"):
+            self.latency.early("click", after)
+        self.overlay.set_state("working")
+        self.overlay.status(done.label)
+
     def on_live_utterance(self, audio: bytes) -> None:
         self.latency.start()
         self.overlay.set_state("transcribing")
@@ -379,10 +402,10 @@ class VoiceLoop:
             from .live import OneAtATime
 
             self._transcribing = OneAtATime(self._run_async)
-        early = self._early
-        self._transcribing.submit(lambda: self._after_live(audio, early))
+        early, said = self._early, self._said
+        self._transcribing.submit(lambda: self._after_live(audio, early, said))
 
-    def _after_live(self, audio: bytes, opened: Early | None = None) -> None:
+    def _after_live(self, audio: bytes, opened: Early | None = None, said=None) -> None:
         """Queued work is only the transcription; deciding and running the request happen on their own
         thread, so a long request never holds back the next words (멈춰 above all)."""
         early = getattr(self.listener, "early", None)
@@ -394,9 +417,9 @@ class VoiceLoop:
                 self._fail(f"음성 인식 오류: {exc}")
                 return
         self.latency.mark("words")
-        self._run_async(lambda: self._decide_live(text, opened))
+        self._run_async(lambda: self._decide_live(text, opened, said) if said is not None else self._decide_live(text, opened))
 
-    def _decide_live(self, text: str, early: Early | None = None) -> None:
+    def _decide_live(self, text: str, early: Early | None = None, said=None) -> None:
         early = early or self._early
         if not text or is_echo(text, self.recent_spoken()):
             self._show_live_idle()
@@ -419,6 +442,20 @@ class VoiceLoop:
             called = False
         else:
             called = True
+        if self.ahead is not None and said is not None and called:
+            done = self.ahead.finish(said, request)
+            if done.stopped:  # Esc Esc while it was opening: the sentence is over
+                self._show_live_idle()
+                return
+            if done.labels or done.undone or done.left:
+                if done.rest:
+                    self.handle(done.rest, called=not done.waiting, whole=request, note=done.note)
+                    return
+                self.touch()
+                self.latency.mark("settled")
+                self.overlay.set_state("done")
+                self.overlay.status(" → ".join([*done.labels, *(f"{u} 되돌림" for u in done.undone)]) or "하지 않았어요")
+                return
         with self._opening:  # a program still starting: whether it did decides what is left
             pass
         if early.name is not None and called:
