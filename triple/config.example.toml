@@ -26,6 +26,7 @@ wake_gate = true           # a small model checks "트리플" first: talk not fo
 action_changed_only = true  # after an action send only what changed (no picture if nothing did): faster
 screen_watch_fps = 5       # watch the screen while acting (like video); 0 turns it off
 screen_watch_size = 0.05   # a change this big (a share of the screen) goes to Claude as a picture; 0: words only
+fast_ears = true           # a small streaming model hears what to open about a second sooner (133 MB, once)
 early_actions = true       # "크롬 들어가서" opens Chrome while you are still speaking
 spoken_click = true        # a button you name and say to press is pressed while you speak (never 결제, 삭제, 보내기)
 spoken_click_confirm_ms = 300  # its frame is shown this long first

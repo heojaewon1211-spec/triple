@@ -112,6 +112,7 @@ class EnergyVAD:
             self.early_frames = 0
         self.partial_frames = max(2, partial_ms // frame_ms) if partial_ms else 0
         self._told = 0  # how much of this speech the last ("partial",) had
+        self._given = 0  # how much of it `fresh` handed out
         self._pause_seq = 0
         self._paused = False
         self._end_seq = -1  # set from another thread by request_end
@@ -136,6 +137,13 @@ class EnergyVAD:
     def set_partial(self, partial_ms: int | None) -> None:
         """How often the words so far are reported (a GPU can afford it more often)."""
         self.partial_frames = max(2, partial_ms // self.frame_ms) if partial_ms else 0
+
+    def fresh(self) -> bytes:
+        """The sound of the speech going on now that was not handed out yet (on the audio thread)."""
+        if self._speech is None:
+            return b""
+        new, self._given = b"".join(self._speech[self._given:]), len(self._speech)
+        return new
 
     def request_end(self, seq: int) -> None:
         """End the utterance now, if the pause `seq` is still going on (safe from any thread)."""
@@ -178,7 +186,7 @@ class EnergyVAD:
             self._pre.append(frame)
             self._loud = self._loud + 1 if loud else 0
             if self._loud >= needed:
-                self._speech, self._quiet, self._told = list(self._pre), 0, 0
+                self._speech, self._quiet, self._told, self._given = list(self._pre), 0, 0, 0
                 self._pre.clear()
                 return [("start",)]
             return []
@@ -444,6 +452,7 @@ class LiveListener:
         return self._stream is not None
 
     gate: WakeGate | None = None
+    fast = None  # triple.fastears: hears a verb much sooner, for openings only
     GATE_BYTES = 48000  # 1.5 s: the small model needs the whole name
 
     def _callback(self, indata, frames, time_info, status) -> None:
@@ -452,8 +461,12 @@ class LiveListener:
             if event[0] == "start":
                 if gate is not None:
                     gate.start()
+                if self.fast is not None:
+                    self.fast.begin()
                 self._on_start()
             elif event[0] == "end":
+                if self.fast is not None:
+                    self.fast.end()
                 if self.partials is not None:
                     self.partials.end()
                 if gate is not None and not gate.finish():
@@ -479,6 +492,8 @@ class LiveListener:
                     self.early.pause(event[1], event[2], self.partials.teller() if self.partials is not None else None)
                 else:
                     self.early.resume()
+        if self.fast is not None:
+            self.fast.feed(self.vad.fresh())
 
     def start(self) -> None:
         if self._stream is None:

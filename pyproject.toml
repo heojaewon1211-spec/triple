@@ -35,7 +35,9 @@ dependencies = [
 mcp = ["mcp>=1.0"]
 dev = ["pytest>=8"]
 design = ["python-pptx>=1.0"]
-voice = ["faster-whisper>=1.0", "sounddevice>=0.4", "numpy>=1.24"]
+voice = ["faster-whisper>=1.0", "sounddevice>=0.4", "numpy>=1.24",
+         # triple/fastears.py; not needed, and only where there is a ready build of it
+         "sherpa-onnx>=1.12; platform_machine == 'AMD64' or platform_machine == 'x86_64'"]
 # voice_engine = "edge": Microsoft's natural neural voice (online, opt-in)
 edge = ["edge-tts>=6.1", "av>=11", "numpy>=1.24", "sounddevice>=0.4"]
 windows = ["uiautomation>=2.0; sys_platform == 'win32'", "pystray>=0.19; sys_platform == 'win32'",

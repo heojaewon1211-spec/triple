@@ -381,11 +381,16 @@ class VoiceLoop:
         self.overlay.set_state("working")
         self.overlay.status(opened)
 
-    def _ahead_words(self, text: str) -> None:
+    def on_quick_text(self, text: str) -> None:
+        """The same words from the faster ears (triple.fastears): they only open what has exactly that name."""
+        if self.ahead is not None:
+            self._ahead_words(text, quick=True)
+
+    def _ahead_words(self, text: str, quick: bool = False) -> None:
         request = wake(text)
         if request and self._said is not None and not (is_echo(text, self.recent_spoken()) or is_stop(text)
                 or is_stop(request) or self._turn_running or (self.conductor is not None and self.conductor.busy)):
-            self.ahead.words(request, called=True)
+            self.ahead.words(request, called=True, quick=quick)
 
     def did_early(self, done, after: float) -> None:
         self.latency.early("early", after)

@@ -108,6 +108,9 @@ class Config:
     # 1.5.6: what can be taken back (open, switch, scroll) is done while the user is still speaking, as soon as
     # its verb is heard: "크롬 들어가서 이메일에 들어간 후 ...".
     early_actions: bool = True
+    # 1.5.8: a small streaming model (about 133 MB, once) hears "크롬 들어가서" about a second sooner than Whisper. It
+    # only opens exactly known names; Whisper's words decide at the end of the sentence.
+    fast_ears: bool = True
     # A button whose exact name is on the screen is pressed the same way, after a short wait for "말고" or "마".
     # Never early: paying, deleting, sending, two buttons of one name.
     spoken_click: bool = True

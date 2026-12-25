@@ -200,7 +200,7 @@ jobs:
           $py = [Environment]::GetEnvironmentVariable("TRIPLE_PYTHON", "Machine")
           if ($py -ne "C:\Program Files\Triple\python\python.exe") { throw "TRIPLE_PYTHON is '$py'" }
           & $py -I -m triple --version; if ($LASTEXITCODE) { throw "python -m triple" }
-          & $py -I -c "import faster_whisper, sounddevice, mcp, tkinter, uiautomation, edge_tts, openpyxl, pptx, docx, webview, triple.app; print('extras ok')"; if ($LASTEXITCODE) { throw "extras" }
+          & $py -I -c "import faster_whisper, sherpa_onnx, sounddevice, mcp, tkinter, uiautomation, edge_tts, openpyxl, pptx, docx, webview, triple.app; print('extras ok')"; if ($LASTEXITCODE) { throw "extras" }
           & "C:\Program Files\Triple\bin\triple.cmd" --version; if ($LASTEXITCODE) { throw "bin\triple.cmd" }
           & "C:\Program Files\Triple\bin\triple.cmd" config --path; if ($LASTEXITCODE) { throw "triple config" }
           $env:TRIPLE_PYTHON = $py

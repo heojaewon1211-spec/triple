@@ -252,6 +252,18 @@ class Bridge:
             return [s for t, s in self._spoken if t >= cutoff]
 
     # hearing ----------------------------------------------------------------------------
+    def on_quick_text(self, text: str) -> None:
+        """The same words from the faster ears, sooner and less sure: they only open what has exactly that name."""
+        request = wake(text)
+        if request is None and self.talking:
+            request = text.strip()
+        if not request or self.ahead is None or self.busy or is_echo(text, self._recent()) or is_stop(request) \
+                or self.mode_path is None or read_mode(self.mode_path) not in ("drive", "background"):
+            return
+        if self._said is None:
+            self._said = self.ahead.begin()
+        self.ahead.words(request, quick=True)
+
     def on_partial_text(self, text: str) -> None:
         """The words so far: a registered site named after "트리플" opens at once (only opening). In a
         preview or guide it is only shown, as everything else is."""
@@ -638,6 +650,11 @@ def run(cfg) -> int:
                 return li
 
             bridge.listener = attach(bridge.on_start, bridge.on_utterance)
+        if bridge.ahead is not None:
+            from .fastears import make_fast_ears
+
+            bridge.listener.fast = make_fast_ears(cfg, bridge.on_quick_text,
+                                                  notify=lambda message: emit({"event": "note", "message": message}))
         from .live import make_wake_gate
 
         bridge.listener.gate = make_wake_gate(cfg, bridge.uncalled_counts_now, bridge._back,

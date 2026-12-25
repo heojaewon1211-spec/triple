@@ -114,6 +114,7 @@ class Sentence:
     """What belongs to one sentence: the next one never changes it."""
 
     text: str = ""
+    quick: str = ""  # from the faster ears (triple.fastears), which miss more: only for openings
     called: bool = False
     over: bool = False
     running: bool = False
@@ -193,13 +194,16 @@ class Ahead:
         if not self.in_the_way() and self._read_names():
             self.on_ready(self._clock() - now.begun)
 
-    def words(self, text: str, called: bool = False) -> None:
-        """The words so far (without "트리플")."""
+    def words(self, text: str, called: bool = False, quick: bool = False) -> None:
+        """The words so far (without "트리플"); `quick`: from the faster ears."""
         now = self.now
         with self._lock:
             if now.over or now.stopped:
                 return
-            now.text, now.called = text, called or now.called
+            if quick:
+                now.quick = text
+            else:
+                now.text, now.called = text, called or now.called
             if now.running:
                 return  # it looks at the newest words by itself
             now.running = True
@@ -210,13 +214,21 @@ class Ahead:
         try:
             while True:
                 with self._lock:
-                    text = now.text
+                    text, quick = now.text, now.quick
                     if now.over or now.stopped:
                         return
+                if self._open_quickly(quick, now):
+                    continue
                 said, seen = pieces(text), self._clock()
                 verbs = [d for d in now.done if d.piece is not None]
-                if len(verbs) > len(said) or any(not self._same(d, p) for d, p in zip(verbs, said)):
+                if any(not self._same(d, p) for d, p in zip(verbs, said)):
                     return  # heard differently now: the whole sentence decides
+                if len(verbs) > len(said):  # not that far yet: the faster ears were ahead of it
+                    with self._lock:
+                        if (now.text, now.quick) == (text, quick):
+                            now.running = False
+                            return
+                    continue
                 step = said[len(verbs)] if len(verbs) < len(said) else None
                 todo = self._what(step, now) if step is not None else self._only_named(text, now)
                 if todo is not None and self._must_wait(step, todo) and waited != (step.kind, step.what):
@@ -227,12 +239,27 @@ class Ahead:
                     continue
                 if todo is None or not self._do(todo, step, now):
                     with self._lock:
-                        if now.text == text:
+                        if (now.text, now.quick) == (text, quick):
                             now.running = False
                             return
         finally:
             with self._lock:
                 now.running = False
+
+    def _open_quickly(self, text: str, now: Sentence) -> bool:
+        """Open the next thing the faster ears heard: an exact name with a verb that cannot turn around any more."""
+        if not text or not self._cfg().early_actions or not self._acting() or forbids(text) or _TURNS.search(text) \
+                or _TURNS.search(now.text):
+            return False
+        said, verbs = pieces(text), [d for d in now.done if d.piece is not None]
+        if len(verbs) >= len(said) or any(not self._same(d, p) for d, p in zip(verbs, said)):
+            return False
+        step = said[len(verbs)]
+        if step.kind != "open" or not step.settled:
+            return False
+        todo = self._opens(step, step.what)
+        exact = {_squash(n) for n in (step.what, _TRAILS.sub("", step.what), _name(step.what, _KIND_WORDS))}
+        return todo is not None and todo["key"].split(":", 1)[1] in exact and self._do(todo, step, now)
 
     @staticmethod
     def _turned(step: Piece, text: str) -> bool:
