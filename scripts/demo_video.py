@@ -42,7 +42,7 @@ LINES = {"memo": "메모장 열고, 장보기 목록에 우유 두 개랑 달걀
          "calc": "계산기 열고, 아니야, 취소해 줘",
          "wiki": "위키백과 들어가서, 세종대왕이 어떤 분인지 찾아 줘",
          "instead": "아니, 세종대왕 말고 이순신 장군으로 다시 찾아 줘",
-         "press": "역사 보기 눌러 줘"}
+         "press": "그리고 여기서, 역사 보기 버튼 눌러 줘"}
 
 
 def at(what: str) -> None:
@@ -104,7 +104,7 @@ class Scripted:
             yield from self._find("세종대왕")
             for _ in range(12):
                 yield from self._do("scroll", x=760, y=520, direction="down", amount=2)
-                self.cut.wait(0.6)
+                self.cut.wait(1.2)
             yield from self._say("세종대왕 글을 찾았어요.")
         else:
             yield from self._say("네, 알겠어요.")
@@ -270,7 +270,7 @@ def film(tools, claude, page, app, window, leave) -> None:
         # Once before the camera runs, so that Whisper is loaded.
         js("$('#b-live').click(); 0")
         print("ready:", heard("microphone open", 240), flush=True)
-        time.sleep(20)
+        time.sleep(26)
         js("$('#b-end').click(); 0")
         time.sleep(2)
         from pynput.mouse import Button, Controller
