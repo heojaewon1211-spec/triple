@@ -37,6 +37,17 @@ def is_one_easy_thing(text: str) -> bool:
     return " " in text and len(text) <= 30 and bool(_ONE_THING.search(text)) and not _CAREFUL.search(text) and not _JOINED.search(text)
 
 
+# What takes more than pressing and filling in: programs with a canvas, code, files, texts to be made up.
+_HARDER = re.compile(r"피그마|캔바|포토샵|디자인|코드|코딩|프로그램 짜|vs\s?code|엑셀|워드|한글\s?(?:파일|문서)|파워포인트|\bppt\b|슬라이드|보고서|문서|"
+                     r"파일|폴더|표(?:를|에|로)|편지|글을|초안|요약|번역|분석|비교|계획|모두|전부|각각|마다", re.I)
+
+
+def is_a_screen_task(text: str) -> bool:
+    """A short task on the screen as it is: Sonnet did twelve such tasks as well as Opus did, and began a third sooner."""
+    text = text.strip()
+    return len(text) <= 120 and "\n" not in text and wants_the_screen(text) and not _HARDER.search(text) and not _CAREFUL.search(text)
+
+
 def wants_the_screen(text: str) -> bool:
     """Whether Claude would look first: then the picture goes along, and it can act at once."""
     return bool(_ON_THE_SCREEN.search(text))
@@ -255,6 +266,16 @@ class Hands:
             return Handoff(f"{text}\n(Triple did what it could and stopped before a step that needs the user's OK: "
                            f"{done}. Look at the screen and do only what is left; the card will ask.)")
         return done
+
+    def words(self) -> list[str] | None:
+        """Every name in the window in front, None when that is not known."""
+        found = self._reflex.direct.words_in_front()
+        return None if found is None else sorted(found)
+
+    def step(self, step: dict) -> str:
+        """One step of Claude's do_steps, as its own tool would do it, but nothing that needs the user's OK."""
+        self._overlay.asked = False
+        return re.sub(r"^1\. \w+: ", "", self._reflex.direct.do_steps([step]))
 
     def undo(self) -> str:
         """The last step done here, taken back when that can be done."""
