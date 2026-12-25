@@ -12,6 +12,7 @@ import re
 
 from .memory import looks_secret
 from .overlay import BaseOverlay
+from .safety import final_press
 
 # Tools that mean the same the next time: they name what they act on. A point on the screen does not.
 SAME_AGAIN = {"open_app": ("name",), "press_element": ("text",), "type_into": ("field", "text"), "type_text": ("text",),
@@ -66,6 +67,10 @@ def _name(tool: str) -> str:
     return tool.rsplit("__", 1)[-1]
 
 
+def pays_sends_or_deletes(steps: list[dict]) -> bool:
+    return any(s.get("tool") == "press_element" and final_press(str((s.get("given") or {}).get("text"))) for s in steps)
+
+
 def steps_to_keep(request: str, calls: list[tuple[str, dict, bool | None, str]]) -> list[dict]:
     """The steps of a task Claude just did that can be done again without it, [] when it is not that kind of task.
     `calls`: (tool, what it was given, whether it went well (None: not known), its answer)."""
@@ -94,6 +99,8 @@ def steps_to_keep(request: str, calls: list[tuple[str, dict, bool | None, str]])
                 continue
             if name == "press_element" and _TO_SAVE.search(str(what.get("text"))):
                 return []  # whether to save is asked each time
+            if name == "press_element" and final_press(str(what.get("text"))):
+                return []  # it pays, sends or deletes, whatever the words of the request were
             need = SAME_AGAIN.get(name)
             if need is None or any(not str(what.get(k, "")).strip() for k in need) or looks_secret(json.dumps(
                     what, ensure_ascii=False)):

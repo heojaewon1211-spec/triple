@@ -200,3 +200,28 @@ def test_a_changed_screen_goes_along_once(make, monkeypatch):  # noqa: F811
     a._heard({"event": "heard", "text": "그렇구나"})
     until_ended(a)
     assert a._hands.looks == looks and not a.sessions[0].pictures
+
+
+@pytest.mark.parametrize("button, kept", [("삭제", False), ("보내기", False), ("결제하기", False), ("Send", False), ("저장", True),
+                                          ("보낸 편지함", True)])
+@pytest.mark.parametrize("many", [False, True])
+def test_a_vague_request_never_teaches_a_final_press(button, kept, many):
+    from triple.hands import pays_sends_or_deletes, steps_to_keep
+
+    call = ("mcp__triple__press_element", {"text": button}, True, f"pressed {button} (Button)")
+    if many:
+        call = ("mcp__triple__do_steps", {"steps": [{"action": "press_element", "text": "파일"},
+                                                    {"action": "press_element", "text": button}]}, True, "1. press_element: pressed")
+    assert bool(steps_to_keep("그거 해줘", [call])) is kept
+    assert pays_sends_or_deletes([{"tool": "press_element", "given": {"text": button}}]) is not kept
+
+
+def test_what_was_written_down_before_is_not_kept_either(make):  # noqa: F811
+    import json as j
+
+    a = make()
+    steps = [{"action": "tool", "tool": "press_element", "given": {"text": "삭제"}}]
+    a._asked_path.write_text(j.dumps([{"said": "그거 해줘", "steps": steps}] * 3), encoding="utf-8")
+    assert a.often() == [{"said": "그거 해줘", "times": 3, "can": False}]
+    with pytest.raises(ValueError):
+        a.keep_often("그거 해줘")

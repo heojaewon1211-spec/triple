@@ -1102,6 +1102,7 @@ class App:
 
     def often(self) -> list[dict]:
         """What went to Claude again and again: said, how many times, and whether it can be done at once from now on."""
+        from .hands import pays_sends_or_deletes
         from .instant import _squash
         from .learn import Skills
 
@@ -1109,14 +1110,16 @@ class App:
         groups: dict[str, list] = {}
         for r in read_json(self._asked_path, []):
             groups.setdefault(_squash(r["said"]), []).append(r)
-        rows = [{"said": g[-1]["said"], "times": len(g), "can": bool(g[-1]["steps"])} for k, g in groups.items()
+        rows = [{"said": g[-1]["said"], "times": len(g), "can": bool(g[-1]["steps"]) and not pays_sends_or_deletes(g[-1]["steps"])} for k, g in groups.items()
                 if len(g) >= self._OFTEN and k not in known]
         return sorted(rows, key=lambda r: (not r["can"], -r["times"]))[:8]
 
     def keep_often(self, said: str) -> list[dict]:
         """바로 하게 하기: from now on these words are done without Claude, by the steps it took last."""
+        from .hands import pays_sends_or_deletes
+
         row = next((r for r in reversed(read_json(self._asked_path, [])) if r["said"] == said and r["steps"]), None)
-        if row is None:
+        if row is None or pays_sends_or_deletes(row["steps"]):  # (one written down before 1.7.0)
             raise ValueError("바로 할 수 있는 일이 아니에요.")
         with self._lock:
             before, self._keepable = self._keepable, (said, row["steps"])

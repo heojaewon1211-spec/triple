@@ -21,6 +21,9 @@
   a page (six of six).
 - **The screen goes along in a live talk** when it changed since Claude saw it last, so "이거 뭐야?" needs no look first. It is taken when you begin to
   speak, never in the private programs. 0.1 s slower, a little more of your plan; settings turn it off.
+- **Fixed: a vague request that ended in 삭제, 보내기 or 결제 could be learned.** 1.6.1 looked only at your words: "그거 해줘", twice, with Claude pressing
+  삭제 both times, was kept. Now the names of the buttons count too, for everything that is kept from what Claude did. What was kept before stays (배운 일
+  removes it) and still asks before such a press.
 - `press_through`: Claude too can go through a wizard to its end in one call.
 - Tried and left out: asking Claude before the last word is certain. In 20 sentences of two synthetic voices the words heard before the end
   were never the final ones, so every early question would have been for nothing.
