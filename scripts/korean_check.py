@@ -125,9 +125,19 @@ bad = [line for line in out.splitlines() if line.startswith("ROW") and ", false,
 print(out.count("ROW "), "checks of the window")
 assert r.returncode == 0 and "ROW " in out and not bad, (r.returncode, bad, r.stderr.decode("utf-8", "replace")[-800:])
 """
+# Last: it locks this PC's screen for good (the runner's; not run unless it is asked for by its name).
+LOCK = """
+import ctypes, time
+from triple.apps import screen_locked
+before = screen_locked()
+ctypes.windll.user32.LockWorkStation()
+time.sleep(4)
+print("before:", before, " after locking:", screen_locked())
+assert not before and screen_locked()
+"""
 PARTS = {"powershell": POWERSHELL, "schedule": SCHEDULE, "files": FILES, "claude": CLAUDE, "doctor": DOCTOR,
          "ears: Whisper": WHISPER, "ears: the quick one": FAST,
-         "ears: the quick one, no short names": FAST_COPY, "window": APP}
+         "ears: the quick one, no short names": FAST_COPY, "window": APP, "lock": LOCK}
 
 
 def voice(to: Path) -> None:
@@ -146,7 +156,7 @@ def main() -> int:
     args = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
     sys.path.insert(0, str(ROOT))
-    parts = {k: v for k, v in PARTS.items() if args.only in k}
+    parts = {k: v for k, v in PARTS.items() if args.only in k and (k != "lock" or args.only == "lock")}
     failed = 0
     for name, code in parts.items():
         home = Path(tempfile.mkdtemp()) / "홍길동 PC"
@@ -156,6 +166,8 @@ def main() -> int:
                             ("TMP", "AppData/Local/Temp")):
             (home / folder).mkdir(parents=True, exist_ok=True)
             env[var] = str(home / folder)
+        for folder in ("Desktop", "Documents", "Downloads"):  # as every user has them
+            (home / folder).mkdir(exist_ok=True)
         sound = home / "소리.pcm"
         try:
             if name.startswith("ears"):

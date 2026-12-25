@@ -177,6 +177,8 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install -e ".[mcp,voice,windows,edge]"
       - run: python scripts/korean_check.py
+      - name: A locked screen is seen
+        run: python scripts/korean_check.py --only lock
 
   build:
     runs-on: ubuntu-latest

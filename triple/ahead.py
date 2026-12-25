@@ -2,8 +2,8 @@
 
 "크롬 들어가서 이메일에 들어간 후 ..." opens Chrome when "들어가서" is heard and the mail when "들어간 후" is heard.
 The words so far are cut at their verbs into pieces, and the pieces are done in their order, each as soon as its verb
-is there. Only what can be taken back is done early: opening, switching, scrolling, and pressing a button whose
-exact name is on the screen. Never writing, sending, deleting or paying: those wait for the whole sentence.
+is there. Only what can be taken back is done early: opening, switching and scrolling; and a button whose exact name is
+on the screen is pressed once the user goes on to something else. Never writing, sending, deleting or paying: those wait for the whole sentence.
 When the whole sentence says something else, what was done is taken back.
 """
 
@@ -233,6 +233,8 @@ class Ahead:
                     continue
                 step = said[len(verbs)] if len(verbs) < len(said) else None
                 todo = self._what(step, now) if step is not None else self._only_named(text, now)
+                if todo is not None and todo["press"] and not self._followed(step, text):
+                    todo = None  # shown, not pressed: "아니 취소" may still come, and the end of the sentence is near
                 if todo is not None and self._must_wait(step, todo) and waited != (step.kind, step.what):
                     self._sleep(max(self._cfg().spoken_click_confirm_ms / 1000 - (self._clock() - seen), 0))
                     waited = (step.kind, step.what)
@@ -268,6 +270,13 @@ class Ahead:
         """Is it gone from the words, or followed by something that may turn it around?"""
         end = next((p.end for p in pieces(text) if (p.kind, p.what) == (step.kind, step.what)), None)
         return end is None or _TURNS.search(text[end:]) is not None
+
+    @staticmethod
+    def _followed(step: Piece, text: str) -> bool:
+        """Did the user go on to something else? A press cannot be taken back, so it does not come before that (1.5.8
+        pressed what was taken back in the same breath 7 times of 20)."""
+        rest = text[step.end:]
+        return len(re.sub(r"[^가-힣a-zA-Z0-9]", "", _bare(rest))) >= 2 and not _TURNS.search(rest)
 
     @staticmethod
     def _must_wait(step: Piece | None, todo: dict) -> bool:
@@ -391,11 +400,11 @@ class Ahead:
             pass
 
     # doing ---------------------------------------------------------------------------------------------
-    def _do(self, todo: dict, step: Piece | None, now: Sentence) -> bool:
+    def _do(self, todo: dict, step: Piece | None, now: Sentence, at_the_end: bool = False) -> bool:
         from .direct import STOPPED
 
         with self._hands:
-            if now.over:
+            if now.over and not at_the_end:
                 return False
             d = self.direct
             if not now.done:
@@ -478,12 +487,23 @@ class Ahead:
         found = self._opens(b, b.what) if b.kind == "open" else self._moves(b, b.what)
         return found is not None and found["key"] == done.key
 
+    def _press_last(self, now: Sentence, text: str) -> None:
+        """The button the sentence ends with: it was found while it was spoken, and nothing takes it back now."""
+        said, verbs = pieces(text), [d for d in now.done if d.piece is not None]
+        if now.stopped or len(verbs) != len(now.done) or len(said) != len(verbs) + 1 or _bare(text[said[-1].end:]) \
+                or any(not self._same(d, p) for d, p in zip(verbs, said)):
+            return
+        todo = self._what(said[-1], now)
+        if todo is not None and todo["press"]:
+            self._do(todo, said[-1], now, at_the_end=True)
+
     def finish(self, now: Sentence, text: str) -> Outcome:
         """The sentence is over and these are its words: what stands, what is taken back, what is left."""
         with self._lock:
             now.over = True
         with self._hands:  # what was being done is done by now
             pass
+        self._press_last(now, text)
         if now.stopped:
             return Outcome("", [d.label for d in now.done], [], [], stopped=True)
         if not now.done:

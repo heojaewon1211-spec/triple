@@ -5,6 +5,7 @@ import json
 import pytest
 from test_app import OPEN, Session, make, until_ended  # noqa: F401
 from test_claude_session import make_session, result
+from test_fast_paths import E, desk, reflex  # noqa: F401 - fixtures
 
 from triple.app import GO_ON
 from triple.claude_session import Retrying, TextDelta, ToolUse, TurnEnd, parse_events, trouble
@@ -171,3 +172,40 @@ def test_the_faster_ears_never_get_a_name_they_cannot_open(tmp_path):
     assert got == [str(tmp_path / "ears" / "tokens.txt")] and (tmp_path / "ears" / "tokens.txt").read_text(encoding="utf-8") == "가"
     with pytest.raises(OSError):
         openable([f], short=str, shared=tmp_path / "귀")
+
+
+# a locked screen ----------------------------------------------------------------------------------------------
+def test_nothing_is_started_on_a_locked_screen(tmp_path, monkeypatch):
+    import datetime as dt
+
+    from test_v158 import Hands
+
+    from triple.schedule import Schedules, run_scheduled, status
+
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    Hands.did, told, now = [], [], dt.datetime(2026, 12, 23, 15)
+    store = Schedules(tmp_path / "s.json")
+    sid = store.add("매일 15:00", "메일 보내줘", live=True, now=dt.datetime(2026, 12, 22, 9))
+    more = dict(store=store, notify=told.append, hands_factory=Hands, runner=lambda s: None, now=now)
+    assert run_scheduled(sid, locked_screen=lambda: True, **more) == "" and Hands.did == []
+    assert "잠겨" in told[0] and status(store.get(sid)) == "놓침: 2026-12-23 15:00 (화면 잠김)"
+    assert run_scheduled(sid, asked=True, locked_screen=lambda: True, **more) == "했어요."  # the user is there
+    assert not store.get(sid).get("missed")
+    assert run_scheduled(sid, locked_screen=lambda: False, **more) == "했어요." and len(Hands.did) == 2
+
+
+# a button taken back in the same breath --------------------------------------------------------------------------
+@pytest.mark.parametrize("said", ["로그인 눌러 줘, 아니 취소", "로그인 누르고, 아니다 취소해 줘", "로그인 눌러 줘, 아 잠깐 취소"])
+def test_a_button_is_not_pressed_before_the_user_goes_on(tmp_path, reflex, said):  # noqa: F811
+    from test_v156 import Talk
+
+    t = Talk(tmp_path, reflex(E("로그인"))[0])
+    early, late = t.say(said)
+    assert early == [] and late == []
+
+
+def test_it_is_pressed_when_the_user_goes_on(tmp_path, reflex):  # noqa: F811
+    from test_v156 import Talk
+
+    t = Talk(tmp_path, reflex(E("로그인"))[0])
+    assert t.say("로그인 누르고 기다려줘")[0] == ["누름 로그인"]
