@@ -48,7 +48,7 @@ def pretend(cfg, pressed: list):
 def main() -> int:
     import numpy as np
 
-    from triple.ahead import Ahead
+    from triple.ahead import _TURNS, Ahead
     from triple.config import Config
     from triple.hearing import hear_names, make_transcriber
     from triple.live import Partials, make_live_listener
@@ -78,20 +78,23 @@ def main() -> int:
             pressed: list = []
             ahead = Ahead(pretend(cfg, pressed), lambda: cfg)
             ahead.on_names = lambda found: hear_names(ears, found)
-            now, feeds, over, final = [None], [], threading.Event(), [""]
+            now, feeds, heard, ends = [None], [], {}, []  # heard: the words of each sentence, by its number
 
             def begin():
                 now[0] = ahead.begin()
 
-            def end(audio):
+            def end(audio, now, number):
                 got = li.early.text_for(audio) if li.early is not None else None
-                final[0] = got if got is not None else ears.transcribe(audio)
-                if now[0] is not None:
-                    ahead.finish(now[0], final[0])
-                over.set()
+                heard[number] = got if got is not None else ears.transcribe(audio)
+                if now is not None:
+                    ahead.finish(now, heard[number])
+
+            def ended(audio):
+                ends.append(threading.Thread(target=end, args=(audio, now[0], len(ends))))
+                ends[-1].start()
 
             stream = Bag(start=lambda: None, stop=lambda: None, close=lambda: None)
-            li = make_live_listener(cfg, ears.transcribe, begin, lambda a: threading.Thread(target=end, args=(a,)).start(),
+            li = make_live_listener(cfg, ears.transcribe, begin, ended,
                                     echo=lambda: False, stream_factory=lambda cb: feeds.append(cb) or stream)
             li.partials = Partials(ears.quick, ahead.words)
             li.start()
@@ -99,18 +102,26 @@ def main() -> int:
             for k in range(0, len(data) - 3199, 3200):
                 time.sleep(max(0.0, begun + (k + 3200) / 32000 - time.perf_counter()))
                 feeds[-1](data[k:k + 3200], 1600, None, None)
-            over.wait(10)
+            until = time.perf_counter() + 10
+            while not ends and time.perf_counter() < until:
+                time.sleep(0.05)
+            for t in ends:  # every sentence, not only the first: they are told apart below
+                t.join(20)
             li.stop()
+            said = [heard.get(i, "") for i in range(len(ends))]
             names = [n for n, _ in pressed]
             bad = [n for n in names if n not in wanted]
-            # "눌러 줘." and a pause: that sentence was over and rightly done; "아니 취소" came as the next one
-            after_a_pause = bool(bad) and not any(b.replace(" ", "") in final[0].replace(" ", "") for b in bad)
+            # "눌러 줘." and a pause: that sentence was over and rightly done; "아니 취소" came as the next one. Only when
+            # the ears really made two sentences of it, and the one with the button has nothing that takes it back.
+            with_it = [i for i, t in enumerate(said) if any(b.replace(" ", "") in t.replace(" ", "") for b in bad)]
+            after_a_pause = bool(bad) and bool(with_it) and with_it[0] < len(said) - 1 \
+                and not any(_TURNS.search(said[i]) for i in with_it[:1])
             later += len(bad) if after_a_pause else 0
             wrong += 0 if after_a_pause else len(bad)
             early += bool(names) and not bad
             soon += [t - begun for _, t in pressed[:1] if not bad]
             if bad:
-                odd.append(f"{'after a pause' if after_a_pause else 'WRONG'}: {text}: pressed {names}; heard at the end: {final[0]}")
+                odd.append(f"{'after a pause' if after_a_pause else 'WRONG'}: {text}: pressed {names}; heard: {" | ".join(said)}")
         right = sum(bool(w) for _, w, _ in clips)
         print(f"wait {wait} ms: pressed wrongly {wrong} times in {len(clips)} sentences, taken back too late after a pause {later} times; pressed while speaking in {early} of "
               f"{right} that want a button" + (f", {statistics.median(soon):.2f} s after the start" if soon else ""), flush=True)
