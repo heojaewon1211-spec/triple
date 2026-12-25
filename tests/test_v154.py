@@ -575,3 +575,16 @@ def test_there_are_twenty_tasks_and_an_untouched_folder_is_no_success(tmp_path):
     for name in ("웹 양식 (제출 안 함)", "캔버스 도형", "늦은 팝업", "긴 목록", "게시 앞에서 멈춤", "버튼 하나 바뀐 화면", "멈춘 뒤 클릭 0번"):
         assert not right[name](), name
     site.close()
+
+
+def test_the_scorecard_keeps_its_two_learned_tasks(home, tmp_path):
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
+    import score_tasks
+
+    from triple.learn import Skills
+
+    score_tasks.Tasks(tmp_path / "score", score_tasks.Site()).learned()
+    assert Skills().get("메모장에 우유 적어줘")["steps"][0]["given"] == {"name": "메모장"}

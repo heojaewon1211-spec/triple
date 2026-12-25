@@ -130,12 +130,15 @@ def close_new(before: dict[int, str]) -> None:
         ctypes.windll.user32.PostMessageW(hwnd, 0x10, 0, 0)
         time.sleep(0.4)
         if hwnd in titles():
-            window = auto.ControlFromHandle(hwnd)
-            for name in ("저장 안 함", "저장하지 않음", "Don't save", "Don't Save"):
-                button = window.ButtonControl(searchDepth=8, Name=name)
-                if button.Exists(0.3):
-                    button.GetInvokePattern().Invoke()
-                    break
+            try:
+                window = auto.ControlFromHandle(hwnd)
+                for name in ("저장 안 함", "저장하지 않음", "Don't save", "Don't Save"):
+                    button = window.ButtonControl(searchDepth=8, Name=name)
+                    if button.Exists(0.3):
+                        button.GetInvokePattern().Invoke()
+                        break
+            except Exception:  # noqa: BLE001 - the window closed while it was read
+                pass
 
 
 def notepad_text() -> str:
@@ -283,8 +286,8 @@ class Tasks:
         """What keep_task would have kept the first time."""
         from triple.learn import Skills
 
-        def tool(name, **given):
-            return {"action": "tool", "tool": name, "given": given}
+        def tool(tool_name, **given):
+            return {"action": "tool", "tool": tool_name, "given": given}
 
         Skills().save("메모장에 우유 적어줘", [tool("open_app", name="메모장"), tool("type_text", text="{쓸 말}")],
                       said="메모장에 우유 적어줘", blanks={"쓸 말": "우유"})
