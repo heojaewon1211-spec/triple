@@ -257,12 +257,14 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         last = steps[-1] if isinstance(steps, list) and steps and isinstance(steps[-1], dict) else {}
         expect = str(last.get("expect") or "").strip()
         new_then = bool(expect) and not direct._there(expect)  # there before: it would prove nothing
+        named = str(last.get("text" if last.get("action") == "press_element" else "field") or "").strip()
+        led_there = bool(named) and not direct._there(named)
         before = direct.words_in_front()
 
         def over(raw: str) -> bool:
             now = direct.words_in_front()
             lines = raw if raw.startswith("1. ") else f"1. press_element: {raw}"
-            return before is not None and now is not None and surely_done(lines, len(steps), now - before, new_then) \
+            return before is not None and now is not None and surely_done(lines, len(steps), now - before, new_then, led_there) \
                 and not direct.asks_to_save()
 
         return with_screen(action, over=over)

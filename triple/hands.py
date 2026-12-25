@@ -196,16 +196,17 @@ _TROUBLE = re.compile(r"오류|실패|경고|다시 시도|재시도|취소|확�
                       r"sign in|log in|can.?t|cannot|unable", re.I)
 
 
-def surely_done(raw: str, count: int, new: set[str], came_up: bool) -> bool:
+def surely_done(raw: str, count: int, new: set[str], came_up: bool, led_there: bool = False) -> bool:
     """May the turn end here, without Claude looking at the screen? `raw`: the answer of do_steps with `count` steps,
     `new`: the words in the window that were not there before, `came_up`: the last step's "expect" was not there before
-    and is now. A question or a complaint that came up is Claude's to read."""
+    and is now, `led_there`: what the last step names was not there before (so a click by its point before it was right).
+    A question or a complaint that came up is Claude's to read."""
     said = re.findall(r"^\d+\. (\w+): (.*)$", raw, re.M)
     if not said or len(said) != count or any(w in raw for w in ("were not done", "Error", "Instead:")) \
             or any(s.startswith((*_FAILED, "started")) for _, s in said):
         return False
     name, answer = said[-1]
-    if not came_up and (not answer.startswith(_SURE_BY_ITSELF.get(name, "\0")) or any(n in _BY_POINT for n, _ in said)):
+    if not came_up and (not answer.startswith(_SURE_BY_ITSELF.get(name, "\0")) or any(n in _BY_POINT for n, _ in said) and not led_there):
         return False
     return name in ("set_volume", "open_app", "open_folder") or not any(_TROUBLE.search(w) for w in new)
 

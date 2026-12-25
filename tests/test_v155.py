@@ -35,6 +35,12 @@ def test_when_a_task_is_surely_done(raw, count, new, came_up, over):
     assert surely_done(raw, count, new, came_up) is over
 
 
+def test_a_click_that_led_to_the_named_button_was_right():
+    raw = "1. click: OK\n2. press_element: pressed 격자 켜기 (Button)"
+    assert surely_done(raw, 2, set(), False, led_there=True) and not surely_done(raw, 2, set(), False)
+    assert not surely_done("1. press_element: pressed a (Button)\n2. click: OK", 2, set(), False, led_there=True)
+
+
 def test_the_last_words():
     assert last_words("x\n" + TOLD, " 눌렀어요. ") == "눌렀어요."
     assert last_words("x\n" + TOLD_STILL, "눌렀어요.") == "눌렀어요. " + STILL
