@@ -108,7 +108,38 @@ def without_claude(js, app, claude, h, window) -> None:
         js("$('#quote span').textContent"))
     js("setQuote(''); 0")
     again(js, app, claude, window)
+    at_once(js, app, claude, window)
     app.set_mode(False)
+
+
+def at_once(js, app, claude, window) -> None:
+    """1.5.4: a folder, another window and a search, without Claude."""
+    def front(*kinds):
+        name = ctypes.create_unicode_buffer(256)
+        user32.GetClassNameW(user32.GetForegroundWindow(), name, 256)
+        return name.value in kinds
+
+    browsers = ("Chrome_WidgetWin_1", "MozillaWindowClass")
+    for words, what, right in (
+            ("다운로드 폴더 열어줘", "a folder", lambda: front("CabinetWClass")),
+            ("메모장으로 바꿔줘", "another window", lambda: "otepad" in title(user32.GetForegroundWindow())),
+            ("유튜브에서 아이유 검색해줘", "a search", lambda: front(*browsers) and "Triple" != title(user32.GetForegroundWindow())),
+            ("메모장 열지 마", "a sentence that forbids goes to Claude", None)):
+        before, talk = claude.asked, len(js("$('#talk').innerText") or "")
+        window.expand()
+        time.sleep(0.5)
+        claude.go_on.set()  # the pretend Claude answers at once
+        t = time.perf_counter()
+        js(f"$('#text').value = '{words}'; $('#ask').requestSubmit(); 0")
+        until(lambda: app._running, 3)
+        done = until(lambda: app._running is None, 25)
+        ms = (time.perf_counter() - t) * 1000
+        said = (js("$('#talk').innerText") or "")[talk:]
+        if right is None:
+            row(what, done and claude.asked == before + 1, repr(said))
+        else:
+            row(f"{what}, without Claude", done and claude.asked == before and until(right, 5),
+                f"{ms:.0f} ms; {title(user32.GetForegroundWindow())}; {said!r}")
 
 
 def again(js, app, claude, window) -> None:
