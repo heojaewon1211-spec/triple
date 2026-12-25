@@ -121,7 +121,7 @@ def main() -> int:
             early += bool(names) and not bad
             soon += [t - begun for _, t in pressed[:1] if not bad]
             if bad:
-                odd.append(f"{'after a pause' if after_a_pause else 'WRONG'}: {text}: pressed {names}; heard: {" | ".join(said)}")
+                odd.append(f"{'after a pause' if after_a_pause else 'WRONG'}: {text}: pressed {names}; heard: {' | '.join(said)}")
         right = sum(bool(w) for _, w, _ in clips)
         print(f"wait {wait} ms: pressed wrongly {wrong} times in {len(clips)} sentences, taken back too late after a pause {later} times; pressed while speaking in {early} of "
               f"{right} that want a button" + (f", {statistics.median(soon):.2f} s after the start" if soon else ""), flush=True)

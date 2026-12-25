@@ -53,8 +53,11 @@ def kill(name: str) -> None:
 def wait_for(test, seconds: float = 10) -> bool:
     end = time.perf_counter() + seconds
     while time.perf_counter() < end:
-        if test():
-            return True
+        try:
+            if test():
+                return True
+        except Exception:  # noqa: BLE001 - a COMError while the window is changing: look again
+            pass
         time.sleep(0.02)
     return False
 
