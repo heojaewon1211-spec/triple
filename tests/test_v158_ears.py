@@ -49,7 +49,7 @@ def test_heard_wrongly_whispers_words_are_done(talk):
 def test_it_does_not_disturb_a_button_whisper_heard(talk):
     """The press waits a moment for "말고"; other words from the faster ears meanwhile do not stop it."""
     talk.b.ahead._sleep = lambda s: talk.b.on_quick_text("노그인 눌러 줘")
-    talk.b.on_partial_text("로그인 눌러줘")
+    talk.b.on_partial_text("로그인 누르고 기다려줘")
     assert talk.did == ["누름 로그인"]
 
 

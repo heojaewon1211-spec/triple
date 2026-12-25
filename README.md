@@ -301,6 +301,10 @@ clicking in PowerPoint. Open the result and look: words can run over their box.
 and tables, `edit_document` changes words (they keep their look, also in tables, headers and text boxes), fills cells, adds
 rows, tables and paragraphs. One card, a copy beside it, closed in Word, `.docx` only. Tracked changes and layout still need Word.
 
+**Hangul files, without clicking (1.6.0).** The same two tools read and change `.hwpx`: words, cells, one more row, paragraphs.
+No new tables and no new files (a new document is a `.docx`), and an old `.hwp` has to be saved as `.hwpx` in Hangul first. The
+result was checked with another program's reader, not yet in Hangul itself: open it and look.
+
 **Figma, Canva and other canvases.** What is drawn there has no names Windows could tell. So Triple tells Claude the
 program's keys (`t` for text, `r` for a rectangle ...), and for small things Claude zooms in and clicks in the enlarged
 picture (`in_zoom`), which is exact to a pixel also on a 4K monitor. Changing words, moving, duplicating and exporting

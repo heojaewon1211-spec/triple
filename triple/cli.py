@@ -600,7 +600,8 @@ def cmd_doctor(args) -> int:
             return "from environment"
         ant = shutil.which("ant")
         if ant:
-            out = subprocess.run([ant, "auth", "status"], capture_output=True, text=True, timeout=20).stdout
+            out = subprocess.run([ant, "auth", "status"], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                 timeout=20).stdout
             if "(active) *" in out:
                 return "signed in with `ant auth login`"
         return None
@@ -613,6 +614,19 @@ def cmd_doctor(args) -> int:
             raise RuntimeError("not found: install Claude Code, run `claude` once and sign in with your Claude plan")
         return path
 
+    def neural_voice():
+        from .speech import missing_for_edge
+
+        if missing := missing_for_edge():
+            raise RuntimeError(f"needs {', '.join(missing)}: pip install \"triple[edge]\"; until then the Windows voice speaks")
+        return None
+
+    try:
+        chosen = load_config(Path(args.config) if getattr(args, "config", None) else None).voice_engine
+    except Exception:  # noqa: BLE001 - what is wrong with the settings is said above
+        chosen = "windows"
+    if chosen == "edge":
+        check("neural voice", neural_voice)
     # Voice, the Claude app and the MCP server run on your Claude plan through Claude Code.
     check("Claude Code (voice, Claude app)", claude_code)
     # Only `triple run` and `triple daemon` use the Claude API: a missing key is a note, not a failure.

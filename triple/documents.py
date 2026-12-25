@@ -1,6 +1,6 @@
-"""Word files without clicking: read what is in them, change the words, fill tables, add paragraphs.
+"""Word and Hangul files without clicking: read what is in them, change the words, fill tables, add paragraphs.
 
-Only .docx files inside the user's own folders. One card asks before a file is changed, and a copy of the file as it
+Only .docx and .hwpx (triple.hangul) files inside the user's own folders. One card asks before a file is changed, and a copy of the file as it
 was stays beside it, so it can be taken back like a written sheet.
 """
 
@@ -32,8 +32,8 @@ def _docx():
 
 def _file(file: str, home: Path | None) -> Path:
     path = resolve(file, home)
-    if path.suffix.lower() != ".docx":
-        raise ValueError(f"{path.name}: only .docx files (save a .doc, .docm or .hwp as .docx first)")
+    if path.suffix.lower() not in (".docx", ".hwpx"):
+        raise ValueError(f"{path.name}: only .docx and .hwpx files (save a .doc or .docm as .docx, a .hwp as .hwpx first)")
     return path
 
 
@@ -58,15 +58,16 @@ def read(file: str, paragraphs: str = "", home: Path | None = None) -> str:
     path = _file(file, home)
     if not path.is_file():
         raise ValueError(f"no such file: {path}")
-    doc = _open(path)
+    hangul = path.suffix.lower() == ".hwpx"
+    doc = _hangul(path) if hangul else _open(path)
     m = re.fullmatch(r"\s*(\d+)\s*(?:-\s*(\d*)\s*)?", str(paragraphs)) if str(paragraphs).strip() else None
     if str(paragraphs).strip() and m is None:
         raise ValueError(f'paragraphs are like "12" or "12-40", not {paragraphs!r}')
     first = int(m.group(1)) if m else 1
     last = (int(m.group(2)) if m.group(2) else 10 ** 9 if m and "-" in str(paragraphs) else first) if m else 10 ** 9
-    texts, tables = _blocks(doc)
+    texts, tables = (doc.paragraphs, doc.tables) if hangul else _blocks(doc)
     out, size, p, t = [f"{path.name}: {len(texts)} paragraph(s), {len(tables)} table(s)"], 0, 0, 0
-    for block in doc.iter_inner_content():
+    for block in _hangul_lines(doc) if hangul else doc.iter_inner_content():
         if hasattr(block, "rows"):
             t += 1
             if not first <= p + 1 <= last + 1:
@@ -85,6 +86,26 @@ def read(file: str, paragraphs: str = "", home: Path | None = None) -> str:
             break
         out.append(line)
     return "\n".join(out)
+
+
+def _hangul(path: Path):
+    from .hangul import Hangul
+
+    return Hangul(path)
+
+
+def _hangul_lines(doc):
+    """Its paragraphs and tables as `read` writes those of a Word file; a table comes after the paragraph it stands in."""
+    from types import SimpleNamespace as Bag
+
+    from . import hangul as h
+
+    for p in doc.paragraphs:
+        style = doc.style_of(p)
+        yield Bag(text=h.text(p), style=Bag(name="Normal" if style in ("", "바탕글", "본문") else style))
+        for table in h._tables(p):
+            yield Bag(rows=[Bag(cells=[Bag(text=h.cell_text(c)) for c in row.findall(h.P + "tc")])
+                            for row in table.findall(h.P + "tr")])
 
 
 @dataclass
@@ -119,6 +140,8 @@ def plan(file: str, changes: list, home: Path | None = None) -> Job:
             raise ValueError(f'{kind} takes rows like ["이름", "금액"]: {c!r}')
         if kind == "cell" and not (isinstance(c["cell"], list) and len(c["cell"]) == 2):
             raise ValueError(f"cell is [row, column]: {c!r}")
+    if path.suffix.lower() == ".hwpx" and not path.exists():
+        raise ValueError(f"{path.name} is not there: a new document is made as .docx (Hangul opens it too)")
     gone = sum(_kind(c) == "delete" for c in changes)
     said = ", ".join(x for x in (f"{len(changes) - gone}곳 수정" if len(changes) > gone else "", f"문단 {gone}개 지우기" if gone else "") if x)
     return Job(path, changes, f"{path.name}{'' if path.exists() else ' (새 파일)'}\n{said}: 저장할까요?")
@@ -272,20 +295,22 @@ def _apply(doc, change: dict, paragraphs: list, tables: list, last: dict) -> int
 def write(job: Job) -> str:
     path = job.path
     if in_office(path):
-        raise ValueError(f"{path.name} is open in Word: ask the user to save and close it there, then call this again")
-    there = path.exists()
-    doc = _open(path) if there else _docx().Document()
-    paragraphs, tables = _blocks(doc)  # the numbers stay those of `read` whatever is added or deleted on the way
+        raise ValueError(f"{path.name} is open in {'Hangul' if path.suffix.lower() == '.hwpx' else 'Word'}: ask the user to save and close it there, then call this again")
+    there, hangul = path.exists(), path.suffix.lower() == ".hwpx"
+    doc = _hangul(path) if hangul else _open(path) if there else _docx().Document()
+    if hangul and doc.signed:
+        raise ValueError(f"{path.name} has a digital signature, which a change would break; nothing was changed")
+    paragraphs, tables = ([], []) if hangul else _blocks(doc)  # the numbers stay those of `read` whatever is added or deleted on the way
     done, last = 0, {}
     for i, change in enumerate(job.changes, 1):
         try:
-            done += _apply(doc, change, paragraphs, tables, last)
+            done += doc.apply(change, _kind(change)) if hangul else _apply(doc, change, paragraphs, tables, last)
         except (ValueError, TypeError, KeyError) as exc:
             raise ValueError(f"change {i}: {exc}; nothing was saved") from None
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"~{path.stem}.triple{path.suffix}")
     try:
-        doc.save(str(tmp))
+        doc.save(tmp if hangul else str(tmp))
         kept = _copy_beside(path) if there else None
         try:
             tmp.replace(path)  # whole or not at all

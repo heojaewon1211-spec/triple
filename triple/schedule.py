@@ -17,6 +17,7 @@ import threading
 import time
 from pathlib import Path
 
+from .apps import screen_locked
 from .config import default_config_path
 from .filelock import locked, read_json, write_json
 from .memory import looks_secret
@@ -365,8 +366,10 @@ def unregister_script(sid: int) -> str:
 
 
 def run_powershell(script: str) -> subprocess.CompletedProcess:
+    # UTF-8 both ways, whatever the console's own letters are (cp949 on a Korean Windows, cp437 on others)
+    script = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " + script
     return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-                          capture_output=True, text=True, timeout=60,
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
@@ -562,11 +565,11 @@ _ONLY_TELL = re.compile(r"^(?:나한테|저한테|나에게)?\s*(?:알려|말해
 def run_scheduled(sid: int, store: Schedules | None = None, session_factory=_claude_session, notify=tell,
                   home: Path | None = None, limit_s: float = RUN_LIMIT_S, runner=run_powershell,
                   now: dt.datetime | None = None, what: str = "", hands_factory=None,
-                  asked: bool = False) -> str | None:
+                  asked: bool = False, locked_screen=screen_locked) -> str | None:
     """`triple scheduled <id>`: run one schedule now; its result goes to the history and a notification.
     A one-time schedule is removed when it worked, and stays in the list with the reason when it did not.
     `asked`: the user pressed 지금 하기, so it does not matter how late it is."""
-    from .claude_session import TextDelta, TurnEnd, billing_risks
+    from .claude_session import TextDelta, TurnEnd, billing_risks, trouble
     from .memory import Memory
 
     store = store or Schedules()
@@ -602,6 +605,12 @@ def run_scheduled(sid: int, store: Schedules | None = None, session_factory=_cla
         store.update(sid, made, missed=late.strftime("%Y-%m-%d %H:%M"))
         notify(f"{late.month}월 {late.day}일 {late:%H:%M}에 하기로 한 '{item['task'][:60]}'은(는) 그때 PC가 꺼져 있어서 하지 않았어요. "
                "지금 하려면 Triple의 예약에서 '지금 하기'를 눌러 주세요.")
+        return ""
+    if item.get("live") and not asked and not _tells_the_user(item["task"]) and locked_screen():
+        if not what:
+            store.update(sid, made, missed=now.strftime("%Y-%m-%d %H:%M") + " (화면 잠김)")
+        notify(f"화면이 잠겨 있어서 '{item['task'][:60]}'을(를) 하지 못했어요."
+               + ("" if what else " 지금 하려면 Triple의 예약에서 '지금 하기'를 눌러 주세요."))
         return ""
     if item.get("missed"):
         store.update(sid, made, missed="")
@@ -665,7 +674,7 @@ def run_scheduled(sid: int, store: Schedules | None = None, session_factory=_cla
             if isinstance(event, TextDelta):
                 parts.append(event.text)
             elif isinstance(event, TurnEnd) and not event.ok:
-                failed = event.text or "Claude Code stopped"
+                failed = trouble(event)[1]
     except Exception as exc:  # noqa: BLE001 - say what went wrong instead of failing silently
         failed = str(exc) or type(exc).__name__
     finally:

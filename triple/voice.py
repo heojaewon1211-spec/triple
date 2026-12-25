@@ -12,7 +12,7 @@ import time
 from collections import deque
 from typing import Callable
 
-from .claude_session import TextDelta, ToolUse, TurnEnd
+from .claude_session import TextDelta, ToolUse, TurnEnd, trouble
 from .hearing import is_stop
 from .instant import Early
 from .live import is_echo, wake
@@ -284,7 +284,8 @@ class VoiceLoop:
                     self.overlay.set_state("stopped")
                     self.overlay.status("멈췄어요")
                 else:
-                    self._fail(event.text)
+                    kind, said = trouble(event)
+                    self._fail(event.text, said if kind else None)
                 return
 
     def _say(self, sentence: str) -> None:
@@ -384,7 +385,9 @@ class VoiceLoop:
     def on_quick_text(self, text: str) -> None:
         """The same words from the faster ears (triple.fastears): they only open what has exactly that name."""
         if self.ahead is not None:
-            self._ahead_words(text, quick=True)
+            from .misheard import put_right
+
+            self._ahead_words(put_right(text), quick=True)
 
     def _ahead_words(self, text: str, quick: bool = False) -> None:
         request = wake(text)
@@ -492,9 +495,7 @@ class VoiceLoop:
     def _fail(self, detail: str, message: str | None = None) -> None:
         self.overlay.set_state("error")
         if message is None:
-            needs_login = "login" in detail.lower() or "api key" in detail.lower()
-            message = ("Claude Code 로그인이 필요해요. 터미널에서 claude 를 실행해 로그인해 주세요." if needs_login
-                       else "문제가 생겼어요. 화면 아래 메시지를 확인해 주세요.")
+            message = "문제가 생겼어요. 화면 아래 메시지를 확인해 주세요."
         self.overlay.status(f"{message} ({detail[:80]})")
         with self._spoken_lock:  # so the mic hearing it back is not taken for a request
             self._spoken.append((self._clock(), message))

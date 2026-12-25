@@ -272,6 +272,7 @@ class Transcriber:
         self.window_s = window_s
         self.model_name, self.language = model, language
         self.prompt = prompt  # Triple's words, so Whisper writes "트리플" and app names right more often
+        self.put_right: Callable[[str], str] = lambda text: text  # what the user corrected before
         self.names: list[str] = []  # what can be pressed on the screen now (set at the start of a sentence)
         self._factory, self._to_audio, self._cpu_factory = factory, to_audio, cpu_factory
         self._on_cpu = False
@@ -320,7 +321,7 @@ class Transcriber:
         plain = text.replace(" ", "").lower()
         if any(h.replace(" ", "").lower() in plain for h in HALLUCINATIONS) and len(plain) < 40:
             return ""
-        return _PRESS.sub("눌러", _ASKED.sub("줘", text))
+        return self.put_right(_PRESS.sub("눌러", _ASKED.sub("줘", text)))
 
     def _run(self, audio: bytes) -> list:
         # beam 1 and no timestamps or carried-over context: one short utterance, as fast as possible.
@@ -386,14 +387,20 @@ def voice_prompt(cfg) -> str | None:
     """Whisper's initial prompt: an example call and the names Triple knows, your [shortcuts] included."""
     if not getattr(cfg, "voice_hint", True) or not str(cfg.voice_language).lower().startswith("ko"):
         return None
-    names = list(dict.fromkeys([*getattr(cfg, "shortcuts", {}), *learned_words(), *_VOCABULARY]))
+    from .misheard import meant_words
+
+    names = list(dict.fromkeys([*getattr(cfg, "shortcuts", {}), *meant_words(), *learned_words(), *_VOCABULARY]))
     return "트리플, 메모장 열어줘. " + ", ".join(names) + "."
 
 
 def make_transcriber(cfg) -> "Transcriber":
     """The Transcriber as configured: model, language and Triple's words."""
-    return Transcriber(cfg.voice_model, cfg.voice_language, prompt=voice_prompt(cfg),
+    from .misheard import put_right
+
+    made = Transcriber(cfg.voice_model, cfg.voice_language, prompt=voice_prompt(cfg),
                        window_s=cfg.voice_window_s)
+    made.put_right = put_right
+    return made
 
 
 _MODEL_MB = {"tiny": 75, "base": 145, "small": 460, "medium": 1500, "large-v3": 3100, "turbo": 1600}

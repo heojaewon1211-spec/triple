@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.6.0
+
+- **A Korean user name.** With Korean letters in the user folder the faster ears ended the whole listening process: they get names
+  they can open now. PowerShell, schedules, Claude Code, Word files, Whisper and the window are tried on Windows under a user
+  "홍길동 PC" with every change.
+- **When Claude stops**: Triple says what it was (login, limit, overload, no internet, Claude Code closed) and what to do, and offers
+  이어서 하기. Only when Claude Code closed before anything was done does it try once more by itself.
+- **A button is not pressed before you go on.** 1.5.8 pressed it as soon as its verb was heard, also when "아니 취소" came in the same
+  breath, and a press cannot be taken back. Now it gets its frame at once and is pressed when you say something else, or when
+  the sentence is over. After a longer pause ("눌러 줘." … "아니 취소") the first sentence is over and the button is pressed. In 32 sentences of two synthetic voices, 20 of them
+  taken back: pressed wrongly 6 times instead of 12, all 6 after such a pause.
+- **Words it hears wrongly**: 잘못 들었어요 under what you said; put it right once and it is heard right the next time (settings, 듣기).
+- **A test of your microphone** (settings, 듣기): read twenty sentences, see how many letters were wrong and how long it took. Nothing
+  you read is done.
+- **A locked screen**: a schedule that acts is not started, you are told, and 지금 하기 does it later.
+- **Hangul files without clicking** (.hwpx): read, change words and cells, add a row or a paragraph. Not yet opened in Hangul itself.
+- `triple doctor` says when parts of the neural voice are missing.
+- What Triple notes for Claude is kept apart from your words everywhere, also in the Claude app's panel.
+- Warnings about old parts of the build are gone.
+
 ## 1.5.8
 
 Measured on Windows PCs of GitHub with Microsoft's synthetic voices, not yet with a real microphone:

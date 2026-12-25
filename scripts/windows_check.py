@@ -699,11 +699,15 @@ def check_ahead(shots: Path) -> None:
                                  page.resolve().as_uri()])
         time.sleep(6)
         bring_to_front("Chrome_WidgetWin_1")
-        now, did = say("설정", "설정 눌러")
-        out = ahead.finish(now, "설정 눌러줘")
+        now, did = say("설정", "설정 눌러줘", wait=1.5)
+        ahead.finish(now, "설정 눌러줘 아니 취소")
+        time.sleep(0.5)
+        report("ahead: a button taken back in the same breath is not pressed", not did and "[설정]" not in browser_title(), f"{did}")
+        now, did = say("설정", "설정 누르고", "설정 누르고 기다려줘")
+        out = ahead.finish(now, "설정 누르고 기다려줘")
         time.sleep(0.5)
         report("ahead: a spoken button is pressed before the sentence ends",
-               len(did) == 1 and browser_title().count("[설정]") == 1 and not out.rest,
+               len(did) == 1 and browser_title().count("[설정]") == 1 and out.rest.startswith("기다려"),
                f"{did}, names read after {ready}, {browser_title()[:60]!r}, rest {out.rest!r}")
         now, did = say("보내기 버튼", "보내기 버튼 눌러", wait=2.5)
         ahead.finish(now, "보내기 버튼 누르지 마")

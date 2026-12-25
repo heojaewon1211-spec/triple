@@ -125,7 +125,7 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         "window in front as text (quicker to read than a picture), then press_number or press_element, several in "
         "one do_steps: a step waits by itself until the button it names appears. For many files use list_files and "
         "move_files, for spreadsheets read_sheet and write_sheet, "
-        "for PowerPoint files read_slides and edit_slides, for Word files read_document and edit_document, rather than clicking. In design programs (Figma, Canva) use "
+        "for PowerPoint files read_slides and edit_slides, for Word and Hangul (.hwpx) files read_document and edit_document, rather than clicking. In design programs (Figma, Canva) use "
         "their keys, and zoom then click with in_zoom=true for small things. open_code shows a code file at a line. "
         "Take a screenshot when names are not enough. All coordinates are pixels in the latest screenshot (origin top-left). "
         "Use zoom to read small text. In live mode click, press_key, scroll and drag return the "
@@ -617,19 +617,19 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
 
     @server.tool()
     def read_document(file: str, paragraphs: str = "") -> str:
-        """Read a Word file (.docx) without opening it: every paragraph with its number and style, and the tables.
+        """Read a Word or Hangul file (.docx, .hwpx) without opening it: every paragraph with its number and style, and the tables.
         paragraphs: "12" or "12-40" (all when empty)."""
         return direct.read_document(file, paragraphs)
 
     @server.tool()
     def edit_document(file: str, changes: list[dict]) -> str:
-        """Change a Word file (.docx) in one go, or make a new one. Each change is one of:
+        """Change a Word or Hangul file (.docx, .hwpx) in one go, or make a new .docx. Each change is one of:
         {"replace": "12월 24일", "with": "12월 25일"} (everywhere, same look), {"paragraph": 3, "text": ".."},
         {"add": "..", "style": "title"|"h1"|"h2"|"bullet"|"number"|"normal", "after": 3} (at the end without "after"),
         {"table": 1, "cell": [2, 3], "text": ".."}, {"table": 1, "row": ["..", ".."]} (one more row),
         {"new_table": [["이름", "금액"], ["김", "3000"]], "after": 3}, {"delete": 5}. The numbers are those of read_document
         and stay the same within one call. Asks the user once; a copy of the file as it was is kept. The file must not be
-        open in Word."""
+        open in Word or Hangul. In a .hwpx no new_table. An old .hwp: ask the user to save it as .hwpx first."""
         return direct.edit_document(file, changes)
 
     @server.tool()

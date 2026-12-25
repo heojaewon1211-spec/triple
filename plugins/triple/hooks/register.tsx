@@ -6,7 +6,7 @@ import type { Child, EngineInterface, Register } from 'claude-code'
 
 import type { Entry } from '../types'
 
-const VERSION = '1.5.8' // this plugin's own (tests/test_versions.py keeps it equal to plugin.json and Triple)
+const VERSION = '1.6.0' // this plugin's own (tests/test_versions.py keeps it equal to plugin.json and Triple)
 const RELEASES = 'https://github.com/heojaewon1211-spec/triple/releases/latest'
 const PANE = 'triple'
 const VOICE = 'triple-voice' // the voice popup: one request, then it closes
@@ -278,13 +278,14 @@ async function onBridge($: $T, line: string) {
   } else if (ev.event === 'heard' && typeof ev.text === 'string') {
     // Heard at once, before Claude's first words: the same short "네." as `triple voice`.
     if (await read($, speak)) await send($, 'say 네.')
-    await addHistory($, { kind: 'heard', text: ev.text })
+    const said = typeof ev.said === 'string' ? ev.said : ev.text // without what Triple adds for Claude
+    await addHistory($, { kind: 'heard', text: said })
     if (await read($, popup)) {
-      await update($, heard, () => ev.text)
+      await update($, heard, () => said)
       closePopupSoon($)
     }
     await update($, state, () => 'thinking')
-    // The user's own spoken words. While Claude works, they join the running turn at its next step.
+    // The user's own spoken words, with what Triple did already. While Claude works, they join the running turn at its next step.
     void $.prompt.submit({ text: ev.text, asUser: true, wait: false })
   } else if (ev.event === 'opened' && typeof ev.name === 'string') {
     // A named site opened while the sentence was still being spoken (a preview only shows it).

@@ -236,6 +236,37 @@ def bring_forward(hwnd: int) -> bool:
     return front_window() == hwnd
 
 
+def screen_locked() -> bool:
+    """Is the screen locked (or does Windows ask for a password over everything)? Clicks and keys reach nothing then."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    try:
+        info, size = ctypes.c_void_p(), wintypes.DWORD()
+        wts = ctypes.WinDLL("wtsapi32")
+        wts.WTSQuerySessionInformationW.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.c_int,
+                                                    ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.DWORD)]
+        wts.WTSFreeMemory.argtypes = [ctypes.c_void_p]
+        # WTSSessionInfoEx of this session: a level, then (at 8) its number, its state and its flags; flags 0: locked
+        if wts.WTSQuerySessionInformationW(None, 0xFFFFFFFF, 25, ctypes.byref(info), ctypes.byref(size)):
+            try:
+                if size.value >= 20 and ctypes.c_int32.from_address(info.value + 16).value == 0:
+                    return True
+            finally:
+                wts.WTSFreeMemory(info)
+        user32 = ctypes.WinDLL("user32")
+        user32.OpenInputDesktop.restype = wintypes.HANDLE
+        user32.CloseDesktop.argtypes = [wintypes.HANDLE]
+        desktop = user32.OpenInputDesktop(0, False, 0x0100)
+        if desktop:
+            user32.CloseDesktop(desktop)
+        return not desktop
+    except (OSError, AttributeError, ValueError):
+        return False
+
+
 def close_window(hwnd: int) -> bool:
     """Ask a window to close, as its × does (it may still ask the user something)."""
     import ctypes
