@@ -1915,6 +1915,13 @@ class DirectTools:
         """
         self._wait_for_user(rt)
         self._look_for_stop(rt)
+        if self.claudes and self._mode_file is not None:
+            from .runtime import hands_held
+
+            while not (rt.guard.stopped or rt.guard.stop_count != started) and hands_held(self._mode_file):
+                rt.overlay.status("듣고 있어요")
+                time.sleep(0.05)
+                self._look_for_stop(rt)
         if rt.guard.stopped or rt.guard.stop_count != started:
             self._stop_seen(rt)
             rt.overlay.set_state("stopped")

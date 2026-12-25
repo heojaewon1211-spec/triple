@@ -263,6 +263,9 @@ def cmd_voice(args) -> int:
     from .instant import make_open_runner
 
     loop.preopen = make_open_runner(direct)
+    from .ahead import Ahead
+
+    loop.ahead = Ahead(loop.instant, lambda: cfg, on_done=loop.did_early)
     if cfg.voice_attach_screen:
         import io
 

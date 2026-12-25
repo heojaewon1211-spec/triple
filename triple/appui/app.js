@@ -228,7 +228,7 @@ const LIVE = { starting: '마이크를 준비하고 있어요', ready: '말해 �
 function paintLive () {
   $('#live').hidden = !live.on
   if (!live.on) { delete document.body.dataset.live; return }
-  const s = live.acting ? 'working' : live.muted ? 'muted' : live.state === 'listening' ? 'hearing' : live.speaking ? 'speaking'
+  const s = live.muted ? 'muted' : live.state === 'listening' ? 'hearing' : live.acting ? 'working' : live.speaking ? 'speaking'
     : live.state === 'starting' ? 'starting' : busy || live.state === 'transcribing' ? 'thinking' : 'ready'
   if (document.body.dataset.live !== s) { document.body.dataset.live = s; $('#live-state').textContent = LIVE[s] }
   const go = $('#b-mute'); go.title = live.muted ? '마이크 켜기' : '마이크 끄기'; go.setAttribute('aria-label', go.title)
@@ -271,6 +271,7 @@ const on = {
   },
   live (e) { live.on = e.on; paintLive() },
   words (e) { $('#live-said').textContent = e.text },
+  early (e) { $('#live-answer').textContent = e.text },
   level (e) { $('#orb').style.setProperty('--loud', live.muted ? 0 : e.value) },
   speaking (e) { live.speaking = e.on; paintLive() },
   acting () { live.acting = true; paintLive() },

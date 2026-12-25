@@ -103,6 +103,19 @@ def read_monitor(path: str | Path | None = None) -> int | None:
     return n if isinstance(n, int) and n > 0 else None
 
 
+HOLD_S = 6.0  # a hold nobody ends is over by then
+
+
+def hold_hands(on: bool, path: str | Path | None = None) -> None:
+    """The user speaks while Claude acts: no next step begins until it is clear what they want."""
+    _change(path, hold_until=time.time() + HOLD_S if on else 0)
+
+
+def hands_held(path: str | Path | None = None) -> bool:
+    until = _load(path).get("hold_until")
+    return isinstance(until, (int, float)) and 0 < until - time.time() <= HOLD_S
+
+
 def cut_claude(path: str | Path | None = None) -> None:
     """Only the tools Claude is using now stop: its turn is over, the user's request may go on in other words."""
     _change(path, cut_at=time.time())

@@ -103,6 +103,13 @@ class Config:
     live_partial_ms: int = 800
     # The same on a GPU (NVIDIA), which can afford it more often; 0 keeps live_partial_ms.
     live_partial_gpu_ms: int = 450
+    # 1.5.6: what can be taken back (open, switch, scroll) is done while the user is still speaking, as soon as
+    # its verb is heard: "크롬 들어가서 이메일에 들어간 후 ...".
+    early_actions: bool = True
+    # A button whose exact name is on the screen is pressed the same way, after a short wait for "말고" or "마".
+    # Never early: paying, deleting, sending, two buttons of one name.
+    spoken_click: bool = True
+    spoken_click_confirm_ms: int = 300
     # The Claude model the voice conversation runs on (a Claude Code alias): fast first.
     voice_claude_model: str = "haiku"
     # Talk while it works: a fast talker (voice_claude_model, no tools) answers at once while a worker
@@ -187,6 +194,8 @@ def validate(cfg: Config) -> None:
         raise ValueError(f'voice_engine must be "windows" or "edge", got {cfg.voice_engine!r}')
     if cfg.effort not in _VALID_EFFORT:
         raise ValueError(f"effort must be one of {sorted(_VALID_EFFORT)}, got {cfg.effort!r}")
+    if not 0 <= cfg.spoken_click_confirm_ms <= 3000:
+        raise ValueError("spoken_click_confirm_ms must be between 0 and 3000")
     if cfg.max_steps < 1:
         raise ValueError("max_steps must be >= 1")
     if not 0 <= cfg.confirm_seconds <= 60:
