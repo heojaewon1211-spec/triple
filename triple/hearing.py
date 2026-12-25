@@ -246,6 +246,7 @@ class Transcriber:
         self.prompt = prompt  # Triple's words, so Whisper writes "트리플" and app names right more often
         self._factory, self._to_audio, self._cpu_factory = factory, to_audio, cpu_factory
         self._on_cpu = False
+        self._window = 30.0
         self._model = None
         self._lock = threading.Lock()
         self._busy = threading.Lock()  # one transcription at a time: the early guess and the final one
@@ -262,9 +263,11 @@ class Transcriber:
             return "cpu"
         return str(getattr(getattr(self._model, "model", None), "device", "cpu"))
 
-    def transcribe(self, audio: bytes) -> str:
+    def transcribe(self, audio: bytes, window_s: float = 30.0) -> str:
+        """Whisper pads whatever it hears to 30 s and works on all of it; with a shorter window it is done sooner."""
         self.load()
         with self._busy:
+            self._window = max(window_s, len(audio) / 32000 + 1.0)
             return self._transcribe(audio)
 
     def _transcribe(self, audio: bytes) -> str:
@@ -285,10 +288,23 @@ class Transcriber:
     def _run(self, audio: bytes) -> list:
         # beam 1 and no timestamps or carried-over context: one short utterance, as fast as possible.
         # Whisper's own VAD stays on: it turns coughs, typing and music into nothing, not invented words.
+        self._shorten()
         segments, _info = self._model.transcribe(self._to_audio(audio), language=self.language, beam_size=1,
                                                  vad_filter=True, without_timestamps=True,
                                                  condition_on_previous_text=False, initial_prompt=self.prompt)
         return list(segments)
+
+    def _shorten(self) -> None:
+        model, encode = self._model, getattr(self._model, "encode", None)
+        if encode is None or getattr(encode, "_shortened", False):
+            return
+
+        def shorter(features):
+            frames = int(self._window * 100)  # 10 ms each; the rest is only padding
+            return encode(features[..., :frames] if frames < features.shape[-1] else features)
+
+        shorter._shortened = True
+        model.encode = shorter
 
     @staticmethod
     def _real(seg) -> bool:

@@ -160,6 +160,10 @@ jobs:
       - run: python -m pip install -e ".[voice,edge]"
       - name: Synthesize and decode a Korean sentence
         run: python -c "from triple.speech import _edge_synth, decode_mp3, EDGE_VOICE; pcm, rate = decode_mp3(_edge_synth('안녕하세요. 트리플입니다.', EDGE_VOICE, '+0%')); seconds = len(pcm) / 2 / rate; print(f'{seconds:.2f}s at {rate} Hz'); assert seconds > 0.8"
+      - name: How fast and how right the ears are
+        run: python scripts/ears_check.py
+        env:
+          PYTHONIOENCODING: utf-8
 
   build:
     runs-on: ubuntu-latest
