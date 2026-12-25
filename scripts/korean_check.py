@@ -42,7 +42,7 @@ from docx import Document
 f = Path.home() / "Documents" / "보고서 최종.docx"
 f.parent.mkdir(exist_ok=True)
 d = Document(); d.add_paragraph("12월 24일 회의"); d.save(f)
-print(documents.write(documents.plan(str(f), [{"find": "24일", "replace": "25일"}])))
+print(documents.write(documents.plan(str(f), [{"replace": "24일", "with": "25일"}])))
 assert "12월 25일 회의" in documents.read(str(f))
 t = Path.home() / "Documents" / "명단.csv"
 t.write_bytes("이름,나이\\r\\n홍길동,30\\r\\n".encode("cp949"))
