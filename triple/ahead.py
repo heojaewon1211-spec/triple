@@ -364,7 +364,7 @@ class Ahead:
             self.step_aside()
         self._settle(now)
         named = [e for e in self._read_names() if _squash(e.name) == want]
-        fitting = [e for e in named if e.kind in d._PRESSABLE]
+        fitting = d._really_one([e for e in named if e.kind in d._PRESSABLE])
         if want not in now.shown and (fitting or named):
             now.shown.add(want)
             for e in (fitting or named)[:6]:

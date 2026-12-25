@@ -852,9 +852,22 @@ class DirectTools:
             inner = [e for e in pool if e.kind == "Edit"]
             if len(inner) == 1 and all(_within(inner[0].rect, e.rect) for e in pool):
                 pool = inner
+        pool = self._really_one(pool)
         if len(pool) == 1:
             return pool[0], []
         return None, [f"{e.name} ({e.kind})" for e in pool[:8]]
+
+    def _really_one(self, pool: list) -> list:
+        """Several of one name that come to the same: all but one out of sight, or links to the same page (Wikipedia
+        has its "역사 보기" twice). What may be different things stays several: nothing is guessed."""
+        if len(pool) < 2 or len({e.name.strip().casefold() for e in pool}) > 1:
+            return pool
+        seen = [e for e in pool if not e.hidden] or pool
+        if len(seen) > 1 and all(e.kind == "Hyperlink" for e in seen) and hasattr(self.uia, "leads_to"):
+            where = {self.uia.leads_to(e) for e in seen[:6]}
+            if len(seen) <= 6 and len(where) == 1 and where != {""}:
+                return seen[:1]
+        return seen
 
     def find_element(self, text: str) -> str:
         """Elements of the app in front whose name contains `text`, with their centre in screenshot pixels."""

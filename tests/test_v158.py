@@ -3,6 +3,7 @@ import datetime as dt
 
 import pytest
 
+from test_fast_paths import E, desk  # noqa: F401 - a fixture
 from triple.schedule import Schedules, _tells_the_user, missed_at, run_scheduled, skip_missed, status
 
 NOW = dt.datetime(2026, 12, 23, 9, 0)  # a Wednesday
@@ -166,3 +167,20 @@ def test_nothing_is_sent_when_the_neural_voice_cannot_play(monkeypatch):
     assert isinstance(speech.make_speaker(1, cfg), speech.PersistentSpeaker)
     monkeypatch.setattr(speech, "missing_for_edge", lambda: [])
     assert isinstance(speech.make_speaker(1, cfg), speech.EdgeSpeaker)
+
+
+# two of one name --------------------------------------------------------------------------------------------
+HERE, THERE = (0, 0, 90, 30), (0, 200, 90, 230)
+
+
+@pytest.mark.parametrize("two,goes,pressed", [
+    ((E("역사 보기", "Hyperlink", HERE), E("역사 보기", "Hyperlink", THERE)), ["https://w/h", "https://w/h"], True),
+    ((E("역사 보기", "Hyperlink", HERE), E("역사 보기", "Hyperlink", THERE)), ["https://w/h", "https://w/i"], False),
+    ((E("역사 보기", "Hyperlink", HERE), E("역사 보기", "Hyperlink", THERE)), ["", ""], False),
+    ((E("더보기", "Button", HERE), E("더보기", "Button", THERE)), ["", ""], False),
+    ((E("더보기", "Button", HERE, hidden=True), E("더보기", "Button", THERE)), ["", ""], True),
+])
+def test_two_of_one_name_are_pressed_only_when_they_come_to_the_same(desk, two, goes, pressed):  # noqa: F811
+    t, uia, _, _ = desk(*two)
+    uia.leads_to = lambda e: goes[two.index(e)]
+    assert t.press_element(two[0].name).startswith("pressed" if pressed else "More than one")

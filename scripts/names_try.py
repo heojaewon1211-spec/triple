@@ -21,8 +21,11 @@ for v in ("ko-KR-SunHiNeural", "ko-KR-InJoonNeural"):
         clips.append((text, screen, x.clip(-32768, 32767).astype(np.int16).tobytes()))
 noise = [(rng.normal(0, a, 32000)).clip(-32768, 32767).astype(np.int16).tobytes() for a in (60, 300, 900, 2500)]
 ears = make_transcriber(Config()); ears.load(); ears.transcribe(clips[0][2]); base = ears.prompt
-for name, make in (("now", lambda s: base), ("names on the screen", lambda s: base[:-1] + ", " + ", ".join(s) + "."),
-                   ("names only", lambda s: "트리플, 메모장 열어줘. " + ", ".join(s) + ".")):
+MORE = "홈|알림|설정|프로필|내 정보|고객 센터|공지사항|이벤트|장바구니|주문 내역|배송 조회|인기 상품|검색|메뉴|카테고리|전체 보기|파일|보기|삽입|서식|다운로드|공유|즐겨찾기|닫기|새로 만들기|정렬|사진|동영상|링크 복사|인쇄".split("|")
+def crowd(s, n, first):
+    r = np.random.default_rng(len(s[0])); a = [*s, *(WIKI if s is MAIL else MAIL), *MORE][:n]; r.shuffle(a); return ", ".join(a)
+for name, make in (("words + 30 names", lambda s: base[:-1] + ", " + crowd(s, 30, 0) + "."), ("words + 60 names", lambda s: base[:-1] + ", " + crowd(s, 60, 0) + "."),
+                   ("60 names", lambda s: "트리플, 메모장 열어줘. " + crowd(s, 60, 0) + "."), ("30 names", lambda s: "트리플, 메모장 열어줘. " + crowd(s, 30, 0) + ".")):
     for part, sort in ((SAY, "buttons"), (OTHER, "other")):
         texts = {t for t, _ in part}; wrong = right = n = 0; took, odd = [], []
         for t, s, pcm in clips:
