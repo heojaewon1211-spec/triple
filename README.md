@@ -301,6 +301,10 @@ clicking in PowerPoint. Open the result and look: words can run over their box.
 and tables, `edit_document` changes words (they keep their look, also in tables, headers and text boxes), fills cells, adds
 rows, tables and paragraphs. One card, a copy beside it, closed in Word, `.docx` only. Tracked changes and layout still need Word.
 
+**Several steps in one sentence, without Claude (1.6.1).** "화면에서 시작을 누르고, 나오는 창에서 확인을 눌러줘", "마법사를 끝까지 넘겨줘", "이름은 김하나,
+전화는 010-1234 적어줘". What is not certain goes to Claude as before. The same words done the same way twice are done at once from
+then on (settings: 두 번 한 일은 바로 하기).
+
 **Hangul files, without clicking (1.6.0).** The same two tools read and change `.hwpx`: words, cells, one more row, paragraphs.
 No new tables and no new files (a new document is a `.docx`), and an old `.hwp` has to be saved as `.hwpx` in Hangul first. The
 result was checked with another program's reader, not yet in Hangul itself: open it and look.

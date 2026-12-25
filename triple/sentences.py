@@ -1,0 +1,141 @@
+"""Sentences of several steps that this PC understands by itself (1.6.1): "시작 누르고, 나오는 창에서 확인 눌러줘",
+"이름은 김하나, 전화는 010-1234라고 적어줘", "끝까지 넘겨줘".
+
+An answer from Claude takes one to two seconds, a press a tenth of one. As in triple.reflex the whole sentence has to be
+understood: one part that is not, and all of it is Claude's.
+"""
+
+from __future__ import annotations
+
+import re
+
+_LEADS = re.compile(
+    r"^(?:그리고\s?나서|그리고|그런\s?다음에?|그\s?다음에?(?:는|엔)?|다음으로|마지막으로|이제|먼저|우선|일단|좀|"
+    r"(?:이|지금|현재)?\s?화면(?:에\s?(?:있는|보이는|나온|뜬)|에서|의)?(?:\s?목록(?:에서|의))?|목록에서|여기서|거기서|"
+    r"(?:새로\s)?(?:나오는|나온|뜨는|뜬|열리는|열린)\s(?:안내\s?|확인\s?|새\s?)?(?:창|팝업|화면|페이지|메뉴)(?:에서|의)|그\s?(?:창|화면|페이지)(?:에서|의))"
+    r"(?:[\s,]+)")
+_BUTTON = r"\s*(?:버튼|메뉴|링크|탭|항목|아이콘)?\s*(?:을|를)?\s*(?:좀\s*)?"
+_ON = r"(?:누르고(?:\s?나서|\s?나면)?|눌러서|누른\s?(?:다음에?|후에?|뒤에?)|(?:클릭|선택)\s?(?:하고(?:\s?나서|\s?나면)?|해서|한\s?(?:다음에?|후에?|뒤에?)))"
+_LAST = r"(?:눌러|클릭\s?해|선택\s?해)\s?(?:줘요|줘|주세요|줄래요?|봐)?"
+_NAME = r"(?P<name>[^,.!?]{1,40}?)"
+_PRESS = re.compile(rf"^{_NAME}{_BUTTON}(?:{_ON}|{_LAST})(?=$|[\s,.!~])[\s,.!~]*")
+_MAYBE = re.compile(r"^(?:(?:안내|확인|알림|경고|오류|광고|새|다른|작은|또|혹시|만약)\s){0,2}(?:창|팝업|메시지)(?:이|가)?\s?(?:나오면|뜨면|나타나면|있으면)\s(?P<rest>.+)$")
+_OR_NOT = re.compile(r"^(?:안\s?(?:나오면|뜨면)|없으면|아니면)\s(?:그냥\s)?넘어가(?:고|서|줘|\s?주세요)?(?=$|[\s,.!~])[\s,.!~]*")
+_IN_TAB = re.compile(r"^(?P<tab>[^,.!?]{1,20}?)\s?(?:탭|메뉴)에서\s(?P<name>.+)$")
+_TURN = re.compile(r"^(?P<tab>[^,.!?]{1,20}?)\s?(?:탭|메뉴)(?:에서|의)\s(?P<name>[^,.!?]{1,30}?)(?:을|를)?\s?(?P<how>켜|꺼)\s?(?:줘요|줘|주세요)$")
+_THROUGH = re.compile(r"^(?:(?:설치\s?|설정\s?)?(?:마법사|안내|단계)?(?:를|을)?\s?|(?:다음|계속)\s?(?:버튼)?(?:을|를|만)?\s?)"
+                      r"(?:끝까지|마지막까지|끝날\s?때까지)\s(?:계속\s)?(?:넘겨|눌러|넘어가|진행\s?해)\s?(?:줘요|줘|주세요)?$")
+_FIELD = r"[^\s,.!?]{1,12}(?:\s[^\s,.!?]{1,8})?"
+_FILL = re.compile(rf"^(?P<field>{_FIELD}?)(?:은|는|에는|에)\s(?P<value>[^,]+?)$")
+_FILL_END = re.compile(r"^(?P<all>.+?)(?P<how>(?:이라고|라고|으로|로)?)\s?(?:적어|써|입력\s?해|채워)\s?(?:줘요|줘|주세요)?[.!~ ]*$")
+_NOT_SENT = re.compile(r"[.,]?\s*(?:제출|전송|저장|등록)(?:은|는)?\s?(?:하지\s?(?:마(?:세요)?|말고)|말고)[.!~ ]*$")
+_VAGUE = re.compile(r"그거|이거|저거|그걸|이걸|저걸|여기|저기|거기|번째|아까|방금|뭐|무엇|아무|전부|모두|(?:^|\s)다(?:\s|$)|(?:^|\s)둘")
+# What to write there has to be worked out first ("날짜는 오늘"), or the word carries more than itself ("회의를", "회의 좀").
+_TO_WORK_OUT = re.compile(r"오늘|내일|모레|어제|지금|현재|날짜|알아서|적당|(?:^|\s)(?:내|제|우리|아무)\s|(?:을|를|좀)$")
+_MORE_IN_IT = re.compile(r"\S(?:고|면|서|까지|지|거나|든지|는데|니까)\s|말고|처럼|같은|제일|가장|맨\s")
+
+
+def button_name(said: str) -> str | None:
+    """맞춤법 in "화면에서 맞춤법"; None when the words are more than a name, or a tab stands before it."""
+    said = _strip(said)
+    return None if _IN_TAB.match(said) else _clean(said)
+
+
+def _strip(words: str) -> str:
+    while (m := _LEADS.match(words)):
+        words = words[m.end():]
+    return words.strip(" ,")
+
+
+def _clean(name: str) -> str | None:
+    name = _strip(name).strip(" \"'“”‘’")
+    return None if not name or _VAGUE.search(name) or _MORE_IN_IT.search(name + " ") else name
+
+
+def _batchim(word: str) -> bool | None:
+    last = word[-1]
+    return (ord(last) - ord("가")) % 28 != 0 if "가" <= last <= "힣" else None
+
+
+def _fields(sentence: str) -> list[tuple] | None:
+    """"이름은 김하나, 전화는 010이라고 적어줘": each field with what goes in. What is not certain is not here."""
+    body = _NOT_SENT.sub("", sentence).strip()
+    m = _FILL_END.match(_strip(body))
+    if m is None:
+        return None
+    parts, how = re.split(r",\s+", m["all"]), m["how"]
+    out = []
+    for i, part in enumerate(parts):
+        hit = _FILL.match(_strip(part))
+        if hit is None:
+            return None
+        field, value = hit["field"].strip(), hit["value"].strip()
+        field = re.sub(r"\s?(?:칸|란|항목)$", "", field)
+        last = i == len(parts) - 1
+        quoted = re.fullmatch(r"[\"'“‘](.+)[\"'”’]", value)
+        if quoted:
+            value = quoted[1]
+        elif last and how:
+            sound = _batchim(value)
+            # "점검이라고": 점검 or 점검이? "고양이로": the same. Only where the ending says it.
+            if how in ("이라고", "으로") and sound is not True or how == "라고" and sound is True \
+                    or how == "이라고" and sound is not None:
+                return None
+        elif last and len(parts) == 1:
+            return None  # "메모장에 우유 적어줘": a program, not a field
+        if not field or not value or _VAGUE.search(field) or _MORE_IN_IT.search(value + " ") or _VAGUE.search(value) \
+                or not quoted and _TO_WORK_OUT.search(value):
+            return None
+        out.append(("fill", field, value))
+    return out if len({f for _, f, _ in out}) == len(out) else None
+
+
+def understand(sentence: str) -> list[tuple] | None:
+    """[("press", name) | ("maybe", name, the next one's name) | ("tab", name) | ("fill", field, value) | ("through",)],
+    or None when a part of the sentence is not certain."""
+    from .instant import forbids
+
+    text = " ".join(sentence.split()).strip(" .!?~")
+    if not text or len(text) > 200 or "?" in sentence:
+        return None
+    if _THROUGH.match(_strip(text)):
+        return [("through",)]
+    filled = _fields(text)
+    if filled is not None:
+        return filled
+    if forbids(text):
+        return None
+    turn = _TURN.match(_strip(text))
+    if turn:
+        tab, name = _clean(turn["tab"]), _clean(turn["name"])
+        return [("tab", tab), ("press", f"{name} {'켜기' if turn['how'] == '켜' else '끄기'}")] if tab and name else None
+    steps: list[tuple] = []
+    rest = text
+    while (rest := _strip(rest)):
+        gate = _MAYBE.match(rest)
+        if gate:
+            rest = _strip(gate["rest"])
+        m = _PRESS.match(rest)
+        if m is None or len(steps) >= 8:
+            return None
+        said, rest = m["name"], rest[m.end():]
+        if gate:
+            rest = _strip(rest)
+            other = _OR_NOT.match(rest)
+            rest = rest[other.end():] if other else rest
+        inside = _IN_TAB.match(_strip(said))
+        if inside and not gate:
+            tab, said = _clean(inside["tab"]), inside["name"]
+            if tab is None:
+                return None
+            steps.append(("tab", tab))
+        name = _clean(said)
+        if name is None:
+            return None
+        steps.append(("maybe" if gate else "press", name))
+    for i, s in enumerate(steps):
+        if s[0] == "maybe":
+            if i + 1 == len(steps):
+                return None  # whether it came or not: Claude looks
+            steps[i] = (*s, steps[i + 1][1])
+    return steps or None

@@ -894,6 +894,8 @@ class App:
             steps = steps_to_keep(asked, calls)
             self._keepable = (asked, steps) if steps else None
             if did:
+                if steps and self._same_as_before(asked, steps):
+                    self._keep_by_itself(asked, steps)
                 self._went_to_claude(asked, steps)
 
     # what the user keeps asking Claude for, to be done without it ---------------------------------------------
@@ -914,6 +916,28 @@ class App:
                 write_json(self._asked_path, [*read_json(self._asked_path, []), {"said": asked, "steps": steps}][-200:], None)
         except (OSError, RuntimeError):
             pass
+
+    def _same_as_before(self, asked: str, steps: list[dict]) -> bool:
+        """The last time these words went to Claude, did it do exactly the same?"""
+        from .instant import _squash
+
+        last = next((r for r in reversed(read_json(self._asked_path, [])) if _squash(r["said"]) == _squash(asked)), None)
+        return last is not None and last["steps"] == steps
+
+    def _keep_by_itself(self, asked: str, steps: list[dict]) -> None:
+        """Twice the same words and twice the same steps: from now on it is done at once. These words only, and nothing
+        that sends, pays, deletes or changes many things at a time. 배운 일 shows it and takes it away again."""
+        from .hands import _CAREFUL
+        from .learn import Skills
+
+        if len(asked) > 40 or _CAREFUL.search(asked) or self._cfg().private_app or not self._cfg().keep_repeated:
+            return
+        try:
+            Skills().save(asked, steps, said=asked)
+        except (OSError, RuntimeError, ValueError):
+            return
+        self._keepable = None  # nothing left to offer
+        self._emit("note", text="두 번 똑같이 해서 배워 뒀어요. 다음부터 바로 할게요.")
 
     def often(self) -> list[dict]:
         """What went to Claude again and again: said, how many times, and whether it can be done at once from now on."""
@@ -1328,6 +1352,7 @@ class App:
     # settings ------------------------------------------------------------------------------------------------
     _SWITCHES = (("voice_speak_replies", "소리 내어 대답하기", "말로 시킨 일에는 목소리로 대답해요"),
                  ("early_actions", "말하는 중에 먼저 하기", "\"크롬 들어가서\"가 들리면 말이 끝나기 전에 바로 열어요"),
+                 ("keep_repeated", "두 번 한 일은 바로 하기", "같은 말에 똑같이 두 번 한 일은 다음부터 Claude 없이 바로 해요"),
                  ("fast_ears", "더 빨리 알아듣기", "작은 모델(약 133MB, 한 번 받음)이 앱과 사이트 이름을 말하는 도중에 알아들어요"),
                  ("spoken_click", "말하는 중에 버튼 누르기", "화면에 있는 버튼 이름을 말하면 바로 눌러요. 누른 버튼은 되돌릴 수 없어요. 결제, 삭제, 보내기는 누르지 않아요"),
                  ("confirm_final_presses", "되돌릴 수 없는 버튼 확인", "결제, 삭제, 보내기, 게시 전에 화면에서 물어봐요"),
