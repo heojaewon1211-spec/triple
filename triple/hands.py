@@ -67,7 +67,8 @@ def steps_to_keep(request: str, calls: list[tuple[str, dict, bool | None, str]])
             continue
         failed = ok is not True or said.startswith(_FAILED)
         if tool == "do_steps":
-            if failed or "were not done" in said or not isinstance(given.get("steps"), list):
+            if failed or "were not done" in said or not isinstance(given.get("steps"), list) \
+                    or any(isinstance(s, dict) and "or" in s for s in given["steps"]):  # which of the two is not certain
                 return []
             parts = [({k: v for k, v in s.items() if k not in ("action", "expect")}, str(s.get("action")))
                      for s in given["steps"] if isinstance(s, dict)]
@@ -89,6 +90,36 @@ def steps_to_keep(request: str, calls: list[tuple[str, dict, bool | None, str]])
             steps.append({"action": "tool", "tool": name, "given": what})
     doing = [s for s in steps if s["tool"] not in ("wait", "wait_until", "use_window")]
     return steps if doing and len(steps) <= MOST_STEPS else []
+
+
+def pressed_instead(calls: list[tuple[str, dict, bool | None, str]], step: int, rest: list[dict]) -> str:
+    """The name of the one button Claude pressed where step `step` of a learned task was stuck, "" when what it did
+    was more or other than that. `rest`: the steps after it, which Claude ran or did the same way."""
+    did: list[tuple[str, dict, str]] = []
+    for tool, given, ok, said in calls:
+        tool = _name(tool)
+        if tool in ONLY_LOOKS:
+            continue
+        if ok is not True:
+            return ""
+        if tool == "do_steps":
+            lines = re.findall(r"^\d+\. \w+: .*$", said, re.M)
+            parts = given.get("steps")
+            if "were not done" in said or not isinstance(parts, list) or len(lines) != len(parts) or any("or" in p for p in parts):
+                return ""
+            did += [(str(p.get("action")), {k: v for k, v in p.items() if k not in ("action", "expect")}, line.split(": ", 1)[1])
+                    for p, line in zip(parts, lines)]
+        else:
+            did.append((tool, given, said))
+    did = [d for d in did if d[0] not in ("wait", "wait_for_change") and not d[2].startswith(("No ", "More than one"))]
+    pressed = re.match(r"pressed (.+) \(\w+\)", did[0][2]) if did and did[0][0] == "press_element" else None
+    if pressed is None or any(d[2].startswith(_FAILED) for d in did):
+        return ""
+    after = did[1:]
+    ran = len(after) == 1 and after[0][0] == "run_skill" and after[0][1].get("start") == step + 1 and "\ndone:" in after[0][2]
+    same = [(d[0], d[1]) for d in after] == [(s.get("tool"), s.get("given")) for s in rest]
+    name = pressed.group(1)
+    return name if (ran or same) and not _TO_SAVE.search(name) and not looks_secret(name) else ""
 
 
 # What follows a word in Korean changes with its last letter: 우유를, 계란을.
@@ -216,6 +247,10 @@ class Hands:
             screen.close()
         img.convert("RGB").save(out, format="JPEG", quality=direct.cfg.jpeg_quality)
         return out.getvalue()
+
+    def names(self) -> str:
+        """The buttons and fields of the window in front, a line each, "" when there are none."""
+        return self._reflex.direct.names_in_front()
 
     def close(self) -> None:
         self._reflex.direct.close()

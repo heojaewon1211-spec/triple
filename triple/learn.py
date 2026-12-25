@@ -168,6 +168,109 @@ class Skills:
             return True
 
 
+    def _change(self, name: str, change) -> dict:
+        with locked(self.path):
+            items = self._load()
+            skill = next((x for x in items if x["name"].casefold() == " ".join(name.split()).casefold()), None)
+            if skill is None:
+                raise ValueError("그런 배운 일이 없어요.")
+            change(skill, items)
+            self._save(items)
+            return skill
+
+    def saw_instead(self, name: str, step: int, new: str) -> dict | None:
+        """Claude pressed `new` where step `step` (from 1) no longer found its button. The second time the same worked
+        it can be offered to the user: {"name", "step", "old", "new"}; before that None."""
+        offer: list[dict] = []
+
+        def change(skill, _items):
+            old = pressed_name(skill["steps"][step - 1]) if 0 < step <= len(skill["steps"]) else ""
+            if not old or not new.strip() or old.casefold() == new.casefold():
+                return
+            seen = skill.get("instead") or {}
+            same = (seen.get("step"), seen.get("old"), seen.get("new")) == (step, old, new)
+            skill["instead"] = {"step": step, "old": old, "new": new, "times": seen["times"] + 1 if same else 1}
+            if skill["instead"]["times"] >= 2:
+                offer.append({"name": skill["name"], "step": step, "old": old, "new": new})
+
+        try:
+            self._change(name, change)
+        except ValueError:  # forgotten meanwhile
+            return None
+        return offer[0] if offer else None
+
+    def mend(self, name: str, step: int, old: str, new: str) -> None:
+        """With the user's OK: step `step` presses `new` from now on."""
+        def change(skill, _items):
+            s = skill["steps"][step - 1] if 0 < step <= len(skill["steps"]) else {}
+            if pressed_name(s) != old:
+                raise ValueError("그 사이에 배운 일이 바뀌었어요.")
+            if s["action"] == "tool":
+                s["given"] = {**s["given"], "text": new}
+            else:
+                s["name"] = new
+                s.pop("kind", None)
+            skill.pop("instead", None)
+
+        self._change(name, change)
+
+    def edit(self, name: str, new_name: str, steps: list[dict]) -> dict:
+        """Another name, steps left out, other words in a step. `steps`: [{"i": its number from 0, "text": ...}], in order."""
+        def change(skill, items):
+            title = " ".join(str(new_name).split())[:80]
+            if not title:
+                raise ValueError("이름을 적어 주세요.")
+            if any(x is not skill and x["name"].casefold() == title.casefold() for x in items):
+                raise ValueError("같은 이름의 배운 일이 이미 있어요.")
+            numbers = [int(s["i"]) for s in steps]
+            if numbers != sorted(set(numbers)) or not all(0 <= n < len(skill["steps"]) for n in numbers):
+                raise ValueError("그 사이에 배운 일이 바뀌었어요. 다시 열어 주세요.")
+            blanks, kept = skill.get("blanks") or {}, []
+            for asked in steps:
+                old = skill["steps"][int(asked["i"])]
+                where, now = words_of(old), str(asked.get("text", "")).strip()
+                if where is not None and "text" in asked and now != where[1]:
+                    if not now or len(now) > 2000:
+                        raise ValueError("빈칸으로 둘 수 없어요. 필요 없는 단계는 빼 주세요.")
+                    if looks_secret(now) or _digits(now):
+                        raise ValueError("비밀번호나 카드 번호 같은 것은 기억하지 않아요.")
+                    if set(re.findall(r"\{[^{}]*\}|[{}]", now)) - {"{" + b + "}" for b in blanks}:
+                        raise ValueError("중괄호 { }는 쓸 수 없어요.")
+                    if where[0] == "text" and old["action"] != "tool":
+                        old = {**old, "text": now}
+                    else:
+                        old = {**old, "given": {**old["given"], where[0]: now}}
+                kept.append(old)
+            if not any(s.get("tool") not in ("wait", "wait_until", "use_window") for s in kept):
+                raise ValueError("할 일이 하나는 남아야 해요. 다 필요 없으면 지워 주세요.")
+            left = {b: w for b, w in blanks.items() if any("{" + b + "}" in str((words_of(s) or ("", ""))[1]) for s in kept)}
+            skill.update(name=title, steps=kept, blanks=left)
+            if not left:
+                skill.pop("blanks")
+            skill.pop("instead", None)
+
+        return self._change(name, change)
+
+
+def pressed_name(step: dict) -> str:
+    """The button a step presses by its name, else ""."""
+    if step.get("action") == "tool" and step.get("tool") == "press_element":
+        return str(step["given"].get("text", ""))
+    plain = step.get("action") == "click" and not step.get("button") and step.get("clicks", 1) == 1
+    return str(step.get("name", "")) if plain else ""
+
+
+_WORDS_OF = {"type_text": "text", "type_into": "text", "press_element": "text", "open_app": "name", "search_web": "words"}
+
+
+def words_of(step: dict) -> tuple[str, str] | None:
+    """(where, what) of the words in a step that the user may change."""
+    if step.get("action") == "type" and "text" in step:
+        return "text", str(step["text"])
+    key = _WORDS_OF.get(str(step.get("tool"))) if step.get("action") == "tool" else None
+    return (key, str(step["given"].get(key, ""))) if key else None
+
+
 def fill(skill: dict, values: dict) -> list[dict]:
     """The steps with the blanks filled in."""
     blanks = {b: " ".join(str(values.get(b, "")).split()) for b in skill.get("blanks", {})}

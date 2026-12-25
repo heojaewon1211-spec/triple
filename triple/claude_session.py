@@ -264,8 +264,10 @@ class ClaudeSession:
             if self._proc is None or self._proc.poll() is not None:
                 self._start()
 
-    def send(self, text: str, images: list[bytes] | None = None) -> Iterator[Event]:
-        """Send one user message (with optional JPEG screenshots) and yield events until the turn ends."""
+    def send(self, text: str, images: list[bytes] | None = None, still_wanted=lambda: True) -> Iterator[Event]:
+        """Send one user message (with optional JPEG screenshots) and yield events until the turn ends.
+        `still_wanted`: asked once nothing before this message can stop it any more; a stop that came just before
+        would otherwise be taken for one of the turn before."""
         content: str | list = text
         if images:
             import base64
@@ -279,6 +281,11 @@ class ClaudeSession:
             note_request(self._mode_path)  # the stop before it is over
         with self._lock:
             self._interrupted.clear()
+            if not still_wanted():
+                if self._mode_path is not None:
+                    cut_claude(self._mode_path)
+                yield TurnEnd(False, "stopped")
+                return
             if self._proc is None or self._proc.poll() is not None:
                 self._start()
             self._switch()

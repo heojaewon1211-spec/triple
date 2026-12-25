@@ -18,7 +18,10 @@ class Session:
         self.turns, self.session_id, self.sent, self.closed = turns, resume or "s1", [], False
         self.cut = threading.Event()
 
-    def send(self, text, pictures=None):
+    def send(self, text, pictures=None, still_wanted=lambda: True):
+        if not still_wanted():
+            yield TurnEnd(False, "stopped")
+            return
         self.sent.append(text)
         self.pictures = pictures
         for event in self.turns.pop(0):
@@ -217,7 +220,7 @@ def test_the_page_can_call_only_what_it_should(make):
                      "delete_chat", "set_mode", "set_model", "send", "stop", "talk", "talk_off", "listen", "schedules",
                      "add_schedule", "remove_schedule", "skills", "forget_skill", "facts", "forget_fact", "settings",
                      "set_setting", "more_settings", "check", "expand", "live_talk", "live_pause", "get_ready", "keep_task",
-                     "undo_task"}
+                     "undo_task", "find_chats", "skill", "change_skill", "mend_task", "speed"}
 
 
 def test_signed_in_or_not():
@@ -452,3 +455,11 @@ def test_the_last_step_is_taken_back(make):
     until_ended(a)
     assert "taken back" in a.sessions[0].sent[0]
     assert "undo_last" in a.sessions[0].sent[1]
+
+
+def test_a_stop_while_the_screen_is_photographed_ends_the_request(make):
+    a = make([TurnEnd(True)], hands=PretendHands())
+    look, a._hands.look = a._hands.look, lambda: a.stop() or look()
+    a.set_mode(True)
+    a.send("지금 화면 설명해줘")
+    assert until_ended(a)[-1]["problem"] == "멈췄어요." and a.sessions[0].sent == []

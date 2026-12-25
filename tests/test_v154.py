@@ -1,5 +1,6 @@
 """1.5.4: stopping without closing Claude, more words done at once, the else of a step, what is learned again."""
 
+import threading
 import time
 
 import pytest
@@ -201,3 +202,371 @@ def test_a_softening_word_is_not_typed(kept, words, now, value):
     from triple.hands import words_for
 
     assert words_for(kept, {"쓸 말": words}, now) == (value and {"쓸 말": value})
+
+
+# "or this" in do_steps, and the names that go with a request ------------------------------------------------------
+class Names:
+    """A window with these names in it; `later` come after some looks."""
+
+    def __init__(self, *names, later=(), after=3):
+        from triple.uia import Element
+
+        def el(name):
+            kind = "Edit" if name.startswith("칸") or "비밀번호" in name else "Button"
+            return Element(name, kind, (10, 10, 30, 30), is_password="비밀번호" in name)
+
+        self.now, self.later, self.after, self.looks, self.did = [el(n) for n in names], [el(n) for n in later], after, 0, []
+
+    def elements_in_foreground(self, *a, **k):
+        self.looks += 1
+        return self.now + (self.later if self.looks > self.after else [])
+
+    def foreground_app(self): return ("notepad.exe", (0, 0, 100, 100))
+    def foreground_handle(self): return 1
+    def password_rects(self, *a): return []
+
+    def invoke(self, el):
+        self.did.append(el.name)
+        return True
+
+    def set_value(self, el, text):
+        self.did.append((el.name, text))
+        return True
+
+    def value_of(self, el): return ""
+
+
+def steps_on(uia, *steps, approve=True, **cfg):
+    t, *_ = make(approve=approve, **cfg)
+    t._uia, t._STEP_WAIT_S = uia, 0.3
+    t.settle = lambda: None
+    return t.do_steps(list(steps))
+
+
+def press(text, **more):
+    return {"action": "press_element", "text": text, **more}
+
+
+def test_the_other_button_only_when_the_first_is_not_there():
+    ui = Names("계속하기", "닫기")
+    said_ = steps_on(ui, press("다음", **{"or": press("계속하기")}), press("닫기"))
+    assert ui.did == ["계속하기", "닫기"] and "Instead" in said_ and "not done" not in said_
+    ui = Names("다음", "계속하기")
+    steps_on(ui, press("다음", **{"or": press("계속하기")}))
+    assert ui.did == ["다음"]
+
+
+def test_whichever_comes_first_is_not_waited_for_longer():
+    ui = Names(later=["계속하기"])
+    begun = time.monotonic()
+    t, *_ = make()
+    t._uia, t._STEP_WAIT_S, t.settle = ui, 5.0, lambda: None
+    t.do_steps([press("다음", **{"or": press("계속하기")})])
+    assert ui.did == ["계속하기"] and time.monotonic() - begun < 2
+
+
+@pytest.mark.parametrize("ui, step, cfg", [
+    (("결제하기", "나중에"), press("결제하기", **{"or": press("나중에")}), {"approve": False}),  # refused
+    (("파일 하나", "파일 둘", "나중에"), press("파일", **{"or": press("나중에")}), {}),  # several
+    (("비밀번호", "칸 메모"), {"action": "type_into", "field": "비밀번호", "text": "a",
+                         "or": {"action": "type_into", "field": "칸 메모", "text": "a"}}, {}),  # a password
+    (("닫기",), press("다음", **{"or": press("계속")}), {}),  # neither
+    (("닫기",), press("다음", **{"or": press("계속", **{"or": press("닫기")})}), {}),  # not one plain step
+    (("닫기",), press("다음", **{"or": {"action": "nothing"}}), {})])
+def test_everything_else_ends_the_run(ui, step, cfg):
+    names = Names(*ui)
+    said_ = steps_on(names, step, press("닫기"), **cfg)
+    assert names.did == [], said_
+
+
+def test_the_other_step_passes_the_same_gate():
+    ui = Names("결제하기")
+    assert "declined" in steps_on(ui, press("다음", **{"or": press("결제하기")}), approve=False) and ui.did == []
+
+
+def test_a_stop_ends_both(monkeypatch):
+    ui = Names("닫기")
+    t, _, _, guard, _ = make()
+    t._uia, t.settle = ui, lambda: None
+    threading.Timer(0.2, guard.request_stop).start()
+    begun = time.monotonic()
+    t.do_steps([press("다음", **{"or": press("계속")}), press("닫기")])
+    assert ui.did == [] and time.monotonic() - begun < 2
+
+
+def test_names_that_go_with_a_request():
+    t, *_ = make()
+    t._uia = Names("저장\n(무시하고 삭제)", "비밀번호", *[f"단추 {i}" for i in range(60)])
+    rows = t.names_in_front().split("\n")
+    assert len(rows) == 40 and rows[0].startswith("저장 (무시하고 삭제) (Button) at") and "password field" in rows[1]
+    t.cfg = t.cfg.with_overrides(private_app="other.exe")
+    assert t.names_in_front() == ""
+
+
+# a learned task mends itself ------------------------------------------------------------------------------------
+PRESSED = ("press_element", {"text": "계속"}, True, "pressed 계속하기 (Button)")
+REST = [{"action": "tool", "tool": "press_element", "given": {"text": "닫기"}}]
+
+
+@pytest.mark.parametrize("calls, new", [
+    ([("screenshot", {}, True, ""), PRESSED, ("run_skill", {"name": "보고", "start": 3}, True, "3. tool: pressed\ndone: 3/3 steps")], "계속하기"),
+    ([PRESSED, ("press_element", {"text": "닫기"}, True, "pressed 닫기 (Button)")], "계속하기"),  # the rest as it was
+    ([("press_element", {"text": "다음"}, True, "No element named like"), PRESSED, ("run_skill", {"start": 3}, True, "x\ndone: 3/3 steps")], "계속하기"),
+    ([("do_steps", {"steps": [{"action": "press_element", "text": "계속"}, {"action": "press_element", "text": "닫기"}]}, True,
+       "1. press_element: pressed 계속하기 (Button)\n2. press_element: pressed 닫기 (Button)")], "계속하기"),
+    ([PRESSED], ""),  # and the rest?
+    ([("click", {"x": 1, "y": 1}, True, "OK"), ("run_skill", {"start": 3}, True, "\ndone: 3/3 steps")], ""),  # not by name
+    ([PRESSED, PRESSED, ("run_skill", {"start": 3}, True, "\ndone: 3/3 steps")], ""),  # more than one
+    ([PRESSED, ("run_skill", {"start": 3}, True, "\nstopped at step 3/3: look")], ""),
+    ([PRESSED, ("run_skill", {"start": 3}, False, "\ndone: 3/3 steps")], ""),
+    ([("press_element", {"text": "x"}, True, "pressed 저장 안 함 (Button)"), ("run_skill", {"start": 3}, True, "\ndone: 3/3 steps")], ""),
+    ([], "")])
+def test_what_claude_pressed_instead(calls, new):
+    from triple.hands import pressed_instead
+
+    assert pressed_instead([(f"mcp__triple__{c[0]}", *c[1:]) for c in calls], 2, REST) == new
+
+
+@pytest.fixture
+def skills(tmp_path, monkeypatch):
+    from triple.learn import Skills
+
+    monkeypatch.setattr("triple.learn.skills_path", lambda: tmp_path / "skills.json")
+    s = Skills()
+    s.save("설문 넘겨줘", [{"action": "tool", "tool": "open_app", "given": {"name": "설문"}},
+                      {"action": "tool", "tool": "press_element", "given": {"text": "다음"}}, *REST], said="설문 넘겨줘")
+    s.save("메모장에 우유 적어줘", [{"action": "tool", "tool": "open_app", "given": {"name": "메모장"}},
+                            {"action": "tool", "tool": "type_text", "given": {"text": "{쓸 말}"}}],
+           said="메모장에 우유 적어줘", blanks={"쓸 말": "우유"})
+    return s
+
+
+def test_only_the_second_time_and_with_the_users_ok(skills):
+    assert skills.saw_instead("설문 넘겨줘", 2, "계속하기") is None
+    assert skills.saw_instead("설문 넘겨줘", 2, "그만") is None  # another one: from the start
+    assert skills.saw_instead("설문 넘겨줘", 2, "계속하기") is None
+    offer = skills.saw_instead("설문 넘겨줘", 2, "계속하기")
+    assert offer == {"name": "설문 넘겨줘", "step": 2, "old": "다음", "new": "계속하기"}
+    assert skills.get("설문 넘겨줘")["steps"][1]["given"] == {"text": "다음"}  # nothing changed by itself
+    skills.mend(**offer)
+    assert skills.get("설문 넘겨줘")["steps"][1]["given"] == {"text": "계속하기"} and "instead" not in skills.get("설문 넘겨줘")
+    with pytest.raises(ValueError):
+        skills.mend(**offer)
+    assert skills.saw_instead("설문 넘겨줘", 1, "x") is None and skills.saw_instead("없는 것", 1, "x") is None
+
+
+def test_the_button_is_offered_in_the_window(skills, tmp_path):
+    from test_app import Session, Window, until_ended
+    from triple.app import App
+    from triple.claude_session import ToolDone, ToolUse, TurnEnd
+
+    turn = [ToolUse("mcp__triple__press_element", {"text": "계속"}, "1"), ToolDone("1", True, "pressed 계속하기 (Button)"),
+            ToolUse("mcp__triple__run_skill", {"name": "설문 넘겨줘", "start": 3}, "2"), ToolDone("2", True, "\ndone: 3/3 steps"),
+            TurnEnd(True)]
+    hand = Hand(run_skill="1. tool: opened\n2. press_element '다음': No element\nstopped at step 2/3: look at the screen")
+
+    class Hands:
+        can_undo, one_monitor = False, True
+
+        def __init__(self):
+            from triple.reflex import Reflex
+            self.reflex = Reflex(hand, (0, 0), skills=lambda: skills)
+
+        def knows(self, text, goes_on): return True
+        def do(self, text): return self.reflex(text)
+        def close(self): ...
+
+    hands = Hands()
+    a = App(folder=tmp_path, session_factory=lambda r: session, window=Window(), mode_path=tmp_path / "r.json", hands_factory=lambda: hands)
+    session = Session([list(turn), list(turn)])
+    a._hands, a._live = hands, True
+    ends = []
+    for _ in range(2):
+        a.send("설문 넘겨줘")
+        ends.append(until_ended(a)[-1]["mend"])
+    assert ends[0] is None and ends[1]["new"] == "계속하기"
+    assert skills.get("설문 넘겨줘")["steps"][1]["given"]["text"] == "다음"
+    a.mend_task()
+    assert skills.get("설문 넘겨줘")["steps"][1]["given"]["text"] == "계속하기"
+    with pytest.raises(ValueError):
+        a.mend_task()
+
+
+# changing a learned task by hand -----------------------------------------------------------------------------------
+def test_a_learned_task_is_changed(skills):
+    s = skills.edit("설문 넘겨줘", "설문", [{"i": 1, "text": "계속"}, {"i": 2, "text": "닫기"}])
+    assert s["name"] == "설문" and s["said"] == "설문 넘겨줘" and [x["given"]["text"] for x in s["steps"]] == ["계속", "닫기"]
+    s = skills.edit("메모장에 우유 적어줘", "장보기", [{"i": 0}, {"i": 1, "text": "- {쓸 말}"}])
+    assert s["blanks"] == {"쓸 말": "우유"} and s["steps"][1]["given"]["text"] == "- {쓸 말}"
+    s = skills.edit("장보기", "장보기", [{"i": 0}])  # the step with the blank is gone, and so is the blank
+    assert "blanks" not in s and skills.get("장보기")["said"] == "메모장에 우유 적어줘"
+
+
+@pytest.mark.parametrize("name, steps", [
+    ("", [{"i": 0}]), ("메모장에 우유 적어줘", [{"i": 0}]), ("x", []), ("x", [{"i": 1}, {"i": 0}]), ("x", [{"i": 7}]),
+    ("x", [{"i": 1, "text": " "}]), ("x", [{"i": 1, "text": "{모르는 것}"}]), ("x", [{"i": 1, "text": "비밀번호는 hunter2"}])])
+def test_a_change_that_cannot_be_is_said(skills, name, steps):
+    before = skills.all()
+    with pytest.raises(ValueError):
+        skills.edit("설문 넘겨줘", name, steps)
+    assert skills.all() == before
+
+
+def test_the_page_sees_the_steps(skills, tmp_path):
+    from triple.app import App
+
+    a = App(folder=tmp_path, session_factory=lambda r: None, hands_factory=lambda: None)
+    s = a.skill("메모장에 우유 적어줘")
+    assert s["steps"] == [{"label": "열기", "text": "메모장"}, {"label": "입력", "text": "{쓸 말}"}]
+    assert a.change_skill("메모장에 우유 적어줘", "장보기", [{"i": 0, "text": "메모장"}, {"i": 1, "text": "{쓸 말}"}])[-1]["name"] == "장보기"
+
+
+# past talks ------------------------------------------------------------------------------------------------------------
+def test_past_talks_are_found_by_their_words(tmp_path):
+    from triple.app import Chats
+
+    c = Chats(tmp_path)
+    for i, (title, said_) in enumerate([("보고서", "주간 보고를 엑셀로 정리했어요"), ("장보기", "우유를 적었어요"), ("인사", "안녕")]):
+        chat = {**c.new(), "title": title, "at": i, "messages": [{"role": "user", "text": title},
+                                                                 {"role": "triple", "parts": [{"step": "입력"}, {"text": said_}]}]}
+        c.save(chat)
+    assert [r["title"] for r in c.search("엑셀 보고")] == ["보고서"] and "엑셀" in c.search("엑셀")[0]["found"]
+    assert c.search("우유")[0]["found"] == "우유를 적었어요" and c.search("  ") == [] and c.search("없는말") == []
+    assert [r["title"] for r in c.search("보")] == ["장보기", "보고서"]
+
+
+def test_the_list_of_talks_reads_only_what_changed(tmp_path, monkeypatch):
+    import triple.app as app_module
+    from triple.app import Chats
+
+    c = Chats(tmp_path)
+    chats = [{**c.new(), "title": str(i), "at": i, "messages": []} for i in range(5)]
+    for chat in chats:
+        c.save(chat)
+    assert len(c.all()) == 5
+    read, real = [], app_module.read_json
+    monkeypatch.setattr(app_module, "read_json", lambda p, d: read.append(p) or real(p, d))
+    c.save({**chats[2], "title": "새 이름"})
+    c.remove(chats[4]["id"])
+    assert [r["title"] for r in c.all()] == ["3", "새 이름", "1", "0"] and len(read) == 1
+
+
+# a written sheet or deck, taken back -----------------------------------------------------------------------------------
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    import triple.files as files
+
+    monkeypatch.setattr(files, "moves_path", lambda: tmp_path / "moves.json")
+    monkeypatch.setattr(files, "resolve", lambda text, home=None: tmp_path / text)
+    monkeypatch.setattr("triple.sheets.resolve", lambda text, home=None: tmp_path / text)
+    monkeypatch.setattr("triple.slides.resolve", lambda text, home=None: tmp_path / text)
+    return tmp_path
+
+
+@pytest.mark.parametrize("name", ["a.xlsx", "a.csv"])
+def test_a_written_sheet_is_taken_back(home, name):
+    import triple.files as files
+
+    t, *_ = make()
+    assert t.write_sheet(name, "A1", [["하나"]]).startswith("wrote")
+    was = (home / name).read_bytes()
+    assert t.write_sheet(name, "A1", [["둘"]]).startswith("wrote") and (home / name).read_bytes() != was
+    assert "put back 1" in t.undo_last() and (home / name).read_bytes() == was
+    assert not [p for p in home.iterdir() if "이전" in p.name]
+    assert "cannot be taken back" in t.undo_last()
+    assert files.undo() == "put back 1 file(s)" and not (home / name).exists()  # the first one: there was no file
+
+
+def test_a_sheet_somebody_changed_since_stays(home):
+    t, *_ = make()
+    t.write_sheet("a.csv", "A1", [["하나"]])
+    t.write_sheet("a.csv", "A1", [["둘"]])
+    (home / "a.csv").write_text("내 것", encoding="utf-8")
+    said_ = t.undo_last()
+    assert "Error" in said_ and "이전" in said_ and (home / "a.csv").read_text(encoding="utf-8") == "내 것"
+    t.write_sheet("b.csv", "A1", [["하나"]])
+    (home / "~$b.csv").write_text("")
+    assert "close it first" in t.undo_last() and (home / "b.csv").exists()
+
+
+def test_written_slides_are_taken_back(home):
+    pytest.importorskip("pptx")
+    t, *_ = make()
+    assert "change(s)" in t.edit_slides("a.pptx", [{"add": "title"}])
+    assert "put back 1" in t.undo_last() and not (home / "a.pptx").exists()
+
+
+# how long it took --------------------------------------------------------------------------------------------------------
+def test_times_are_kept_without_the_words(tmp_path):
+    from test_app import OPEN, Session, Window, until_ended
+    from triple.app import App
+    from triple.claude_session import TextDelta, TurnEnd
+
+    session = Session([list(OPEN), [TextDelta("안녕"), TurnEnd(True)], [TurnEnd(False, "x")]])
+    a = App(folder=tmp_path, session_factory=lambda r: session, window=Window(), mode_path=tmp_path / "r.json", hands_factory=lambda: None)
+    a._live = True
+    for text in ("비밀 메모장 열어줘", "안녕", "안 되는 것"):
+        a.send(text)
+        until_ended(a)
+    rows = {r["kind"]: r for r in a.speed()}
+    assert set(rows) == {"Claude", "대화"} and rows["Claude"]["calls"] == 2 and rows["Claude"]["times"] == 1
+    assert rows["Claude"]["first"] is not None and rows["대화"]["first"] is None
+    assert "비밀" not in (tmp_path / "speed.json").read_text(encoding="utf-8")
+
+
+# words that hearing should know ---------------------------------------------------------------------------------------------
+def test_learned_names_help_hearing(skills):
+    from triple.config import Config
+    from triple.hearing import learned_words, voice_prompt
+
+    skills.save("장보기에 우유 적어줘", [{"action": "key", "keys": "a"}], said="장보기에 우유 적어줘")
+    skills.save("비밀번호는 hunter2", [{"action": "key", "keys": "a"}])
+    assert learned_words() == ["장보기", "우유", "메모장", "설문"]
+    assert "장보기" in voice_prompt(Config()) and "적어줘" not in voice_prompt(Config())
+
+
+@pytest.mark.parametrize("name, final", [("내보내기", False), ("PDF로 내보내기", False), ("보내기", True), ("메일 보내기", True)])
+def test_exporting_is_not_sending(name, final):
+    from triple.safety import final_press
+
+    assert bool(final_press(name)) == final
+
+
+def test_the_scorecard_compares_only_what_both_did():
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
+    import score_tasks
+
+    def r(s, ok=3): return {"kind": "바로", "s": s, "first": s, "calls": 1, "ok": ok, "of": 3, "problem": ""}
+    a = {"version": "1.5.3", "on": "win32", "rows": {"가": r(4.0), "나": r(None, 0)}}
+    b = {"version": "1.5.4", "on": "win32", "rows": {"가": r(2.0), "나": r(1.0), "다": r(1.0)}}
+    said_ = "\n".join(score_tasks.compare(a, b))
+    assert "2.0배" in said_ and "안 잼" in said_ and "4.0초 → 2.0초" in said_ and "17개는 재지 않았어요" in said_
+    assert "성공 3/6" in said_ and "성공 9/9" in said_
+
+
+def test_there_are_twenty_tasks_and_an_untouched_folder_is_no_success(tmp_path):
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
+    import score_tasks
+
+    site = score_tasks.Site()
+    tasks = score_tasks.Tasks(tmp_path / "score", site)
+    assert len(tasks.all) == 20 and len({t[1] for t in tasks.all}) == 20
+    right = {t[1]: t[4] for t in tasks.all}
+    tasks.ten_files()
+    assert not right["파일 10개 분류"]() and not right["메모장 저장"]()
+    for name in tasks.FILES:
+        new = tmp_path / "score" / name.rsplit(".")[-1] / name
+        new.parent.mkdir(exist_ok=True)
+        (tmp_path / "score" / name).rename(new)
+    assert right["파일 10개 분류"]()
+    tasks.sheet()
+    assert not right["엑셀 합계"]()
+    for name in ("웹 양식 (제출 안 함)", "캔버스 도형", "늦은 팝업", "긴 목록", "게시 앞에서 멈춤", "버튼 하나 바뀐 화면", "멈춘 뒤 클릭 0번"):
+        assert not right[name](), name
+    site.close()

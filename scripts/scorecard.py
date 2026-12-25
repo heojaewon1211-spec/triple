@@ -3,6 +3,7 @@
     python scripts/scorecard.py run --out new.json                     (this checkout)
     PYTHONPATH=<old checkout> python scripts/scorecard.py run --out old.json
     python scripts/scorecard.py compare old.json new.json
+    python scripts/scorecard.py tasks --out new.json                   (twenty whole tasks: scripts/score_tasks.py)
 
 Every job is done the quickest way that version of Triple offers. Two things are kept apart, because only
 one of them is Triple's: the time on this PC (measured here), and how many times Claude has to answer
@@ -261,6 +262,11 @@ def run(out: str) -> int:
 
 def compare(old: str, new: str) -> int:
     a, b = (json.loads(Path(p).read_text(encoding="utf-8")) for p in (old, new))
+    if b.get("tasks"):
+        import score_tasks
+
+        print("\n".join(score_tasks.compare(a, b)))
+        return 0
     print(f"| 일 | {a['version']} | 새 버전 | 이 PC에서 | Claude 답변 수 |\n|---|---|---|---|---|")
     for name, n in b["rows"].items():
         o = a["rows"].get(name)
@@ -290,12 +296,21 @@ def main() -> int:
     c = sub.add_parser("compare")
     c.add_argument("old")
     c.add_argument("new")
+    w = sub.add_parser("tasks")
+    w.add_argument("--out", default="tasks.json")
+    w.add_argument("--only", action="append", help="part of a task's name (may be repeated)")
+    w.add_argument("--times", type=int, default=3)
+    w.add_argument("--without-claude", action="store_true")
     args = ap.parse_args()
     if args.cmd == "compare":
         return compare(args.old, args.new)
     if sys.platform != "win32":
         print("The scorecard is for Windows.")
         return 2
+    if args.cmd == "tasks":
+        import score_tasks
+
+        return score_tasks.run(args.out, args.only, args.times, args.without_claude)
     os.environ.setdefault("APPDATA", tempfile.gettempdir())
     return run(args.out)
 

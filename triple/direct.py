@@ -405,8 +405,8 @@ class DirectTools:
         actions = {"click": self.click, "move": self.move, "drag": self.drag, "scroll": self.scroll,
                    "type_text": self.type_text, "press_key": self.press_key, "wait": self.wait,
                    "wait_for_change": lambda timeout_seconds=10: self.wait_for_change(timeout_seconds),
-                   "press_element": lambda text: self.press_element(text, wait_s=self._STEP_WAIT_S),
-                   "type_into": lambda field, text: self.type_into(field, text, wait_s=self._STEP_WAIT_S),
+                   "press_element": lambda text: self.press_element(text, wait_s=wait_s),
+                   "type_into": lambda field, text: self.type_into(field, text, wait_s=wait_s),
                    "press_number": self.press_number, "open_app": self.open_app,
                    "open_folder": self.open_folder, "search_web": self.search_web, "set_volume": self.set_volume}
         lines = []
@@ -420,6 +420,7 @@ class DirectTools:
             step = dict(step) if isinstance(step, dict) else {}
             name = step.pop("action", None)
             expect = str(step.pop("expect", "") or "")
+            instead, wait_s = step.pop("or", None), self._STEP_WAIT_S
             fn = actions.get(name)
             if fn is None:
                 lines.append(f"{i}. {name}: Error: unknown action (use one of {', '.join(actions)})")
@@ -428,6 +429,15 @@ class DirectTools:
             target = {"press_element": following.get("text"), "type_into": following.get("field")}.get(
                 following.get("action"))
             own = step.get({"press_element": "text", "type_into": "field"}.get(name, ""))
+            if instead is not None:
+                other = dict(instead) if isinstance(instead, dict) else {}
+                other_name = other.pop("action", None)
+                if not own or other_name not in actions or "or" in other or "expect" in other:
+                    lines.append(f"{i}. {name}: Error: \"or\" is one plain step, for press_element and type_into")
+                    break
+                if self.uia is not None:
+                    self._until_either(str(own), str(other.get("text" if other_name == "press_element" else "field") or ""))
+                    wait_s = 0.0  # it is there now, or it will not come
             if target and own and self.uia is not None:
                 self._look_ahead(str(own), str(target))
             # A named target that is not there yet shows by appearing that this step is done: no other wait.
@@ -436,6 +446,11 @@ class DirectTools:
             monitor = getattr(self.cfg, "monitor", 0)
             try:
                 result = fn(**step)
+                # Only when nothing of that name is there. Refused, blocked, a password or several of them: it ends here.
+                if instead is not None and str(result).startswith(("No element named", "No field named")):
+                    lines.append(f"{i}. {name}: {result} Instead:")
+                    name = other_name
+                    result = actions[other_name](**other)
             except TypeError as exc:
                 result = f"Error: {exc}"
             except Exception as exc:  # noqa: BLE001 - the steps before it are done: say so
@@ -651,7 +666,7 @@ class DirectTools:
                 return f"{e.name} ({e.kind}) appeared at {g.to_shot(*e.center)}"
             if time.monotonic() > deadline:
                 return f"Nothing named like {text!r} appeared in {timeout:.0f}s."
-            time.sleep(0.3)
+            time.sleep(0.1)
 
     def raw_screenshot(self):
         """The screen as it is, for comparing before and after an action only: never sent to Claude."""
@@ -751,6 +766,14 @@ class DirectTools:
             return
         if found is not None:
             self._ahead, self._ahead_at = {a.casefold(): found, b.casefold(): found}, time.monotonic()
+
+    def _until_either(self, one: str, other: str) -> None:
+        """Wait, as a step does for its button, until one of the two is there."""
+        guard = self.rt.guard
+        deadline, stops = time.monotonic() + self._STEP_WAIT_S, guard.stop_count
+        while not self._there(one) and not (other and self._there(other)) and time.monotonic() < deadline \
+                and guard.stop_count == stops:
+            time.sleep(0.05)
 
     def _there(self, text: str) -> bool:
         """Is something of that name in the window in front right now? (No search down long lists.)"""
@@ -1002,6 +1025,25 @@ class DirectTools:
             return self.uia.foreground_handle()
         except Exception:  # noqa: BLE001 - its title then
             return self.window_in_front()
+
+    def names_in_front(self, limit: int = 40) -> str:
+        """The first `limit` things with a name in the window in front, a line each; "" when there are none or it
+        may not be seen. Without numbers: press_number knows only what list_elements numbered."""
+        from .uia import looks_like_password
+
+        if self.uia is None or self.cfg.private_app or not self._may_see():
+            return ""
+        g, rows = self.rt.screen.geometry, []
+        w, h = g.shot_size
+        for e in self.uia.elements_in_foreground():
+            x, y = g.to_shot(*e.center)
+            name = " ".join(e.name.split())[:60]
+            if name and e.kind in self._PRESSABLE | self._TYPABLE and not getattr(e, "hidden", False) \
+                    and 0 <= x < w and 0 <= y < h:
+                rows.append(f"{name} ({'password field' if looks_like_password(e) else e.kind}) at ({x}, {y})")
+                if len(rows) >= limit:
+                    break
+        return "\n".join(rows)
 
     def list_elements(self, read_text: bool = False) -> str:
         """Everything that can be pressed or filled in the window in front, numbered."""
@@ -1375,9 +1417,19 @@ class DirectTools:
             return refused
         self.log.append("write_sheet")
         try:
-            return sheets.write(job)
+            return self._wrote(lambda: sheets.write(job))
         except (ValueError, OSError, KeyError) as exc:
             return f"Error: {exc}"
+
+    def _wrote(self, write) -> str:
+        from . import files
+
+        before = files.last_batch()
+        said = write()
+        batch = files.last_batch()
+        if batch and batch != before:  # (a sheet open in Excel is not: nothing is saved there yet)
+            self._undo_next = ("the file", lambda: files.undo(batch))
+        return said
 
     # slides, without clicking ------------------------------------------------------------------------
     def read_slides(self, file: str, slides: str = "") -> str:
@@ -1401,7 +1453,7 @@ class DirectTools:
             return refused
         self.log.append("edit_slides")
         try:
-            return deck.write(job)
+            return self._wrote(lambda: deck.write(job))
         except (ValueError, OSError, KeyError) as exc:
             return f"Error: {exc}"
 

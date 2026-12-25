@@ -270,14 +270,23 @@ def test_a_stop_reaches_the_hands_and_the_next_request_lets_them_go_on(tmp_path)
     from triple.runtime import asked_after, last_stop
 
     mode = tmp_path / "r.json"
-    s, _ = talking(["wait"], [result()], mode_path=mode)
+    s, _ = talking([INIT, delta("길게"), "wait"], [result()], mode_path=mode)
     gen = s.send("하나")
-    threading.Timer(0.1, s.interrupt).start()
+    next(gen)
+    s.interrupt()
     list(gen)
     cut = last_stop(mode, cuts=True)
     assert cut and not last_stop(mode) and not asked_after(cut, mode)  # only Claude's own tools
     list(s.send("둘"))
     assert asked_after(cut, mode)
+
+
+def test_a_stop_just_before_the_message_went_out_counts(tmp_path):
+    from triple.runtime import last_stop
+
+    s, started = talking([result()], mode_path=tmp_path / "r.json")
+    assert list(s.send("하나", still_wanted=lambda: False)) == [TurnEnd(False, "stopped")]
+    assert not started and last_stop(tmp_path / "r.json", cuts=True)  # a tool that still runs ends as well
 
 
 class EndsOnInterrupt(io.StringIO):

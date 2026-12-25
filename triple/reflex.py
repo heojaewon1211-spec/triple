@@ -19,11 +19,14 @@ _FAILED = ("Blocked", "The user declined", "Error", "No ", "More than one", "Gui
            "That is a password")
 
 
+_LEARNED = "배운 작업: "
 _ANSWERS = {"예", "네", "아니요", "아니오", "확인", "취소", "저장", "저장하기", "yes", "no", "ok", "cancel", "save"}
 
 
 class Handoff(str):
     """Not finished here: what Claude should be told instead of the sentence itself."""
+
+    learned: tuple[str, int] | None = None  # the learned task and its step whose button was not found
 
 
 # One piece of a sentence that goes on ("메모장 열고", "저장 누르고"), then the last one ("... 눌러줘").
@@ -106,10 +109,10 @@ class Reflex:
         kept = self._kept(piece)
         if kept is not None:
             name, values = kept
-            return f"배운 작업: {name}", lambda: d.run_skill(name, 1, values) if values else d.run_skill(name)
+            return _LEARNED + name, lambda: d.run_skill(name, 1, values) if values else d.run_skill(name)
         skill = self._skill_named(piece)  # the user's own names first
         if skill is not None:
-            return f"배운 작업: {skill}", lambda: d.run_skill(skill)
+            return _LEARNED + skill, lambda: d.run_skill(skill)
         site = find_shortcut(piece, d.cfg.shortcuts)
         if site is not None:
             return f"{site} 열기", lambda: d.open_shortcut(site)
@@ -215,8 +218,12 @@ class Reflex:
                 if not labels and not stopped and not half and not slow:
                     return None  # nothing happened: Claude gets the sentence as it was
                 did = ", ".join(labels) or ("its first part, perhaps some of the text" if half else label if slow else "일부")
-                return Handoff(f"{text}\n(Triple already did: {did}. It could not do: {label} - {result[-600:]}. "
+                left = Handoff(f"{text}\n(Triple already did: {did}. It could not do: {label} - {result[-600:]}. "
                                "Look at the screen and do only what is left.)")
+                at = re.search(r"stopped at step (\d+)/\d+: look", result) if len(steps) == 1 else None
+                if at and label.startswith(_LEARNED):
+                    left.learned = label.removeprefix(_LEARNED), int(at.group(1))
+                return left
             labels.append(f"{label} (미리보기)" if result.startswith("Dry run") else label)
             if i + 1 < len(steps) and not result.startswith("Dry run"):
                 self.direct.settle()

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import fnmatch
 import errno
+import hashlib
 import json
 import os
 import shutil
@@ -121,6 +122,41 @@ def _keep(done: list, made: list) -> None:
         write_json(path, batches[-KEEP:], None)
 
 
+def _mark(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def keep_write(path: Path, copy: Path | None) -> None:
+    """A sheet or slides file was written; `copy` is the file as it was (None: there was none)."""
+    record = moves_path()
+    try:
+        batch = {"id": time.time_ns(), "at": time.strftime("%Y-%m-%d %H:%M"), "moves": [], "folders": [],
+                 "wrote": [str(path), str(copy) if copy else "", _mark(path)]}
+        with locked(record):
+            write_json(record, [*read_json(record, []), batch][-KEEP:], None)
+    except (OSError, RuntimeError):  # it is written all the same; only 되돌리기 is not offered
+        pass
+
+
+def _undo_write(path: str, copy: str, mark: str) -> str:
+    """The file as it was before Triple wrote it, unless somebody changed it since."""
+    file = Path(path)
+    try:
+        if not file.exists() or _mark(file) != mark:
+            return f"Error: {file.name} was changed since: it stays as it is" + (f"; the earlier one is {Path(copy).name}" if copy else "")
+        if file.with_name("~$" + file.name).exists():
+            return f"Error: {file.name} is open: close it first"
+        if not copy:
+            file.unlink()  # Triple made it, and nobody has touched it
+        elif Path(copy).exists():
+            os.replace(copy, file)
+        else:
+            return f"Error: the earlier {file.name} is not there any more"
+    except OSError as exc:
+        return f"Error: {file.name} could not be put back: {exc}"
+    return "put back 1 file(s)"
+
+
 def _move(src: Path, dst: Path) -> None:
     """Renamed, or nothing happened. Only on another drive is it a copy, and then the original goes last."""
     try:
@@ -183,6 +219,11 @@ def undo(batch_id: int | None = None) -> str:
         if batch_id is not None and batches[-1].get("id") != batch_id:
             return "Error: those files were put back already, or others were moved since"
         batch = batches.pop()
+        if batch.get("wrote"):
+            said = _undo_write(*batch["wrote"])
+            if not said.startswith("Error") or "changed since" in said or "not there" in said:
+                write_json(path, batches, None)  # done, or it never can be
+            return said
         back, left = 0, []
         for src, dst in reversed(batch["moves"]):
             try:
