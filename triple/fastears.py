@@ -8,9 +8,12 @@ beside it, and at the end of the sentence Whisper's words decide what stands (tr
 
 from __future__ import annotations
 
+import os
 import queue
 import re
+import shutil
 import struct
+import sys
 import threading
 from pathlib import Path
 from typing import Callable, Iterable
@@ -76,6 +79,37 @@ def _hotwords(names: Iterable[str]) -> str:
     return "\n".join([f"{n} {v}" for n in good for v in _VERBS] + good + ["트리플"]) + "\n"
 
 
+def _short(path: Path) -> str:
+    """The old 8.3 name of a file, which has no Korean letters in it; the same path where Windows keeps none."""
+    import ctypes
+
+    buf = ctypes.create_unicode_buffer(1024)
+    n = ctypes.windll.kernel32.GetShortPathNameW(str(path), buf, 1024)
+    return buf.value if 0 < n < 1024 else str(path)
+
+
+def openable(paths: Iterable[Path], short: Callable[[Path], str] = _short, shared: Path | None = None) -> list[str]:
+    """The same files by names sherpa-onnx can open. On Windows it reads no letters but English ones, and a file it cannot
+    open ends the whole process: with a Korean user name nothing was heard at all (1.5.8)."""
+    paths = list(paths)
+    if all(str(p).isascii() for p in paths):
+        return [str(p) for p in paths]
+    names = [short(p) for p in paths]
+    if all(n.isascii() for n in names):
+        return names
+    shared = shared or Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData")) / "Triple" / "ears"
+    if not str(shared).isascii():
+        raise OSError("no folder without Korean letters for the faster ears")
+    shared.mkdir(parents=True, exist_ok=True)
+    out = []
+    for p in paths:
+        to = shared / p.name
+        if p.suffix != ".onnx" or not to.exists() or to.stat().st_size != p.stat().st_size:
+            shutil.copyfile(p, to)
+        out.append(str(to))
+    return out
+
+
 def make_recognizer(names: Iterable[str], folder: Path, files: Callable[[bool], dict] = _model_files):
     import sherpa_onnx
 
@@ -84,9 +118,11 @@ def make_recognizer(names: Iterable[str], folder: Path, files: Callable[[bool], 
     vocab, words = folder / "ears-vocab.txt", folder / "ears-names.txt"
     vocab.write_text(bpe_vocab(got["bpe.model"].read_bytes()), encoding="utf-8")
     words.write_text(_hotwords(names), encoding="utf-8")
+    files_now = [got["tokens.txt"], vocab, words, *(got[v] for v in _PARTS.values())]
+    tokens, vocab_at, words_at, *parts = openable(files_now) if sys.platform == "win32" else map(str, files_now)
     return sherpa_onnx.OnlineRecognizer.from_transducer(
-        tokens=str(got["tokens.txt"]), num_threads=1, **{k: str(got[v]) for k, v in _PARTS.items()}, modeling_unit="bpe",
-        bpe_vocab=str(vocab), hotwords_file=str(words), hotwords_score=1.5, decoding_method="modified_beam_search")
+        tokens=tokens, num_threads=1, **dict(zip(_PARTS, parts)), modeling_unit="bpe",
+        bpe_vocab=vocab_at, hotwords_file=words_at, hotwords_score=1.5, decoding_method="modified_beam_search")
 
 
 class FastEars:

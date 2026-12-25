@@ -385,7 +385,9 @@ class VoiceLoop:
     def on_quick_text(self, text: str) -> None:
         """The same words from the faster ears (triple.fastears): they only open what has exactly that name."""
         if self.ahead is not None:
-            self._ahead_words(text, quick=True)
+            from .misheard import put_right
+
+            self._ahead_words(put_right(text), quick=True)
 
     def _ahead_words(self, text: str, quick: bool = False) -> None:
         request = wake(text)

@@ -175,3 +175,11 @@ body:not(.empty) #hello, body:not(.empty) #ideas { display: none; }
   #live .btns { padding-top: 6px; }
   #live .round { width: 42px; height: 42px; }
 }
+.me .wrong { display: block; border: 0; background: none; padding: 2px 0 0; color: var(--mut); font-size: 12.5px; cursor: pointer; opacity: 0; transition: opacity .15s; }
+.me:hover .wrong, .me .wrong:focus-visible { opacity: 1; }
+.me .form { margin: 8px 0 2px; }
+.mictest { border: 1px solid var(--line); border-radius: 18px; padding: 18px 20px; margin: 14px 0; }
+.mictest small { color: var(--mut); }
+.mictest .read { font-size: 24px; font-weight: 650; line-height: 1.4; margin: 8px 0 16px; color: inherit; }
+.mictest .loud { height: 6px; border-radius: 6px; background: var(--soft); overflow: hidden; margin-bottom: 16px; }
+.mictest .loud i { display: block; height: 100%; width: 0; background: var(--live); transition: width .1s; }

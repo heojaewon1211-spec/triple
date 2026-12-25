@@ -113,8 +113,21 @@ got = str(r.get_result(s))
 print(got)
 assert "이메일" in got
 """
+FAST_COPY = """
+from triple import fastears
+fastears.openable.__defaults__ = (str, None)  # a disk without the old short names
+""" + FAST
+APP = """
+import subprocess, sys
+r = subprocess.run([sys.executable, sys.argv[2] + "/scripts/app_check.py"], capture_output=True, timeout=300)
+out = r.stdout.decode("utf-8", "replace")
+bad = [line for line in out.splitlines() if line.startswith("ROW") and ", false," in line]
+print(out.count("ROW "), "checks of the window")
+assert r.returncode == 0 and "ROW " in out and not bad, (r.returncode, bad, r.stderr.decode("utf-8", "replace")[-800:])
+"""
 PARTS = {"powershell": POWERSHELL, "schedule": SCHEDULE, "files": FILES, "claude": CLAUDE, "doctor": DOCTOR,
-         "ears: Whisper": WHISPER, "ears: the quick one": FAST}
+         "ears: Whisper": WHISPER, "ears: the quick one": FAST,
+         "ears: the quick one, no short names": FAST_COPY, "window": APP}
 
 
 def voice(to: Path) -> None:
@@ -149,7 +162,7 @@ def main() -> int:
                 voice(sound)
             # -X utf8=0: as on the user's PC, where nobody set anything; only what is printed here is UTF-8
             r = subprocess.run([sys.executable, "-X", "utf8=0", "-c", "import sys; sys.stdout.reconfigure(encoding='utf-8')\n" + code,
-                                str(sound)], env=env, cwd=home, capture_output=True, timeout=400)
+                                str(sound), str(ROOT)], env=env, cwd=home, capture_output=True, timeout=400)
             out = (r.stdout + b"\n" + r.stderr).decode("utf-8", "replace").strip()
             ok = r.returncode == 0
         except Exception as exc:  # noqa: BLE001 - the other parts still say how they do

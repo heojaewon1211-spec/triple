@@ -645,10 +645,11 @@ class App:
         chat["at"] = time.time()
         # The pictures themselves are not kept on this PC; Claude has them in its talk.
         chat["messages"].append({"role": "user", "text": text, **({"pictures": len(pictures)} if pictures else {}),
-                                 **({"quote": quote[:300]} if quote else {})})
+                                 **({"quote": quote[:300]} if quote else {}),
+                                 **({"spoken": True} if spoken else {})})
         self._running, self._stopping = chat, False
         self._chats.save(chat)
-        self._emit("began", chat=chat["id"], text=text, pictures=len(pictures), quote=quote[:300], chats=self._chats.all(), here=self._current == chat["id"])
+        self._emit("began", chat=chat["id"], text=text, pictures=len(pictures), quote=quote[:300], spoken=spoken, chats=self._chats.all(), here=self._current == chat["id"])
         threading.Thread(target=self._turn, args=(chat, text, spoken, along), name="triple-app-turn", daemon=True).start()
 
     def _turn(self, chat: dict, text: str, spoken: bool, along: Along) -> None:
@@ -1029,6 +1030,105 @@ class App:
         self._hearing().tell("acts " + ("on" if self._live else "off"))
         write_mode("drive" if self._live else "dry", self._mode_path)
 
+    # how well it hears this user ------------------------------------------------------------------------------
+    _test = None
+
+    def mic_test(self, do: str) -> dict:
+        """start, again (the last sentence once more), skip, stop. Nothing of what is read out is done."""
+        from .mictest import SENTENCES, MicTest
+
+        if do == "start":
+            with self._lock:
+                self._not_while_working()
+                if self._talking:
+                    raise ValueError("라이브 대화를 끝낸 뒤에 해 주세요.")
+                self._test = MicTest()
+            self._hearing().tell("test on")
+        elif self._test is None:
+            return {"wanted": None, "at": 0, "of": len(SENTENCES), "before": self._mic_tests()[-1:]}
+        elif do == "again":
+            self._test.again()
+        elif do == "skip":
+            self._test.heard("", 0.0)
+            self._test_over()
+        elif do == "stop":
+            self._test = None
+            if self._ears:
+                self._ears.tell("test off")
+            return {"wanted": None, "at": 0, "of": len(SENTENCES), "before": self._mic_tests()[-1:]}
+        return {"wanted": self._test.wanted, "at": len(self._test.rows), "of": len(SENTENCES)}
+
+    def _tested(self, text: str, seconds: float) -> None:
+        test = self._test
+        row = test.heard(text, seconds) if test is not None else None
+        if row is None:
+            return
+        result = self._test_over()
+        self._emit("tested", **row, wanted=test.wanted, at=len(test.rows), result=result)
+
+    def _test_over(self) -> dict | None:
+        test = self._test
+        if test.wanted is not None:
+            return None
+        if self._ears:
+            self._ears.tell("test off")
+        result = {**test.result(), "version": __version__, "teach": len(self._heard_wrongly())}
+        try:
+            write_json(self._folder / "mic-test.json", [*self._mic_tests(), result][-10:], None)
+        except OSError:
+            pass
+        return result
+
+    def _mic_tests(self) -> list[dict]:
+        return read_json(self._folder / "mic-test.json", [])
+
+    def _heard_wrongly(self) -> list[dict]:
+        from .misheard import differences
+
+        rows = self._test.rows if self._test is not None else []
+        return [d for r in rows if not r["right"] and r["got"] for d in differences(r["got"], r["want"])]
+
+    def mic_learn(self) -> list[dict]:
+        """틀린 말 배우기: the words of the test that came out wrong."""
+        from .misheard import learn
+
+        rows = self._test.rows if self._test is not None else []
+        for r in rows:
+            if not r["right"] and r["got"]:
+                learn(r["got"], r["want"])
+        return self.misheard()
+
+    def misheard(self) -> list[dict]:
+        from .misheard import known
+
+        return [{"heard": r["heard"], "means": r["means"]} for r in reversed(known())]
+
+    def teach_word(self, heard: str, means: str) -> list[dict]:
+        from .misheard import teach
+
+        teach(str(heard), str(means))
+        return self.misheard()
+
+    def forget_word(self, heard: str) -> list[dict]:
+        from .misheard import forget
+
+        forget(str(heard))
+        return self.misheard()
+
+    def heard_wrong(self, heard: str, meant: str) -> list[dict]:
+        """The user put right what was written of their words: kept for the next time, and done as it was meant."""
+        from .misheard import learn
+
+        meant = " ".join(str(meant).split())
+        if not meant or meant == heard:
+            return []
+        with self._lock:
+            self._not_while_working()
+            new = learn(str(heard), meant)
+            self.send(meant, note=f"\n(The user's last words were heard wrongly as {heard!r}; this is what they said. "
+                                  "Put right what was done for the wrong words, if anything was.)")
+        return [{"heard": n["heard"], "means": n["means"]} for n in new]
+
     def talk(self) -> None:
         """The microphone button: one sentence."""
         self._hearing().tell("once")
@@ -1070,8 +1170,11 @@ class App:
 
     def _heard(self, event: dict) -> None:
         kind = event.get("event")
+        if kind == "tested":
+            self._tested(str(event.get("text", "")), float(event.get("seconds") or 0))
+            return
         if kind in ("level", "words", "speaking"):
-            if self._talking:
+            if self._talking or (self._test is not None and kind == "level"):
                 self._emit(kind, **{k: v for k, v in event.items() if k != "event"})
             return
         if kind == "hangup":
@@ -1226,7 +1329,7 @@ class App:
     _SWITCHES = (("voice_speak_replies", "소리 내어 대답하기", "말로 시킨 일에는 목소리로 대답해요"),
                  ("early_actions", "말하는 중에 먼저 하기", "\"크롬 들어가서\"가 들리면 말이 끝나기 전에 바로 열어요"),
                  ("fast_ears", "더 빨리 알아듣기", "작은 모델(약 133MB, 한 번 받음)이 앱과 사이트 이름을 말하는 도중에 알아들어요"),
-                 ("spoken_click", "말하는 중에 버튼 누르기", "화면에 있는 버튼 이름을 말하면 바로 눌러요. 결제, 삭제, 보내기는 누르지 않아요"),
+                 ("spoken_click", "말하는 중에 버튼 누르기", "화면에 있는 버튼 이름을 말하면 바로 눌러요. 누른 버튼은 되돌릴 수 없어요. 결제, 삭제, 보내기는 누르지 않아요"),
                  ("confirm_final_presses", "되돌릴 수 없는 버튼 확인", "결제, 삭제, 보내기, 게시 전에 화면에서 물어봐요"),
                  ("mask_passwords", "비밀번호 칸 가리기", "Claude가 보는 화면에서 비밀번호 칸을 가려요"),
                  ("check_updates", "새 버전 알림", "하루 한 번 새 버전을 확인해요"))

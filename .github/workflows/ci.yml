@@ -164,6 +164,8 @@ jobs:
         run: python scripts/ears_check.py
         env:
           PYTHONIOENCODING: utf-8
+      - name: Buttons the user takes back in the same breath
+        run: python scripts/changed_mind_check.py --wait 300,600
 
   korean-user:
     # A Windows user with a Korean name: all of Triple's folders have Korean letters in them.

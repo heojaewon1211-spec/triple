@@ -147,6 +147,8 @@ class Bridge:
         elif cmd == "acts":  # chosen by the user in the window that started this process: nothing to ask again
             if self.reflex is not None:
                 self.reflex.direct.chosen("drive" if arg.strip() == "on" else "dry")
+        elif cmd == "test":
+            self.set_test(arg.strip() == "on")
         elif cmd == "fast":
             self.set_fast(arg.strip() == "on")
         elif cmd == "cut":
@@ -204,8 +206,26 @@ class Bridge:
             return
         self.emit({"event": "state", "state": "live" if want else "off"})
 
+    testing = False  # the user reads sentences out to see how well they are heard: nothing is done with them
+
+    def set_test(self, on: bool) -> None:
+        if on and self.talking:
+            return
+        self.testing = on
+        want = on or self._live or self.talking
+        try:
+            if want != bool(getattr(self.listener, "running", False)):
+                self.listener.start() if want else self.listener.stop()
+        except Exception as exc:  # noqa: BLE001 - no microphone or no permission
+            self.testing = False
+            self.emit({"event": "error", "message": f"microphone: {exc}"})
+            return
+        self.emit({"event": "state", "state": "live" if want else "off"})
+
     def beat(self, level: float) -> None:
         """Ten times a second: how loud it is and whether Triple speaks, for the talk on the screen."""
+        if self.testing:
+            self._raw_emit({"event": "level", "value": round(min(max(float(level), 0.0), 1.0), 2)})
         if not self.talking:
             self._speaking = False
             return
@@ -241,7 +261,7 @@ class Bridge:
     def uncalled_counts_now(self) -> bool:
         """Would speech without "트리플" be taken now? (Then the wake check must not skip it.)"""
         now = self._clock()
-        if self.talking:
+        if self.talking or self.testing:
             return True
         if now - self._called_at <= self.cfg.live_window_seconds:
             return True
@@ -256,6 +276,11 @@ class Bridge:
     # hearing ----------------------------------------------------------------------------
     def on_quick_text(self, text: str) -> None:
         """The same words from the faster ears, sooner and less sure: they only open what has exactly that name."""
+        if self.testing:
+            return
+        from .misheard import put_right
+
+        text = put_right(text)
         request = wake(text)
         if request is None and self.talking:
             request = text.strip()
@@ -269,6 +294,8 @@ class Bridge:
     def on_partial_text(self, text: str) -> None:
         """The words so far: a registered site named after "트리플" opens at once (only opening). In a
         preview or guide it is only shown, as everything else is."""
+        if self.testing:
+            return
         if self.talking and text.strip() and not is_echo(text, self._recent()):
             self._raw_emit({"event": "words", "text": text.strip()})
             if self.busy:
@@ -359,7 +386,7 @@ class Bridge:
 
     def on_start(self) -> None:
         self._early = Early()
-        if self.ahead is not None:
+        if self.ahead is not None and not self.testing:
             self._said = self.ahead.begin()
         self._talked_at = self._clock()
         self.speech.cut()  # the user talks over Triple: it stops talking
@@ -372,9 +399,18 @@ class Bridge:
 
             self._transcribing = OneAtATime(self._run_async)
         early, said = self._early, self._said
+        testing, came = self.testing, self._clock()
 
         def transcribe():
             text = self._text(audio)
+            if testing or self.testing:  # what is read out for the test is for nobody
+                if text and testing and self.testing:
+                    from .mictest import quiet_at_the_end
+
+                    waited = self._clock() - came + quiet_at_the_end(bytes(audio))
+                    self._raw_emit({"event": "tested", "text": text, "seconds": round(waited, 2)})
+                self._back()
+                return
             self._run_async(lambda: self._decide(text, called_already=False, early=early, said=said))
 
         self._transcribing.submit(transcribe)

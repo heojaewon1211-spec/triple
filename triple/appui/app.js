@@ -97,17 +97,31 @@ function undoButton () {
   return b
 }
 function newAnswer () { answer = el('div', { className: 'triple' }); words = null; talk.append(answer) }
-function addMe (text, pictures, quoted) {
+function addMe (text, pictures, quoted, spoken) {
   const e = el('div', { className: 'me', textContent: text })
   if (pictures) e.prepend(el('small', { textContent: `사진 ${pictures}장` }))
   if (quoted) e.prepend(el('small', { className: 'quoted', textContent: quoted }))
+  if (spoken) e.append(wrongButton(e, text))
   talk.append(e)
+}
+function wrongButton (e, heard) { // said by voice and written wrongly: put right once, right the next time
+  const b = el('button', { className: 'wrong', type: 'button', textContent: '잘못 들었어요' })
+  b.onclick = () => {
+    const box = el('input', { value: heard }); box.setAttribute('aria-label', '맞는 말')
+    const form = el('form', { className: 'form' }, box, el('button', { className: 'btn main', textContent: '고쳐서 하기' }))
+    form.onsubmit = (ev) => { ev.preventDefault(); safely(async () => {
+      const learned = await call('heard_wrong', heard, box.value); form.remove()
+      if (learned.length) note(`기억했어요. "${learned[0].heard}"(이)라고 들리면 "${learned[0].means}"(으)로 알아들을게요.`)
+    })() }
+    b.replaceWith(form); box.focus()
+  }
+  return b
 }
 function show (chat) {
   page(null); open = chat ? chat.id : null
   talk.replaceChildren(); answer = words = null
   for (const m of chat ? chat.messages : []) {
-    if (m.role === 'user') { addMe(m.text, m.pictures, m.quote); continue }
+    if (m.role === 'user') { addMe(m.text, m.pictures, m.quote, m.spoken); continue }
     newAnswer()
     for (const p of m.parts) p.step ? addStep(p.step, false) : (words = null, addText(p.text || ''))
     if (m.problem) answer.append(el('div', { className: 'problem', textContent: m.problem }))
@@ -270,7 +284,7 @@ const on = {
     if (e.here && !$('#page').hidden) page(null)
     if (e.here && open !== e.chat) { talk.replaceChildren(); open = e.chat }
     if (open === e.chat) {
-      document.body.classList.remove('empty'); addMe(e.text, e.pictures, e.quote); newAnswer(); talk.scrollTop = talk.scrollHeight
+      document.body.classList.remove('empty'); addMe(e.text, e.pictures, e.quote, e.spoken); newAnswer(); talk.scrollTop = talk.scrollHeight
     }
     live.last = ''; $('#live-said').textContent = e.text; $('#live-answer').textContent = ''; paintLive()
     mark(); buttons()
@@ -278,7 +292,8 @@ const on = {
   live (e) { live.on = e.on; paintLive() },
   words (e) { $('#live-said').textContent = e.text },
   early (e) { $('#live-answer').textContent = e.text },
-  level (e) { $('#orb').style.setProperty('--loud', live.muted ? 0 : e.value) },
+  tested (e) { mic.got(e) },
+  level (e) { mic.level(e.value); $('#orb').style.setProperty('--loud', live.muted ? 0 : e.value) },
   speaking (e) { live.speaking = e.on; paintLive() },
   acting () { live.acting = true; paintLive() },
   text (e) { if (e.chat === busy) liveAnswer(e.text); if (e.chat === open && answer) follow(() => addText(e.text)) },
@@ -319,6 +334,7 @@ async function events () {
 
 // the other pages -----------------------------------------------------------------------------------------------
 function page (name) {
+  if (mic.list) { mic.bar = mic.list = null; safely(() => call('mic_test', 'stop'))() }
   $('#page').hidden = !name; $('#chat').hidden = !!name
   document.querySelectorAll('[data-page]').forEach((b) => b.classList.toggle('on', b.dataset.page === name))
   mark()
@@ -335,6 +351,36 @@ function speedTable (rows) {
   const s = (n) => n === null ? '-' : `${n}초`
   return el('table', { className: 'speed' }, line('th', '', '버전', '첫 동작', '전체', '도구', '횟수'),
     ...rows.map((r) => line('td', KINDS[r.kind], r.version, s(r.first), s(r.all), `${r.calls}번`, r.times)))
+}
+
+// 내 마이크 시험 -------------------------------------------------------------------------------------------------
+const mic = {
+  bar: null, said: null, list: null,
+  level (v) { if (this.bar) this.bar.style.width = `${Math.min(100, v * 400)}%` },
+  got (e) {
+    if (!this.list) return
+    this.list.prepend(row(e.want, e.right ? '맞게 들었어요' : `이렇게 들었어요: ${e.got}`, el('span', { textContent: `${e.seconds}초` })))
+    e.result ? this.over(e.result) : this.ask(e.wanted, e.at)
+  },
+  ask (wanted, at) { this.said.textContent = wanted; this.count.textContent = `${at + 1} / 20` },
+  over (r) {
+    this.bar = null
+    this.box.replaceChildren(el('h2', { textContent: `20문장 중 ${r.right}개를 맞게 들었어요` }),
+      el('p', { textContent: `글자는 ${r.letters}% 맞았고, 말이 끝나고 글이 되기까지 보통 ${r.seconds}초 걸렸어요.` }),
+      el('div', { className: 'btns' }, ...(r.teach ? [btn(`틀린 말 ${r.teach}개 배우기`, async () => { await call('mic_learn'); await call('mic_test', 'stop'); await pages.settings(); note('기억했어요. 다음부터는 맞게 들을게요.') }, true)] : []),
+        btn('다시 하기', () => this.open()), btn('끝내기', () => this.close())))
+  },
+  async open () {
+    const s = await call('mic_test', 'start')
+    this.said = el('p', { className: 'read' }); this.count = el('small'); this.list = el('div')
+    this.bar = el('i'); this.box = el('div', { className: 'mictest' }, this.count, this.said, el('div', { className: 'loud' }, this.bar),
+      el('div', { className: 'btns' }, btn('방금 것 다시', async () => { const s = await call('mic_test', 'again'); if (this.list.firstChild) this.list.firstChild.remove(); this.ask(s.wanted, s.at) }),
+        btn('건너뛰기', async () => { const s = await call('mic_test', 'skip'); s.wanted ? this.ask(s.wanted, s.at) : this.close() }), btn('그만두기', () => this.close())))
+    $('#page').replaceChildren(el('h1', { textContent: '내 마이크 시험' }),
+      el('p', { textContent: '큰 글씨를 평소처럼 읽어 주세요. 읽은 말은 실행하지 않고, 녹음도 남기지 않아요.' }), this.box, this.list)
+    this.ask(s.wanted, s.at)
+  },
+  async close () { this.bar = this.list = null; await call('mic_test', 'stop'); await pages.settings() }
 }
 
 const pages = {
@@ -377,7 +423,11 @@ const pages = {
       ...(s.said ? [el('p', { textContent: `"${s.said}"(이)라고 하면 시작해요. {쓸 말} 자리에는 그때 말한 것이 들어가요.` })] : []), form)
   },
   async settings (data) {
-    const [set, facts, claude, speed, often] = await Promise.all([data || call('settings'), call('facts'), call('setup'), call('speed'), call('often')])
+    const [set, facts, claude, speed, often, words, test] = await Promise.all([data || call('settings'), call('facts'), call('setup'), call('speed'), call('often'), call('misheard'), call('mic_test', 'look')])
+    const last = (test.before || [])[0], heard = el('input', { placeholder: '들린 말 (그럼)' }), means = el('input', { placeholder: '맞는 말 (크롬)' })
+    heard.setAttribute('aria-label', '들린 말'); means.setAttribute('aria-label', '맞는 말')
+    const teach = el('form', { className: 'form' }, heard, means, el('button', { className: 'btn', textContent: '더하기' }))
+    teach.onsubmit = (e) => { e.preventDefault(); safely(async () => { await call('teach_word', heard.value, means.value); await pages.settings() })() }
     const switches = set.rows.map((r) => {
       const box = el('input', { type: 'checkbox', checked: r.on }); box.setAttribute('aria-label', r.label)
       box.onchange = safely(async () => { try { await call('set_setting', r.key, box.checked) } catch (e) { box.checked = !box.checked } })
@@ -390,6 +440,10 @@ const pages = {
       row('Claude', state, ...(claude.claude ? (claude.signed_in === false ? [btn('로그인', () => call('sign_in'), true)] : []) : [btn('설치 방법', () => call('install_claude'), true)])),
       row('클로드 앱과 함께', '기억, 예약, 배운 일, 설정은 클로드 앱의 Triple과 같이 써요'),
       el('h2', { textContent: '사용' }), ...switches,
+      el('h2', { textContent: '듣기' }),
+      row('내 마이크 시험', last ? `지난번: 20문장 중 ${last.right}개, 보통 ${last.seconds}초` : '20문장을 읽으면 얼마나 빠르고 맞게 듣는지 알려줘요', btn('시험하기', () => mic.open(), true)),
+      el('p', { textContent: '자주 틀리게 들리는 말은 한 번 고치면 다음부터 맞게 들어요. 말한 것 아래의 "잘못 들었어요"로도 고칠 수 있어요.' }), teach,
+      ...words.map((w) => row(`${w.heard} → ${w.means}`, '', btn('지우기', async () => { await call('forget_word', w.heard); await pages.settings() }))),
       el('h2', { textContent: '속도' }),
       ...(speed.length ? [el('p', { textContent: '이 PC에서 걸린 시간의 가운데 값이에요. 무엇을 시켰는지는 적지 않아요.' }), speedTable(speed)]
         : [el('p', { textContent: '일을 시키면 걸린 시간이 여기에 나와요.' })]),
