@@ -37,11 +37,11 @@ dev = ["pytest>=8"]
 design = ["python-pptx>=1.0"]
 voice = ["faster-whisper>=1.0", "sounddevice>=0.4", "numpy>=1.24"]
 # voice_engine = "edge": Microsoft's natural neural voice (online, opt-in)
-edge = ["edge-tts>=6.1"]
+edge = ["edge-tts>=6.1", "av>=11", "numpy>=1.24", "sounddevice>=0.4"]
 windows = ["uiautomation>=2.0; sys_platform == 'win32'", "pystray>=0.19; sys_platform == 'win32'",
            # Triple's own window (triple app)
            "pywebview>=5.3; sys_platform == 'win32'",
-           "openpyxl>=3.1", "python-pptx>=1.0",
+           "openpyxl>=3.1", "python-pptx>=1.0", "python-docx>=1.1",
            # Windows' own text recognition (triple/ocr.py)
            "winrt-runtime>=2.3; sys_platform == 'win32'", "winrt-Windows.Media.Ocr>=2.3; sys_platform == 'win32'",
            # pausing the player that plays (triple/sound.py)

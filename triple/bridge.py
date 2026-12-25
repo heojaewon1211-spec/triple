@@ -579,7 +579,7 @@ def run(cfg) -> int:
     try:
         from .hearing import _default_stream, make_transcriber
         from .live import EarlyEnd, EnergyVAD, capture_utterance, make_live_listener
-        from .speech import SpeechQueue, make_speaker
+        from .speech import SpeechQueue, make_speaker, missing_for_edge
 
         speaker = make_speaker(cfg.voice_rate, cfg)
         speech = SpeechQueue(speaker)
@@ -665,6 +665,8 @@ def run(cfg) -> int:
         emit({"event": "error", "message": f"{type(exc).__name__}: {exc}"})
         return 1
     emit({"event": "ready"})
+    if cfg.voice_engine == "edge" and (missing := missing_for_edge()):
+        emit({"event": "note", "message": f"자연스러운 목소리에 필요한 {', '.join(missing)}이(가) 없어서 윈도우 목소리로 말해요."})
     for line in sys.stdin:
         if not bridge.command(line):
             break

@@ -220,7 +220,8 @@ def test_the_page_can_call_only_what_it_should(make):
                      "delete_chat", "set_mode", "set_model", "send", "stop", "talk", "talk_off", "listen", "schedules",
                      "add_schedule", "remove_schedule", "skills", "forget_skill", "facts", "forget_fact", "settings",
                      "set_setting", "more_settings", "check", "expand", "live_talk", "live_pause", "get_ready", "keep_task",
-                     "undo_task", "find_chats", "skill", "change_skill", "mend_task", "speed", "often", "keep_often"}
+                     "undo_task", "find_chats", "skill", "change_skill", "mend_task", "speed", "often", "keep_often",
+                     "missed_schedule"}
 
 
 def test_signed_in_or_not():

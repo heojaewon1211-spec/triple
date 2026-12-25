@@ -102,7 +102,7 @@ def _recorded(fn):
             if name in ("type_text", "type_into"):
                 said = [args[0]] if name == "type_into" and args else []
                 what = " ".join([*map(str, said), f"({len(str(args[-1] if args else ''))}자)"])
-            elif name in ("move_files", "write_sheet", "edit_slides"):
+            elif name in ("move_files", "write_sheet", "edit_slides", "edit_document"):
                 what = str(args[0])[:80] if name != "move_files" and args else ""
             else:
                 what = ", ".join(map(str, [*args, *(v for k, v in kwargs.items() if k != "wait_s")]))
@@ -1474,6 +1474,32 @@ class DirectTools:
         self.log.append("edit_slides")
         try:
             return self._wrote(lambda: deck.write(job))
+        except (ValueError, OSError, KeyError) as exc:
+            return f"Error: {exc}"
+
+    # Word files, without clicking ---------------------------------------------------------------------
+    def read_document(self, file: str, paragraphs: str = "") -> str:
+        from . import documents
+
+        try:
+            return documents.read(file, paragraphs)
+        except (ValueError, OSError, KeyError) as exc:
+            return f"Error: {exc}"
+
+    @_recorded
+    def edit_document(self, file: str, changes: list) -> str:
+        from . import documents
+
+        try:
+            job = documents.plan(file, changes)
+        except (ValueError, OSError, KeyError) as exc:
+            return f"Error: {exc}"
+        refused = self._ask_for_batch(job.card, f"Dry run: would make {len(changes)} change(s); nothing was saved.")
+        if refused:
+            return refused
+        self.log.append("edit_document")
+        try:
+            return self._wrote(lambda: documents.write(job))
         except (ValueError, OSError, KeyError) as exc:
             return f"Error: {exc}"
 

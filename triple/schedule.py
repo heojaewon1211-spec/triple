@@ -390,8 +390,22 @@ def schedule_task(when_text: str, task: str, live: bool = False, runner=run_powe
 
 
 def status(item: dict) -> str:
-    """"실제", "미리보기", or that a one-time schedule failed."""
+    """"실제", "미리보기", or that it was missed or a one-time one failed."""
+    if item.get("missed"):
+        return f"놓침: {item['missed']}"
     return ("실패: " + item["failed"]) if item.get("failed") else "실제" if item.get("live") else "미리보기"
+
+
+def skip_missed(sid: int, runner=run_powershell, store: Schedules | None = None) -> None:
+    """The user does not want the missed run any more: a one-time task goes, the others wait for their next time."""
+    store = store or Schedules()
+    item = store.get(sid)
+    if item is None or not item.get("missed"):
+        return
+    if item["when"]["kind"] == "once":
+        cancel_schedule(sid, runner=runner, store=store, made=item.get("made"))
+    else:
+        store.update(sid, item.get("made"), missed="")
 
 
 def cancel_schedule(sid: int, runner=run_powershell, store: Schedules | None = None, made: int | None = None) -> bool:
@@ -514,14 +528,44 @@ def _period(item: dict, now: dt.datetime) -> str:
     return ""
 
 
+LATE_S = 15 * 60  # Windows itself may start a task some minutes late
+
+
+def missed_at(item: dict, now: dt.datetime) -> dt.datetime | None:
+    """The time this run was meant for, when that is long over (the PC was off); None when it is in time. A monthly
+    task is meant to catch up, and what repeats or waits for something has no time of its own to miss."""
+    when = item["when"]
+    if when["kind"] == "once":
+        meant = dt.datetime.strptime(when["at"], "%Y-%m-%d %H:%M")
+    elif when["kind"] in ("daily", "weekly"):
+        meant = _on(now.date(), 0, when["time"])
+        days = when.get("days") or _DAYS
+        while meant > now or _DAYS[meant.weekday()] not in days:
+            meant -= dt.timedelta(days=1)
+        if item.get("made") and meant < dt.datetime.fromtimestamp(item["made"] / 1e9):
+            return None
+    else:
+        return None
+    return meant if (now - meant).total_seconds() > LATE_S else None
+
+
+def _tells_the_user(task: str) -> bool:
+    """"약 먹으라고 알려줘": late is better than never. "엄마한테 알려줘" goes to somebody else."""
+    rest = re.sub(r"(?:나|저)(?:한테|에게)", " ", task)
+    return re.search(r"(?:알려|말해)\s?(?:줘요|줘|주세요)[.!]?$", rest) is not None and \
+        re.search(r"한테|에게|께\s|방에|메일|문자|톡|디스코드|슬랙|보내|올려|하고\s|해서\s", rest) is None
+
+
 _ONLY_TELL = re.compile(r"^(?:나한테|저한테|나에게)?\s*(?:알려|말해|알림\s*(?:보내|해))\s*(?:줘요|줘|주세요)?[.!]?$")
 
 
 def run_scheduled(sid: int, store: Schedules | None = None, session_factory=_claude_session, notify=tell,
                   home: Path | None = None, limit_s: float = RUN_LIMIT_S, runner=run_powershell,
-                  now: dt.datetime | None = None, what: str = "", hands_factory=None) -> str | None:
+                  now: dt.datetime | None = None, what: str = "", hands_factory=None,
+                  asked: bool = False) -> str | None:
     """`triple scheduled <id>`: run one schedule now; its result goes to the history and a notification.
-    A one-time schedule is removed when it worked, and stays in the list with the reason when it did not."""
+    A one-time schedule is removed when it worked, and stays in the list with the reason when it did not.
+    `asked`: the user pressed 지금 하기, so it does not matter how late it is."""
     from .claude_session import TextDelta, TurnEnd, billing_risks
     from .memory import Memory
 
@@ -553,6 +597,14 @@ def run_scheduled(sid: int, store: Schedules | None = None, session_factory=_cla
     period = _period(item, now)
     if not period:
         return ""
+    late = None if asked or what or not item.get("live") or _tells_the_user(item["task"]) else missed_at(item, now)
+    if late is not None:  # a mail meant for yesterday afternoon does not go out by itself this morning
+        store.update(sid, made, missed=late.strftime("%Y-%m-%d %H:%M"))
+        notify(f"{late:%m월 %d일 %H:%M}에 하기로 한 '{item['task'][:60]}'은(는) 그때 PC가 꺼져 있어서 하지 않았어요. "
+               "지금 하려면 Triple의 예약에서 '지금 하기'를 눌러 주세요.")
+        return ""
+    if item.get("missed"):
+        store.update(sid, made, missed="")
     once = item["when"]["kind"] == "once" or item["when"].get("what") == "text"
     if what and _ONLY_TELL.match(item["task"]):  # nothing to ask Claude for
         reply = (f"화면에 '{item['when']['text']}' 떴어요." if once else f"{item['when']['name']}에 생겼어요: {what}")

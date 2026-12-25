@@ -47,7 +47,7 @@ Triple's own chat window. Answer in the user's language, usually Korean.
 - A request may come with a picture of the screen as it is now: act from it at once, without a screenshot first.
 - Triple's window steps aside while you work and comes back with your answer. Never look for it or click it.
 - Fast ways: open_app for a program, press_element / press_number (list_elements numbers what is there), several
-  known steps in one do_steps, move_files, write_sheet and edit_slides instead of clicking through files, cells and
+  known steps in one do_steps, move_files, write_sheet, edit_slides and edit_document instead of clicking through files, cells and
   slides, open_code for a code file, open_shortcut for a site the user registered.
 - When the steps you know finish the whole request, give do_steps or press_element say_after: the task ends there.
 - Before anything consequential (sending, posting, submitting, deleting, purchasing, installing, changing settings)
@@ -69,19 +69,19 @@ _STEPS = {
     "find_element": "버튼 찾기", "list_elements": "화면 읽기", "press_element": "누르기", "press_number": "누르기",
     "type_into": "칸에 입력", "open_app": "열기", "use_window": "창 고르기", "list_files": "파일 보기",
     "move_files": "파일 옮기기", "read_sheet": "표 읽기", "write_sheet": "표에 쓰기", "read_slides": "슬라이드 읽기",
-    "edit_slides": "슬라이드 고치기", "open_code": "코드 파일 열기", "open_shortcut": "사이트 열기", "confirm": "확인 받기",
+    "edit_slides": "슬라이드 고치기", "read_document": "문서 읽기", "edit_document": "문서 고치기", "open_code": "코드 파일 열기", "open_shortcut": "사이트 열기", "confirm": "확인 받기",
     "highlight": "가리켜 보여주기", "arrow": "가리켜 보여주기", "annotate": "가리켜 보여주기", "start_learning": "보고 배우기",
     "list_skills": "배운 일 보기", "open_folder": "폴더 열기", "search_web": "검색", "set_volume": "소리", "notify_user": "알림 보내기",
 }
 _NAMED_BY = {"open_app": "name", "press_element": "text", "find_element": "text", "press_key": "keys",
              "open_shortcut": "name", "run_skill": "name", "type_into": "field", "use_window": "title",
-             "read_sheet": "file", "write_sheet": "file", "read_slides": "file", "edit_slides": "file",
+             "read_sheet": "file", "write_sheet": "file", "read_slides": "file", "edit_slides": "file", "read_document": "file", "edit_document": "file",
              "open_code": "file", "schedule_task": "when", "confirm": "action", "list_files": "folder", "open_folder": "name", "search_web": "words"}
 _SILENT = {"note_task", "show_status", "speak", "task_steps", "recent_changes"}  # nothing the user needs to read
 # These neither look at the screen nor act on it: the window can stay where it is.
 _OFF_SCREEN = _SILENT | {"remember", "recall", "forget", "past_tasks", "schedule_task", "cancel_schedule",
                          "list_schedules", "list_skills", "forget_skill", "set_blank", "list_files", "read_sheet",
-                         "read_slides", "notify_user"}
+                         "read_slides", "read_document", "notify_user"}
 
 
 def tool_name(name: str) -> str:
@@ -850,7 +850,7 @@ class App:
             from .memory import Memory
 
             Memory().note_task(in_their_words(asked), reply)
-        self._undo = {"move_files": "files", "write_sheet": "files", "edit_slides": "files", "type_text": "claude",
+        self._undo = {"move_files": "files", "write_sheet": "files", "edit_slides": "files", "edit_document": "files", "type_text": "claude",
                       "type_into": "claude"}.get(did[-1], "") if did else ""
         if did and did[-1] == "write_sheet" and any("into the open" in c[3] for c in calls if c[2]):
             self._undo = ""  # it stands in the user's own Excel, not saved yet
@@ -1102,7 +1102,7 @@ class App:
     def schedules(self) -> list[dict]:
         from .schedule import Schedules, describe, status
 
-        return [{"id": x["id"], "when": describe(x["when"]), "task": x["task"], "status": status(x)}
+        return [{"id": x["id"], "when": describe(x["when"]), "task": x["task"], "status": status(x), "missed": bool(x.get("missed"))}
                 for x in Schedules().all()]
 
     def add_schedule(self, when: str, task: str, live: bool = False) -> list[dict]:
@@ -1115,6 +1115,22 @@ class App:
         from .schedule import cancel_schedule
 
         cancel_schedule(int(sid))
+        return self.schedules()
+
+    def missed_schedule(self, sid: int, do: bool) -> list[dict]:
+        """지금 하기 or 건너뛰기 for a task whose time passed while the PC was off."""
+        from .schedule import Schedules, skip_missed
+
+        item = Schedules().get(int(sid))
+        if item is None or not item.get("missed"):
+            return self.schedules()
+        if do:
+            Schedules().update(int(sid), item.get("made"), missed="")  # one press starts it once
+            isolated = ["-I"] if sys.flags.isolated else []
+            subprocess.Popen([console_python(), *isolated, "-m", "triple", "scheduled", str(int(sid)), "--now"],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
+        else:
+            skip_missed(int(sid))
         return self.schedules()
 
     def skills(self) -> list[dict]:
