@@ -180,6 +180,6 @@ body:not(.empty) #hello, body:not(.empty) #ideas { display: none; }
 .me .form { margin: 8px 0 2px; }
 .mictest { border: 1px solid var(--line); border-radius: 18px; padding: 18px 20px; margin: 14px 0; }
 .mictest small { color: var(--mut); }
-.mictest .read { font-size: 24px; font-weight: 650; line-height: 1.4; margin: 8px 0 16px; color: inherit; }
+.page .mictest .read, .mictest .read { font-size: 24px; font-weight: 650; line-height: 1.4; margin: 8px 0 16px; color: var(--ink) !important; }
 .mictest .loud { height: 6px; border-radius: 6px; background: var(--soft); overflow: hidden; margin-bottom: 16px; }
 .mictest .loud i { display: block; height: 100%; width: 0; background: var(--live); transition: width .1s; }
