@@ -1,0 +1,22 @@
+name: Demo recording
+# Records Triple's live talk on a Windows desktop (scripts/demo_video.py). Runs only when asked for by a push.
+on:
+  push:
+    branches: ["claude/**"]
+    paths: ["scripts/demo_video.py", "scripts/demo_ears.py", ".github/workflows/demo.yml"]
+permissions:
+  contents: read
+jobs:
+  record:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -q -e ".[mcp,voice,windows,edge]" imageio-ffmpeg pywin32
+      - run: python scripts/demo_video.py
+        env:
+          PYTHONUTF8: "1"
+          PYTHONUNBUFFERED: "1"
