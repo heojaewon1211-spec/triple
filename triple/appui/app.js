@@ -289,6 +289,8 @@ const on = {
     live.last = ''; $('#live-said').textContent = e.text; $('#live-answer').textContent = ''; paintLive()
     mark(); buttons()
   },
+  crew (e) { crew(e.all) },
+  helper (e) { if (e.chat === open) follow(() => talk.append(el('div', { className: 'triple' }, ...markdown(e.text)))) },
   live (e) { live.on = e.on; paintLive() },
   words (e) { $('#live-said').textContent = e.text },
   early (e) { $('#live-answer').textContent = e.text },
@@ -477,8 +479,16 @@ async function setup () {
   }
 }
 
+function crew (all) { // the helpers, what each does now, and a stop for each
+  $('#crew').hidden = !all.length
+  $('#crew').replaceChildren(...all.map((h) => el('div', { className: h.state }, el('i'), el('b', { textContent: h.name }),
+    el('span', { textContent: h.state === 'waiting' ? '기다리는 중' : h.step || '일하는 중' }),
+    el('button', { type: 'button', title: h.name + ' 멈추기', onclick: safely(() => call('stop_helper', h.id)) }, icon('stop')))))
+}
+
 async function begin () {
   const s = await call('start')
+  crew(s.crew)
   mode(s.live); $('#model').value = s.model; busy = s.busy; past(s.chats); show(null)
   events(); safely(mine)(); await setup()
 }

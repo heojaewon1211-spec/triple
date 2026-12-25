@@ -1379,7 +1379,7 @@ class DirectTools:
         except (ValueError, OSError) as exc:
             return f"Error: {exc}"
 
-    def _ask_for_batch(self, card: str, dry: str) -> str | None:
+    def _ask_for_batch(self, card: str, dry: str, files=()) -> str | None:
         """The common road of a job done without clicking: stop, mode, one card, the user's own input."""
         if self._stopped():
             return STOPPED
@@ -1388,6 +1388,14 @@ class DirectTools:
             return "Guide mode: tell the user how instead."
         if mode == "dry":
             return dry
+        from .claims import claim
+
+        try:
+            taken = claim(files)
+        except (OSError, RuntimeError) as exc:
+            return f"Error: {exc}"
+        if taken:
+            return f"Error: another Triple is working on {taken} just now. Leave it, do the rest, and say so."
         rt = self.rt
         started = rt.guard.stop_count
         if not rt.overlay.confirm(card, max(self.cfg.confirm_seconds, self.cfg.confirm_final_seconds), False):
@@ -1408,7 +1416,7 @@ class DirectTools:
         shown = "\n".join(f"{a.name} → {b.parent.name}/{b.name}" for a, b in todo[:3])
         more = f"\n외 {len(todo) - 3}개" if len(todo) > 3 else ""
         refused = self._ask_for_batch(f"파일 {len(todo)}개를 옮길까요?\n{shown}{more}",
-                                      f"Dry run: would move {len(todo)} file(s); nothing was moved.\n{shown}{more}")
+                                      f"Dry run: would move {len(todo)} file(s); nothing was moved.\n{shown}{more}", [p for pair in todo for p in pair])
         if refused:
             return refused
         guard = self.rt.guard
@@ -1445,7 +1453,7 @@ class DirectTools:
             job = sheets.plan(file, start, rows, sheet)
         except (ValueError, OSError, KeyError) as exc:
             return f"Error: {exc}"
-        refused = self._ask_for_batch(job.card, f"Dry run: would write {job.cells} cell(s); nothing was written.")
+        refused = self._ask_for_batch(job.card, f"Dry run: would write {job.cells} cell(s); nothing was written.", [job.path])
         if refused:
             return refused
         self.log.append("write_sheet")
@@ -1481,7 +1489,7 @@ class DirectTools:
             job = deck.plan(file, changes)
         except (ValueError, OSError, KeyError) as exc:
             return f"Error: {exc}"
-        refused = self._ask_for_batch(job.card, f"Dry run: would make {len(changes)} change(s); nothing was saved.")
+        refused = self._ask_for_batch(job.card, f"Dry run: would make {len(changes)} change(s); nothing was saved.", [job.path])
         if refused:
             return refused
         self.log.append("edit_slides")
@@ -1507,7 +1515,7 @@ class DirectTools:
             job = documents.plan(file, changes)
         except (ValueError, OSError, KeyError) as exc:
             return f"Error: {exc}"
-        refused = self._ask_for_batch(job.card, f"Dry run: would make {len(changes)} change(s); nothing was saved.")
+        refused = self._ask_for_batch(job.card, f"Dry run: would make {len(changes)} change(s); nothing was saved.", [job.path])
         if refused:
             return refused
         self.log.append("edit_document")

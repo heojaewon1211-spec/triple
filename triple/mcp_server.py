@@ -164,6 +164,12 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
     ))
     server._triple_direct = direct  # for tests
 
+    if os.environ.get("TRIPLE_HELPER"):  # files only: the screen belongs to the first Triple
+        from .helpers import TOOLS
+
+        real = server.tool
+        server.tool = lambda *a, **k: lambda fn: real(*a, **k)(fn) if fn.__name__ in TOOLS else fn
+
     @server.tool()
     def screenshot():
         """See the screen now. Also says what changed while you were not looking."""
@@ -266,6 +272,20 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
     # In Triple's own window the closing words can go along: the task is then over without one more answer.
     in_window = os.environ.get("TRIPLE_APP") == "1"
 
+    if in_window and not os.environ.get("TRIPLE_HELPER"):
+        @server.tool()
+        def give_to_helper(name: str, task: str, then: str = ""):
+            """Give work on files (Excel, Word, Hangul, PowerPoint, many files) to a helper, another Claude that does it in the
+            background while you are free for the user and the screen. Up to two work at once, more wait their turn. Good for
+            work of several calls, and for parts that do not need each other: one helper for each part (hand them all out in one answer), never two for one file.
+            name: two or three words for the user, in their language. task: all of it - the helper sees neither this talk nor
+            the screen: full file names, what to do, what to report. then: what you will do with the results when all of
+            them are done, if anything; you are called again for it. Afterwards tell the user in a few words who does what and
+            end your turn: never wait for them, never do their part."""
+            if not task.strip():
+                return "Error: say what to do"
+            return "Given. The user sees it and hears when it is done."
+
     def and_say(steps: list, say_after: str, action):
         # What Triple's window has done of it already, while the rest was being written (triple.headstart).
         try:
@@ -309,6 +329,8 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         return and_say([{"action": "press_element", "text": text}], say_after, lambda: direct.press_element(text))
 
     for plain, with_words in ((do_steps, do_steps_and_say), (press_element, press_element_and_say)):
+        if os.environ.get("TRIPLE_HELPER"):
+            break
         server.add_tool(with_words if in_window else plain, name=plain.__name__, description=inspect.getdoc(plain) + (
             "" if not in_window else SAY_AFTER if plain is do_steps else "\nsay_after: as in do_steps."))
 

@@ -78,7 +78,7 @@ async def run(overlay: bool, shots: int) -> None:
                     "list_elements", "press_number", "open_app", "list_files", "move_files", "undo_files", "read_sheet", "write_sheet",
                     "set_blank", "task_steps", "undo_last", "use_window", "notify_user", "read_slides", "edit_slides", "read_document", "edit_document", "open_code",
                     "triple_run_task", "triple_task_status", "triple_stop",
-                    "search_web", "open_folder", "set_volume"}
+                    "search_web", "open_folder", "set_volume", "press_through"}
         report(f"all {len(expected)} tools listed", tools == expected, f"missing {sorted(expected - tools)} extra {sorted(tools - expected)}")
 
         print("\n[observe]")

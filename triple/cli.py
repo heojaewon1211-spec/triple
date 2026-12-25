@@ -118,6 +118,8 @@ def cmd_daemon(args) -> int:
 def cmd_mcp(args) -> int:
     if args.app:
         os.environ["TRIPLE_APP"] = "1"  # the overlay shows its bar only while the window's chat is at work
+    if args.helper:
+        os.environ["TRIPLE_HELPER"] = str(args.helper)
     from .mcp_server import serve
 
     serve(_cfg_from_args(args), task_tools=not args.no_task_tools)
@@ -675,6 +677,7 @@ def main(argv: list[str] | None = None) -> int:
     p_mcp.add_argument("--no-task-tools", action="store_true",
                        help="leave out triple_run_task and friends (Triple's own Claude API agent)")
     p_mcp.add_argument("--app", action="store_true", help="started by Triple's own window (triple app)")
+    p_mcp.add_argument("--helper", type=int, default=0, help="one of the window's helpers: file tools only, its own stop")
     p_mcp.set_defaults(fn=cmd_mcp)
 
     p_app = sub.add_parser("app", help="Triple's own window: chat with Claude and let it work on this PC (your plan)")
