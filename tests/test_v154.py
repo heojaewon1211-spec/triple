@@ -588,3 +588,30 @@ def test_the_scorecard_keeps_its_two_learned_tasks(home, tmp_path):
 
     score_tasks.Tasks(tmp_path / "score", score_tasks.Site()).learned()
     assert Skills().get("메모장에 우유 적어줘")["steps"][0]["given"] == {"name": "메모장"}
+
+
+def test_a_search_for_passwords_that_never_answers_is_given_up_and_done_again():
+    import threading
+
+    from PIL import Image
+
+    from triple.config import Config
+    from triple.uia import WindowsUIA, privacy_mask
+
+    uia, tries, never = WindowsUIA(auto=object()), [], threading.Event()
+    uia.LOOK_S = (0.05, 1.0)
+
+    def once_stuck():
+        tries.append(threading.current_thread())
+        if len(tries) == 1:
+            never.wait(5)
+        return [(1, 2, 3, 4)]
+
+    uia._find_passwords = once_stuck
+    assert uia.password_rects() == [(1, 2, 3, 4)] and tries[0] is not tries[1]
+    assert uia.password_rects() == [(1, 2, 3, 4)] and tries[2] is tries[1]  # the thread that works is kept
+    uia.LOOK_S = (0.02, 0.02)
+    uia._find_passwords = lambda: never.wait(5)
+    img = privacy_mask(Image.new("RGB", (4, 4), "white"), None, Config(), uia)
+    never.set()
+    assert img.getpixel((0, 0)) == (0, 0, 0)  # cannot tell where they are: nothing is shown

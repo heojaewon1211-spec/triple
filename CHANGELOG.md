@@ -34,6 +34,8 @@ Fixed:
 - "메모장에 계란 좀 적어줘" typed "계란 좀" in a kept task.
 - "내보내기" (export) was taken for 보내기 (send) and asked each time.
 - A stop pressed while the screen was being photographed for Claude could be lost.
+- Windows could leave the first look at the screen without an answer for ever (seen once on the test PC). It is given up
+  after 5 seconds and done again; without an answer Claude sees black, as whenever the password fields cannot be found.
 
 ## 1.5.3
 

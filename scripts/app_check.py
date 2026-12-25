@@ -131,7 +131,7 @@ def at_once(js, app, claude, window) -> None:
         claude.go_on.set()  # the pretend Claude answers at once
         t = time.perf_counter()
         js(f"$('#text').value = '{words}'; $('#ask').requestSubmit(); 0")
-        until(lambda: app._running, 3)
+        until(lambda: app._running or "했어요." in (js("$('#talk').innerText") or "")[talk:], 3)
         done = until(lambda: app._running is None, 25)
         ms = (time.perf_counter() - t) * 1000
         said = (js("$('#talk').innerText") or "")[talk:]
