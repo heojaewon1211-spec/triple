@@ -142,6 +142,9 @@ class Bridge:
                     self._spoken.append((self._clock(), sentence))
                 self.touch()
                 self.speech.say(sentence)
+        elif cmd == "acts":  # chosen by the user in the window that started this process: nothing to ask again
+            if self.reflex is not None:
+                self.reflex.direct.chosen("drive" if arg.strip() == "on" else "dry")
         elif cmd == "fast":
             self.set_fast(arg.strip() == "on")
         elif cmd == "cut":

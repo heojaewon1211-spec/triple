@@ -254,6 +254,14 @@ class Along(NamedTuple):
     quote: str = ""
 
 
+# What the ears add for Claude about what they did already (triple.ahead, triple.reflex): the user never sees it.
+_FOR_CLAUDE = re.compile(r"\n\((?:Triple already did|the window of|done too early).*", re.S)
+
+
+def in_their_words(text: str) -> str:
+    return _FOR_CLAUDE.sub("", text)
+
+
 def _pictures(urls: list[str] | None) -> list[bytes]:
     out = []
     for url in (urls or [])[:MOST_PICTURES]:
@@ -599,7 +607,7 @@ class App:
                 self._keep()
             self._drop_session()
             if self._talking or self._listening:
-                write_mode("drive" if self._live else "dry", self._mode_path)
+                self._ears_may_act()
         return self._live
 
     def set_model(self, model: str) -> str:
@@ -636,14 +644,15 @@ class App:
 
     def _begin(self, chat: dict, text: str, spoken: bool, along: Along) -> None:
         pictures, quote = along
-        chat["title"] = chat["title"] or " ".join(text.split())[:40]
+        words = in_their_words(text)
+        chat["title"] = chat["title"] or " ".join(words.split())[:40]
         chat["at"] = time.time()
         # The pictures themselves are not kept on this PC; Claude has them in its talk.
-        chat["messages"].append({"role": "user", "text": text, **({"pictures": len(pictures)} if pictures else {}),
+        chat["messages"].append({"role": "user", "text": words, **({"pictures": len(pictures)} if pictures else {}),
                                  **({"quote": quote[:300]} if quote else {})})
         self._running, self._stopping = chat, False
         self._chats.save(chat)
-        self._emit("began", chat=chat["id"], text=text, pictures=len(pictures), quote=quote[:300], chats=self._chats.all(), here=self._current == chat["id"])
+        self._emit("began", chat=chat["id"], text=words, pictures=len(pictures), quote=quote[:300], chats=self._chats.all(), here=self._current == chat["id"])
         threading.Thread(target=self._turn, args=(chat, text, spoken, along), name="triple-app-turn", daemon=True).start()
 
     def _turn(self, chat: dict, text: str, spoken: bool, along: Along) -> None:
@@ -840,7 +849,7 @@ class App:
         if did and not any(tool_name(c[0]) == "note_task" for c in calls):
             from .memory import Memory
 
-            Memory().note_task(asked, reply)
+            Memory().note_task(in_their_words(asked), reply)
         self._undo = {"move_files": "files", "write_sheet": "files", "edit_slides": "files", "type_text": "claude",
                       "type_into": "claude"}.get(did[-1], "") if did else ""
         if did and did[-1] == "write_sheet" and any("into the open" in c[3] for c in calls if c[2]):
@@ -981,6 +990,12 @@ class App:
                 self._ears = self._ears_factory(self._heard)
             return self._ears
 
+    def _ears_may_act(self) -> None:
+        """The ears act by themselves too. The user chose 실제 조작 in this window: they are told so here, else they
+        would ask on the screen at the first step, and go back to the preview for everyone when nobody answers."""
+        self._hearing().tell("acts " + ("on" if self._live else "off"))
+        write_mode("drive" if self._live else "dry", self._mode_path)
+
     def talk(self) -> None:
         """The microphone button: one sentence."""
         self._hearing().tell("once")
@@ -992,7 +1007,7 @@ class App:
     def listen(self, on: bool) -> bool:
         """Always listening for "트리플, ..."."""
         if on:
-            write_mode("drive" if self._live else "dry", self._mode_path)
+            self._ears_may_act()
         if on or self._ears:
             self._hearing().tell("live on" if on else "live off")
         self._listening = bool(on)
@@ -1001,7 +1016,7 @@ class App:
     def live_talk(self, on: bool) -> bool:
         """The live talk: the microphone stays open, no name needed, and every answer is spoken."""
         if on:
-            write_mode("drive" if self._live else "dry", self._mode_path)  # the ears act by themselves too
+            self._ears_may_act()
             self._talking = True
             self._hearing().tell("talk on")
         elif self._ears:
