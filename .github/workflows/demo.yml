@@ -9,6 +9,10 @@ permissions:
 jobs:
   record:
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        take: [1, 2, 3, 4]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4

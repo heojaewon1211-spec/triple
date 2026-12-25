@@ -322,9 +322,7 @@ def film(tools, claude, page, app, window, leave) -> None:
             time.sleep(0.05)
         time.sleep(2.2)
         turn("instead")
-        time.sleep(1)
-        turn("press", answer=False)
-        time.sleep(5)
+        time.sleep(1.5)
         at("end " + title())
     except Exception as exc:  # noqa: BLE001 - what was filmed so far still comes out
         import traceback
