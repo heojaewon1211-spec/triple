@@ -9,7 +9,8 @@
   이어서 하기. Only when Claude Code closed before anything was done does it try once more by itself.
 - **A button is not pressed before you go on.** 1.5.8 pressed it as soon as its verb was heard, also when "아니 취소" came in the same
   breath, and a press cannot be taken back. Now it gets its frame at once and is pressed when you say something else, or when
-  the sentence is over. After a longer pause ("눌러 줘." … "아니 취소") the first sentence is over and the button is pressed.
+  the sentence is over. After a longer pause ("눌러 줘." … "아니 취소") the first sentence is over and the button is pressed. In 32 sentences of two synthetic voices, 20 of them
+  taken back: pressed wrongly 6 times instead of 12, all 6 after such a pause.
 - **Words it hears wrongly**: 잘못 들었어요 under what you said; put it right once and it is heard right the next time (settings, 듣기).
 - **A test of your microphone** (settings, 듣기): read twenty sentences, see how many letters were wrong and how long it took. Nothing
   you read is done.

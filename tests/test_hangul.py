@@ -6,6 +6,8 @@ import pytest
 from triple import documents
 from triple.hangul import P, Hangul
 
+pytest.importorskip("lxml")  # comes with python-docx, as for Word files
+
 NS = ('xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" '
       'xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head"')
 LINES = '<hp:linesegarray><hp:lineseg textpos="0" vertpos="0"/></hp:linesegarray>'
@@ -62,7 +64,8 @@ def test_read_and_change(home):
     said = documents.read("문서/보고서.hwpx", home=home).splitlines()
     assert said == ["보고서.hwpx: 4 paragraph(s), 1 table(s)", "#1 [개요 1] 2025년 보고서", "#2 마감은 12월 24일입니다",
                     "table 1:", "  이름 | 금액", "  김 | 3000", "#4 끝"]
-    before = zipfile.ZipFile(f).read("BinData/image1.png")
+    with zipfile.ZipFile(f) as z:
+        before = z.read("BinData/image1.png")
     out = change(home, {"replace": "12월 24일", "with": "12월 25일"}, {"paragraph": 1, "text": "2026년 보고서"},
                  {"table": 1, "cell": [2, 2], "text": "5000"}, {"table": 1, "row": ["이", "4000"]},
                  {"add": "새 문단\n둘째 줄", "after": 2}, {"add": "맺음말", "style": "h1"}, {"delete": 4})
@@ -86,8 +89,8 @@ def test_read_and_change(home):
 
 def test_what_did_not_change_stays_byte_for_byte(home):
     f = make(home / "Documents" / "a.hwpx", para(run("하나")))
-    z = zipfile.ZipFile(f)
-    header = z.read("Contents/header.xml")
+    with zipfile.ZipFile(f) as z:
+        header = z.read("Contents/header.xml")
     change(home, {"replace": "하나", "with": "둘"}, name="문서/a.hwpx")
     assert zipfile.ZipFile(f).read("Contents/header.xml") == header
 

@@ -20,7 +20,10 @@ _STYLES = {"제목": "개요 1", "큰제목": "개요 1", "title": "개요 1", "
 
 
 def _parse(data: bytes):
-    from lxml import etree
+    try:
+        from lxml import etree
+    except ImportError:
+        raise ValueError('Hangul files need lxml: pip install -e ".[windows]"') from None
 
     return etree.fromstring(data, etree.XMLParser(resolve_entities=False, no_network=True, huge_tree=False))
 

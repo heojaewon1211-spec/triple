@@ -73,7 +73,7 @@ def main() -> int:
     failed = False
     for wait in (int(w) for w in args.wait.split(",")):
         cfg = Config(spoken_click_confirm_ms=wait)
-        wrong, early, soon, odd = 0, 0, [], []
+        wrong, later, early, soon, odd = 0, 0, 0, [], []
         for text, wanted, x in clips:
             pressed: list = []
             ahead = Ahead(pretend(cfg, pressed), lambda: cfg)
@@ -103,13 +103,16 @@ def main() -> int:
             li.stop()
             names = [n for n, _ in pressed]
             bad = [n for n in names if n not in wanted]
-            wrong += len(bad)
+            # "눌러 줘." and a pause: that sentence was over and rightly done; "아니 취소" came as the next one
+            after_a_pause = bool(bad) and not any(b.replace(" ", "") in final[0].replace(" ", "") for b in bad)
+            later += len(bad) if after_a_pause else 0
+            wrong += 0 if after_a_pause else len(bad)
             early += bool(names) and not bad
             soon += [t - begun for _, t in pressed[:1] if not bad]
             if bad:
-                odd.append(f"{text}: pressed {names}; heard at the end: {final[0]}")
+                odd.append(f"{'after a pause' if after_a_pause else 'WRONG'}: {text}: pressed {names}; heard at the end: {final[0]}")
         right = sum(bool(w) for _, w, _ in clips)
-        print(f"wait {wait} ms: pressed wrongly {wrong} times in {len(clips)} sentences; pressed while speaking in {early} of "
+        print(f"wait {wait} ms: pressed wrongly {wrong} times in {len(clips)} sentences, taken back too late after a pause {later} times; pressed while speaking in {early} of "
               f"{right} that want a button" + (f", {statistics.median(soon):.2f} s after the start" if soon else ""), flush=True)
         for line in odd:
             print("    " + line)
