@@ -51,9 +51,51 @@ class ToolDone:
 class TurnEnd:
     ok: bool
     text: str = ""
+    died: bool = field(default=False, compare=False)  # Claude Code itself ended in the middle
 
 
-Event = TextDelta | ToolUse | ToolDone | TurnEnd
+@dataclass(frozen=True)
+class Retrying:
+    """Claude did not answer and Claude Code asks again by itself."""
+    attempt: int
+    most: int
+
+
+Event = TextDelta | ToolUse | ToolDone | TurnEnd | Retrying
+
+# What Claude Code says when a turn fails, in its own words -> what kind of trouble it is.
+_TROUBLES = [
+    ("login", re.compile(r"\blog ?in\b|logged (?:in|out)|authenticat|\b401\b|oauth|invalid api key", re.I)),
+    ("limit", re.compile(r"(?:usage|session|weekly|daily|opus|sonnet|5-hour) limit|hit your .{0,30}limit|limit reached|out of (?:extra )?usage", re.I)),
+    ("busy", re.compile(r"overloaded|\b(?:429|50[0234]|529)\b|rate.?limit|internal server error", re.I)),
+    ("offline", re.compile(r"unable to connect|connection (?:error|refused|reset|closed)|fetch failed|ENOTFOUND|ECONN[A-Z]+|"
+                           r"ENETUNREACH|EHOSTUNREACH|ETIMEDOUT|EAI_AGAIN|socket hang up|timed out", re.I)),
+]
+_SAID = {
+    "login": "Claude 로그인이 풀렸어요. 다시 로그인해 주세요.",
+    "limit": "Claude 사용 한도를 다 썼어요.",
+    "busy": "Claude가 지금 붐벼요. 잠시 뒤에 다시 해 주세요.",
+    "offline": "인터넷이 끊겨서 Claude와 이어지지 않아요. 연결을 확인해 주세요.",
+    "gone": "Claude Code가 중간에 꺼졌어요.",
+}
+
+
+def _when_again(text: str) -> str:
+    """When the limit is over, as far as it was said: "resets 3pm (Asia/Seoul)", or a time stamp after a |."""
+    stamp = re.search(r"\|(\d{10})\b", text)
+    if stamp:
+        t = time.localtime(int(stamp.group(1)))
+        return f" {t.tm_mon}월 {t.tm_mday}일 {t.tm_hour}시 {t.tm_min:02d}분부터 다시 쓸 수 있어요."
+    said = re.search(r"resets?\s+(?:at\s+)?([^\n|]{2,40})", text, re.I)
+    return f" 다시 쓸 수 있는 때: {said.group(1).strip(' .')}" if said else ""
+
+
+def trouble(end: TurnEnd) -> tuple[str, str]:
+    """(login, limit, busy, offline, gone or "", what to tell the user) of a turn that failed."""
+    kind = next((k for k, pattern in _TROUBLES if pattern.search(end.text)), "gone" if end.died else "")
+    if not kind:
+        return "", end.text or "Claude가 답하지 못했어요."
+    return kind, _SAID[kind] + (_when_again(end.text) if kind == "limit" else "")
 
 
 def plan_only_env(env: dict[str, str]) -> dict[str, str]:
@@ -176,6 +218,9 @@ def parse_events(line: str) -> list[Event]:
     elif kind == "result":
         ok = not msg.get("is_error") and msg.get("subtype") == "success"
         return [TurnEnd(ok, str(msg.get("result") or ""))]
+    elif kind == "system" and msg.get("subtype") == "api_retry":
+        attempt, most = msg.get("attempt"), msg.get("max_retries")
+        return [Retrying(attempt if isinstance(attempt, int) else 1, most if isinstance(most, int) else 0)]
     return []
 
 
@@ -310,10 +355,11 @@ class ClaudeSession:
                 continue
             if line is None:
                 stopped = self._interrupted.is_set()
-                yield TurnEnd(False, "stopped" if stopped else self._exit_message(proc))
+                end = TurnEnd(False, "stopped") if stopped else TurnEnd(False, self._exit_message(proc), died=True)
                 with self._lock:
                     if self._proc is proc:
                         self._proc = None
+                yield end
                 return
             self._session = _session_id(line) or self._session
             for event in parse_events(line):

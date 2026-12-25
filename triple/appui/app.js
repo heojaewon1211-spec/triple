@@ -86,6 +86,11 @@ function mendButton (m) {
   b.onclick = safely(async () => { await call('mend_task'); b.remove(); note(`"${m.name}"을(를) 고쳤어요. 다음부터 바로 할게요.`) })
   return b
 }
+function goOnButton () { // what was done stays; Claude looks at the screen first
+  const b = el('button', { className: 'btn', textContent: '이어서 하기', title: '화면을 먼저 보고 남은 것만 해요' })
+  b.onclick = safely(async () => { b.disabled = true; try { await call('go_on') } finally { b.disabled = false } })
+  return el('div', { className: 'btns after' }, b)
+}
 function undoButton () {
   const b = el('button', { className: 'btn keep', textContent: '되돌리기' })
   b.onclick = safely(async () => { b.disabled = true; try { const said = await call('undo_task'); if (said) note(said) } finally { b.remove() } })
@@ -107,6 +112,7 @@ function show (chat) {
     for (const p of m.parts) p.step ? addStep(p.step, false) : (words = null, addText(p.text || ''))
     if (m.problem) answer.append(el('div', { className: 'problem', textContent: m.problem }))
   }
+  if (chat && busy !== chat.id && answer && (chat.messages.at(-1) || {}).trouble) answer.append(goOnButton())
   document.body.classList.toggle('empty', !chat)
   if (chat && busy === open && !answer) newAnswer()
   talk.scrollTop = talk.scrollHeight
@@ -283,10 +289,11 @@ const on = {
     if (e.chat === open && answer) {
       follow(() => {
         finishStep(); if (e.problem) answer.append(el('div', { className: 'problem', textContent: e.problem }))
+        if (e.trouble) answer.append(goOnButton())
         if (e.keep || e.undo || e.mend) answer.append(el('div', { className: 'btns after' }, ...(e.mend ? [mendButton(e.mend)] : []), ...(e.keep ? [keepButton()] : []), ...(e.undo ? [undoButton()] : [])))
       })
     }
-    if (/log ?in|authentic|401|OAuth/i.test(e.problem || '')) safely(setup)()
+    if (e.trouble === 'login') safely(setup)()
     buttons()
   },
   note (e) { note(e.text) },

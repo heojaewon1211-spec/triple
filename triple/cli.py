@@ -600,7 +600,8 @@ def cmd_doctor(args) -> int:
             return "from environment"
         ant = shutil.which("ant")
         if ant:
-            out = subprocess.run([ant, "auth", "status"], capture_output=True, text=True, timeout=20).stdout
+            out = subprocess.run([ant, "auth", "status"], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                 timeout=20).stdout
             if "(active) *" in out:
                 return "signed in with `ant auth login`"
         return None

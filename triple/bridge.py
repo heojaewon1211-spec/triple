@@ -501,11 +501,12 @@ class Bridge:
                 self._back()
                 return
             if done is not None:
-                request = done[0]
+                self._hand_over(request, done[0])
+                return
         self._hand_over(request)
 
     def _do_at_once(self, request: str, opened: str | None = None) -> tuple[str, bool] | None:
-        """(what was done, False), (what Claude is to be told, True), or None: Claude's from the start."""
+        """(what was done, False), (what Claude is to be told of it, True), or None: Claude's from the start."""
         from .reflex import Handoff
 
         try:
@@ -517,7 +518,7 @@ class Bridge:
         except Exception as exc:  # noqa: BLE001 - Claude gets the sentence instead
             print(f"[triple] reflex: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
             return None
-        return None if done is None else (str(done), isinstance(done, Handoff))
+        return None if done is None else (done.note, True) if isinstance(done, Handoff) else (str(done), False)
 
     def _what_is_left(self, request: str, ahead) -> None:
         """Some of the sentence was done while it was spoken: only its rest is done now."""
@@ -531,14 +532,15 @@ class Bridge:
             self._note(request)
             self._back()
             return
-        self._hand_over(request + ahead.note + (done[0][len(ahead.rest):] if done is not None else ""))
+        self._hand_over(request, ahead.note + (done[0] if done is not None else ""))
 
-    def _hand_over(self, request: str) -> None:
+    def _hand_over(self, request: str, note: str = "") -> None:
+        """`note`: what Claude has to know besides; never shown as if the user had said it."""
         if not (self.talking and self.busy):  # else what is being done ends first (the app sees to it)
             self._new_request()
         self._holding = False  # the app ends it, once what was being done is stopped
-        self.emit({"event": "heard", "text": request})
-        self._note(request.split("\n")[0])
+        self.emit({"event": "heard", "text": request + note, **({"said": request, "note": note} if note else {})})
+        self._note(request)
         self._back()
 
     @staticmethod

@@ -42,7 +42,8 @@ def test_what_is_noted_for_claude_is_not_shown_as_the_users_words(make):  # noqa
                 Outcome("장보기 적어줘", [], [], ["계산기 열기"]), Outcome("장보기 적어줘", [], [], [], waiting="메모장")):
         a = make([TextDelta("적었어요."), TurnEnd(True)])
         a.live_talk(True)
-        a.ears[0].hear({"event": "heard", "text": "메모장 열고 장보기 적어줘" + out.note})
+        said = "메모장 열고 장보기 적어줘"
+        a.ears[0].hear({"event": "heard", "text": said + out.note, "said": said, "note": out.note})
         began = next(e for e in until_ended(a) if e["type"] == "began")
         assert began["text"] == "메모장 열고 장보기 적어줘"
         assert out.note.strip() and out.note.strip() in a.sessions[0].sent[0]  # Claude still gets it

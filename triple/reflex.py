@@ -26,6 +26,7 @@ _ANSWERS = {"예", "네", "아니요", "아니오", "확인", "취소", "저장"
 class Handoff(str):
     """Not finished here: what Claude should be told instead of the sentence itself."""
 
+    note: str = ""  # the part of it the user did not say
     learned: tuple[str, int] | None = None  # the learned task and its step whose button was not found
 
 
@@ -222,8 +223,10 @@ class Reflex:
                 if not labels and not stopped and not half and not slow:
                     return None  # nothing happened: Claude gets the sentence as it was
                 did = ", ".join(labels) or ("its first part, perhaps some of the text" if half else label if slow else "일부")
-                left = Handoff(f"{text}\n(Triple already did: {did}. It could not do: {label} - {result[-600:]}. "
-                               "Look at the screen and do only what is left.)")
+                note = (f"\n(Triple already did: {did}. It could not do: {label} - {result[-600:]}. "
+                        "Look at the screen and do only what is left.)")
+                left = Handoff(text + note)
+                left.note = note
                 at = re.search(r"stopped at step (\d+)/\d+: look", result) if len(steps) == 1 else None
                 if at and label.startswith(_LEARNED):
                     left.learned = label.removeprefix(_LEARNED), int(at.group(1))

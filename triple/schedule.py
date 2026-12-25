@@ -365,8 +365,10 @@ def unregister_script(sid: int) -> str:
 
 
 def run_powershell(script: str) -> subprocess.CompletedProcess:
+    # UTF-8 both ways, whatever the console's own letters are (cp949 on a Korean Windows, cp437 on others)
+    script = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " + script
     return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-                          capture_output=True, text=True, timeout=60,
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
@@ -566,7 +568,7 @@ def run_scheduled(sid: int, store: Schedules | None = None, session_factory=_cla
     """`triple scheduled <id>`: run one schedule now; its result goes to the history and a notification.
     A one-time schedule is removed when it worked, and stays in the list with the reason when it did not.
     `asked`: the user pressed 지금 하기, so it does not matter how late it is."""
-    from .claude_session import TextDelta, TurnEnd, billing_risks
+    from .claude_session import TextDelta, TurnEnd, billing_risks, trouble
     from .memory import Memory
 
     store = store or Schedules()
@@ -665,7 +667,7 @@ def run_scheduled(sid: int, store: Schedules | None = None, session_factory=_cla
             if isinstance(event, TextDelta):
                 parts.append(event.text)
             elif isinstance(event, TurnEnd) and not event.ok:
-                failed = event.text or "Claude Code stopped"
+                failed = trouble(event)[1]
     except Exception as exc:  # noqa: BLE001 - say what went wrong instead of failing silently
         failed = str(exc) or type(exc).__name__
     finally:
