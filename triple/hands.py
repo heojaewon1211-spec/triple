@@ -16,7 +16,7 @@ from .overlay import BaseOverlay
 # Tools that mean the same the next time: they name what they act on. A point on the screen does not.
 SAME_AGAIN = {"open_app": ("name",), "press_element": ("text",), "type_into": ("field", "text"), "type_text": ("text",),
               "press_key": ("keys",), "open_shortcut": ("name",), "use_window": ("title",), "wait_until": ("text",),
-              "wait": ()}
+              "wait": (), "open_folder": ("name",), "search_web": ("site", "words"), "set_volume": ("percent",)}
 ONLY_LOOKS = {"screenshot", "zoom", "list_elements", "find_element", "note_task", "show_status", "task_steps",
                "recent_changes", "wait_for_change", "recall", "speak", "list_skills", "past_tasks"}
 _FAILED = ("Blocked", "Error", "The user", "Dry run", "Guide mode", "Stopped", "Background mode", "No ", "More than one",
@@ -48,6 +48,9 @@ def plain_words(text: str) -> str:
     return f"{named.group(1)} 해줘" if named else text
 
 
+_TO_SAVE = re.compile(r"저장\s*(?:안|하지)|don.?t\s*save", re.I)
+
+
 def _name(tool: str) -> str:
     return tool.rsplit("__", 1)[-1]
 
@@ -77,6 +80,8 @@ def steps_to_keep(request: str, calls: list[tuple[str, dict, bool | None, str]])
         for what, name in parts:
             if name == "wait_for_change":
                 continue
+            if name == "press_element" and _TO_SAVE.search(str(what.get("text"))):
+                return []  # whether to save is asked each time
             need = SAME_AGAIN.get(name)
             if need is None or any(not str(what.get(k, "")).strip() for k in need) or looks_secret(json.dumps(
                     what, ensure_ascii=False)):
@@ -125,15 +130,18 @@ def words_for(said: str, blanks: dict[str, str], text: str) -> dict[str, str] | 
         if not found:
             return None
         pattern += re.escape(before) + f"(?P<w{i}>\\S(?:.{{0,60}}?\\S)?)"
+        if i == len(places) - 1:
+            rest = re.sub(r"^((?:을|를)?)\s+좀(?=\s)", r"\1", rest)
         particle = next((p for p in _PARTICLES if re.match(rf"(?:{p})(?:\s|$)", rest)), None)
         if particle:
             rest = re.sub(rf"^(?:{particle})", "", rest)
             pattern += f"(?:{particle})"
+        pattern += r"(?:\s+좀(?=\s))?"  # "계란 좀 적어줘": it softens the asking, it is not to be typed
     hit = re.fullmatch(pattern + re.escape(rest), plain(text))
     if hit is None:
         return None
     values = {name: hit[f"w{i}"] for i, (name, _) in enumerate(places)}
-    if any(v != blanks[k] and (_MORE.search(v + " ") or looks_secret(v)) for k, v in values.items()):
+    if any(v != blanks[k] and v == "좀" or v != blanks[k] and (_MORE.search(v + " ") or looks_secret(v)) for k, v in values.items()):
         return None
     return values
 

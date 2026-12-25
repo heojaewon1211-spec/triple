@@ -11,10 +11,15 @@ import re
 from typing import Callable
 
 from .direct import STOPPED
-from .instant import _squash, find_shortcut, match_instant
+from .hands import _TO_SAVE
+from .instant import (_squash, find_shortcut, folder_in, forbids, match_instant, music_in, search_in, volume_in,
+                      window_in)
 
 _FAILED = ("Blocked", "The user declined", "Error", "No ", "More than one", "Guide mode", "Background mode", "Accessibility",
            "That is a password")
+
+
+_ANSWERS = {"예", "네", "아니요", "아니오", "확인", "취소", "저장", "저장하기", "yes", "no", "ok", "cancel", "save"}
 
 
 class Handoff(str):
@@ -96,6 +101,8 @@ class Reflex:
     def _one(self, piece: str) -> tuple[str, Callable[[], str]] | None:
         """(what the user sees, the action) for one piece, else None."""
         d = self.direct
+        if forbids(piece):
+            return None
         kept = self._kept(piece)
         if kept is not None:
             name, values = kept
@@ -115,6 +122,21 @@ class Reflex:
         app = d.apps.asked(piece)
         if app is not None:
             return f"{app[0]} 열기", lambda: d.open_app(app[0])
+        found = search_in(piece)
+        if found is not None:
+            return f"{found[0]}에서 “{found[1][:20]}” 검색", lambda: d.search_web(*found)
+        loud = volume_in(piece)
+        if loud is not None:
+            return f"소리 {loud}", lambda: d.set_volume(loud)
+        play = music_in(piece)
+        if play is not None:
+            return "이어서 재생" if play else "재생 멈춤", lambda: d.play_music(play)
+        folder = folder_in(piece)
+        if folder is not None:
+            return f"{folder} 열기", lambda: d.open_folder(folder)
+        window = window_in(piece)
+        if window is not None:
+            return f"{window} 창", lambda: d.switch_window(window)
         typed = _TYPE.match(piece)
         if typed is not None:
             text = _said_text(typed.group(1))
@@ -122,8 +144,14 @@ class Reflex:
         press = _PRESS.match(piece)
         if press is not None and not _POINTING.search(press.group(1) + " "):
             name = press.group(1).strip().strip("\"'“”‘’")
-            return (f"{name} 누름", lambda: d.press_element(name, wait_s=self._wait)) if name else None
+            return (f"{name} 누름", lambda: self._press(name)) if name else None
         return None
+
+    def _press(self, name: str) -> str:
+        """A window that asks whether to save is the user's to answer, with Claude's card at most."""
+        if _TO_SAVE.search(name) or (_squash(name) in _ANSWERS and self.direct.asks_to_save()):
+            return "No press here: the window asks whether to save; ask the user which"
+        return self.direct.press_element(name, wait_s=self._wait)
 
     def _scroll(self, direction: str) -> str:
         front = getattr(self.direct, "scroll_front", None)
@@ -140,6 +168,8 @@ class Reflex:
     def plan(self, text: str) -> list[tuple[str, Callable[[], str]]] | None:
         """Every piece of the sentence, or None when any of it is not a simple command."""
         sentence = text.strip().strip(".!?~ ")
+        if forbids(sentence):
+            return None
         if not _JOIN.search(sentence) or _WHOLE_QUOTE.match(sentence) or self._skill_named(sentence) \
                 or self._kept(sentence):
             whole = self._one(sentence)

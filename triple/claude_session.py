@@ -11,14 +11,18 @@ from __future__ import annotations
 import json
 import os
 import queue
+import re
 import shutil
 import subprocess
 import sys
 import threading
+import time
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterator
+
+from .runtime import cut_claude, note_request
 
 BILLING_OVERRIDES = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
                      "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY")
@@ -130,6 +134,10 @@ def _session_id(line: str) -> str | None:
     return sid if isinstance(sid, str) and sid else None
 
 
+def _ends_a_turn(line: str) -> bool:
+    return bool(re.search(r'"type":\s*"result"', line)) and any(isinstance(e, TurnEnd) for e in parse_events(line))
+
+
 def _first_text(content) -> str:
     text = content if isinstance(content, str) else next(
         (str(c.get("text") or "") for c in content or [] if isinstance(c, dict) and c.get("type") == "text"), "")
@@ -172,9 +180,12 @@ def parse_events(line: str) -> list[Event]:
 
 
 class ClaudeSession:
+    CUT_WAIT_S = 2.0  # a stopped turn that has not ended by then: Claude Code is closed, as it always was before
+
     def __init__(self, command_factory: Callable[[str | None], list[str]], env: dict[str, str] | None = None,
                  popen=subprocess.Popen, cwd: str | None = None, kill_tree=_kill_tree, resume: str | None = None,
-                 model: str = "") -> None:
+                 model: str = "", mode_path: str | Path | None = None) -> None:
+        """`mode_path`: the file through which this Claude's own tools are told to stop (triple.runtime)."""
         self._command = command_factory
         self._cwd = cwd
         self._starts_with = self._model = self._wanted = model  # what the command names, what runs, what is wanted
@@ -189,6 +200,10 @@ class ClaudeSession:
         self._started_once = resume is not None
         self._interrupted = threading.Event()
         self._lock = threading.Lock()
+        self._mode_path = mode_path
+        self._flow = threading.Lock()  # which turn the lines that come belong to
+        self._over = threading.Event()  # no turn is running in Claude Code
+        self._over.set()
 
     @property
     def session_id(self) -> str | None:
@@ -202,6 +217,8 @@ class ClaudeSession:
         self._started_once = True
         self._model = self._starts_with
         self._proc, self._lines, self._stderr = proc, queue.Queue(), deque(maxlen=20)
+        self._over = over = threading.Event()
+        over.set()
 
         def pump(stream, sink):
             try:
@@ -210,8 +227,17 @@ class ClaudeSession:
             except (OSError, ValueError):
                 pass
 
+        def sort_in(line: str | None) -> None:
+            with self._flow:
+                if self._proc is proc and self._lines is not None:
+                    self._lines.put(line)
+                elif line is not None:  # what is left of a turn that was stopped: nobody hears it
+                    self._session = _session_id(line) or self._session
+                if line is None or _ends_a_turn(line):
+                    over.set()
+
         lines = self._lines
-        threading.Thread(target=lambda: (pump(proc.stdout, lines.put), lines.put(None)), daemon=True).start()
+        threading.Thread(target=lambda: (pump(proc.stdout, sort_in), sort_in(None), lines.put(None)), daemon=True).start()
         self._stderr_thread = threading.Thread(target=pump, args=(proc.stderr, self._stderr.append), daemon=True)
         self._stderr_thread.start()
 
@@ -247,11 +273,19 @@ class ClaudeSession:
             content = [{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
                                                     "data": base64.b64encode(b).decode("ascii")}} for b in images]
             content.append({"type": "text", "text": text})
+        if not self._over.wait(self.CUT_WAIT_S):  # the turn before was stopped and still goes on
+            self._end()
+        if self._mode_path is not None:
+            note_request(self._mode_path)  # the stop before it is over
         with self._lock:
             self._interrupted.clear()
             if self._proc is None or self._proc.poll() is not None:
                 self._start()
             self._switch()
+            with self._flow:
+                if self._lines is None:  # the turn before was stopped: nothing of it is in the new one
+                    self._lines = queue.Queue()
+                self._over.clear()
             proc, lines = self._proc, self._lines
             try:
                 proc.stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": content}},
@@ -287,18 +321,45 @@ class ClaudeSession:
         return tail[-300:] or f"Claude Code stopped (exit {proc.poll()})."
 
     def interrupt(self) -> None:
-        """Stop the running turn now. The next send() starts Claude Code again and resumes this session."""
+        """Stop the running turn and its hands now. Claude Code stays up, so the next words are answered at once;
+        only one that does not end its turn in time is closed (the next send() starts it again and goes on)."""
         self._interrupted.set()
+        if self._mode_path is not None:
+            cut_claude(self._mode_path)
         with self._lock:
-            proc, self._proc = self._proc, None
-        if proc is None:
-            return
+            proc = self._proc
+            with self._flow:
+                self._lines, over = None, self._over
+                if proc is None or over.is_set():
+                    return
+            try:
+                proc.stdin.write(json.dumps({"type": "control_request", "request_id": f"stop-{time.monotonic_ns()}",
+                                             "request": {"subtype": "interrupt"}}) + "\n")
+                proc.stdin.flush()
+            except (OSError, ValueError):
+                pass  # it ended by itself
+
+        def see_it_end() -> None:
+            if not over.wait(self.CUT_WAIT_S):
+                self._end(proc)
+
+        threading.Thread(target=see_it_end, name="triple-claude-stop", daemon=True).start()
+
+    def _end(self, only=None) -> None:
+        """Close Claude Code and everything it started (`only`: unless another one runs by now)."""
+        with self._lock:
+            proc = self._proc
+            if proc is None or (only is not None and proc is not only):
+                return
+            self._proc = None
         try:
             proc.stdin.close()
         except (OSError, ValueError):
             pass
         if proc.poll() is None:
             self._kill_tree(proc)
+        self._over.set()
 
     def close(self) -> None:
-        self.interrupt()
+        self._interrupted.set()
+        self._end()

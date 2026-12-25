@@ -175,6 +175,17 @@ def visible_windows() -> dict[int, str]:
     return found
 
 
+def window_called(name: str) -> int:
+    """The window of the program people call `name` (the one used last when it has several), else 0. The program is
+    the last part of a title ("매출.xlsx - Excel"): a page about it is not it."""
+    want = squash(name)
+    names = {want, *(squash(o) for o in ALIASES.get(want, ((), ""))[0])}
+    for hwnd, title in visible_windows().items():  # the front one first
+        if squash(re.split(r"\s+[-–—]\s+", title.strip())[-1]) in names:
+            return hwnd
+    return 0
+
+
 def window_rect(hwnd: int) -> tuple[int, int, int, int]:
     import ctypes
     from ctypes import wintypes

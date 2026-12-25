@@ -44,6 +44,8 @@ windows = ["uiautomation>=2.0; sys_platform == 'win32'", "pystray>=0.19; sys_pla
            "openpyxl>=3.1", "python-pptx>=1.0",
            # Windows' own text recognition (triple/ocr.py)
            "winrt-runtime>=2.3; sys_platform == 'win32'", "winrt-Windows.Media.Ocr>=2.3; sys_platform == 'win32'",
+           # pausing the player that plays (triple/sound.py)
+           "winrt-Windows.Media.Control>=2.3; sys_platform == 'win32'",
            "winrt-Windows.Globalization>=2.3; sys_platform == 'win32'",
            "winrt-Windows.Graphics.Imaging>=2.3; sys_platform == 'win32'",
            "winrt-Windows.Storage.Streams>=2.3; sys_platform == 'win32'",

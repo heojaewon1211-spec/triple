@@ -279,9 +279,18 @@ def replay(steps: list[dict], direct, start: int = 1, wait_s: float = 3.0) -> st
                     + ". If it is not clear what to do, ask the user.")
         return "\n".join(done) + f"\nstopped at step {i}/{total}{more}"
 
+    guard = getattr(getattr(direct, "rt", None), "guard", None)
+    stops = getattr(guard, "stop_count", 0)
     for i, s in enumerate(steps, 1):
         if i < start:
             continue
+        if guard is not None and hasattr(direct, "_look_for_stop"):
+            direct._look_for_stop(direct.rt)
+        if getattr(guard, "stop_count", 0) != stops:  # between two steps
+            from .direct import STOPPED
+
+            done.append(f"{i}. {STOPPED}")
+            return stop(i)
         action = s["action"]
         if s.get("secret"):
             done.append(f"{i}. a password or private number goes here: ask the user, Triple did not keep it")

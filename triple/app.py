@@ -69,12 +69,12 @@ _STEPS = {
     "move_files": "파일 옮기기", "read_sheet": "표 읽기", "write_sheet": "표에 쓰기", "read_slides": "슬라이드 읽기",
     "edit_slides": "슬라이드 고치기", "open_code": "코드 파일 열기", "open_shortcut": "사이트 열기", "confirm": "확인 받기",
     "highlight": "가리켜 보여주기", "arrow": "가리켜 보여주기", "annotate": "가리켜 보여주기", "start_learning": "보고 배우기",
-    "list_skills": "배운 일 보기", "notify_user": "알림 보내기",
+    "list_skills": "배운 일 보기", "open_folder": "폴더 열기", "search_web": "검색", "set_volume": "소리", "notify_user": "알림 보내기",
 }
 _NAMED_BY = {"open_app": "name", "press_element": "text", "find_element": "text", "press_key": "keys",
              "open_shortcut": "name", "run_skill": "name", "type_into": "field", "use_window": "title",
              "read_sheet": "file", "write_sheet": "file", "read_slides": "file", "edit_slides": "file",
-             "open_code": "file", "schedule_task": "when", "confirm": "action", "list_files": "folder"}
+             "open_code": "file", "schedule_task": "when", "confirm": "action", "list_files": "folder", "open_folder": "name", "search_web": "words"}
 _SILENT = {"note_task", "show_status", "speak", "task_steps", "recent_changes"}  # nothing the user needs to read
 # These neither look at the screen nor act on it: the window can stay where it is.
 _OFF_SCREEN = _SILENT | {"remember", "recall", "forget", "past_tasks", "schedule_task", "cancel_schedule",
@@ -388,7 +388,8 @@ class App:
         prompt.write_text("\n\n".join(p for p in parts if p), encoding="utf-8")
         model = "opus" if self._model == "auto" else self._model
         return ClaudeSession(lambda rid: claude_command(mcp, rid, str(prompt), claude=claude, model=model,
-                                                        effort="medium"), cwd=str(work), resume=resume, model=model)
+                                                        effort="medium"), cwd=str(work), resume=resume, model=model,
+                             mode_path=self._mode_path)
 
     def _drop_session(self) -> None:
         with self._lock:

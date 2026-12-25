@@ -103,6 +103,16 @@ def read_monitor(path: str | Path | None = None) -> int | None:
     return n if isinstance(n, int) and n > 0 else None
 
 
+def cut_claude(path: str | Path | None = None) -> None:
+    """Only the tools Claude is using now stop: its turn is over, the user's request may go on in other words."""
+    _change(path, cut_at=time.time())
+
+
+def last_stop(path: str | Path | None = None, cuts: bool = False) -> float:
+    """When the last stop came; `cuts`: for Claude's own tools, which end with its turn as well."""
+    data = _load(path)
+    return max(at if isinstance(at, (int, float)) else 0.0 for at in (data.get("stop_at"), data.get("cut_at") if cuts else 0))
+
+
 def stop_requested_after(t: float, path: str | Path | None = None) -> bool:
-    at = _load(path).get("stop_at")
-    return isinstance(at, (int, float)) and at > t
+    return last_stop(path) > t

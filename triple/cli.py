@@ -200,7 +200,8 @@ def cmd_voice(args) -> int:
     worker_effort = cfg.duplex_worker_effort if cfg.voice_duplex else cfg.voice_effort
     # A private working folder: no project CLAUDE.md, hooks or settings, and no other conversation to resume.
     session = ClaudeSession(lambda resume_id: claude_command(mcp, resume_id, prompt, claude=claude,
-                                                             model=worker_model, effort=worker_effort), cwd=work)
+                                                             model=worker_model, effort=worker_effort), cwd=work,
+                            mode_path=default_mode_path())
     talker = None
     if cfg.voice_duplex:  # a second, tool-free session that only talks
         talk_prompt = prompt_file("talker.txt", TALKER_PROMPT + remembered)

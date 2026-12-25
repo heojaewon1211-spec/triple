@@ -112,6 +112,7 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
 
     runner = TaskRunner(cfg, runtime_factory)
     direct = DirectTools(cfg, direct_factory) if direct_factory else DirectTools(cfg)
+    direct.claudes = True
     mode = "LIVE: actions really click and type" if cfg.live else (
         "DRY RUN: actions are drawn on the user's screen but not executed, so the screen will not change")
     server = _Server("triple", instructions=(
@@ -248,11 +249,27 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         return direct.wait(seconds)
 
     @server.tool()
+    def search_web(site: str, words: str):
+        """Open the results of a search in the user's browser. site: 구글, 네이버, 다음, 유튜브, 위키백과 or 쿠팡.
+        Returns the screen after, in live mode."""
+        return with_screen(lambda: direct.search_web(site, words))
+
+    @server.tool()
+    def open_folder(name: str):
+        """Open one of the user's folders: 다운로드, 문서, 바탕화면, 사진, 음악, 동영상, 내 PC, 휴지통, or a path in them."""
+        return with_screen(lambda: direct.open_folder(name))
+
+    @server.tool()
+    def set_volume(percent: int) -> str:
+        """Set the PC's volume, 0 to 100."""
+        return direct.set_volume(percent)
+
+    @server.tool()
     def do_steps(steps: list[dict]):
         """Several actions in one call, for speed: e.g. [{"action": "click", "x": 410, "y": 120},
         {"action": "type_text", "text": "날씨"}, {"action": "press_key", "keys": "Return"}]. Actions: click,
         move, drag, scroll, type_text, press_key, wait, wait_for_change, press_element, press_number, type_into,
-        open_app, with the
+        open_app, open_folder, search_web, set_volume, with the
         same arguments as those tools. Up to 20; the first blocked, failed or stopped step ends the run.
         Between steps the screen is let settle. Returns each step's result and, in live mode, the screen
         after. A step may have "expect": "text that should come up"; when it does not, the run stops there. Use it when you already know the next few steps; call confirm on its own first for anything
