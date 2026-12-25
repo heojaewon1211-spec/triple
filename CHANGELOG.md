@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.5.5
+
+Tasks that need Claude end sooner. Measured with the real Claude (Opus) on a pretend desktop on Linux, not on Windows yet:
+
+- **The task ends with its last step** in Triple's own window: Claude gives its closing sentence along with the steps, and
+  when they went as they should you get it at once, without waiting for one more answer. Eight tasks took 37 s together
+  instead of 64 s (medians of two and three), all succeeded: filling three fields 2.8 s instead of 5.4 s, pressing a named
+  button 2.1 s instead of 4.8 s, a button inside a tab 2.6 s instead of 9.8 s (after a second change). A click by its point,
+  as on a drawing, is as before.
+- Claude still looks at the screen first when a step failed, a question or a complaint came up, the window asks whether to
+  save, or nothing proves that the last step was right. When nothing changed on the screen, the answer says so.
+- `press_element` and `open_app` return the screen after, with the names of what is new: no extra look in between.
+
 ## 1.5.4
 
 Fewer turns of Claude. Measured with the real Claude (Opus) on a pretend desktop on Linux; on Windows itself the times and the
