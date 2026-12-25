@@ -631,7 +631,7 @@ def run(cfg) -> int:
         if cfg.live_partial_ms and (cfg.shortcuts or bridge.reflex is not None):
             def attach(on_start, on_utterance):
                 li = listener(on_start, on_utterance)
-                li.partials = Partials(transcriber.transcribe, lambda t: bridge.on_partial_text(t))
+                li.partials = Partials(transcriber.quick, lambda t: bridge.on_partial_text(t))
                 return li
 
             bridge.listener = attach(bridge.on_start, bridge.on_utterance)

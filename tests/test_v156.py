@@ -215,7 +215,7 @@ def test_a_button_waits_for_the_word_that_turns_it(talk):
     t.b.ahead._sleep = sleep
     t.b.on_start()
     t.b.on_partial_text("로그인 눌러")
-    assert waits == [0.3] and t.did == []
+    assert waits == [pytest.approx(0.3, abs=0.05)] and t.did == []
 
 
 def test_a_preview_only_shows(talk):

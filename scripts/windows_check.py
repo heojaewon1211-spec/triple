@@ -672,11 +672,12 @@ def check_ahead(shots: Path) -> None:
         time.sleep(1.0)
         begun = time.perf_counter()
         for part in parts:
+            told = ahead._clock() - now.begun
             ahead.words(part, called=True)
             time.sleep(0.4)
         while time.perf_counter() - begun < wait and not (happened and not now.running):
             time.sleep(0.05)
-        return now, list(happened)
+        return now, [(label, round(after - told, 2)) for label, after in happened]  # seconds after its words were heard
 
     browser, proc = find_browser(), None
     try:

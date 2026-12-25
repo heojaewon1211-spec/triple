@@ -117,6 +117,7 @@ class Sentence:
     called: bool = False
     over: bool = False
     running: bool = False
+    moving: bool = False  # the screen may still be changing from the last step
     stopped: bool = False
     done: list[Done] = field(default_factory=list)
     shown: set = field(default_factory=set)
@@ -212,14 +213,14 @@ class Ahead:
                     text = now.text
                     if now.over or now.stopped:
                         return
-                said = pieces(text)
+                said, seen = pieces(text), self._clock()
                 verbs = [d for d in now.done if d.piece is not None]
                 if len(verbs) > len(said) or any(not self._same(d, p) for d, p in zip(verbs, said)):
                     return  # heard differently now: the whole sentence decides
                 step = said[len(verbs)] if len(verbs) < len(said) else None
                 todo = self._what(step, now) if step is not None else self._only_named(text, now)
                 if todo is not None and self._must_wait(step, todo) and waited != (step.kind, step.what):
-                    self._sleep(max(self._cfg().spoken_click_confirm_ms, 0) / 1000)
+                    self._sleep(max(self._cfg().spoken_click_confirm_ms / 1000 - (self._clock() - seen), 0))
                     waited = (step.kind, step.what)
                     if self._turned(step, now.text):
                         return  # "로그인 눌러 ... 하지": the whole sentence decides
@@ -334,6 +335,7 @@ class Ahead:
             return None
         if self.in_the_way():
             self.step_aside()
+        self._settle(now)
         named = [e for e in self._read_names() if _squash(e.name) == want]
         fitting = [e for e in named if e.kind in d._PRESSABLE]
         if want not in now.shown and (fitting or named):
@@ -371,6 +373,8 @@ class Ahead:
                 getattr(d, "new_request", lambda: None)()  # a stop from before is over
             if self.in_the_way():
                 self.step_aside()
+            if todo["sort"] not in ("site", "app", "folder"):
+                self._settle(now)
             before = self._windows()
             result = todo["act"]()
             if result == STOPPED:  # by the user: so is the rest of the sentence
@@ -381,12 +385,18 @@ class Ahead:
                             result.startswith("started"))
                 now.done.append(done)
                 self._names = None
-                if todo["sort"] in ("app", "folder", "press"):
-                    d.settle()
+                now.moving = todo["sort"] in ("app", "folder", "press")
             else:
                 return False
         self._on_done(done, self._clock() - now.begun)
         return True
+
+    def _settle(self, now: Sentence) -> None:
+        """The screen still changes from the last step: only what looks at it or acts in it waits."""
+        if now.moving:
+            now.moving = False
+            self.direct.settle()
+            self._names = None
 
     @staticmethod
     def _windows() -> tuple[dict, int]:
@@ -476,5 +486,7 @@ class Ahead:
             rest = ""
         if unwanted and not said and (forbids(text) or _TURNS.search(text)):
             rest = ""  # "크롬 열지 마": nothing to do, and it is taken back
+        if rest:
+            self._settle(now)
         waiting = next((d.label.removesuffix(" 열기") for d in stands[-1:] if d.waiting), "")
         return Outcome(rest, [d.label for d in stands], undone, left, waiting=waiting)

@@ -161,7 +161,7 @@ the background. So you can keep talking while it works:
   `[shortcuts]` in `config.toml` add to the ten or replace one. Opening follows the mode (미리보기 only shows).
   Works in the Claude app too (the live mode and 🎤 popup): in 실행 and 백그라운드 the site opens, in
   미리보기 and 안내 the pane only notes "이메일 열기 (미리보기)". With an NVIDIA GPU the words so far are
-  transcribed every 450 ms instead of 800 ms (`live_partial_gpu_ms`).
+  transcribed every 250 ms instead of 400 ms (`live_partial_gpu_ms`).
 - **The worker starts first:** the talker puts the task on its first line, so the worker sets off while
   the talker is still speaking.
 - **Measured on your PC:** after each request the console prints one line, for example

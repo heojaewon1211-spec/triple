@@ -233,7 +233,7 @@ def cmd_voice(args) -> int:
     if cfg.live_partial_ms:
         from .live import Partials
 
-        loop.listener.partials = Partials(transcriber.transcribe, loop.on_partial_text)
+        loop.listener.partials = Partials(transcriber.quick, loop.on_partial_text)
     from .live import make_wake_gate
 
     loop.listener.gate = make_wake_gate(cfg, loop.uncalled_counts_now, loop._show_live_idle)

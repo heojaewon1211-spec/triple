@@ -100,9 +100,9 @@ class Config:
     live_early_ms: int = 260
     # While speaking: the words so far are transcribed about this often, so a registered site named
     # after "트리플" opens the moment it is heard (`triple voice` only; 0 turns it off).
-    live_partial_ms: int = 800
+    live_partial_ms: int = 400
     # The same on a GPU (NVIDIA), which can afford it more often; 0 keeps live_partial_ms.
-    live_partial_gpu_ms: int = 450
+    live_partial_gpu_ms: int = 250
     # 1.5.6: what can be taken back (open, switch, scroll) is done while the user is still speaking, as soon as
     # its verb is heard: "크롬 들어가서 이메일에 들어간 후 ...".
     early_actions: bool = True

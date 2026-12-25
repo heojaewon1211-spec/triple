@@ -20,6 +20,7 @@ def listener(gate, heard, partials=None, early=None):
     li = LiveListener(vad, lambda: None, heard.append, stream_factory=lambda cb: None,
                       early=early, partials=partials)
     li.gate = gate
+    li.GATE_BYTES = 0  # these sounds are only names
     return li, vad
 
 
@@ -76,8 +77,14 @@ def test_partials_and_the_early_guess_wait_for_the_check():
         def feed(self, audio):
             fed.append(audio)
 
+        def rest(self): ...
+
+        def end(self): ...
+
+        def teller(self): ...
+
     class E:
-        def pause(self, audio, seq):
+        def pause(self, audio, seq, on_words=None):
             paused.append(audio)
 
         def resume(self):
