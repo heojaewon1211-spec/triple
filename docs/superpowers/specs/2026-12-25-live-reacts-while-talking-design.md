@@ -80,3 +80,26 @@ heard, both while the user is still speaking; the rest of the sentence goes on f
   shown until the sentence is over; what is still unknown goes to Claude as before.
 - Tested on kinds, not on favourites: a browser page, a classic Windows program, a modern Windows app, an Electron app, File
   Explorer, an Office program; with sentences not used while building it.
+
+## The user's five steps (their text, shortened; in this order, tests with each, no release)
+
+1. Safe actions from the words so far (`on_partial_text`): what is done without Claude and can be taken back (open an app, folder,
+   window; switch windows; scroll; open a search). Never typing, a click that changes something, sending, deleting, paying,
+   buying, transferring. When the final sentence differs: take back what was done early, then do the final sentence.
+2. Spoken click: when speech starts, read the names in the front window (buttons, fields, tabs, menu items) within a time budget
+   into a cache; over budget: skipped for that request. A name heard exactly (only spaces and particles ignored): a frame in the
+   overlay and the mouse over it. Name + verb (눌러, 클릭, 열어, 선택; for a field "에 ~ 써/입력"): done after a short wait (300 ms) in which
+   "말고, 마, 아니, 하지, 취소" cancels it. Never early: what safety.py calls risky, two of one name (both only shown), preview
+   and guide mode (only shown). A button pressed early is not pressed again for the rest of the sentence.
+3. Look and think ahead: when speech starts, a screenshot and the names; when enough words are there (a setting) the worker gets
+   "준비만: 아직 행동하지 말고 화면을 보고 계획만 세워". While it prepares only screenshot, zoom, list_elements work. At the end the final
+   sentence goes into the same running turn; when it differs: "앞의 준비는 무시하고 이 문장대로".
+4. The PC watches the screen (low resolution); only at a change that matters (another window, loading over, a popup) a new
+   screenshot goes to the worker. No change: nothing is sent. Interval and sensitivity are settings. No more calls to Claude.
+5. Fewer calls to Claude: what went to Claude is logged; the settings window shows repeated short requests that could be done at
+   once and adds them with one press.
+
+Common: config.toml early_actions, spoken_click, spoken_click_confirm_ms, prewarm_worker, screen_watch, also in the settings window.
+[지연] line: "먼저 동작 Xs", "말중 클릭 Xs", "준비 시작 Xs". Tests: "로그인 눌러줘" (clicked at the verb), "로그인 누르지 마" / "저장 말고 취소 눌러"
+(save not pressed), two "확인" (no click), "보내기 눌러" (the card), preview (no click), "메일 보내지 마" (nothing sent), names over
+budget (as before), the preparing worker tries to click (blocked).
