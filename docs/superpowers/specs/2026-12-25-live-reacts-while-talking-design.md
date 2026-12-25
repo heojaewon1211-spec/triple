@@ -55,3 +55,18 @@ Claude has to be prepared early. How near this comes is to be measured, not prom
 From the end of the sentence, and from the word that makes it clear, to: the first movement, the first sound, the stop after
 "멈춰", the change after "아니 ...". Wrong early actions out of at least 100 sentences, among them "하지 마", "말고", names inside
 other words, and noise: none may press, type, send or delete.
+
+## The user's own example (the main acceptance test)
+
+"크롬 들어가서 이메일에 들어간 후 ...": Chrome opens as soon as "크롬 들어가서" is heard, the mail opens as soon as "이메일에 들어가" is
+heard, both while the user is still speaking; the rest of the sentence goes on from there.
+
+- A sentence is done piece by piece as its pieces become clear, in order, not only its first piece. A piece waits until the
+  one before it is done (the mail opens in the Chrome that has just come up, not in the window before).
+- "들어가서 / 들어간 후 / 들어가고 / 들어가" mean open, like "열고 / 켜고" (triple/reflex.py `_JOIN` and `_ENDS` do not know them yet).
+- "이메일 / 메일" is the user's own: a registered site, else a remembered fact ("메일은 지메일을 쓴다"), else a button or tab of that
+  name in the window in front; not known: Claude, which asks once and remembers. Never a guess.
+- What was done already is told to Claude with the rest, so nothing is done twice.
+- "크롬 들어가지 말고", "크롬 들어가면 안 돼", "크롬 들어가서 뭐 하는 거야?" open nothing, or what was opened is taken back.
+- Reading and opening go ahead; writing or sending the mail waits for the whole sentence, and sending for the card.
+- Measured: from the end of each piece to its window, on a PC with and without a GPU.
