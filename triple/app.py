@@ -1191,6 +1191,7 @@ class App:
     # settings ------------------------------------------------------------------------------------------------
     _SWITCHES = (("voice_speak_replies", "소리 내어 대답하기", "말로 시킨 일에는 목소리로 대답해요"),
                  ("early_actions", "말하는 중에 먼저 하기", "\"크롬 들어가서\"가 들리면 말이 끝나기 전에 바로 열어요"),
+                 ("fast_ears", "더 빨리 알아듣기", "작은 모델(약 133MB, 한 번 받음)이 앱과 사이트 이름을 말하는 도중에 알아들어요"),
                  ("spoken_click", "말하는 중에 버튼 누르기", "화면에 있는 버튼 이름을 말하면 바로 눌러요. 결제, 삭제, 보내기는 누르지 않아요"),
                  ("confirm_final_presses", "되돌릴 수 없는 버튼 확인", "결제, 삭제, 보내기, 게시 전에 화면에서 물어봐요"),
                  ("mask_passwords", "비밀번호 칸 가리기", "Claude가 보는 화면에서 비밀번호 칸을 가려요"),
@@ -1222,7 +1223,7 @@ class App:
             autostart.set_on(bool(on), app=True)
         elif key in [k for k, _, _ in self._SWITCHES]:
             save_settings({key: bool(on)})
-            if key in ("early_actions", "spoken_click", "confirm_final_presses") and self._ears and not self._talking:
+            if key in ("early_actions", "fast_ears", "spoken_click", "confirm_final_presses") and self._ears and not self._talking:
                 ears, self._ears = self._ears, None  # it reads the settings when it starts
                 ears.close()
                 if self._listening:

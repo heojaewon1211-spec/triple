@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.5.8
+
+Measured on Windows PCs of GitHub with Microsoft's synthetic voices, not yet with a real microphone:
+
+- **It opens sooner while you speak.** A second, small model hears the words as they are said (`fast_ears`; 133 MB, downloaded
+  once). It opens apps, sites and folders whose exact name it heard; Whisper goes on beside it and decides at the end of the
+  sentence. From the end of the verb to knowing what to open: 0.54 s instead of 0.94 s (medians), within half a second 11 times
+  of 28 instead of 2, nothing wrong opened. Names it mishears ("그럼" for "크롬") wait for Whisper as before.
+- **Button names are heard right.** Whisper is told the names on the screen: "장보기 눌러 줘", "역사 보기 눌러 줘" and others were
+  written exactly right 26 times of 28 instead of 15. It costs under a tenth of a second a sentence. Other sentences and
+  noise came out the same.
+- **Two of one name**: when only one is in sight, or both are links to the same page, it is pressed instead of asking Claude.
+- **A missed schedule asks first.** A task that really acts and is more than 15 minutes late (the PC was off) is not done by
+  itself; 예약 in Triple's window has 지금 하기 and 건너뛰기. Reminders for you still come late, monthly tasks still catch up.
+- **Word files without clicking**: `read_document`, `edit_document` (.docx), with one card, a copy, and 되돌리기.
+- The neural voice (`voice_engine = "edge"`) looks for its parts first: when one is missing, nothing is sent to Microsoft, and
+  Triple says what is missing.
+
 ## 1.5.7
 
 - **The live talk in Triple's own window really acts while you speak.** With 실제 조작 on, the part of Triple that listens was

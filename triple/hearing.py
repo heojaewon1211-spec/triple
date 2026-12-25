@@ -208,7 +208,7 @@ _ASKED = re.compile(r"(?<=[어아해여려러켜겨춰꿔워내])져(?=(?:요)?[
 
 # "눌러 줘" once in fourteen times as "물러 줘".
 _PRESS = re.compile(r"(?<![가-힣])물러(?=\s?(?:줘|주세요)(?:요)?[\s.,!?~…]*$)")
-MOST_NAMES = 30
+MOST_NAMES = 60
 
 
 def names_to_hear(elements) -> list[str]:

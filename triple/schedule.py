@@ -600,7 +600,7 @@ def run_scheduled(sid: int, store: Schedules | None = None, session_factory=_cla
     late = None if asked or what or not item.get("live") or _tells_the_user(item["task"]) else missed_at(item, now)
     if late is not None:  # a mail meant for yesterday afternoon does not go out by itself this morning
         store.update(sid, made, missed=late.strftime("%Y-%m-%d %H:%M"))
-        notify(f"{late:%m월 %d일 %H:%M}에 하기로 한 '{item['task'][:60]}'은(는) 그때 PC가 꺼져 있어서 하지 않았어요. "
+        notify(f"{late.month}월 {late.day}일 {late:%H:%M}에 하기로 한 '{item['task'][:60]}'은(는) 그때 PC가 꺼져 있어서 하지 않았어요. "
                "지금 하려면 Triple의 예약에서 '지금 하기'를 눌러 주세요.")
         return ""
     if item.get("missed"):

@@ -266,7 +266,8 @@ window. Talk while Triple speaks and it stops talking at once.
 
 - The Claude Code session gets **only Triple's tools** (no shell, no file edits), and every action goes
   through Triple's dry run, safety gate, confirmation card and Esc Esc stop.
-- The first start downloads the Whisper model (about 460 MB) once. `voice_model`, `voice_language` and
+- The first start downloads the Whisper model (about 460 MB) once, and a small streaming model (133 MB,
+  `fast_ears`, k2-fsa's Korean zipformer, Apache-2.0) that hears what to open sooner. `voice_model`, `voice_language` and
   `voice_speak_replies` in the config change the model, the language and whether replies are spoken.
 - While you hold the hotkey, its Space is kept from the app in front (no stray spaces); Ctrl and Shift
   still reach Windows. If Ctrl+Shift switches your keyboard layout, set another `hotkey` in the config.
@@ -295,6 +296,10 @@ both cut off by Esc twice:
 keep their look), tables, notes, places, text boxes and pictures in one go. One card asks first and a copy of the file as
 it was stays beside it. The file must be a `.pptx` and closed in PowerPoint. Animations, charts and SmartArt still need
 clicking in PowerPoint. Open the result and look: words can run over their box.
+
+**Word files, without clicking (1.5.8).** *"문서의 보고서.docx에서 12월 24일을 25일로 바꿔줘"*. `read_document` lists the paragraphs
+and tables, `edit_document` changes words (they keep their look, also in tables, headers and text boxes), fills cells, adds
+rows, tables and paragraphs. One card, a copy beside it, closed in Word, `.docx` only. Tracked changes and layout still need Word.
 
 **Figma, Canva and other canvases.** What is drawn there has no names Windows could tell. So Triple tells Claude the
 program's keys (`t` for text, `r` for a rectangle ...), and for small things Claude zooms in and clicks in the enlarged
