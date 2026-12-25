@@ -6,6 +6,7 @@
   not told so: at its first step it asked "실행 모드로 바꿀까요?", and when nobody pressed the card within four seconds
   everything went back to the preview, Claude's steps too. Found by filming the whole live talk on Windows with a
   synthetic voice; the checks before had only tried its parts.
+- What Triple notes for Claude ("Triple already did while …") is no longer shown in the talk as if you had said it.
 
 ## 1.5.6
 

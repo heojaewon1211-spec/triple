@@ -1,8 +1,10 @@
 """1.5.7: 실제 조작 chosen in Triple's window counts for the ears too, without a card on the screen."""
-from test_app import make  # noqa: F401 - a fixture
+from test_app import make, until_ended  # noqa: F401 - make is a fixture
 from test_bridge import bridge
 from test_review_fixes import tools
 
+from triple.ahead import Outcome
+from triple.claude_session import TextDelta, TurnEnd
 from triple.runtime import read_mode, write_mode
 
 
@@ -33,3 +35,14 @@ def test_back_in_the_preview_another_way_up_asks_again(tmp_path):
     b.command("acts off")
     write_mode("drive", tmp_path / "runtime.json")  # not by the window
     assert "Dry run" in t.click(1, 1) and ov.confirms
+
+
+def test_what_is_noted_for_claude_is_not_shown_as_the_users_words(make):  # noqa: F811
+    for out in (Outcome("장보기 적어줘", ["메모장 열기"], [], []), Outcome("장보기 적어줘", [], ["계산기 열기"], []),
+                Outcome("장보기 적어줘", [], [], ["계산기 열기"]), Outcome("장보기 적어줘", [], [], [], waiting="메모장")):
+        a = make([TextDelta("적었어요."), TurnEnd(True)])
+        a.live_talk(True)
+        a.ears[0].hear({"event": "heard", "text": "메모장 열고 장보기 적어줘" + out.note})
+        began = next(e for e in until_ended(a) if e["type"] == "began")
+        assert began["text"] == "메모장 열고 장보기 적어줘"
+        assert out.note.strip() and out.note.strip() in a.sessions[0].sent[0]  # Claude still gets it
