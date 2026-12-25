@@ -146,7 +146,7 @@ def test_the_end_of_the_request_ends_it(tmp_path):
     assert hands.done == []
 
 
-@pytest.mark.parametrize("said, it_is", [("이 화면에서 파란 버튼 눌러줘", True), ("엑셀 표 색칠해줘", False),
+@pytest.mark.parametrize("said, it_is", [("이 화면에서 파란 버튼 눌러줘", True), ("엑셀 표 색칠해줘", False), ("신청서 채워줘. 이름은 홍길동", True), ("엑셀 빈칸 채워줘", False),
                                          ("이 화면 보고 보고서 써줘", False), ("결제 버튼 눌러줘", False), ("왜 하늘은 파래?", False)])
 def test_the_quicker_model_is_for_short_tasks_on_the_screen(said, it_is):
     assert is_a_screen_task(said) is it_is

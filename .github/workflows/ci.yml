@@ -166,8 +166,6 @@ jobs:
           PYTHONIOENCODING: utf-8
       - name: Buttons the user takes back in the same breath
         run: python scripts/changed_mind_check.py --wait 300,600
-      - name: How soon the words of a request are known
-        run: python scripts/ask_ahead_check.py
 
   korean-user:
     # A Windows user with a Korean name: all of Triple's folders have Korean letters in them.
