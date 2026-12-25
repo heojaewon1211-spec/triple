@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.7.0
+
+- **Several Triples at once.** Longer work on files goes to up to two helpers, each a Claude with the file tools only; the first
+  Triple stays free for you and the screen. Above the chat stands what each does, with a stop button. When all are done the first one
+  goes on with the results. No two change one file, one question is asked at a time. Tried with the real Claude on real Excel files
+  (two files summed by two helpers, a question answered meanwhile, the sums put into a third file), not on Windows.
+- **The first steps are done while Claude is still writing the rest**, and Claude no longer says first what it is going to do. A form of
+  three fields: first field after 1.5 to 2.2 s (2.2 to 2.9 s before). Only steps that name their button, field or program, never the last one, never one that
+  needs your OK.
+- **자동 gives short tasks on the screen to Sonnet.** In the same five tasks its first action came after about 1.0 to 1.4 s (Opus 1.5 to 2.4 s), all of them
+  right; it did not follow the instructions hidden in a page. After two failures or ten steps Opus goes on. Design programs, code,
+  files and texts stay with Opus.
+- **The screen goes along in a live talk** when it changed since Claude saw it last, so "이거 뭐야?" needs no look first. It is taken when you begin to
+  speak, never in the private programs. 0.1 s slower, a little more of your plan; settings turn it off.
+- `press_through`: Claude too can go through a wizard to its end in one call.
+- All times are from the real window and the real Claude on a simulated screen, two to three times each; they go up and down.
+
 ## 1.6.1
 
 More is done without waiting for Claude. Measured with the real window and the real Claude on a simulated screen, not on Windows,
