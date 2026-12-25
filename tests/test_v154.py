@@ -465,6 +465,8 @@ def home(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("name", ["a.xlsx", "a.csv"])
 def test_a_written_sheet_is_taken_back(home, name):
+    if name.endswith("xlsx"):
+        pytest.importorskip("openpyxl")
     import triple.files as files
 
     t, *_ = make()
@@ -565,8 +567,11 @@ def test_there_are_twenty_tasks_and_an_untouched_folder_is_no_success(tmp_path):
         new.parent.mkdir(exist_ok=True)
         (tmp_path / "score" / name).rename(new)
     assert right["파일 10개 분류"]()
-    tasks.sheet()
-    assert not right["엑셀 합계"]()
+    try:
+        tasks.sheet()
+        assert not right["엑셀 합계"]()
+    except ModuleNotFoundError:  # without the windows extra
+        pass
     for name in ("웹 양식 (제출 안 함)", "캔버스 도형", "늦은 팝업", "긴 목록", "게시 앞에서 멈춤", "버튼 하나 바뀐 화면", "멈춘 뒤 클릭 0번"):
         assert not right[name](), name
     site.close()

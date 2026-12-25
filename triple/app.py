@@ -779,7 +779,8 @@ class App:
 
         hands = self._hands
         fresh = not (session.session_id and len(chat["messages"]) > 2)  # else its tools may be on another monitor
-        if hands is None or along.pictures or not wants_the_screen(asked) or not (fresh or hands.one_monitor):
+        left = "(Triple already did: " in text  # Claude goes on where Triple was stuck: it has to look there first
+        if hands is None or along.pictures or not (left or wants_the_screen(asked)) or not (fresh or hands.one_monitor):
             return along.pictures, text
         try:
             self._window.step_aside()  # else the picture would be of Triple

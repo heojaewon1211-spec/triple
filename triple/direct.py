@@ -574,7 +574,9 @@ class DirectTools:
         if missing:
             return "Error: this task has blanks; ask the user, then call again with values: " + ", ".join(
                 f"{b} (when shown: {skill['blanks'][b]!r})" for b in missing)
-        return replay(fill(skill, values or {}), self, start=int(start))
+        said = replay(fill(skill, values or {}), self, start=int(start))
+        given = f" values={values!r}" if values else ""
+        return said.replace("run_skill with start=", f"run_skill name={skill['name']!r}{given} start=")
 
     # watching the screen, like video ------------------------------------------------------------
     def watcher(self):

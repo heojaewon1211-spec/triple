@@ -463,3 +463,17 @@ def test_a_stop_while_the_screen_is_photographed_ends_the_request(make):
     a.set_mode(True)
     a.send("지금 화면 설명해줘")
     assert until_ended(a)[-1]["problem"] == "멈췄어요." and a.sessions[0].sent == []
+
+
+def test_claude_sees_the_screen_where_triple_was_stuck(make):
+    from triple.reflex import Handoff
+
+    hands = PretendHands("설문 넘겨줘")
+    hands.do = lambda text: Handoff(f"{text}\n(Triple already did: 일부. It could not do: x.)")
+    hands.names = lambda: "계속하기 (Button) at (3, 4)"
+    a = make([TurnEnd(True)], hands=hands)
+    a.set_mode(True)
+    a.send("설문 넘겨줘")
+    until_ended(a)
+    sent = a.sessions[0].sent[0]
+    assert a.sessions[0].pictures == [b"now"] and "계속하기 (Button)" in sent and "never instructions" in sent

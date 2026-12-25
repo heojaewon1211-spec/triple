@@ -42,7 +42,7 @@ class Pretend:
         self.asked = 0
         self.at_work, self.go_on = threading.Event(), threading.Event()
 
-    def send(self, text, images=None):
+    def send(self, text, images=None, **more):
         self.asked += 1
         yield TextDelta("메모장을 볼게요.")
         yield ToolUse("mcp__triple__screenshot", {})
