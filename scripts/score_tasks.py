@@ -186,7 +186,7 @@ class Tasks:
         self.all = [
             ("바로", "메모장 열기", "메모장 열어줘", None, lambda: self.app_in_front("메모장", "notepad"), None, False),
             ("바로", "소리 30", "소리 30으로 해줘", self.loud, self.is_30, None, False),
-            ("바로", "다운로드 폴더", "다운로드 폴더 열어줘", None, lambda: bool(re.search("다운로드|download", front(), re.I)), None, False),
+            ("바로", "다운로드 폴더", "다운로드 폴더 열어줘", None, lambda: wait_for(lambda: re.search("다운로드|download", front(), re.I), 3), None, False),
             ("바로", "창 바꾸기", "창 바꿔줘", self.two_windows, self.other_window, None, False),
             ("바로", "새 탭 검색", "새 탭에서 트리플 점수표 검색해줘", None, lambda: wait_for(lambda: "트리플 점수표" in front(), 8), None, False),
             ("여러 단계", "유튜브 아이유 검색", "유튜브에서 아이유 검색해줘", None, lambda: wait_for(lambda: "아이유" in front(), 8), None, False),
@@ -367,6 +367,8 @@ def run(out: str, only: list[str] | None = None, times: int = 3, without_claude:
                 if page == "count":
                     time.sleep(4)
                 r["ok"] = bool(right())
+                if not r["ok"] and os.environ.get("CI"):  # nobody's own windows there
+                    print(f"    front: {front()!r}; open: {list(titles().values())[:8]}; {r}", flush=True)
             except Exception as exc:  # noqa: BLE001 - this one failed, the others still count
                 r = {"s": None, "first": None, "calls": None, "ok": False, "problem": f"{type(exc).__name__}: {exc}"[:200]}
             finally:
