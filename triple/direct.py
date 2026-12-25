@@ -1539,6 +1539,61 @@ class DirectTools:
             return f"No element named like {text!r} in the window in front."
         return self._press(el)
 
+    _FORWARD = re.compile(r"^(?:다음|계속|이어서|next|continue|proceed)(?=$|[\s(>→]|하기|으로|단계)", re.I)
+    _FINISH = re.compile(r"^(?:마침|마치기|완료|끝내기|finish|done)(?=$|[\s(])", re.I)
+
+    @_recorded
+    def press_through(self, most: int = 20) -> str:
+        """Press 다음 (계속, Next) page after page until 마침 (완료, Finish). It stops where something has to be chosen
+        or filled, where the page does not change, and where it is not certain which button leads on."""
+        if self.uia is None:
+            return "Accessibility is not available here; click it instead."
+        done, seen = [], None
+
+        def end(why: str) -> str:
+            said = f"{why} (pressed: {', '.join(done) or 'nothing'})"
+            return f"Error: took only part of the way: {said}" if done else f"No press here: {said}"
+
+        while len(done) < most:
+            if self._stopped():
+                return STOPPED
+            page = [e for e in self.uia.elements_in_foreground() if e.name.strip() and not e.hidden]
+            names = {(e.kind, e.name) for e in page}
+            if names == seen:  # a slow page: a moment more
+                self._until_changed(names)
+                page = [e for e in self.uia.elements_in_foreground() if e.name.strip() and not e.hidden]
+                names = {(e.kind, e.name) for e in page}
+                if names == seen:
+                    return end("the page did not change after the last press")
+            ways = [e for e in page if e.kind in ("Button", "Hyperlink", "SplitButton")]
+            on = self._really_one([e for e in ways if self._FORWARD.match(e.name.strip())])
+            last = [] if on else self._really_one([e for e in ways if self._FINISH.match(e.name.strip())])
+            if len(on or last) != 1:
+                return end("no one button leads on")
+            to_do = [e.name for e in page if e.kind in ("RadioButton", "CheckBox")
+                     or e.kind in ("Edit", "ComboBox") and not re.search(r"주소|검색|address|search", e.name, re.I)]
+            if to_do:
+                return end(f"something may have to be chosen or filled: {', '.join(to_do[:5])}")
+            el = (on or last)[0]
+            result = self._press(el)
+            if result.startswith("Dry run"):
+                return result
+            if not result.startswith("pressed"):
+                return result if not done or result == STOPPED or result.startswith("The user") else end(result)
+            done.append(el.name.strip())
+            if last:
+                return "pressed " + ", ".join(done)
+            seen = names
+            self.settle()
+        return end(f"{most} pages")
+
+    def _until_changed(self, names: set, wait_s: float = 3.0) -> None:
+        end = time.monotonic() + wait_s
+        while time.monotonic() < end and not self._stopped():
+            if {(e.kind, e.name) for e in self.uia.elements_in_foreground() if e.name.strip() and not e.hidden} != names:
+                return
+            time.sleep(0.05)
+
     def _press(self, el) -> str:
         if self._stopped():
             return STOPPED

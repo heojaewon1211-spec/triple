@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.6.1
+
+More is done without waiting for Claude. Measured with the real window and the real Claude on a simulated screen, not on Windows,
+medians (twice before, three times now), all pressed right (the time Claude needs goes up and down):
+
+| | 1.6.0 | 1.6.1 |
+|---|---|---|
+| one button by its name | 2.1 s | 0.04 s |
+| a tab and a button in it | 3.0 s | 0.3 s |
+| a button far down a list | 6.9 s | 0.07 s |
+| a wizard to its end | 5.6 s | 0.6 s |
+| "if a window comes up press 나중에, else go on" | 7.6 s | 1.5 s |
+| a button in a window that takes 3 s to come up | 5.3 s | 3.1 s |
+
+- **Sentences of several steps** are understood here: "화면에서 시작을 누르고, 나오는 창에서 확인을 눌러줘", "보기 탭의 격자를 켜줘", "마법사를 끝까지
+  넘겨줘", "이름은 김하나, 전화는 010-1234 적어줘". One part that is not certain, and Claude gets all of it as before. A wizard stops where
+  something has to be chosen or filled in.
+- **The same words done the same way twice** are done at once from the third time on. Not when something is sent, paid or deleted, or many
+  things change. Settings turn it off (두 번 한 일은 바로 하기); 배운 일 shows what was kept and removes it.
+- As before by Claude: pictures without names, reading and summing up, sentences that are not certain.
+
 ## 1.6.0
 
 - **A Korean user name.** With Korean letters in the user folder the faster ears ended the whole listening process: they get names

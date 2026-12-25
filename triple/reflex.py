@@ -8,10 +8,12 @@ so the preview, the safety gate, the card before paying or deleting, Esc Esc and
 from __future__ import annotations
 
 import re
+import time
 from typing import Callable
 
 from .direct import STOPPED
 from .hands import _TO_SAVE
+from .sentences import button_name
 from .instant import (_squash, find_shortcut, folder_in, forbids, match_instant, music_in, search_in, volume_in,
                       window_in)
 
@@ -147,7 +149,7 @@ class Reflex:
             return (f"“{text[:20]}” 입력", lambda: d.type_text(text)) if text else None
         press = _PRESS.match(piece)
         if press is not None and not _POINTING.search(press.group(1) + " "):
-            name = press.group(1).strip().strip("\"'“”‘’")
+            name = button_name(press.group(1))
             return (f"{name} 누름", lambda: self._press(name)) if name else None
         return None
 
@@ -175,6 +177,53 @@ class Reflex:
 
     def plan(self, text: str) -> list[tuple[str, Callable[[], str]]] | None:
         """Every piece of the sentence, or None when any of it is not a simple command."""
+        return self._simple(text) or self._understood(text)
+
+    def _understood(self, text: str) -> list[tuple[str, Callable[[], str]]] | None:
+        """Several presses, fields to fill, a wizard to its end (triple.sentences)."""
+        from .sentences import understand
+
+        steps = understand(text)
+        if steps is None:
+            return None
+        fields = [s[1] for s in steps if s[0] == "fill"]
+        return [self._act_of(s, fields) for s in steps]
+
+    def _act_of(self, step: tuple, fields: list[str]) -> tuple[str, Callable[[], str]]:
+        kind, d = step[0], self.direct
+        if kind == "through":
+            return "끝까지 넘기기", d.press_through
+        name = step[1]
+        if kind == "fill":
+            return f"{name}: “{step[2][:20]}”", lambda: self._fill(name, step[2], fields)
+        if kind == "maybe":
+            return f"{name} (나오면) 누름", lambda: self._maybe(name, step[2])
+        return f"{name} 누름", lambda: self._press(name)
+
+    def _fill(self, name: str, value: str, fields: list[str]) -> str:
+        """Nothing is written before every field the sentence names is known to be there."""
+        d = self.direct
+        if name == fields[0] and d.uia is not None:
+            lacks = [f for f in fields if d._pick(f, d._TYPABLE, 0.0)[0] is None]
+            if lacks:
+                return f"No field named like {lacks[0]!r} in the window in front."
+        return d.type_into(name, value)
+
+    def _maybe(self, name: str, then: str) -> str:
+        """Press it when it comes up; when what is wanted next comes instead, or nothing for two seconds, go on."""
+        d, stops, end = self.direct, self._stops(), time.monotonic() + 2.0
+        there = d._there(then)
+        while True:
+            if d._pick(name, d._PRESSABLE, 0.0)[0] is not None:
+                return self._press(name)
+            if self._stops() != stops:
+                return STOPPED
+            if time.monotonic() > end or not there and d._there(then):
+                d.settle()  # both may come at once
+                return self._press(name) if d._pick(name, d._PRESSABLE, 0.0)[0] is not None else "OK, it did not come up"
+            time.sleep(0.05)
+
+    def _simple(self, text: str) -> list[tuple[str, Callable[[], str]]] | None:
         sentence = text.strip().strip(".!?~ ")
         if forbids(sentence):
             return None
@@ -208,7 +257,7 @@ class Reflex:
             labels.append(steps[0][0])
             steps = steps[1:]
         for i, (label, act) in enumerate(steps):
-            self._wait = 3.0 if labels else 0.0  # after another step the button may still be coming
+            self._wait = 4.0 if labels else 0.0  # after another step the button may still be coming
             result = act() if self._stops() == stops else STOPPED
             if self._stops() != stops:  # Esc Esc or 멈춰, also between two steps
                 return " → ".join([*labels, f"{label}: 멈췄어요"])
