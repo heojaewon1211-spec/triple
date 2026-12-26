@@ -136,8 +136,20 @@ class Scripted:
             Memory().remember("보고서 글꼴은 맑은 고딕")
             yield ToolDone("m1", True, "remembered")
             yield from self._say("기억했어요. 다음부터 **지메일**로 할게요.")
+        elif "미리" in text:
+            yield from self._say("실제로 누르지 않고 보여만 드릴게요.\n\n")
+            yield from self._do("use_window", title="Calculator")
+            self.t.status("미리보기: 1,250 × 12")
+            for keys in ("1", "2", "5", "0", "Multiply", "1", "2", "Equals"):
+                yield from self._do("press_element", text=keys)
+                time.sleep(0.45)
+            time.sleep(0.8)
+            yield from self._say("계산기에서 1, 2, 5, 0, ×, 1, 2, =를 누를 거예요. **아직 아무것도 누르지 않았어요.**")
         elif "글꼴" in text:
-            spot = self._where("Format") or (330, 100)
+            yield from self._do("use_window", title="Notepad")
+            time.sleep(0.6)
+            at("menus: " + self.t.list_elements()[:900].replace("\n", " / "))
+            spot = self._where("Format") or (351, 130)
             yield from self._do("highlight", x0=spot[0] - 34, y0=spot[1] - 14, x1=spot[0] + 34, y1=spot[1] + 14, text="여기를 누르세요")
             time.sleep(0.8)
             yield from self._do("arrow", x0=spot[0] + 230, y0=spot[1] + 170, x1=spot[0] + 22, y1=spot[1] + 22, text="서식 > 글꼴")
@@ -500,7 +512,7 @@ def take_main(hand, js, app, window, ask, card, user) -> None:
     time.sleep(0.8)
 
     def talk() -> None:
-        time.sleep(7.5)
+        time.sleep(3.6)
         user("어디까지 했어?", 2.8)
         user("잠깐", 3)
         user("이어서", 1)
@@ -524,8 +536,16 @@ def take_main(hand, js, app, window, ask, card, user) -> None:
 
 
 def take_files(hand, js, app, window, ask, card, user) -> None:
+    subprocess.Popen(["explorer.exe", str(Path.home() / "Documents")])
+    time.sleep(3)
+    front(230, 120, 1100, 620)
+    time.sleep(1)
+    window.expand()
+    time.sleep(1)
     ask("12월 매출로 표, 보고서, 발표자료 만들어줘", lambda: [card() for _ in range(3)])
-    time.sleep(8)
+    time.sleep(7)
+    big(hand, js)
+    time.sleep(4)
     for f in sorted((Path.home() / "Documents").glob("12월*")):
         print("FILE", f.name, base64.b64encode(f.read_bytes()).decode(), flush=True)
 
@@ -544,8 +564,6 @@ def take_web(hand, js, app, window, ask, card, user) -> None:
 
 
 def take_pages(hand, js, app, window, ask, card, user) -> None:
-    from triple.learn import Skills
-
     os.startfile("notepad.exe")
     time.sleep(2)
     front(240, 90, 1000, 600)
@@ -553,22 +571,6 @@ def take_pages(hand, js, app, window, ask, card, user) -> None:
     time.sleep(1)
     ask("메모장 글꼴은 어디서 바꿔?")
     shut("notepad.exe")
-    big(hand, js)
-    hand.press("#b-new")
-    time.sleep(0.6)
-    app.set_mode(False)
-    js("mode(false); 0")
-    at("dry")
-    ask("1250 곱하기 12 계산해줘")
-    shut("CalculatorApp.exe", "calc.exe", "win32calc.exe")
-    big(hand, js)
-    app.set_mode(True)
-    js("mode(true); 0")
-    at("live again")
-    hand.press("#b-new")
-    time.sleep(0.6)
-    ask("1250 곱하기 12 계산해줘")
-    shut("CalculatorApp.exe", "calc.exe", "win32calc.exe")
     big(hand, js)
     hand.press("#b-new")
     time.sleep(0.6)
@@ -598,6 +600,21 @@ def take_pages(hand, js, app, window, ask, card, user) -> None:
     time.sleep(0.6)
     ask("폰에서 설정 열고 디스플레이 눌러줘")
     big(hand, js)
+    hand.press("#b-new")
+    app.set_mode(False)
+    js("mode(false); 0")
+    os.startfile("calc.exe")
+    time.sleep(2.5)
+    front(560, 140, 420, 600)
+    time.sleep(0.5)
+    window.expand()
+    time.sleep(0.8)
+    at("dry")
+    ask("1250 곱하기 12, 미리 보여줘")
+    shut("CalculatorApp.exe", "calc.exe", "win32calc.exe")
+    big(hand, js)
+    app.set_mode(True)
+    js("mode(true); 0")
     at("settings")
     hand.press("[data-page=settings]")
     time.sleep(2)

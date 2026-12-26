@@ -65,7 +65,9 @@ def main(apk):
     from triple.safety import SafetyGate
 
     print(adb("shell", "getprop", "persist.sys.locale"), adb("shell", "getprop", "ro.product.locale"), adb("shell", "wm", "size"))
-    print(adb("install", "-r", apk))
+    time.sleep(25)  # the language is changed at the start, and Android starts its own half again for it
+    until(lambda: "1" in adb("shell", "getprop", "sys.boot_completed") and "package:" in adb("shell", "pm", "path", "android"), 120)
+    print(until(lambda: "Success" in adb("install", "-r", apk), 120))
     adb("shell", "pm", "grant", "app.triple.phone", "android.permission.ACCESS_LOCAL_NETWORK")
     adb("shell", "pm", "grant", "app.triple.phone", "android.permission.POST_NOTIFICATIONS")
     adb("shell", "am", "start", "-W", "-n", "app.triple.phone/.MainActivity")
