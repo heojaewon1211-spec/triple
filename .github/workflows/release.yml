@@ -2,7 +2,8 @@ name: Release
 
 # Merging releases nothing. To publish the version in pyproject.toml: Actions > Release > Run workflow, on
 # main. The commit is tagged v<version> and a GitHub release gets the Windows installer (MSI), the phone app (APK),
-# the wheel and the sdist. The phone app is signed with the secret PHONE_KEY (scripts/make-phone-key.ps1 makes it). Pushing a v* tag that matches the version does the same. A version already released is left alone.
+# the wheel and the sdist. The phone app is signed with the secret PHONE_KEY (scripts/make-phone-key.ps1 makes it). Pushing a v* tag that matches the version does the same.
+# A version already released is left alone; only when it has no phone app yet, that is built from its commit and added.
 on:
   push:
     tags: ["v*"]
@@ -10,6 +11,10 @@ on:
     inputs:
       without_phone:
         description: Release without the phone app
+        type: boolean
+        default: false
+      only_try:
+        description: Only build and sign the phone app, to try the key (nothing is released)
         type: boolean
         default: false
 
@@ -25,6 +30,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       new: ${{ steps.version.outputs.new }}
+      phone: ${{ steps.version.outputs.phone }}
+      source: ${{ steps.version.outputs.source }}
       tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v5
@@ -40,21 +47,30 @@ jobs:
         id: version
         env:
           GH_TOKEN: ${{ github.token }}
+          WITHOUT_PHONE: ${{ inputs.without_phone }}
+          ONLY_TRY: ${{ inputs.only_try }}
         run: |
           version=$(python3 -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
           tag="v$version"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [ "$ONLY_TRY" = "true" ]; then
+            printf 'new=false\nphone=true\nsource=%s\n' "$GITHUB_SHA" >> "$GITHUB_OUTPUT"; exit 0
+          fi
           if [ "$GITHUB_REF_TYPE" != "tag" ] && [ "$GITHUB_REF_NAME" != "main" ]; then
             echo "releases are made from main, not $GITHUB_REF_NAME"; exit 1
           fi
           if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "$tag" ]; then
             echo "tag $GITHUB_REF_NAME does not match the version $tag"; exit 1
           fi
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "$tag is already released"; echo "new=false" >> "$GITHUB_OUTPUT"
+          phone=true
+          if there=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null); then
+            echo "$tag is already released"; printf 'new=false\nsource=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+            if grep -q '^Triple-Phone-.*\.apk$' <<< "$there"; then phone=false; fi
           else
-            echo "new=true" >> "$GITHUB_OUTPUT"
+            printf 'new=true\nsource=%s\n' "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
           fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [ "$WITHOUT_PHONE" = "true" ]; then phone=false; fi
+          echo "phone=$phone" >> "$GITHUB_OUTPUT"
 
   msi:
     needs: version
@@ -74,17 +90,19 @@ jobs:
 
   phone:
     needs: version
-    if: needs.version.outputs.new == 'true' && !inputs.without_phone
+    if: needs.version.outputs.phone == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.version.outputs.source }}
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v5
         with: { gradle-version: 9.6.0 }
       - name: Build the phone app
         working-directory: android
-        run: gradle --no-daemon testReleaseUnitTest lintRelease assembleRelease
+        run: gradle --no-daemon testDebugUnitTest lintRelease assembleRelease
       - name: Sign it
         env:
           PHONE_KEY: ${{ secrets.PHONE_KEY }}
@@ -92,6 +110,19 @@ jobs:
         run: python3 scripts/sign_phone_app.py android/app/build/outputs/apk/release/app-release-unsigned.apk "Triple-Phone-${TAG#v}.apk"
       - uses: actions/upload-artifact@v6
         with: { name: phone, path: "Triple-Phone-*.apk", if-no-files-found: error }
+
+  add-phone:
+    needs: [version, phone]
+    if: needs.version.outputs.new == 'false' && !inputs.only_try
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v7
+        with: { name: phone, path: dist }
+      - name: Add the phone app to the release that has none
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: gh release upload "$TAG" dist/*.apk --repo "$GITHUB_REPOSITORY"
 
   release:
     needs: [version, msi, phone]
