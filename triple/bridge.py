@@ -254,6 +254,9 @@ class Bridge:
 
     def set_live(self, on: bool) -> None:
         self._live = on
+        gate = getattr(self.listener, "gate", None)
+        if on and gate is not None:  # only this way of listening asks who is meant: 240 MB that the talk does without
+            gate.get_ready()
         if self.talking:  # the talk has the microphone; this holds once it is over
             return
         try:
@@ -687,7 +690,7 @@ def run(cfg) -> int:
                 n += 1
                 if n % 2 == 0:
                     bridge.beat(level if bridge.listener.running else 0.0)
-                time.sleep(0.05)
+                time.sleep(0.05 if bridge.listener.running or bridge.talking else 0.2)
 
         threading.Thread(target=levels, daemon=True).start()
         from .live import Partials, tune_partials
@@ -695,7 +698,7 @@ def run(cfg) -> int:
         if cfg.live_partial_ms and (cfg.shortcuts or bridge.reflex is not None):
             def attach(on_start, on_utterance):
                 li = listener(on_start, on_utterance)
-                li.partials = Partials(transcriber.quick, lambda t: bridge.on_partial_text(t))
+                li.partials = Partials(transcriber.quick, lambda t: bridge.on_partial_text(t), took=lambda: transcriber.took)
                 return li
 
             bridge.listener = attach(bridge.on_start, bridge.on_utterance)
@@ -707,7 +710,7 @@ def run(cfg) -> int:
         from .live import make_wake_gate
 
         bridge.listener.gate = make_wake_gate(cfg, bridge.uncalled_counts_now, bridge._back,
-                                              notify=lambda message: emit({"event": "note", "message": message}))
+                                              notify=lambda message: emit({"event": "note", "message": message}), later=True)
 
         def load():
             from .hearing import load_with_notice

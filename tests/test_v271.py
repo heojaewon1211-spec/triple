@@ -337,3 +337,177 @@ def test_no_hands_without_the_limits_in_the_settings(make, monkeypatch):  # noqa
     monkeypatch.setattr(app_module, "load_config", broken)
     with pytest.raises(ValueError):
         a._own_hands()
+
+
+# a slow PC ---------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("cores,gb,piece,slow", [(8, 16, .004, False), (4, 7.8, .006, False), (2, 7.8, .006, True), (4, 3.8, .006, True), (4, 7.8, .03, True)])
+def test_a_slow_pc_is_known_by_its_processor_and_its_memory(monkeypatch, cores, gb, piece, slow):
+    from triple import pc
+    from triple.config import Config
+
+    monkeypatch.delenv("TRIPLE_SLOW_PC")
+    monkeypatch.setattr(pc, "cores", lambda: cores)
+    monkeypatch.setattr(pc, "memory_gb", lambda: gb)
+    monkeypatch.setattr(pc, "a_piece_s", lambda: piece)
+    pc._found_slow.cache_clear()
+    try:
+        assert pc.is_slow(Config()) is slow
+        assert pc.is_slow(Config(slow_pc="yes")) and not pc.is_slow(Config(slow_pc="no"))
+    finally:
+        pc._found_slow.cache_clear()
+
+
+def test_on_a_slow_pc_programs_get_longer_to_come_up(tmp_path, monkeypatch):
+    import triple.apps as apps
+    from test_review_fixes import tools
+
+    given = []
+    monkeypatch.setattr(apps, "open_and_wait", lambda target, timeout, **k: given.append(timeout) or "메모장")
+    for said in ("no", "yes"):
+        monkeypatch.setenv("TRIPLE_SLOW_PC", said)
+        t = tools(tmp_path, approve=True)[0]
+        given.append(t._STEP_WAIT_S)
+    assert given == [4.0, 10.0]
+
+
+def test_a_still_screen_is_given_time_to_answer_on_a_slow_pc():
+    from triple.screen import settle
+
+    def run(looks, **more):
+        t = [0.0]
+        said = settle(lambda: looks(t[0]), now=lambda: t[0], sleep=lambda s: t.__setitem__(0, t[0] + s), **more)
+        return said[0], round(said[1], 1)
+
+    late = lambda at: b"a" if at < 0.6 else b"b"  # noqa: E731 - the menu comes 0.6 s after the click
+    assert run(late) == (False, 0.2)
+    assert run(late, quiet_ms=350, still_ms=900)[0] is True
+    assert run(lambda at: b"a", quiet_ms=350, still_ms=900) == (False, 0.9)
+
+
+def test_the_screen_is_watched_only_while_somebody_asks():
+    import time
+
+    from PIL import Image
+    from triple.watch import ScreenWatcher
+
+    looks = []
+    w = ScreenWatcher(lambda: looks.append(1) or Image.new("L", (48, 27)), lambda: None, scale=4, fps=100)
+    w.IDLE_S = 0.15
+    w.start()
+    try:
+        time.sleep(0.5)
+        so_far = len(looks)
+        assert so_far > 2
+        time.sleep(0.2)
+        assert len(looks) == so_far
+        w.wanted()
+        time.sleep(0.1)
+        assert len(looks) > so_far
+    finally:
+        w.stop()
+    w._thread.join(1)
+    assert not w._thread.is_alive()
+
+
+def test_a_look_that_takes_long_is_followed_by_a_longer_rest():
+    import time
+
+    from PIL import Image
+    from triple.watch import ScreenWatcher
+
+    looks = []
+    w = ScreenWatcher(lambda: looks.append(1) or time.sleep(0.03) or Image.new("L", (48, 27)), lambda: None, scale=4, fps=100).start()
+    time.sleep(0.65)
+    w.stop()
+    assert len(looks) <= 4
+
+
+def test_the_small_picture_shows_the_same_changes():
+    from types import SimpleNamespace
+
+    from PIL import Image
+    from triple.screen import Screen
+    from triple.watch import _box
+
+    def screen(img):
+        s = Screen.__new__(Screen)
+        s.monitor, s._mss = {}, SimpleNamespace(grab=lambda box: SimpleNamespace(
+            size=img.size, raw=bytearray(img.convert("RGBX").tobytes("raw", "BGRX")), bgra=img.convert("RGBX").tobytes("raw", "BGRX")))
+        return s
+
+    before = Image.new("RGB", (640, 360), "white")
+    after = before.copy()
+    after.paste((20, 20, 160), (200, 100, 280, 140))
+    assert _box(screen(before).small(4), screen(after).small(4)) == (50, 25, 70, 35)
+    assert screen(before)._grab({}).getpixel((0, 0)) == (255, 255, 255) and screen(after)._grab({}).getpixel((210, 110)) == (20, 20, 160)
+    assert screen(before).signature() != screen(after).signature() and len(screen(after).signature()) == 48 * 27
+
+
+def test_words_so_far_are_left_out_where_they_would_come_too_late():
+    from triple.live import Partials
+
+    done, took = [], [0.5]
+    p = Partials(lambda a: done.append(a) or "", lambda t: None, run_async=lambda f: f(), took=lambda: took[0])
+    p.feed(b"1")
+    took[0] = 3.0
+    p.feed(b"2")
+    took[0] = 0.8
+    p.feed(b"3")
+    assert done == [b"1", b"3"]
+
+
+def test_the_wake_model_is_not_asked_in_a_talk():
+    from triple.live import WakeGate
+
+    asked, anyway = [], [True]
+    g = WakeGate(lambda a: asked.append(a) or "아무 말", run_async=lambda f: f(), counts_anyway=lambda: anyway[0])
+    g.start()
+    g.check(b"x")
+    assert not asked and g.finish()
+    anyway[0] = False
+    g.start()
+    g.check(b"x")
+    assert asked and not g.finish()
+
+
+@pytest.mark.parametrize("slow", ["no", "yes"])
+def test_what_is_not_in_use_is_let_go(make, monkeypatch, slow):  # noqa: F811
+    import time
+
+    monkeypatch.setenv("TRIPLE_SLOW_PC", slow)
+    a = make()[0] if isinstance(make(), tuple) else make()
+    closed = []
+
+    class Thing:
+        def __init__(self, name):
+            self.name = name
+
+        def tell(self, line):
+            pass
+
+        def close(self):
+            closed.append(self.name)
+
+    def later(seconds):
+        a._used = time.monotonic() - seconds
+        a._tidy()
+
+    a._ears, a._session = Thing("ears"), Thing("claude")
+    a._talking = True
+    later(5000)
+    assert not closed  # in the middle of a talk
+    a._talking = False
+    later(200)
+    assert not closed
+    later(700)
+    assert closed == (["ears", "claude"] if slow == "yes" else [])
+    later(2000)
+    assert closed == (["ears", "claude"] if slow == "yes" else ["ears"])
+
+
+def test_the_window_opens_all_on_a_small_screen():
+    from triple.app_window import page_size
+
+    assert page_size((0, 0, 1920, 1040), 1.0) == (1160, 780)
+    assert page_size((0, 0, 1366, 728), 1.0) == (1160, 712)
+    assert page_size((0, 0, 1920, 1032), 1.5) == (1160, 672)

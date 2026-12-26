@@ -1147,9 +1147,31 @@ def check_app(shots: Path) -> None:
            f"exit {r.returncode}, {len(rows)} checks; " + r.stderr[-700:].replace("\n", " | "))
 
 
+_ASK_FROM_BELOW = """import ctypes, sys
+from ctypes import wintypes as w
+sys.path.insert(0, {root!r})
+from triple import apps
+
+class Label(ctypes.Structure):
+    _fields_ = [("sid", ctypes.c_void_p), ("attributes", w.DWORD)]
+
+a, k = ctypes.WinDLL("advapi32", use_last_error=True), ctypes.WinDLL("kernel32")
+k.GetCurrentProcess.restype = w.HANDLE
+a.OpenProcessToken.argtypes = [w.HANDLE, w.DWORD, ctypes.POINTER(w.HANDLE)]
+a.SetTokenInformation.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD]
+token, sid = w.HANDLE(), ctypes.c_void_p()
+a.OpenProcessToken(k.GetCurrentProcess(), 0x0088, ctypes.byref(token))
+a.ConvertStringSidToSidW("S-1-16-8192", ctypes.byref(sid))  # the level of an ordinary program
+label = Label(sid, 0x20)
+if not a.SetTokenInformation(token, 25, ctypes.byref(label), ctypes.sizeof(label) + 12):
+    sys.exit("not lowered: " + str(ctypes.get_last_error()))
+print(apps.above_us({hwnd}))
+"""
+
+
 @guarded("a program that runs as administrator")
 def check_above_us() -> None:
-    """Seen from an ordinary program (runas /trustlevel), a window of this one's rights takes no keys."""
+    """Seen from an ordinary program, a window of this one's rights takes no keys."""
     import tempfile
 
     from triple import apps
@@ -1162,13 +1184,9 @@ def check_above_us() -> None:
         hwnd = pads[0] if pads else 0
         report("admin: a window of equal rights takes them", hwnd and not apps.above_us(hwnd))
         work = Path(tempfile.mkdtemp())
-        (work / "ask.py").write_text(f"import sys; sys.path.insert(0, {str(ROOT)!r})\nfrom triple import apps\n"
-                                     f"open({str(work / 'said')!r}, 'w').write(str(apps.above_us({hwnd})))", encoding="utf-8")
-        r = subprocess.run(["runas", "/trustlevel:0x20000", f'"{sys.executable}" "{work / "ask.py"}"'], capture_output=True, text=True, timeout=30)
-        end = time.time() + 20
-        while time.time() < end and not ((work / "said").is_file() and (work / "said").read_text()):
-            time.sleep(0.2)
-        said = (work / "said").read_text() if (work / "said").is_file() else f"nothing; {r.stdout} {r.stderr}"
+        (work / "ask.py").write_text(_ASK_FROM_BELOW.format(root=str(ROOT), hwnd=hwnd), encoding="utf-8")
+        r = subprocess.run([sys.executable, str(work / "ask.py")], capture_output=True, text=True, timeout=60)
+        said = r.stdout.strip() or r.stderr[-300:]
         report("admin: a window above us is known", said == "True", said)
     finally:
         root.kill()

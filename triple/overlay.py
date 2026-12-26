@@ -426,7 +426,7 @@ class Overlay(BaseOverlay):
         if self.state == "thinking" and self._status_items:
             self._angle += 0.22
             self._draw_glyph()
-        self._root.after(60, self._spin)
+        self._root.after(60 if self.state == "thinking" else 200, self._spin)
 
     # status pill -----------------------------------------------------------------
     def set_mode(self, live: bool) -> None:
@@ -449,7 +449,7 @@ class Overlay(BaseOverlay):
             self._draw_companion()
         finally:
             if self._root is not None:
-                self._root.after(50, self._companion)
+                self._root.after(50 if self._companion_items else 150, self._companion)
 
     def _draw_companion(self) -> None:
         c = self._canvas

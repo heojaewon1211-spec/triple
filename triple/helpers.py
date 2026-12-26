@@ -14,7 +14,7 @@ from . import claims
 from .claude_session import TextDelta, ToolUse, TurnEnd
 from .runtime import note_request, note_work, request_stop, write_mode
 
-MOST = 2
+MOST = 2  # one on a slow PC: each is a Claude Code and a Triple of its own, about 400 MB
 _MOST_WAITING = 8
 TOOLS = ("list_files", "move_files", "read_sheet", "write_sheet", "read_slides", "edit_slides", "read_document", "edit_document")
 
@@ -41,10 +41,11 @@ class Helper:
 
 
 class Crew:
-    def __init__(self, make_session, mode_path, changed, over, label) -> None:
+    def __init__(self, make_session, mode_path, changed, over, label, most: int = MOST) -> None:
         """`make_session(slot, mode_path)`; `changed(list)`: for the page; `over(helper, ok, said, last)`: `last` when none
         of that chat is left; `label(tool, given)`: what a step is called."""
         self._make, self._mode, self._changed, self._over, self._label = make_session, Path(mode_path), changed, over, label
+        self._most = most
         self._lock = threading.RLock()
         self._work: list[Helper] = []
         self._line: deque[Helper] = deque()
@@ -76,9 +77,9 @@ class Crew:
         return True
 
     def _next(self) -> None:
-        while self._line and len(self._work) < MOST and not self._closed:
+        while self._line and len(self._work) < self._most and not self._closed:
             h = self._line.popleft()
-            h.slot = min({*range(1, MOST + 1)} - {w.slot for w in self._work})
+            h.slot = min({*range(1, self._most + 1)} - {w.slot for w in self._work})
             h.state = "working"
             self._work.append(h)
             threading.Thread(target=self._run, args=(h,), name=f"triple-helper-{h.slot}", daemon=True).start()

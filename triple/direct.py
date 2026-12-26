@@ -18,6 +18,7 @@ from dataclasses import dataclass
 
 from .actions import ActionError
 from .config import Config
+from .pc import patience
 from .safety import (TYPED, SafetyGate, Verdict, answered, approved_by, enter_sends, final_press, gives_orders, is_a_bank, is_an_answer,
                      normalize_combo, says_final, MESSENGERS)
 from .speech import MAX_SPEAK_CHARS, make_speaker
@@ -170,6 +171,9 @@ class DirectTools:
         self._clipboard = None
         self._palette: str | None = None  # what stands in a code editor's list of commands, while it is open
         self._background_now = False
+        self._patience = patience(cfg)
+        if self._patience > 1:
+            self._STEP_WAIT_S = self._STEP_WAIT_S * self._patience
 
     @property
     def rt(self) -> Runtime:
@@ -256,7 +260,9 @@ class DirectTools:
             time.sleep(cfg.action_settle_ms / 1000)
             return
         try:
-            settle(self.rt.screen.signature, min_ms=min(60, cfg.action_settle_ms), max_ms=cfg.action_settle_max_ms)
+            more = {"quiet_ms": 350, "still_ms": 900} if self._patience > 1 else {}  # its programs take a while to answer a click
+            settle(self.rt.screen.signature, min_ms=min(60, cfg.action_settle_ms),
+                   max_ms=int(cfg.action_settle_max_ms * self._patience), **more)
         except Exception:  # noqa: BLE001 - no way to watch the screen: the fixed pause, as before
             time.sleep(cfg.action_settle_ms / 1000)
 
@@ -413,7 +419,7 @@ class DirectTools:
 
     def _expected(self, text: str, seconds: float = 6.0) -> bool:
         """Did what the step was for come up?"""
-        deadline = time.monotonic() + seconds
+        deadline = time.monotonic() + seconds * self._patience
         while self.uia is not None and not self.rt.guard.stopped:
             try:
                 if self._matches(text, deep=False):
@@ -606,7 +612,7 @@ class DirectTools:
         if missing:
             return "Error: this task has blanks; ask the user, then call again with values: " + ", ".join(
                 f"{b} (when shown: {skill['blanks'][b]!r})" for b in missing)
-        said = replay(fill(skill, values or {}), self, start=int(start))
+        said = replay(fill(skill, values or {}), self, start=int(start), wait_s=3.0 * self._patience)
         given = f" values={values!r}" if values else ""
         return said.replace("run_skill with start=", f"run_skill name={skill['name']!r}{given} start=")
 
@@ -614,8 +620,6 @@ class DirectTools:
     def watcher(self):
         """The screen watcher, started the first time it is wanted while Triple really acts."""
         if self._watcher is None and self.cfg.screen_watch_fps > 0 and self.is_live():
-            from PIL import Image
-
             from .screen import Screen
             from .watch import ScreenWatcher
 
@@ -627,17 +631,17 @@ class DirectTools:
                 return holder["s"]
 
             def small():
-                s = screen()
-                w, h = s.geometry.shot_size
-                return s._grab(s.monitor).convert("L").resize((max(1, w // 4), max(1, h // 4)), Image.BOX)
+                return screen().small(by)
 
             def full():  # masked as it was then: another app or a password field may be gone when Claude asks
                 s = screen()
                 return self._private(s.screenshot(), s.geometry)
 
-            self._watcher = ScreenWatcher(small, full, scale=4,
+            scale = self.rt.screen.geometry.scale
+            by = max(1, round(4 / scale))
+            self._watcher = ScreenWatcher(small, full, scale=by * scale,
                                           fps=cfg.screen_watch_fps).start()
-        return self._watcher
+        return self._watcher.wanted() if self._watcher is not None else None
 
     def take_note(self) -> str:
         """What changed on screen since Claude last looked (a popup, a page that finished loading)."""
@@ -1383,7 +1387,8 @@ class DirectTools:
         if self._wait_then_stopped(rt, started):
             return STOPPED
         try:
-            title = open_and_wait(target, should_stop=lambda: rt.guard.stopped or rt.guard.stop_count != started)
+            title = open_and_wait(target, timeout=6.0 * self._patience,
+                                  should_stop=lambda: rt.guard.stopped or rt.guard.stop_count != started)
         except OSError as exc:
             return f"Error: {shown} did not open: {exc}"
         if rt.guard.stopped or rt.guard.stop_count != started:
@@ -1434,7 +1439,7 @@ class DirectTools:
         rt = self.rt
         started = rt.guard.stop_count
         try:
-            title = open_and_wait(target, should_stop=lambda: rt.guard.stop_count != started,
+            title = open_and_wait(target, timeout=6.0 * self._patience, should_stop=lambda: rt.guard.stop_count != started,
                                   start=lambda t: subprocess.Popen(["explorer.exe", t]))
         except OSError as exc:
             return f"Error: {name} did not open: {exc}"
@@ -1525,7 +1530,7 @@ class DirectTools:
             subprocess.Popen(command, close_fds=True)
         except OSError as exc:
             return f"Error: {found[0]} did not open: {exc}"
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + 20 * self._patience
         while time.monotonic() < deadline:
             if rt.guard.stopped or rt.guard.stop_count != started:
                 return STOPPED
@@ -1763,7 +1768,7 @@ class DirectTools:
         return end(f"{most} pages")
 
     def _until_changed(self, names: set, wait_s: float = 3.0) -> None:
-        end = time.monotonic() + wait_s
+        end = time.monotonic() + wait_s * self._patience
         while time.monotonic() < end and not self._stopped():
             if {(e.kind, e.name) for e in self.uia.elements_in_foreground() if e.name.strip() and not e.hidden} != names:
                 return

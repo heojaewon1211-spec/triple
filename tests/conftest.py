@@ -10,6 +10,12 @@ def _private_memory(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_slow_pc(monkeypatch):
+    """The waits are the same on every PC the tests run on."""
+    monkeypatch.setenv("TRIPLE_SLOW_PC", "no")
+
+
+@pytest.fixture(autouse=True)
 def _private_pythons(tmp_path, monkeypatch):
     """Nor to the list of Pythons that have Triple (%APPDATA%\\triple\\python.txt)."""
     import triple.where as where

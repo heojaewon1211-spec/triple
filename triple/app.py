@@ -27,8 +27,9 @@ from .claude_session import (ClaudeSession, Retrying, StillStarting, TextDelta, 
 from . import claims
 from .config import default_config_path, load_config, save_settings
 from .filelock import locked, read_json, write_json
-from .helpers import Crew
+from .helpers import MOST, Crew
 from .meanwhile import how_far, kind_of
+from .pc import is_slow
 from .plan import Plan
 from .runtime import default_mode_path, hands_held, hands_paused, hold_hands, note_phone, note_request, note_work, pause_hands, request_stop, stop_requested_after, write_busy, write_mode
 
@@ -354,7 +355,9 @@ class App:
         self._chosen = self._live or state.get("chosen") is True  # the user knows of 실제 조작 and 미리보기
         self._only_drawn = False  # the task went through the preview: nothing of it happened
         self._listening = False
-        self._crew = Crew(self._helper_session, self._mode_path, lambda all_: self._emit("crew", all=all_), self._helper_over, step_label)
+        self._crew = Crew(self._helper_session, self._mode_path, lambda all_: self._emit("crew", all=all_), self._helper_over, step_label,
+                          most=1 if is_slow(self._cfg()) else MOST)
+        self._used = time.monotonic()  # when the user or Triple last did something here
         claims.free(path=self._mode_path.with_name("claims.json"))  # left by a window that did not end well
         self._talking = self._acting = self._cut_in = False  # the live talk; at work on the screen; talked over
 
@@ -556,8 +559,10 @@ class App:
                                                         effort="medium"), cwd=str(work), resume=resume, model=model,
                              mode_path=self._mode_path)
 
-    def _drop_session(self) -> None:
+    def _drop_session(self, idle: bool = False) -> None:
         with self._lock:
+            if idle and self._running:
+                return
             sessions = [self._session, self._spare]
             self._session = self._session_of = self._spare = None
         for session in sessions:
@@ -581,6 +586,7 @@ class App:
 
     def get_ready(self) -> None:
         """The user began to write or to talk: start Claude now, not when the sentence is done."""
+        self._used = time.monotonic()
         threading.Thread(target=self._start_ahead, daemon=True).start()
 
     def _start_ahead(self) -> None:
@@ -1355,7 +1361,26 @@ class App:
             self._ears.tell("cut")
 
     # voice -------------------------------------------------------------------------------------------------
+    _EARS_REST_S, _CLAUDE_RESTS_S = 1800.0, 600.0
+
+    def _tidy(self) -> None:
+        """Every half a minute: what has not been in use for a while is ended, and started again when it is wanted. The ears
+        hold about 900 MB; on a slow PC they go after five minutes, and Claude Code (400 MB) after ten."""
+        now, slow = time.monotonic(), is_slow(self._cfg())
+        with self._lock:
+            if self._running or self._waiting or self._talking or self._listening or self._test is not None or self._crew.all():
+                self._used = now
+                return
+            idle, ears = now - self._used, None
+            if self._ears is not None and idle > (300 if slow else self._EARS_REST_S):
+                ears, self._ears = self._ears, None
+        if ears is not None:
+            ears.close()
+        if slow and idle > self._CLAUDE_RESTS_S:
+            self._drop_session(idle=True)
+
     def _hearing(self):
+        self._used = time.monotonic()
         with self._lock:
             if self._ears is None:
                 self._emit("voice", state="starting")
@@ -1688,6 +1713,8 @@ class App:
             cfg, problem = self._cfg(), str(exc)
         rows = [{"key": k, "label": label, "about": about, "on": bool(getattr(cfg, k))}
                 for k, label, about in self._SWITCHES]
+        rows.append({"key": "slow_pc", "label": "느린 PC에 맞추기", "on": is_slow(cfg),
+                     "about": "프로그램이 늦게 떠도 더 오래 기다리고, 안 쓰는 것은 메모리에서 내려요. 처음에는 PC를 보고 스스로 정해요"})
         rows.append({"key": "listen", "label": "\"트리플\" 하고 부르면 듣기", "about": "이 PC 안에서만 듣고, 부를 때만 Claude에게 보내요",
                      "on": self._listening})
         if sys.platform == "win32":
@@ -1704,8 +1731,8 @@ class App:
             from . import autostart
 
             autostart.set_on(bool(on), app=True)
-        elif key in [k for k, _, _ in self._SWITCHES]:
-            save_settings({key: bool(on)})
+        elif key in ("slow_pc", *(k for k, _, _ in self._SWITCHES)):
+            save_settings({key: ("yes" if on else "no") if key == "slow_pc" else bool(on)})
             if key == "phone_asks":
                 self._phone_line()
             if key in ("early_actions", "fast_ears", "spoken_click", "confirm_final_presses") and self._ears and not self._talking:

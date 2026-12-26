@@ -641,6 +641,16 @@ def cmd_doctor(args) -> int:
             many = try_tools(write_mcp_config(Path(work) / "mcp.json", live=False, speak=False, python=console_python(), extra_args=extra))
         return f"{many} tools in {time.monotonic() - began:.1f} s"
 
+    def this_pc():
+        from .pc import cores, is_slow, memory_gb
+
+        try:
+            slow = is_slow(load_config(getattr(args, "config", None)))
+        except Exception:  # noqa: BLE001 - a mistake in the settings has its own line
+            slow = is_slow()
+        return f"{cores()} processors, {memory_gb():.0f} GB" + (": taken for a slow one, Triple waits longer and keeps less ready" if slow else "")
+
+    check("This PC", this_pc)
     check("Claude's hands and eyes (the MCP server)", tools)
     # Voice, the Claude app and the MCP server run on your Claude plan through Claude Code.
     check("Claude Code (voice, Claude app)", claude_code)

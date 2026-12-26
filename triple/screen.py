@@ -134,23 +134,32 @@ class Screen:
         return _layout() != self._seen_layout
 
     def _grab(self, box: dict) -> Image.Image:
+        raw = self._grab_raw(box)
+        return Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+
+    def _grab_raw(self, box: dict):
         try:
-            raw = self._mss.grab(box)
+            return self._mss.grab(box)
         except Exception:  # noqa: BLE001 - after sleep, the lock screen or another display its handles are worth nothing
             self.close()
             self._mss = open_mss()
             try:
-                raw = self._mss.grab(box)
+                return self._mss.grab(box)
             except Exception as exc:
                 raise NoPicture("Windows is locked, or it asks for an administrator's OK (UAC): no program can see the screen "
                                 "until the user is done with that. Tell the user." if _is_locked() else
                                 f"Windows gives no picture of the screen ({exc}). Tell the user.") from exc
-        return Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+
+    def small(self, by: int) -> Image.Image:
+        """The screen in grey, `by` times smaller; at 1920 x 1080 it takes an eighth of the work of making the whole
+        picture first. (Red and blue are exchanged in it: good for comparing, not for looking at.)"""
+        raw = self._grab_raw(self.monitor)
+        return Image.frombuffer("RGBX", tuple(raw.size), raw.raw, "raw", "RGBX", 0, 1).reduce(by).convert("L")
 
     def signature(self) -> bytes:
         """A tiny, coarse picture of the screen: equal while nothing visible changes (a blinking caret or a
         tick of the clock barely moves it), different when a page, menu or window changes."""
-        small = self._grab(self.monitor).convert("L").resize((48, 27), Image.BOX)
+        small = self.small(8).resize((48, 27), Image.BOX)
         return bytes(v // 24 for v in small.tobytes())
 
     def screenshot(self) -> Image.Image:
@@ -199,9 +208,10 @@ def image_block(img: Image.Image) -> dict:
 
 
 def settle(grab, now=time.monotonic, sleep=time.sleep, min_ms: int = 60, quiet_ms: int = 200,
-           max_ms: int = 2000, step_ms: int = 40) -> tuple[bool, float]:
+           max_ms: int = 2000, step_ms: int = 40, still_ms: int = 0) -> tuple[bool, float]:
     """Watch the screen until it stops changing (quiet for quiet_ms), at most max_ms. Like a live view:
-    a page that is still loading is waited for, a still screen is read at once. Returns (changed, seconds)."""
+    a page that is still loading is waited for, a still screen is read at once. Returns (changed, seconds).
+    still_ms: a screen that has not changed at all is given this long to begin."""
     start = now()
     last, changed = grab(), False
     quiet_since = start
@@ -211,7 +221,7 @@ def settle(grab, now=time.monotonic, sleep=time.sleep, min_ms: int = 60, quiet_m
         t = now()
         if current != last:
             last, changed, quiet_since = current, True, t
-        elif t - quiet_since >= quiet_ms / 1000 and t - start >= min_ms / 1000:
+        elif t - quiet_since >= quiet_ms / 1000 and t - start >= (min_ms if changed else max(min_ms, still_ms)) / 1000:
             return changed, t - start
         if t - start >= max_ms / 1000:
             return changed, t - start

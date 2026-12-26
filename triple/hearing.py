@@ -10,6 +10,7 @@ import array
 import math
 import re
 import threading
+import time
 from typing import Callable
 
 STOP_WORDS = {"멈춰", "멈춰줘", "그만", "그만해", "중지", "정지", "스톱", "stop"}
@@ -280,6 +281,7 @@ class Transcriber:
         self._model = None
         self._lock = threading.Lock()
         self._busy = threading.Lock()  # one transcription at a time: the early guess and the final one
+        self.took = 0.0  # seconds, the last one
 
     def load(self) -> None:
         with self._lock:
@@ -300,7 +302,11 @@ class Transcriber:
         self.load()
         with self._busy:
             self._window = max(window_s or self.window_s, len(audio) / 32000 + 1.0)
-            return self._transcribe(audio)
+            began = time.monotonic()
+            try:
+                return self._transcribe(audio)
+            finally:
+                self.took = time.monotonic() - began
 
     def quick(self, audio: bytes) -> str:
         """The words so far."""

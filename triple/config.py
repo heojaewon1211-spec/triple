@@ -151,6 +151,8 @@ class Config:
     # 1.5.6: a change of at least this share of the screen (another window, a page that finished loading, a popup) goes
     # along with the next answer to Claude as a new picture, where there would be none. 0: only its words.
     screen_watch_size: float = 0.05
+    # 2.7.1: a slow PC is waited for longer and given less to do at a time. "auto" looks at the PC itself; "yes" or "no".
+    slow_pc: str = "auto"
     # A tray icon while `triple voice` runs (Windows): live listening, settings, check, quit.
     tray: bool = True
     jpeg_quality: int = 80
@@ -225,6 +227,8 @@ def validate(cfg: Config) -> None:
         raise ValueError('bank_presses must be "never" or "ask"')
     if cfg.confirm_timeout_action not in ("cancel", "proceed"):
         raise ValueError('confirm_timeout_action must be "cancel" or "proceed"')
+    if cfg.slow_pc not in ("auto", "yes", "no"):
+        raise ValueError('slow_pc must be "auto", "yes" or "no"')
     if cfg.monitor < 1:
         raise ValueError("monitor must be >= 1 (1 = primary display)")
     if cfg.keep_tool_results < 0:

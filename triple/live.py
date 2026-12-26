@@ -274,15 +274,21 @@ class Partials:
     """The words so far, while the user is still speaking: one transcription at a time, then the newest sound that
     came meanwhile."""
 
+    TOO_SLOW_S = 1.2  # more than this for one: the words come after the sentence, and the sentence waits for them
+
     def __init__(self, transcribe: Callable[[bytes], str], on_text: Callable[[str], None],
-                 run_async: Callable[[Callable[[], None]], None] = _spawn_early) -> None:
-        self._transcribe, self._on_text, self._run_async = transcribe, on_text, run_async
+                 run_async: Callable[[Callable[[], None]], None] = _spawn_early,
+                 took: Callable[[], float] = lambda: 0.0) -> None:
+        """`took`: seconds that the last transcription took, of whichever kind."""
+        self._transcribe, self._on_text, self._run_async, self._took = transcribe, on_text, run_async, took
         self._lock = threading.Lock()
         self._running = False
         self._next: bytes | None = None
         self._sentence = 0
 
     def feed(self, audio: bytes) -> None:
+        if self._took() > self.TOO_SLOW_S:
+            return
         with self._lock:
             self._next = audio
             if self._running:
@@ -358,13 +364,17 @@ class WakeGate:
         self.verdict: bool | None = None  # None: not judged yet
         self._done: threading.Event | None = None
 
+    get_ready: Callable[[], None] = staticmethod(lambda: None)  # loads its model, if that is still to be done
+
     def start(self) -> None:
         with self._lock:
             self._gen += 1
             self.verdict, self._done = None, None
 
     def check(self, audio: bytes) -> None:
-        """Judge the words so far, once per utterance."""
+        """Judge the words so far, once per utterance; not where any answer would do."""
+        if self.counts_anyway():
+            return
         with self._lock:
             if self._done is not None:
                 return
@@ -395,9 +405,9 @@ class WakeGate:
 
 
 def make_wake_gate(cfg, counts_anyway: Callable[[], bool], on_ignored: Callable[[], None],
-                   notify: Callable[[str], None] | None = None) -> WakeGate | None:
+                   notify: Callable[[str], None] | None = None, later: bool = False) -> WakeGate | None:
     """The wake check as configured, its small model loading in the background (until then nothing is
-    gated). None when `wake_gate = false` or without the words-so-far reports it listens to."""
+    gated); `later`: from its get_ready() on. None when `wake_gate = false` or without the words-so-far reports it listens to."""
     if not getattr(cfg, "wake_gate", True) or not cfg.live_partial_ms:
         return None
     from .hearing import Transcriber
@@ -417,7 +427,14 @@ def make_wake_gate(cfg, counts_anyway: Callable[[], bool], on_ignored: Callable[
         except Exception:  # noqa: BLE001 - no small model (offline first run): nothing is gated
             pass
 
-    threading.Thread(target=load, name="triple-wake-model", daemon=True).start()
+    begun = threading.Lock()
+
+    def get_ready() -> None:
+        if begun.acquire(blocking=False):  # once
+            threading.Thread(target=load, name="triple-wake-model", daemon=True).start()
+
+    if not later:
+        get_ready()
 
     def transcribe(audio: bytes) -> str:
         if not loaded.is_set():
@@ -427,6 +444,7 @@ def make_wake_gate(cfg, counts_anyway: Callable[[], bool], on_ignored: Callable[
     gate = WakeGate(transcribe, counts_anyway=counts_anyway)
     gate.on_ignored = on_ignored
     gate.ready = loaded  # set once the small model is loaded
+    gate.get_ready = get_ready
     return gate
 
 

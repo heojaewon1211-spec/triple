@@ -14,6 +14,7 @@ from tkinter import messagebox, ttk
 
 from .config import Config, default_config_path, load_config, open_config, save_settings
 from .overlay import PALETTE
+from .pc import is_slow
 
 FONT = ("Malgun Gothic", 10)
 FONT_BOLD = ("Malgun Gothic", 10, "bold")
@@ -42,6 +43,7 @@ def _switch_values(cfg) -> dict:
     values = {key: bool(getattr(cfg, key)) for key, _, _ in SWITCHES}
     values["screen_watch"] = cfg.screen_watch_fps > 0
     values["edge_voice"] = cfg.voice_engine == "edge"
+    values["slow_pc"] = is_slow(cfg)
     return values
 
 
@@ -52,6 +54,8 @@ def to_settings(values: dict, cfg) -> dict:
         out["screen_watch_fps"] = 5.0 if values["screen_watch"] else 0.0
     if values["edge_voice"] != (cfg.voice_engine == "edge"):
         out["voice_engine"] = "edge" if values["edge_voice"] else "windows"
+    if values["slow_pc"] != is_slow(cfg):
+        out["slow_pc"] = "yes" if values["slow_pc"] else "no"
     return out
 
 
@@ -130,7 +134,8 @@ class SettingsWindow:
         f = self._frame("기본")
         self.vars = {k: tk.BooleanVar(value=v) for k, v in _switch_values(self.cfg).items()}
         rows = SWITCHES[:2] + [("edge_voice", "자연스러운 목소리", "Microsoft 신경망 목소리 (문장을 Microsoft로 보내요)"),
-                               ("screen_watch", "화면 지켜보기", "일하는 동안 초당 5번 화면 변화를 기록해요 (CPU 약 4%)")]
+                               ("screen_watch", "화면 지켜보기", "일하는 동안 초당 5번 화면 변화를 기록해요 (CPU 약 1%)"),
+                               ("slow_pc", "느린 PC에 맞추기", "프로그램이 늦게 떠도 더 오래 기다리고, 안 쓰는 것은 메모리에서 내려요")]
         rows += SWITCHES[2:]
         for key, label, explain in rows:
             row = ttk.Frame(f)

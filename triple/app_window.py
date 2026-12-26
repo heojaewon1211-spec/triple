@@ -106,6 +106,9 @@ class Window(NoWindow):
         with self._lock:
             return bool(self._hwnd) and not self._small and self._u.GetForegroundWindow() == self._hwnd
 
+    def in_sight(self) -> bool:
+        return not self._hwnd or bool(self._u.IsWindowVisible(self._hwnd))
+
     def come_back(self) -> None:
         with self._lock:
             if not self._hwnd:
@@ -166,6 +169,28 @@ class Window(NoWindow):
         r = w.RECT()
         self._u.GetWindowRect(self._hwnd, ctypes.byref(r))
         return r.left, r.top, r.right - r.left, r.bottom - r.top
+
+
+def page_size(area: tuple[int, int, int, int], scale: float, want: tuple[int, int] = (1160, 780)) -> tuple[int, int]:
+    """The size to open with: all of it on the screen, also on a small laptop (1366 x 768)."""
+    left, top, right, bottom = area
+    return max(360, min(want[0], int((right - left) / scale) - 16)), max(280, min(want[1], int((bottom - top) / scale) - 16))
+
+
+def _use_less(page, less: bool) -> None:
+    """Out of sight, the page may give back the memory it can do without (WebView2's own way; it goes on running)."""
+    try:
+        from Microsoft.Web.WebView2.Core import CoreWebView2MemoryUsageTargetLevel as Level
+        from System import Action
+
+        core = page.native.browser.webview
+
+        def tell():
+            core.CoreWebView2.MemoryUsageTargetLevel = Level.Low if less else Level.Normal
+
+        page.native.BeginInvoke(Action(tell))
+    except Exception as exc:  # noqa: BLE001 - an older WebView2 does without
+        print(f"[triple] the page keeps its memory: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
 
 
 def _only_one():
@@ -271,7 +296,12 @@ def run(hidden: bool = False, on_ready=None) -> int:
     holder: dict = {}
     window = Window(lambda small: holder["app"]._emit("small", on=small))
     app = holder["app"] = App(window=window)
-    page = webview.create_window("Triple", (UI / "index.html").resolve().as_uri(), js_api=app, width=1160, height=780,
+    from ctypes import wintypes
+
+    area = wintypes.RECT()
+    ctypes.windll.user32.SystemParametersInfoW(0x30, 0, ctypes.byref(area), 0)
+    wide, high = page_size((area.left, area.top, area.right, area.bottom), ctypes.windll.user32.GetDpiForSystem() / 96)
+    page = webview.create_window("Triple", (UI / "index.html").resolve().as_uri(), js_api=app, width=wide, height=high,
                                  min_size=(360, 280), hidden=hidden, background_color="#FFFFFF", text_select=True)
     state = {"leaving": False, "tray": None}
 
@@ -296,8 +326,15 @@ def run(hidden: bool = False, on_ready=None) -> int:
         _shortcut(app._cfg().type_hotkey, lambda: app._write(marked_text(), window.expand))
         if on_ready is not None:
             threading.Thread(target=on_ready, args=(page, app, window, leave), daemon=True).start()
+        rounds, small = 0, False
         while not state["leaving"]:
             time.sleep(0.4)
+            rounds += 1
+            if rounds % 75 == 0:
+                app._tidy()
+            if small != (not window.in_sight()):
+                small = not small
+                _use_less(page, small)
             if show_app_after(started):
                 started = time.time()
                 window.expand()
