@@ -79,7 +79,11 @@ def keyboard(tools) -> None:
     row("behind a syllable that is not finished", text().endswith("abc"), repr(text()))
     tools.press_key("ctrl+a")
     tools.press_key("y")
-    row("a letter key is that letter", text() == "y", repr(text()), required=False)
+    row("a letter key is that letter", text() == "y", repr(text()))
+    tools.press_key("ctrl+a")
+    for vk in b"GKS":
+        tap(vk)
+    row("and the keyboard is in 한 mode again", "한" in text(), repr(text()))
     tools.press_key("ctrl+a")
     tools.press_key("BackSpace")
     tools.press_key("ctrl+s")
@@ -105,7 +109,7 @@ def folders(tools) -> None:
             winreg.SetValueEx(key, name, 0, winreg.REG_EXPAND_SZ, str(folder))
     try:
         (where["Desktop"] / "회의록.txt").write_text("내일 3시 회의", encoding="utf-8")
-        said, s = timed(tools.find_files, "회의록*", "바탕화면")
+        said, s = timed(tools.list_files, "바탕화면", "회의록*")
         row("a file on that desktop is found", "회의록" in said, f"{s:.2f} s {said[:150]!r}")
         said = tools.read_document("바탕화면/회의록.txt")
         row("and read", "내일 3시 회의" in said, repr(said[:100]))

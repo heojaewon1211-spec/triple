@@ -115,6 +115,11 @@ def _above_us() -> bool:
         return False
 
 
+def _plain_name(el) -> str:
+    """"예(&Y)" is 예."""
+    return re.sub(r"\s*\(&?\w\)|&", "", el.name).strip().casefold()
+
+
 def _recorded(fn):
     """Keep the step in Triple's record (triple/steps.py): only the outermost, a press is not also a click."""
     @functools.wraps(fn)
@@ -921,7 +926,18 @@ class DirectTools:
         except Exception:  # noqa: BLE001 - the window is changing
             return True  # not known: wait for the screen to settle as usual
 
+    # The buttons of Windows' and the browsers' own questions, in the language of this PC.
+    _SAME_WORD = {a: b for pair in ("확인 ok", "취소 cancel", "예 yes", "아니요 no", "닫기 close", "저장 save", "열기 open", "다음 next", "이전 back", "허용 allow", "차단 block")
+                  for a, b in (pair.split(), pair.split()[::-1])}
+
     def _matches(self, text: str, deep: bool = True):
+        found, want = self._matches_in(text, deep), text.strip().casefold()
+        other = self._SAME_WORD.get(want)
+        if not other or any(_plain_name(e) == want for e in found):
+            return found
+        return [e for e in self._matches_in(other, False) if _plain_name(e) == other] or found
+
+    def _matches_in(self, text: str, deep: bool):
         from .uia import inside
 
         want = text.strip().casefold()
@@ -973,6 +989,9 @@ class DirectTools:
         """One clear target: an exact name among the right kinds, else a single partial match.
         Several candidates: (None, their names), so Claude asks or narrows instead of guessing."""
         hits = self._matches(text, deep=deep)
+        if re.fullmatch(r"[가-힣]|[a-z]{1,2}", text.strip(), re.I):  # "예" is not in 예약, "OK" not in Facebook
+            alone = re.compile(rf"(?<![^\W\d_]){re.escape(text.strip())}(?![^\W\d_])", re.I)
+            hits = [e for e in hits if alone.search(e.name) or _plain_name(e) == self._SAME_WORD.get(text.strip().casefold())]
         fitting = [e for e in hits if e.kind in kinds] or hits
         exact = [e for e in fitting if e.name.strip().casefold() == text.strip().casefold()]
         pool = exact or fitting
