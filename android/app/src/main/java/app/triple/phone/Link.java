@@ -233,7 +233,7 @@ final class Link {
                     return;
                 }
                 try {
-                    reply = answers.answer(ask);
+                    reply = answers.answer(ask.put("pc", who.id())); // never what the PC says it is
                 } catch (Exception e) {
                     reply = new JSONObject().put("ok", false).put("error", String.valueOf(e.getMessage()));
                 }

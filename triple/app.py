@@ -31,7 +31,7 @@ from .filelock import locked, read_json, write_json
 from .helpers import Crew
 from .meanwhile import how_far, kind_of
 from .plan import Plan
-from .runtime import default_mode_path, hands_held, hands_paused, hold_hands, note_request, note_work, pause_hands, request_stop, stop_requested_after, write_busy, write_mode
+from .runtime import default_mode_path, hands_held, hands_paused, hold_hands, note_phone, note_request, note_work, pause_hands, request_stop, stop_requested_after, write_busy, write_mode
 
 MODELS = ("auto", "opus", "sonnet", "haiku")  # auto: Haiku for one easy thing, Sonnet for a short task on the screen, else Opus
 INSTALL_PAGE = "https://code.claude.com/docs/en/setup"
@@ -74,7 +74,7 @@ _STEPS = {
     "wait_until": "기다리기", "wait_for_change": "기다리기", "remember": "기억하기", "recall": "기억 찾기",
     "forget": "기억 지우기", "past_tasks": "지난 일 찾기", "run_skill": "배운 일 하기", "undo_last": "되돌리기",
     "undo_files": "파일 되돌리기", "schedule_task": "예약하기", "cancel_schedule": "예약 취소", "list_schedules": "예약 보기",
-    "find_element": "버튼 찾기", "plan": "할 일 나누기", "phone_screen": "폰 화면 읽기", "phone_do": "폰 조작", "list_elements": "화면 읽기", "press_element": "누르기", "press_number": "누르기",
+    "find_element": "버튼 찾기", "plan": "할 일 나누기", "phone_screen": "폰 화면 읽기", "phone_do": "폰 조작", "phone_send_file": "폰으로 파일 보내기", "list_elements": "화면 읽기", "press_element": "누르기", "press_number": "누르기",
     "type_into": "칸에 입력", "open_app": "열기", "use_window": "창 고르기", "list_files": "파일 보기",
     "move_files": "파일 옮기기", "read_sheet": "표 읽기", "write_sheet": "표에 쓰기", "read_slides": "슬라이드 읽기",
     "edit_slides": "슬라이드 고치기", "read_document": "문서 읽기", "edit_document": "문서 고치기", "open_code": "코드 파일 열기", "open_shortcut": "사이트 열기", "confirm": "확인 받기",
@@ -89,7 +89,7 @@ _SILENT = {"note_task", "show_status", "speak", "task_steps", "recent_changes"} 
 # These neither look at the screen nor act on it: the window can stay where it is.
 _OFF_SCREEN = _SILENT | {"remember", "recall", "forget", "past_tasks", "schedule_task", "cancel_schedule",
                          "list_schedules", "list_skills", "forget_skill", "set_blank", "list_files", "read_sheet",
-                         "read_slides", "read_document", "notify_user", "give_to_helper", "plan", "phone_screen", "phone_do"}
+                         "read_slides", "read_document", "notify_user", "give_to_helper", "plan", "phone_screen", "phone_do", "phone_send_file"}
 
 
 def tool_name(name: str) -> str:
@@ -262,6 +262,7 @@ class Along(NamedTuple):
     quote: str = ""
     note: str = ""  # what the ears did already (triple.ahead, triple.reflex): for Claude, the user never sees it
     work: str = ""  # the task it goes on with (its files are taken back together)
+    phone: str = ""  # asked there, not at this PC
 
 
 GO_ON = "이어서 해 줘"
@@ -278,6 +279,26 @@ def _pictures(urls: list[str] | None) -> list[bytes]:
         except ValueError:
             raise ValueError("이 사진은 보낼 수 없어요.") from None
     return out
+
+
+def _as_picture(path: Path) -> bytes | None:
+    """A picture file for Claude to see, None when it is none that can be opened here."""
+    if path.suffix.lower() not in (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"):
+        return None
+    import io
+
+    from PIL import Image, ImageOps
+
+    try:
+        with Image.open(path) as img:
+            img.draft("RGB", (1568, 1568))
+            img = ImageOps.exif_transpose(img).convert("RGB")
+            img.thumbnail((1568, 1568))
+            out = io.BytesIO()
+            img.save(out, "JPEG", quality=85)
+            return out.getvalue()
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return None
 
 
 def _small(jpeg: bytes) -> bytes:
@@ -314,6 +335,7 @@ class App:
         self._mode_path = mode_path or default_mode_path()
         self._make_session = session_factory or self._claude
         self._ears_factory = ears_factory
+        self._line, self._phone_chats = None, {}  # triple.phoneline; the talk each phone is in
         self._ears = None
         self._events: deque[dict] = deque()
         self._news = threading.Condition()
@@ -364,6 +386,8 @@ class App:
             self._events.append({"type": kind, **values})
             self._news.notify_all()
 
+        self._tell_phone(kind, values)
+
     def next_events(self, wait_s: float = 20.0) -> list[dict]:
         """What happened since the last call; waits for something to happen."""
         with self._news:
@@ -377,6 +401,7 @@ class App:
     def start(self) -> dict:
         threading.Thread(target=self._look_for_update, daemon=True).start()
         threading.Thread(target=self._get_hands, daemon=True).start()
+        threading.Thread(target=self._phone_line, daemon=True).start()
         return {"version": __version__, "live": self._live, "model": self._model, "chats": self._chats.all(), "crew": self._crew.all(),
                 "busy": self._running["id"] if self._running else None}
 
@@ -805,6 +830,8 @@ class App:
                                  **({"quote": quote[:300]} if quote else {}),
                                  **({"spoken": True} if spoken else {})})
         self._running, self._stopping = chat, False
+        if along.phone:
+            self._phone_chats[along.phone] = chat["id"]
         self._chats.save(chat)
         self._emit("began", chat=chat["id"], text=text, pictures=len(pictures), quote=quote[:300], spoken=spoken, chats=self._chats.all(), here=self._current == chat["id"])
         threading.Thread(target=self._turn, args=(chat, text, spoken, along), name="triple-app-turn", daemon=True).start()
@@ -818,12 +845,13 @@ class App:
         self._unanswered = False
         try:
             pause_hands(False, self._mode_path)
-            if not (self._corrects or along.note or kind_of(text) == "go on"):
+            if not (self._corrects or along.note and not along.phone or kind_of(text) == "go on"):
                 Plan(self._mode_path).clear()  # it was of another task
-            if along.work or not (self._corrects or along.note or kind_of(text) == "go on") or not chat.get("work"):
+            if along.work or not (self._corrects or along.note and not along.phone or kind_of(text) == "go on") or not chat.get("work"):
                 chat["work"] = along.work or uuid.uuid4().hex  # what is taken back together
             note_work(chat["work"], self._mode_path)
             note_request(self._mode_path)
+            note_phone(along.phone, self._mode_path)
             write_mode("drive" if self._live else "dry", self._mode_path)
             write_busy(True, self._mode_path)
             self._window.begin()
@@ -840,6 +868,7 @@ class App:
                 self._head.end()
             try:
                 pause_hands(False, self._mode_path)
+                note_phone("", self._mode_path)
                 note_work("", self._mode_path)  # what another program of Triple writes now is not of it
                 write_busy(False, self._mode_path)
             except (OSError, RuntimeError):
@@ -886,17 +915,17 @@ class App:
         from .speech import SentenceSplitter
 
         self._keepable, self._undo, self._handed, self._mend, self._stuck = None, "", None, None, False
-        alone = not any(along)
+        alone = not any(along._replace(phone="", work=""))
         corrects, self._corrects = self._corrects, False
         asked, text = text, text if not alone or corrects else self._at_once(chat, answer, text, spoken)
         if text is None:
             return ""
-        stuck = bool(along.note or self._stuck)  # Claude goes on where Triple was: it has to look there first
+        stuck = bool(along.note and not along.phone or self._stuck)  # Claude goes on where Triple was: it has to look there first
         text += along.note
         if corrects:
             text += ("\n(Said while you were acting; you were stopped in the middle for it. If it changes what you were "
                      "doing, go on that way from where the screen is now; if it is only a remark, finish what you were doing.)")
-        if (corrects or along.note or kind_of(asked) == "go on") and Plan(self._mode_path).left():
+        if (corrects or along.note and not along.phone or kind_of(asked) == "go on") and Plan(self._mode_path).left():
             text += f"\n(The plan of the task that broke off; do only what is left, look first:)\n{Plan(self._mode_path).text()}"
         did, self._by_itself = [*self._by_itself, *chat.pop("news", [])], []
         if did:
@@ -1626,6 +1655,7 @@ class App:
                  ("spoken_click", "말하는 중에 버튼 누르기", "화면에 있는 버튼 이름을 말하면 바로 눌러요. 누른 버튼은 되돌릴 수 없어요. 결제, 삭제, 보내기는 누르지 않아요"),
                  ("confirm_final_presses", "되돌릴 수 없는 버튼 확인", "결제, 보내기, 게시, 삭제, 설치, 해지, 덮어쓰기 전에 화면에서 물어봐요. 은행과 송금은 켜고 끄는 것과 상관없이 누르지 않아요"),
                  ("mask_passwords", "비밀번호 칸 가리기", "Claude가 보는 화면에서 비밀번호 칸을 가려요"),
+                 ("phone_asks", "폰에서 시키기", "연결한 폰의 Triple 앱에서 이 PC에 일을 시키고 사진과 파일을 보내요"),
                  ("check_updates", "새 버전 알림", "하루 한 번 새 버전을 확인해요"))
 
     def settings(self) -> dict:
@@ -1654,6 +1684,8 @@ class App:
             autostart.set_on(bool(on), app=True)
         elif key in [k for k, _, _ in self._SWITCHES]:
             save_settings({key: bool(on)})
+            if key == "phone_asks":
+                self._phone_line()
             if key in ("early_actions", "fast_ears", "spoken_click", "confirm_final_presses") and self._ears and not self._talking:
                 ears, self._ears = self._ears, None  # it reads the settings when it starts
                 ears.close()
@@ -1684,12 +1716,89 @@ class App:
 
     def _other_tools(self) -> None:
         """Triple's tools for the phone come and go with it: Claude is started anew for the next request."""
+        self._phone_line()
         with self._lock:
             busy = self._running is not None
         if busy:
             self._emit("note", text="지금 하는 일이 끝난 뒤, 새 대화에서 폰을 쓸 수 있어요.")
         else:
             self._drop_session()
+
+    def _phone_line(self) -> None:
+        """Waits at the connected phones for what the user asks there."""
+        from .phoneline import PhoneLine
+
+        with self._lock:
+            on = not self._closed and self._cfg().phone_asks
+            line = self._line
+            if on and line is None:
+                line = self._line = PhoneLine(self._ask_from_phone, self._stop_from_phone)
+            elif not on:
+                self._line = None
+        if line is not None:
+            line.look() if on else line.close()
+
+    def _stop_from_phone(self, phone: str) -> None:
+        if self._running and self._running["id"] == self._phone_chats.get(phone):
+            self.stop()
+
+    def _ask_from_phone(self, phone: str, text: str, files: list[Path], fresh: bool = False) -> None:
+        """The user asked on their phone. It has a talk of its own, which stands in the list here as well."""
+        note, pictures = "", []
+        if files:
+            names = ", ".join(p.name for p in files)
+            self._emit("note", text=f"폰에서 파일이 왔어요: {names} (다운로드/Triple)")
+            if not text:
+                self._line.tell(phone, state="done", text=f"PC에 저장했어요 (다운로드/Triple): {names}")
+                return
+            note = "\n(They sent these files from the phone along with it, saved on this PC:\n" + "\n".join(map(str, files)) + ")"
+            pictures = [p for p in map(_as_picture, files[:MOST_PICTURES]) if p]
+        if not text:
+            raise ValueError("할 일을 적어 주세요.")
+        along = Along(pictures, "", note, "", phone)
+        with self._lock:
+            cid = None if fresh else self._phone_chats.get(phone)
+            if self._running and self._running["id"] == cid and not files and self._meanwhile(text, False):
+                return
+            if self._running:
+                self._waiting.append((cid or "", text, False, along))
+                self._line.tell(phone, step="지금 하는 일이 끝나면 할게요")
+                return
+            self._begin(self._chat_or_new(cid), text, False, along)
+
+    def _chat_or_new(self, cid: str | None) -> dict:
+        try:
+            return self._chats.get(cid) if cid else self._chats.new()
+        except ValueError:  # deleted on the PC
+            return self._chats.new()
+
+    def _tell_phone(self, kind: str, values: dict) -> None:
+        """How it goes, for the phone it was asked on."""
+        line = self._line
+        chats = list(self._phone_chats.items())
+        phone = next((p for p, c in chats if c == values.get("chat")), None) if line is not None and values.get("chat") else None
+        if phone is None:
+            return
+        if kind == "began":
+            line.tell(phone, state="working", asked=values["text"][:1000], practice=not self._live)
+        elif kind == "step":
+            line.tell(phone, step=values["text"][:200])
+        elif kind in ("aside", "helper"):
+            line.tell(phone, text=values["text"][:4000], aside=True)
+        elif kind == "ended":
+            parts = self._running_parts(values["chat"])
+            line.tell(phone, state="done", text=parts, problem=values["problem"][:500])
+
+    def _running_parts(self, cid: str) -> str:
+        """The last words of the answer: what came after its last step."""
+        try:
+            parts = self._chats.get(cid)["messages"][-1].get("parts", [])
+        except (ValueError, LookupError):
+            return ""
+        words: list[str] = []
+        for p in parts:
+            words = [] if p.get("step") else [*words, p["text"]] if p.get("text") else words
+        return "\n".join(words).strip()[:8000] or next((p["text"] for p in reversed(parts) if p.get("text")), "")[:8000]
 
     def try_phone(self, phone: str) -> str:
         """Is it there now?"""
@@ -1737,6 +1846,8 @@ class App:
         self._waiting.clear()
         if self._running:
             self.stop()
+        if self._line is not None:
+            self._line.close()
         self._crew.close()
         self._drop_session()
         if self._hands is not None:

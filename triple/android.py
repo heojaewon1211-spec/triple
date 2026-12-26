@@ -144,6 +144,13 @@ class Phones:
     def moved(self, phone: str, address: str) -> None:
         self._keep(lambda rows: [{**r, "address": address} if r["phone"] == phone else r for r in rows])
 
+    def heard(self, phone: str, number: int | None = None) -> int:
+        """The last thing asked on that phone that was taken; with `number` it is that one from now on."""
+        if number is not None:
+            self._keep(lambda rows: [{**r, "heard": number} if r["phone"] == phone else r for r in rows])
+            return number
+        return next((int(r.get("heard") or 0) for r in self.all() if r["phone"] == phone), 0)
+
     def pair(self, code: str, address: str = "") -> dict:
         """Connect the phone that shows `code`. Without an address the one that is just showing a code is taken."""
         code = clean_code(code)
@@ -247,6 +254,53 @@ class Phone:
         if wire is not None:
             wire.close()
 
+    def hang_up(self) -> None:
+        """Ends the connection under a question that is still waiting for its answer (which then fails)."""
+        wire = self._wire
+        if wire is not None:
+            try:
+                wire.sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
     def close(self) -> None:
         with self._lock:
             self._drop()
+
+
+def ask_both(overlay, work: Phone | None, aside: Phone, task: str, card: str, title: str, body: str, seconds: float, proceed: bool = False) -> str:
+    """The question on the PC and on the phone at once: the first answer counts, and takes the other card away.
+    "yes", "no", "late" (nobody answered) or "stop" (on the phone). `work`: a link that is free, to take the phone's card away with."""
+    there, over = {"answer": ""}, threading.Event()
+
+    def ask() -> None:
+        try:
+            got = aside.ask("confirm", seconds + 10, task=task, title=title, body=body, yes="하기" if work is None else "누르기", up=int(seconds))
+            there["answer"] = str(got.get("answer") or "")
+        except PhoneError:  # locked, an older app or gone: the PC's card is there
+            pass
+        finally:
+            over.set()
+        if there["answer"] in ("yes", "no", "stop"):
+            overlay.answer_card(there["answer"] == "yes")
+
+    threading.Thread(target=ask, name="triple-phone-card", daemon=True).start()
+    if getattr(overlay, "interactive", True):
+        ok = overlay.confirm(card, seconds, proceed)
+        late = bool(getattr(overlay, "unanswered", False))
+    else:  # no card on this PC: the phone is asked alone
+        over.wait(seconds + 10)
+        ok, late = there["answer"] == "yes", there["answer"] not in ("yes", "no", "stop")
+    if not over.is_set():  # answered here: the phone's card goes
+        free = work or Phone(aside.row, aside._phones)
+        try:
+            free.ask("answered", 5)
+        except PhoneError:
+            pass
+        if work is None:
+            free.close()
+        over.wait(3)
+    aside.close()
+    if there["answer"] in ("stop", "no"):
+        return there["answer"]
+    return "yes" if ok else "late" if late and there["answer"] != "yes" else "no"

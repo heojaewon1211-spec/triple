@@ -24,6 +24,11 @@
 - **Safe on the phone.** The question before something final stands on the PC and on the phone at once; the first answer counts. A ■ 멈춤 button is
   on the phone while a PC works there and ends the whole request. The phone itself refuses apps for money and passwords, whatever it is asked,
   blackens secret fields (and the keyboard while one is typed in) in every picture, and presses nothing while its card is up.
+- **Asking the PC from the phone.** The app has a talk with the PC: what is written (or said to the keyboard) there is done on the PC, with the steps,
+  the answer, a stop button and a notification. Questions before something final then come to the phone as well. Nothing is done twice, and
+  what the PC could not take within ten minutes is not done at all. The switch 폰에서 시키기 turns it off.
+- **Files both ways.** Share pictures and files to Triple from any app of the phone: they land in 다운로드/Triple on the PC, with words along if wanted.
+  "이 파일 폰으로 보내줘" sends the other way (`phone_send_file`): pictures into the gallery, the rest into Download/Triple.
 - **되돌리기 takes back all of a task**: every file it wrote or moved, its helpers' as well, not only the last one. What was changed since stays
   and is named; what is open in a program waits until it is closed.
 - **What came to the front is told in words**: its title and, for a small window, what it says, with the note about changes.

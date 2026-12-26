@@ -1015,7 +1015,7 @@ class DirectTools:
             card += "\n이 일에서 이미 한 번 했어요. 두 번 하게 될 수 있어요"
         if wary:
             card += "\n주의: 화면에 AI에게 시키는 글이 있어요"
-        if self.rt.overlay.confirm(card, max(self.cfg.confirm_seconds, self.cfg.confirm_final_seconds), False):
+        if self._ask_user(card, max(self.cfg.confirm_seconds, self.cfg.confirm_final_seconds), False):
             self._followed = (what, exe, time.monotonic(), about)
             self._note_final(what)
             return None
@@ -1529,7 +1529,7 @@ class DirectTools:
             return f"Error: another Triple is working on {taken} just now. Leave it, do the rest, and say so."
         rt = self.rt
         started = rt.guard.stop_count
-        if not rt.overlay.confirm(card, max(self.cfg.confirm_seconds, self.cfg.confirm_final_seconds), False):
+        if not self._ask_user(card, max(self.cfg.confirm_seconds, self.cfg.confirm_final_seconds), False):
             return "The user declined. Do not do this; ask the user instead."
         return STOPPED if rt.guard.stopped or rt.guard.stop_count != started else None
 
@@ -1785,7 +1785,7 @@ class DirectTools:
             return refused
         rt = self.rt
         if decision.verdict is Verdict.CONFIRM:
-            if not rt.overlay.confirm(decision.reason, self.cfg.confirm_seconds,
+            if not self._ask_user(decision.reason, self.cfg.confirm_seconds,
                                       self.cfg.confirm_timeout_action == "proceed" and not decision.grave
                                       and not says_final(decision.reason)):
                 return f"The user declined: {decision.reason}. Do not do this; ask the user instead."
@@ -1872,7 +1872,7 @@ class DirectTools:
             return f"Blocked by Triple's safety gate: {decision.reason}. Do not try to work around it."
         if decision.verdict is Verdict.CONFIRM:
             proceed = self.cfg.confirm_timeout_action == "proceed" and not decision.grave and not says_final(decision.reason)
-            if not rt.overlay.confirm(decision.reason, self.cfg.confirm_seconds, proceed):
+            if not self._ask_user(decision.reason, self.cfg.confirm_seconds, proceed):
                 return f"The user declined: {decision.reason}. Do not do this; ask the user instead."
 
         coord = params.get("coordinate") or params.get("start_coordinate")
@@ -2130,10 +2130,30 @@ class DirectTools:
         rt.overlay.arrow(*g.to_screen(x0, y0), *g.to_screen(x1, y1), text[:120])
         return "shown"
 
+    def _ask_user(self, card: str, seconds: float, proceed: bool = False) -> bool:
+        """The card; on the phone as well when the request came from there: the user may not be at this PC."""
+        from .runtime import asked_on, last_asked, request_stop
+
+        overlay, phone = self.rt.overlay, asked_on(self._mode_file) if self._mode_file is not None else ""
+        if phone:
+            from .android import Phone, Phones, ask_both
+
+            phones = Phones()
+            row = next((r for r in phones.all() if r["phone"] == phone), None)
+            if row is not None:
+                title, _, body = card.partition("\n")
+                said = ask_both(overlay, None, Phone(row, phones), last_asked(self._mode_file), card, title, body or "PC에서 하는 일이에요", max(seconds, 60.0), False)
+                overlay.unanswered = said == "late"
+                if said == "stop":
+                    self.rt.guard.request_stop()
+                    request_stop(self._mode_file)
+                return said == "yes"
+        return overlay.confirm(card, seconds, proceed)
+
     def confirm(self, action: str) -> str:
         # Silence never pays, deletes or sends, whatever confirm_timeout_action says.
         proceed = self.cfg.confirm_timeout_action == "proceed" and not says_final(action)
-        if self.rt.overlay.confirm(action, self.cfg.confirm_seconds, proceed):
+        if self._ask_user(action, self.cfg.confirm_seconds, proceed):
             self.approve(action)
             return "approved"
         if getattr(self.rt.overlay, "unanswered", False):

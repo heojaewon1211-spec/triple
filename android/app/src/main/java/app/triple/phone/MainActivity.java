@@ -62,6 +62,7 @@ public class MainActivity extends Activity {
                 new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getPackageName(), null))));
             return;
         }
+        if (!hands.link.pcs.all().isEmpty()) button("PC에 시키기", true, () -> startActivity(new Intent(this, AskActivity.class)));
         text(hands.link.connected() ? "PC와 이어져 있어요" : "켜져 있어요. PC를 기다려요", 16, R.color.live, true, 8);
         String code = hands.link.code();
         if (code != null) {

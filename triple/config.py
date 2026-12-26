@@ -110,6 +110,7 @@ class Config:
     early_actions: bool = True
     head_start: bool = True  # 1.7.0: the first steps are done while Claude is still writing the rest
     live_sees: bool = True  # 1.7.0: in a live talk Claude gets the screen with your words when it changed since the last time
+    phone_asks: bool = True  # the user's own phone, connected with a code, may ask this PC for things
     keep_repeated: bool = True  # the same words done the same way twice: done at once from then on
     # 1.5.8: a small streaming model (about 133 MB, once) hears "크롬 들어가서" about a second sooner than Whisper. It
     # only opens exactly known names; Whisper's words decide at the end of the sentence.

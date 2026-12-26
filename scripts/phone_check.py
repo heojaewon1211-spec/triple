@@ -327,7 +327,88 @@ def work(phone: Phone) -> None:
         phone.ask("look")
         look.append((time.perf_counter() - start) * 1000)
     safety(phone, hands, card)
+    both_ways(phone, phone._phones)
     print(f"       one look {sorted(look)[10]:.0f} ms; one step {sorted(took)[len(took) // 2] * 1000:.0f} ms, slowest {max(took) * 1000:.0f} ms")
+
+
+def both_ways(phone: Phone, phones: Phones) -> None:
+    """Asking the PC from the phone, and files in both directions."""
+    from triple.phoneline import PhoneLine, put
+
+    folder, asked, stops = Path(tempfile.mkdtemp()), [], []
+    line = PhoneLine(lambda *a: asked.append(a), stops.append, phones, folder=lambda: folder / "in")
+    line.look()
+    adb("shell", "pm", "grant", "app.triple.phone", "android.permission.POST_NOTIFICATIONS")
+    time.sleep(1)
+
+    from PIL import Image
+
+    pic = folder / "from the pc.png"
+    Image.effect_noise((900, 900), 80).save(pic)
+    start = time.perf_counter()
+    where = put(phone, pic)
+    took = time.perf_counter() - start
+    there = adb("shell", "ls", "-l", "'/sdcard/Pictures/Triple/from the pc.png'")
+    report("a picture of the PC lands in the gallery", where == "Pictures/Triple/from the pc.png" and str(pic.stat().st_size) in there, f"{where} {there}")
+    print(f"       {pic.stat().st_size / 1e6:.1f} MB in {took:.2f} s")
+    note = folder / "note.txt"
+    note.write_text("hello", encoding="utf-8")
+    put(phone, note)
+    report("a file lands in Download/Triple", adb("shell", "cat", "/sdcard/Download/Triple/note.txt").strip() == "hello", adb("shell", "ls", "-lR", "/sdcard/Download"))
+
+    # shared from another app: nothing goes before 보내기
+    found = re.search(r"_id=(\d+)", adb("shell", "content", "query", "--uri", "content://media/external/images/media", "--projection", "_id"))
+    adb("shell", "am", "start", "-W", "-a", "android.intent.action.SEND", "-t", "image/png", "--eu", "android.intent.extra.STREAM",
+        f"content://media/external/images/media/{found[1] if found else 0}", "--es", "android.intent.extra.TEXT", "'open notepad'", "--grant-read-uri-permission",
+        "-n", "app.triple.phone/.AskActivity")
+    time.sleep(3)
+    picture("phone-8-share.png")
+    report("sharing alone sends nothing", asked == [], str(asked))
+    for _ in range(12):  # to 보내기 with the keys
+        adb("shell", "input", "keyevent", "TAB")
+        if asked:
+            break
+        if "text=\"보내기\"" in focused():
+            adb("shell", "input", "keyevent", "ENTER")
+            break
+    until(lambda: asked, 20)
+    ok = bool(asked) and asked[0][1] == "open notepad"
+    report("asked on the phone, heard on the PC", ok, f"{asked} {focused()}")
+    files = asked[0][2] if asked else []
+    report("with the picture, whole", found is not None and [f.read_bytes() for f in files] == [pic.read_bytes()], str(files))
+    who = phones.all()[0]["phone"]
+    line.tell(who, state="working", asked="open notepad")
+    line.tell(who, step="메모장 열기")
+    time.sleep(1)
+    picture("phone-9-working.png")
+    line.tell(who, state="done", text="메모장을 열었어요.")
+    time.sleep(1.5)
+    picture("phone-9-answer.png")
+    adb("shell", "input", "keyevent", "HOME")
+    time.sleep(1)
+    line.tell(who, state="done", text="All done here")
+    time.sleep(1.5)
+    report("an answer is a notification when the window is closed", "All done here" in adb("shell", "dumpsys", "notification", "--noredact"))
+    adb("shell", "am", "start", "-W", "-a", "android.intent.action.SEND", "-t", "text/plain", "--eu", "android.intent.extra.STREAM",
+        "file:///data/data/app.triple.phone/shared_prefs/pcs.xml", "-n", "app.triple.phone/.AskActivity")
+    time.sleep(2)
+    picture("phone-9-own-file.png")
+    left = adb("shell", "run-as", "app.triple.phone", "ls", "cache/going")
+    report("its own files cannot be shared into it", not re.search(r"^f\d+", left, re.M), left)
+    adb("shell", "input", "keyevent", "HOME")
+    line.close()
+
+
+def focused() -> str:
+    """What has the focus, as Android's own view dump of our window says (uiautomator would turn the service off)."""
+    dump = adb("shell", "dumpsys", "activity", "app.triple.phone/.AskActivity")
+    row = next((r for r in dump.splitlines() if re.search(r"\{\w+ .{8} .F", r)), "")
+    return row + (' text="보내기"' if "Button" in row and _last_button(dump, row) else "")
+
+
+def _last_button(dump: str, row: str) -> bool:
+    buttons = [r for r in dump.splitlines() if "android.widget.Button{" in r]
+    return bool(buttons) and buttons[-1].strip() == row.strip()
 
 
 def _error(phones: Phones, here: str):

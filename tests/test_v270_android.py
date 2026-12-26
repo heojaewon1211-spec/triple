@@ -190,7 +190,7 @@ def test_the_settings_page_connects_tries_and_forgets(phone, phones, monkeypatch
     monkeypatch.setattr(P, "Phones", lambda: phones)
     monkeypatch.setattr(P, "find", lambda *a: [])
     a = App.__new__(App)
-    a._lock, a._running, a._session, a._session_of, a._spare = threading.RLock(), None, None, None, None
+    a._lock, a._running, a._session, a._session_of, a._spare, a._closed, a._line = threading.RLock(), None, None, None, None, True, None
     with pytest.raises(ValueError, match="코드가 달라요"):
         a.pair_phone("ABCD2346", phone.address)
     from types import SimpleNamespace as NS

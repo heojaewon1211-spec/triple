@@ -5,10 +5,9 @@ from __future__ import annotations
 
 import base64
 import re
-import threading
 import time
 
-from .android import Phone, PhoneError, Phones
+from .android import Phone, PhoneError, Phones, ask_both
 from .safety import Verdict, answered, enter_sends, final_press, is_an_answer
 
 MOST_STEPS = 15
@@ -388,37 +387,42 @@ class PhoneHands:
         return f"The user declined: {name} on the phone ({what}). Do not do this; ask the user instead."
 
     def _on_both(self, title: str, body: str, seconds: float) -> tuple[bool, bool]:
-        """The question on the PC and on the phone at once: the first answer counts, and takes the other card away.
-        (the user said yes, nobody answered)."""
-        overlay, there, over = self.direct.rt.overlay, {"answer": ""}, threading.Event()
-        aside = self._make(self._working.row, self.phones)  # the other link is needed to take the card away
-
-        def ask() -> None:
-            try:
-                got = aside.ask("confirm", seconds + 10, task=self._task(), title=title, body=body, yes="누르기", up=int(seconds))
-                there["answer"] = str(got.get("answer") or "")
-            except PhoneError:  # locked, an older app or gone: the PC's card is there
-                pass
-            finally:
-                over.set()
-            if there["answer"] in ("yes", "no", "stop"):
-                overlay.answer_card(there["answer"] == "yes")
-
-        threading.Thread(target=ask, name="triple-phone-card", daemon=True).start()
-        if getattr(overlay, "interactive", True):
-            ok = overlay.confirm(f"폰에서 {title}\n{body}", seconds, False)
-            late = bool(getattr(overlay, "unanswered", False))
-        else:  # no card on this PC: the phone is asked alone
-            over.wait(seconds + 10)
-            ok, late = there["answer"] == "yes", there["answer"] not in ("yes", "no", "stop")
-        if not over.is_set():  # answered here: the phone's card goes
-            try:
-                self._working.ask("answered", 5)
-            except PhoneError:
-                pass
-            over.wait(3)
-        aside.close()
-        if there["answer"] == "stop":
+        """(the user said yes, nobody answered)."""
+        said = ask_both(self.direct.rt.overlay, self._working, self._make(self._working.row, self.phones), self._task(), f"폰에서 {title}\n{body}", title, body, seconds)
+        if said == "stop":
             self._stop()
             raise PhoneError("stopped")
-        return ok and there["answer"] != "no", late and there["answer"] not in ("yes", "no")
+        return said == "yes", said == "late"
+
+    # files -----------------------------------------------------------------------------------------------
+    def send_files(self, names: list, phone: str = "") -> str:
+        from .direct import STOPPED
+        from .files import resolve
+        from .phoneline import MOST_FILES, put
+
+        if not isinstance(names, list) or not names or len(names) > MOST_FILES:
+            return f"Error: files is a list of 1 to {MOST_FILES} paths"
+        try:
+            paths = [resolve(n) for n in names]
+            wrong = [p.name for p in paths if not p.is_file()]
+        except ValueError as exc:
+            return f"Error: {exc}"
+        if wrong:
+            return f"Error: no such file: {', '.join(wrong)}. Nothing was sent."
+        if self.direct._stopped():
+            return STOPPED
+        if not self.direct.is_live():
+            return f"Dry run: {len(paths)} file(s) were not sent to the phone."
+        done, started = [], self.direct._stop_count()
+        for p in paths:
+            if self._held(started):
+                return f"{STOPPED} Sent before it: {', '.join(done) or 'none'}"
+            try:
+                done.append(put(self._phone(phone), p, self._task()))
+            except (PhoneError, OSError) as exc:
+                if getattr(exc, "stopped", False):
+                    self._stop()
+                    self._stopped_there = False
+                    return STOPPED_THERE
+                return f"Error: {p.name}: {exc}. Sent before it: {', '.join(done) or 'none'}"
+        return "On the phone now: " + ", ".join(done)

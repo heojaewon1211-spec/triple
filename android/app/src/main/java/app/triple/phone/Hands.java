@@ -27,6 +27,7 @@ public class Hands extends AccessibilityService {
     static volatile Runnable watching; // the app's own window
 
     Link link;
+    Talk talk;
     private Eyes eyes;
     private Shown shown;
     private volatile String task = "", stopped; // the request the PC works on; the one the user stopped here
@@ -46,6 +47,7 @@ public class Hands extends AccessibilityService {
     @Override protected void onServiceConnected() {
         if (link != null) link.close();
         eyes = new Eyes(this);
+        if (talk == null) talk = new Talk(this);
         if (shown != null) shown.close();
         shown = new Shown(this, this::stop);
         link = new Link(this, this::answer, Hands::tell);
@@ -71,6 +73,12 @@ public class Hands extends AccessibilityService {
             case "answered": // on the PC
                 shown.answered("elsewhere");
                 return new JSONObject().put("ok", true);
+            case "wait": return talk.waitFor(asked.getString("pc"), asked.optLong("done"), asked.optInt("up", 25));
+            case "take": return talk.piece(asked);
+            case "tell": return talk.told(asked);
+            case "put":
+                if (isStopped(asked.optString("task"))) return new JSONObject().put("ok", false).put("stopped", true).put("error", "폰에서 멈춤을 눌렀어요.");
+                return talk.put(asked);
             default: return act(asked);
         }
     }
@@ -314,6 +322,7 @@ public class Hands extends AccessibilityService {
         here = null;
         if (link != null) link.close();
         if (shown != null) shown.close();
+        if (talk != null) talk.close();
         tell();
         super.onDestroy();
     }

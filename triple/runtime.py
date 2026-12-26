@@ -96,6 +96,15 @@ def last_asked(path: str | Path | None = None) -> str:
     return str(at) if isinstance(at, (int, float)) else ""
 
 
+def note_phone(phone: str, path: str | Path | None = None) -> None:
+    """The user asked for it on this phone ("": at the PC): they are asked there as well before something final."""
+    _change(path, phone=phone)
+
+
+def asked_on(path: str | Path | None = None) -> str:
+    return str(_load(path).get("phone") or "")
+
+
 def note_work(work: str, path: str | Path | None = None) -> None:
     """Which request of the user is being worked on ("": none): files written for it are taken back together."""
     _change(path, work=work)
