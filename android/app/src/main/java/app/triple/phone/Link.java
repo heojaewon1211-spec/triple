@@ -42,7 +42,7 @@ import org.json.JSONObject;
 final class Link {
     static final int PORT = 47654, ASK_PORT = 47653;
     private static final String TAG = "Triple", KEY = "triple-link";
-    private static final int LONGEST_LINE = 1 << 20, MOST_AT_ONCE = 6, MOST_WRONG = 5;
+    private static final int LONGEST_LINE = 1 << 20, MOST_STRANGERS = 6, MOST_AT_ONCE = 16, MOST_WRONG = 5, IDLE_MS = 180_000;
     static final long CODE_LASTS_MS = 180_000;
 
     interface Answers { JSONObject answer(JSONObject asked) throws Exception; }
@@ -51,7 +51,13 @@ final class Link {
     private final Answers answers;
     private final Runnable changed;
     final Pcs pcs;
-    private final Map<Socket, String> open = new ConcurrentHashMap<>(); // to the id of its PC, "" before it is known
+    /** A connection: of which PC ("" before it is known), and since when nothing was asked on it. */
+    private static final class Line {
+        volatile String id = "";
+        volatile long idle = SystemClock.elapsedRealtime(); // 0: it is being answered
+    }
+
+    private final Map<Socket, Line> open = new ConcurrentHashMap<>();
     private volatile boolean over;
     private ServerSocket server;
     private DatagramSocket asked;
@@ -126,13 +132,30 @@ final class Link {
     }
 
     boolean connected() {
-        return open.values().stream().anyMatch(id -> !id.isEmpty());
+        return open.values().stream().anyMatch(l -> !l.id.isEmpty());
     }
 
     void forget(String id) {
         pcs.forget(id);
-        open.forEach((socket, of) -> { if (of.equals(id)) shut(socket); });
+        open.forEach((socket, of) -> { if (of.id.equals(id)) shut(socket); });
         changed.run();
+    }
+
+    /** A PC that slept or left the network does not say so: the connection that rests longest makes room for the new one. */
+    private void makeRoom(Socket fresh) {
+        while (open.values().stream().filter(l -> !l.id.isEmpty()).count() > MOST_AT_ONCE) {
+            Socket oldest = null;
+            long since = Long.MAX_VALUE;
+            for (Map.Entry<Socket, Line> e : open.entrySet()) {
+                Line l = e.getValue();
+                if (e.getKey() == fresh || l.id.isEmpty() || l.idle == 0 || l.idle >= since) continue;
+                oldest = e.getKey();
+                since = l.idle;
+            }
+            if (oldest == null) return;
+            open.remove(oldest);
+            shut(oldest);
+        }
     }
 
     /** The addresses of this phone in the home network. */
@@ -177,11 +200,11 @@ final class Link {
                 if (over) shut(s);
                 while (!over) {
                     SSLSocket pc = (SSLSocket) s.accept();
-                    if (open.size() >= MOST_AT_ONCE) {
+                    if (open.values().stream().filter(l -> l.id.isEmpty()).count() >= MOST_STRANGERS) {
                         shut(pc);
                         continue;
                     }
-                    open.put(pc, "");
+                    open.put(pc, new Line());
                     new Thread(() -> talk(pc), "triple-pc").start();
                 }
             } catch (Exception e) {
@@ -219,17 +242,21 @@ final class Link {
                 }
                 say(out, about().put("ok", true));
             }
-            open.put(pc, who.id());
+            Line own = open.get(pc);
+            if (own == null) return;
+            own.id = who.id();
+            makeRoom(pc);
             changed.run();
-            pc.setSoTimeout(0);
+            pc.setSoTimeout(IDLE_MS); // a PC that comes back makes a new one
             pc.setKeepAlive(true);
             while (!over) {
                 String said = line(in, LONGEST_LINE);
                 if (said == null) return;
+                own.idle = 0;
                 JSONObject ask = new JSONObject(said), reply;
                 if ("forget me".equals(ask.optString("do"))) { // the PC ends it: its token is worth nothing from now on
-                    pcs.forget(who.id());
                     say(out, new JSONObject().put("ok", true).put("id", ask.opt("id")));
+                    forget(who.id()); // and its other connections with it
                     return;
                 }
                 try {
@@ -238,6 +265,7 @@ final class Link {
                     reply = new JSONObject().put("ok", false).put("error", String.valueOf(e.getMessage()));
                 }
                 say(out, reply.put("id", ask.opt("id")));
+                own.idle = SystemClock.elapsedRealtime();
             }
         } catch (IOException | JSONException | GeneralSecurityException | NullPointerException e) {
             Log.i(TAG, "a PC is gone: " + e.getClass().getSimpleName());

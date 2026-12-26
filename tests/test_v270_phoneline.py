@@ -18,7 +18,7 @@ class Phone:
     """The phone's end: what the user asks there, and what it is told."""
 
     def __init__(self):
-        self.line, self.files, self.told, self.got, self.done, self.gone, self.fails = [], {}, [], {}, [], False, 0
+        self.line, self.files, self.told, self.got, self.done, self.gone, self.fails, self.deaf = [], {}, [], {}, [], False, 0, 0
         self.new = threading.Condition()
 
     def link(self, row, phones=None):
@@ -53,6 +53,10 @@ class Link:
             piece = data[g["at"]:g["at"] + g["most"]]
             return {"data": base64.b64encode(piece).decode(), "end": g["at"] + len(piece) >= len(data)}
         if do == "tell":
+            if p.deaf:
+                p.deaf -= 1
+                raise PhoneError("not there just now")
+            assert g.pop("nr")
             p.told.append(g)
         if do == "put":
             have = p.got.setdefault(g["name"], bytearray())
@@ -221,3 +225,54 @@ def test_the_card_goes_to_the_phone_when_asked_from_there(tmp_path, monkeypatch)
     note_phone("p1", t._mode_file)
     assert t._ask_user("보낼까요?\n되돌릴 수 없어요", 5, True) is False
     assert asked[1] == ("보낼까요?", "되돌릴 수 없어요", False) and t._rt.overlay.unanswered
+
+
+def test_an_answer_the_phone_could_not_hear_is_said_again(there):
+    p, line = there, there.pc
+    p.deaf = 2
+    line.tell("p1", state="done", text="끝")
+    wait(lambda: p.told == [{"state": "done", "text": "끝"}])
+
+
+def test_a_folder_that_cannot_be_written_does_not_end_the_listening(there, monkeypatch):
+    p, line = there, there.pc
+    p.files["f1"] = b"x"
+
+    class Full:
+        def mkdir(self, **k):
+            raise OSError("full")
+
+    good, line._folder = line._folder, Full
+    p.asks(id=1, text="", files=[{"id": "f1", "name": "a.txt", "size": 1}])
+    wait(lambda: any("full" in t.get("problem", "") for t in p.told))
+    line._folder = good
+    p.asks(id=2, text="", files=[{"id": "f1", "name": "a.txt", "size": "?"}])
+    wait(lambda: 2 in p.done)
+    p.asks(id=3, text="", files=[{"id": "f1", "name": "a.txt", "size": 1}])
+    wait(lambda: 3 in p.done)
+
+
+def test_stopped_on_the_phone_before_its_turn(make):  # noqa: F811
+    a = make()
+    a._line = Line()
+    a._running = {"id": "of the pc", "messages": [{"parts": []}]}
+    a._ask_from_phone("p1", "메모장 열어서 적어줘", [])
+    assert len(a._waiting) == 1 and "끝나면" in a._line.told[-1]["step"]
+    a._stop_from_phone("p1")
+    assert not a._waiting and a._line.told[-1]["state"] == "done" and not a._stopping
+    a._ask_from_phone("p1", "메모장 열어서 적어줘", [])
+    a._interrupt()  # 멈춤 on the PC: the phone does not wait for ever
+    assert not a._waiting and a._line.told[-1]["state"] == "done"
+    a._running = None
+
+
+def test_what_waits_comes_even_when_the_talk_before_it_is_gone(make):  # noqa: F811
+    from triple.app import Along
+
+    a = make(list(turn()), list(turn()))
+    a._line = Line()
+    a._waiting.append(("deleted meanwhile", "이것도", False, Along([])))
+    a._waiting.append(("phone", "폰에서 시킨 일이야", False, Along([], "", "", "", "p1")))
+    a._ask_from_phone("p1", "첫 번째 일을 해줘", [])
+    wait(lambda: sum(t.get("state") == "done" for t in a._line.told) == 2)
+    assert not a._waiting

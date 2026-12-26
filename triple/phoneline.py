@@ -17,6 +17,7 @@ from pathlib import Path
 
 from .android import Phone, PhoneError, Phones
 
+KEEPS = 600  # an answer the phone could not hear is said again for so long
 WAITS = 25  # one question "did the user ask for something?" stays open this long
 PIECE = 512 * 1024
 MOST_FILES, MOST_BYTES = 30, 2 << 30
@@ -52,7 +53,10 @@ def fetch(link: Phone, file: dict, folder: Path) -> Path:
     size = int(file.get("size") or 0)
     if size > MOST_BYTES:
         raise PhoneError("파일이 너무 커요 (2GB까지).")
-    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise PhoneError(f"파일을 저장하지 못했어요: {exc}") from exc
     part = free_path(folder, safe_name(file.get("name", "")) + ".part")
     try:
         with open(part, "xb") as out:
@@ -138,11 +142,11 @@ class PhoneLine:
 
     # what they ask --------------------------------------------------------------------------------------------
     def _wait_at(self, phone: str, link: Phone) -> None:
-        missed, done = 0, None
+        missed, done, first = 0, None, True  # the first time the phone hears that nothing of before is going on here
         while self._is_on(phone, link):
             try:
-                got = link.ask("wait", WAITS + 10, up=WAITS, **({"done": done} if done else {}))
-                missed, done = 0, None
+                got = link.ask("wait", WAITS + 10, up=WAITS, **({"done": done} if done else {}), **({"first": True} if first else {}))
+                missed, done, first = 0, None, False
                 item = got.get("item")
                 if isinstance(item, dict) and self._is_on(phone, link):
                     done = self._take(phone, link, item)
@@ -160,11 +164,11 @@ class PhoneLine:
         try:
             for f in list(item.get("files") or [])[:MOST_FILES]:
                 saved.append(fetch(link, f, self._folder()))
-        except PhoneError as exc:
-            self.phones.heard(phone, number)
-            self.tell(phone, state="done", problem=str(exc))
+        except (PhoneError, OSError, ValueError, TypeError, AttributeError) as exc:  # said there; this PC goes on listening
+            self._heard(phone, number)
+            self.tell(phone, state="done", problem=str(exc) if isinstance(exc, PhoneError) else f"파일을 저장하지 못했어요: {exc}")
             return number
-        self.phones.heard(phone, number)  # before it is done: better not at all than twice
+        self._heard(phone, number)  # before it is done: better not at all than twice
         try:
             if item.get("stop"):
                 self._on_stop(phone)
@@ -174,28 +178,39 @@ class PhoneLine:
             self.tell(phone, state="done", problem=str(exc))
         return number
 
+    def _heard(self, phone: str, number: int) -> None:
+        try:
+            self.phones.heard(phone, number)
+        except (OSError, RuntimeError):  # it cannot be kept: `done` tells the phone all the same
+            pass
+
     # what is said to them ---------------------------------------------------------------------------------------
     def tell(self, phone: str, **what) -> None:
-        """Said when the phone can hear it, in order; of several steps only the last."""
+        """Said when the phone can hear it, in order; of several steps only the last. An answer is tried again for a while."""
         with self._lock:
             if phone not in self._links:
                 return
             line = self._news.setdefault(phone, deque(maxlen=50))
-            if "step" in what and line and "step" in line[-1]:
+            if "step" in what and line and "step" in line[-1][1]:
                 line.pop()
-            line.append(what)
+            line.append((time.monotonic(), {**what, "nr": time.time_ns()}))
             self._something.notify_all()
 
     def _tell_all(self) -> None:
         links: dict[str, Phone] = {}  # its own: the other one is waiting
+        later: dict[str, tuple[float, int]] = {}  # phones that did not hear it: when they are tried again, and how often they were
         while True:
             with self._lock:
-                while not self._over.is_set() and not any(self._news.values()):
-                    self._something.wait()
+                while not self._over.is_set():
+                    now = time.monotonic()
+                    due = {p: later.get(p, (0.0, 0))[0] - now for p, line in self._news.items() if line}
+                    if due and min(due.values()) <= 0:
+                        break
+                    self._something.wait(min(due.values()) if due else None)
                 if self._over.is_set():
                     break
-                phone = next(p for p, line in self._news.items() if line)
-                what = self._news[phone].popleft()
+                phone = min(due, key=due.get)
+                at, what = self._news[phone].popleft()
             row = next((r for r in self.phones.all() if r["phone"] == phone), None)
             if row is None:
                 continue
@@ -204,7 +219,13 @@ class PhoneLine:
                 link = links[phone] = self._make(row, self.phones)
             try:
                 link.ask("tell", 10, **what)
-            except PhoneError:  # it is away; the talk stands on the PC
-                pass
+                later.pop(phone, None)
+            except PhoneError:  # it is away; the talk stands on the PC as well
+                tried = later.get(phone, (0.0, 0))[1]
+                later[phone] = (time.monotonic() + _AGAIN[min(tried, len(_AGAIN) - 1)], tried + 1)
+                with self._lock:
+                    line = self._news[phone]
+                    if "step" not in what and time.monotonic() - at < KEEPS and len(line) < (line.maxlen or 0):
+                        line.appendleft((at, what))
         for link in links.values():
             link.close()

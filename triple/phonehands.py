@@ -9,6 +9,7 @@ import threading
 import time
 
 from .android import Phone, PhoneError, Phones, ask_both
+from .instant import THE_PHONE
 from .safety import Verdict, answered, enter_sends, final_press, is_an_answer
 
 MOST_STEPS = 15
@@ -27,9 +28,19 @@ _ALSO = [("카톡", "카카오톡", "kakaotalk"), ("유튜브", "youtube"), ("�
          ("시계", "clock"), ("알람", "시계", "clock"), ("계산기", "calculator"), ("달력", "캘린더", "calendar"), ("플레이스토어", "play 스토어", "play store"), ("연락처", "contacts"), ("네이버", "naver"), ("넷플릭스", "netflix"), ("페이스북", "facebook")]
 
 
-_PHONE = r"(?:내\s*)?(?:폰|휴대폰|핸드폰|스마트폰|휴대전화)(?:에서|에|의|으로)?\s+"
-_OPEN = re.compile(_PHONE + r"(?!.*(?:에서|고|서)\s)(\S.{0,24}?)(?:\s*앱(?:을)?)?\s+(?:좀\s*)?(?:열어|켜|실행해|띄워)\s*(?:줘요|줘|주세요|줄래|봐|요)?")
-_GO = re.compile(_PHONE + r"(홈|뒤)(?:\s*화면)?(?:으로|로)?\s*(?:가|돌아가|이동해)?\s*(?:줘요|줘|주세요|줄래|요)?")
+_PHONE = THE_PHONE + r"\s+(?:있는\s+)?"
+_ASKED = r"\s*(?:줘요|줘|주세요|줄래요|줄래|봐|요)?"
+_OPENS = r"\s+(?:좀\s*)?(?:열어|켜|실행해|띄워|틀어)" + _ASKED
+_NAME = r"(?=\S)((?:(?!(?:에서|고|서)\s).){1,25}?)"  # not "메모 적고 ...": more than one thing
+_OPEN = [re.compile(_PHONE + _NAME + r"(?:\s*앱(?:을)?)?" + _OPENS), re.compile(_NAME + r"(?:\s*앱(?:을)?)?\s+" + THE_PHONE + _OPENS)]
+_KEYS = [  # (what is said after "폰에서", what is shown, the step)
+    (r"홈(?:\s*화면)?(?:으로)?\s*(?:가|돌아가|이동해)?" + _ASKED, "홈 화면", {"key": "home"}),
+    (r"뒤(?:로)?\s*(?:가|돌아가|가기(?:\s*(?:눌러|해))?)?" + _ASKED, "뒤로", {"key": "back"}),
+    (r"알림(?:창)?(?:을)?\s*(?:보여|열어|내려)" + _ASKED, "알림", {"key": "notifications"}),
+    (r"(?:화면(?:을)?\s*)?(?:아래로|밑으로)?\s*(?:스크롤\s*(?:해|내려)|내려)" + _ASKED, "아래로", {"scroll": "down"}),
+    (r"(?:화면(?:을)?\s*)?(?:위로\s*(?:스크롤\s*해|올려)|스크롤\s*올려|올려)" + _ASKED, "위로", {"scroll": "up"}),
+]
+_KEYS = [(re.compile(_PHONE + said), shown, step) for said, shown, step in _KEYS]
 _MAYBE = "보내기일 수 있음"
 STOPPED_THERE = "The user pressed 멈춤 on the phone. Stop now: do not take further actions, and ask the user what to do next."
 
@@ -171,6 +182,8 @@ class PhoneHands:
                 done = self._step(link, step)
             except PhoneError as exc:
                 done = STOPPED_THERE if self._stopped_there else f"Error: {exc}"
+            except (TypeError, ValueError, OverflowError) as exc:  # what was done before it is told all the same
+                done = f"Error: this step cannot be read: {exc}"
             if self._stopped_there:
                 self._stopped_there, done = False, STOPPED_THERE
                 said.append(f"{i}. {done}")
@@ -208,7 +221,7 @@ class PhoneHands:
         if "open" in last:
             return True
         if "type" in last and not last.get("enter"):
-            return any(_plain(str(last["type"])) in _plain(t.get("text") or "") for t in self._now["things"])
+            return any(_plain(str(last["type"])) in _plain(t.get("text") or "") for t in self._now.get("things", []))
         return "press" in last and bool(new) and not any(_TROUBLE.search(f"{n[1]} {n[2] or ''}") for n in new)
 
     # at once, without Claude ------------------------------------------------------------------------------
@@ -217,10 +230,10 @@ class PhoneHands:
         if len(self.phones.all()) != 1:
             return None
         plain = text.strip().strip(".!?~ ")
-        key = _GO.fullmatch(plain)
-        if key:
-            return ("폰: 뒤로", {"key": "back"}) if key[1].startswith("뒤") else ("폰: 홈 화면", {"key": "home"})
-        name = _OPEN.fullmatch(plain)
+        for said, shown, step in _KEYS:
+            if said.fullmatch(plain):
+                return f"폰: {shown}", dict(step)
+        name = next(filter(None, (way.fullmatch(plain) for way in _OPEN)), None)
         app = self._app_named(name[1]) if name else None
         return (f"폰에서 {app['name']} 열기", {"open": app["name"]}) if app else None
 
@@ -260,8 +273,15 @@ class PhoneHands:
             return "Error: a step is one of press, tap, type, enter, scroll, swipe, key, open, wait"
         if what == "open":
             row = link.row["phone"]
-            self._apps[row] = self._apps.get(row) or link.ask("apps")["apps"]
-            app = find_app(str(s["open"]), self._apps[row])
+            known = self._apps.get(row)
+            self._apps[row] = known or link.ask("apps")["apps"]
+            try:
+                app = find_app(str(s["open"]), self._apps[row])
+            except PhoneError:
+                if not known:
+                    raise
+                self._apps[row] = link.ask("apps")["apps"]  # it may have been installed since
+                app = find_app(str(s["open"]), self._apps[row])
             if _BANKS.search(app["app"]):
                 return "Blocked by Triple: apps for money and passwords are the user's own to use. Say what is left for them to do."
             self._ask(link, "open", app=app["app"])

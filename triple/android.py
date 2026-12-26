@@ -40,6 +40,9 @@ def clean_code(code: str) -> str:
     return code
 
 
+IDLE = 60  # seconds: a connection that was not used for longer is made anew (the phone ends it after 180)
+
+
 class _Wire:
     """One TLS connection: a JSON object a line, each way."""
 
@@ -179,7 +182,13 @@ class Phones:
             raise PhoneError("이 폰을 믿을 수 없어서 연결하지 않았어요.")  # it does not know the code itself
         row = {"phone": str(got["phone"]), "name": str(got.get("name") or "휴대폰")[:60], "address": address.strip(), "token": str(got["token"]),
                "key": hashlib.sha256(wire.certificate).hexdigest()}
+        before = next((r for r in self.all() if r["phone"] == row["phone"]), None)
         self._keep(lambda rows: [*(r for r in rows if r["phone"] != row["phone"]), row])
+        if before is not None and before.get("key") == row["key"]:  # connected again: else this PC would stand there twice
+            try:
+                Phone({**before, "address": row["address"]}, finder=list).ask("forget me", 5)
+            except PhoneError:  # it had forgotten that one already
+                pass
         return row
 
 
@@ -190,7 +199,7 @@ class Phone:
         self.row, self._phones, self._find = dict(row), phones, finder
         self._wire: _Wire | None = None
         self._lock = threading.Lock()
-        self._n, self._hung_up = 0, False
+        self._n, self._hung_up, self._used = 0, False, 0.0
         self.about: dict = {}
 
     def _connect(self, address: str) -> None:
@@ -230,8 +239,9 @@ class Phone:
     def ask(self, do: str, seconds: float = 15.0, **given) -> dict:
         """The phone's answer; PhoneError when there is none or it could not. Never sent twice: whether it was done is not known then."""
         with self._lock:
-            fresh = self._wire is None
-            if fresh:
+            if time.monotonic() - self._used > IDLE:  # the phone may have changed its network since: a dead line would only say so much later
+                self._drop()
+            if self._wire is None:
                 self._open()
             if self._hung_up:  # while it was still connecting
                 self._drop()
@@ -243,6 +253,7 @@ class Phone:
                 got = self._wire.hear(seconds)
                 if got.get("id") != self._n:
                     raise ConnectionError("out of step")
+                self._used = time.monotonic()
             except (OSError, ValueError) as exc:
                 self._drop()
                 raise PhoneError("폰과의 연결이 끊겼어요. 방금 한 것이 됐는지 폰 화면을 봐야 해요.") from exc

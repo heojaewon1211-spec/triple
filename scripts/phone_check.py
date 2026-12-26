@@ -403,7 +403,31 @@ def both_ways(phone: Phone, phones: Phones) -> None:
     left = adb("shell", "run-as", "app.triple.phone", "ls", "cache/going")
     report("its own files cannot be shared into it", not re.search(r"^f\d+", left, re.M), left)
     adb("shell", "input", "keyevent", "HOME")
+    # a PC that sleeps leaves its connections behind: they make room
+    rows, left = phones.all(), []
+    try:
+        for _ in range(24):
+            left.append(Phone(rows[0], finder=list))
+            left[-1].ask("ping", 5)
+        report("connections that were left behind keep nobody out", True)
+    except PhoneError as exc:
+        report("connections that were left behind keep nobody out", False, f"after {len(left)}: {exc}")
+    for link in left:
+        link.close()
+    line.tell(who, state="working")
+    time.sleep(5)  # its own connection was among those that made room: it is said again after 2 s
+    adb("shell", "am", "start", "-W", "-n", "app.triple.phone/.AskActivity")
+    time.sleep(1)
+    picture("phone-9-before-anew.png")
     line.close()
+    # Triple on the PC ends in the middle of it, and is started anew: the phone does not wait for ever
+    adb("shell", "am", "start", "-W", "-n", "app.triple.phone/.AskActivity")
+    again = PhoneLine(lambda *a: None, stops.append, phones, folder=lambda: folder / "in")
+    again.look()
+    time.sleep(2)
+    picture("phone-9-anew.png")
+    adb("shell", "input", "keyevent", "HOME")
+    again.close()
 
 
 def speeds(phone: Phone) -> None:

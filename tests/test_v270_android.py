@@ -60,8 +60,9 @@ class Pretend:
                     if self.knows_code and first["proof"] != _proof(key, "pc", first["nonce"]):
                         return say(ok=False, error="wrong code")
                     self.code = None
-                    self.tokens.add("t" * 64)
-                    say(ok=True, phone="p1", name="Pixel", token="t" * 64, proof=_proof(key, "phone", first["nonce"]) if self.knows_code else "0" * 64)
+                    token = "tuvw"[len(self.tokens)] * 64
+                    self.tokens.add(token)
+                    say(ok=True, phone="p1", name="Pixel", token=token, proof=_proof(key, "phone", first["nonce"]) if self.knows_code else "0" * 64)
                 elif first.get("token") not in self.tokens:
                     return say(ok=False, error="not connected")
                 else:
@@ -73,7 +74,7 @@ class Pretend:
                         self.breaks = False
                         return
                     if ask["do"] == "forget me":
-                        self.tokens.clear()
+                        self.tokens.discard(first["token"])
                     say(ok=ask["do"] in ("ping", "forget me"), id=ask["id"], error="unknown")
         except (OSError, ValueError):
             pass
@@ -201,3 +202,19 @@ def test_the_settings_page_connects_tries_and_forgets(phone, phones, monkeypatch
     assert closed == [1] and a._spare is None
     assert a.try_phone("p1") == "폰과 잘 이어져요."
     assert a.forget_phone("p1") == [] and not phone.tokens
+
+
+def test_connected_again_it_stands_there_once(phone, phones):
+    phones.pair("ABCD2345", phone.address)
+    phone.code = "ABCD2345"
+    row = phones.pair("ABCD2345", phone.address)
+    assert phone.tokens == {"u" * 64} == {row["token"]} and len(phones.all()) == 1
+    Phone(row, phones).ask("ping")
+
+
+def test_a_line_that_rested_long_is_made_anew(phone, phones, monkeypatch):
+    link = Phone(phones.pair("ABCD2345", phone.address), phones)
+    link.ask("ping")
+    link._wire.sock.shutdown(2)  # the phone was in another network meanwhile
+    link._used -= 61
+    link.ask("ping")

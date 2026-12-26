@@ -76,7 +76,7 @@ public class Hands extends AccessibilityService {
             case "answered": // on the PC
                 shown.answered("elsewhere");
                 return new JSONObject().put("ok", true);
-            case "wait": return talk.waitFor(asked.getString("pc"), asked.optLong("done"), asked.optInt("up", 25));
+            case "wait": return talk.waitFor(asked.getString("pc"), asked.optLong("done"), asked.optInt("up", 25), asked.optBoolean("first"));
             case "take": return talk.piece(asked);
             case "tell": return talk.told(asked);
             case "put":
