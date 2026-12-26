@@ -1566,6 +1566,45 @@ class DirectTools:
         known = self.known_ways(app)
         return f"{self._numbered['window'] or 'window'}\n" + "\n".join(rows) + (f"\n{known}" if known else "")
 
+    def _lines_in_front(self) -> tuple[list[str], str]:
+        """(every line written in the window in front, how it was read)."""
+        from .reading import lines_of, of_a_text
+
+        self._page_awaited()
+        try:
+            found = self.uia.text_in_front() if self.uia is not None else []
+        except Exception:  # noqa: BLE001 - a window that does not tell: its picture then
+            found = []
+        lines = of_a_text(found) if isinstance(found, str) else lines_of(found)
+        if sum(map(len, lines)) >= 40:
+            return lines, ""
+        seen = [ln.text for ln, _ in self._read()]
+        return (seen, " (read from the picture: only what is in sight, letters may be wrong)") if sum(map(len, seen)) > sum(map(len, lines)) else (lines, "")
+
+    def read_page(self, start: int = 1, about: str = "") -> str:
+        """All that is written in the window in front, also further down, as lines."""
+        from .reading import part
+
+        self._sync_target()
+        if not self._may_see():
+            return "Private mode: only the chosen app is shown, and it is not in front."
+        lines, how = self._lines_in_front()
+        if not lines:
+            return "Nothing written that can be read here; use screenshot."
+        self._heed("\n".join(lines))
+        return f"{self.window_in_front() or 'window'}: {len(lines)} lines{how}\n" + part(lines, int(start), str(about or ""))
+
+    def text_ahead(self) -> str:
+        """The text of what is in front for a request about it, "" when there is little, or when it speaks to the AI (then Claude reads it with the tool,
+        which is on its guard afterwards)."""
+        from .reading import AHEAD, part
+
+        if self.uia is None or self.cfg.private_app or not self._may_see():
+            return ""
+        lines, how = self._lines_in_front()
+        text = "\n".join(lines)
+        return "" if how or len(text) < 300 or gives_orders(text) else part(lines, limit=AHEAD)
+
     def _with_states(self) -> list:
         try:
             return self.uia.elements_in_foreground(states=True)

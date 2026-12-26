@@ -181,7 +181,8 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         "Fastest ways first: open_app starts a program; list_elements gives the numbered buttons and fields of the "
         "window in front as text (quicker to read than a picture), then press_number or press_element, several in "
         "one do_steps: a step waits by itself until the button it names appears. A whole form goes in one do_steps: type_into "
-        "for each field and drop-down list by its name, press_element for boxes to tick. For many files use list_files and "
+        "for each field and drop-down list by its name, press_element for boxes to tick. read_page gives all the text of a page or "
+        "document at once: do not scroll through it with pictures. For many files use list_files and "
         "move_files, for spreadsheets read_sheet and write_sheet, "
         "for PowerPoint files read_slides and edit_slides, for Word, Hangul (.hwpx) and PDF files read_document (text files too) and edit_document, rather than clicking. In design programs (Figma, Canva) use "
         "their keys, and zoom then click with in_zoom=true for small things. open_code shows a code file at a line. "
@@ -671,6 +672,13 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         """Fill a named field: text, a date (2026-12-31), or a drop-down list (text: the choice). A whole form goes in one
         do_steps, by the names of its fields: quicker and surer than clicking."""
         return direct.type_into(field, text)
+
+    @server.tool()
+    def read_page(start: int = 1, about: str = "") -> str:
+        """Everything written in the window in front as text, also what is further down: a web page, a mail, a document, a table (its cells
+        between |). For a summary, a translation, a comparison or a fact on the page: one call instead of scrolling through pictures.
+        about: only the lines around these words ("배송비"). start: the line to go on from."""
+        return direct.read_page(start, about)
 
     @server.tool()
     def list_elements(read_text: bool = False) -> str:

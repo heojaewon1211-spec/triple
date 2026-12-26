@@ -198,6 +198,18 @@ jobs:
       - run: python -m pip install -e ".[mcp,windows]"
       - run: python scripts/care_check.py --test-machine
 
+  reading:
+    if: ${{ !inputs.only || inputs.only == 'reading' }}
+    # All that is written in a window in one go: a long page in Chrome and Edge, a table, a document
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -e ".[mcp,windows]"
+      - run: python scripts/reading_check.py --test-machine
+
   slow-pc:
     if: ${{ !inputs.only || inputs.only == 'slow-pc' }}
     # All of Triple on one processor: does everything still come up, and what does it cost while nothing is going on?

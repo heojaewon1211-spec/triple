@@ -658,6 +658,28 @@ class WindowsUIA:
         return int((control.GetTopLevelControl() or control).NativeWindowHandle)
 
     @_com
+    def text_in_front(self, most: int = 12000) -> list | str:
+        """Everything written in the window in front, also what is further down: a document's own text, else the pieces (name, kind, place)."""
+        root = self._front()
+        papers = [e for e in self._all_at_once(root, 60, kinds=("Document",)) or [] if not e.hidden and not e.is_password]
+        paper = max(papers, key=lambda e: (e.rect[2] - e.rect[0]) * (e.rect[3] - e.rect[1]), default=None)
+        if paper is not None and self._of_a_page(paper.handle):
+            found = self._all_at_once(paper.handle, most, kinds=("Text",)) or []
+        else:
+            fields = [paper] if paper is not None else []
+            if not fields:  # the large field of an editor
+                window = root.BoundingRectangle
+                large = 0.25 * max(1, (window.right - window.left) * (window.bottom - window.top))
+                fields = [e for e in self._all_at_once(root, 200, kinds=("Edit",)) or []
+                          if not e.hidden and not e.is_password and (e.rect[2] - e.rect[0]) * (e.rect[3] - e.rect[1]) > large]
+            for e in fields:
+                text = self.value_of(e)
+                if text and text.strip():
+                    return text
+            found = self._all_at_once(root, most, kinds=("Text", "ListItem", "DataItem", "TreeItem", "HeaderItem")) or []
+        return [(e.name, e.kind, e.rect) for e in found if not e.is_password]
+
+    @_com
     def text_before_caret(self, length: int) -> str | None:
         """The `length` characters before the cursor in the field with the focus (None: selected text, or unknown)."""
         control = self.auto.GetFocusedControl()

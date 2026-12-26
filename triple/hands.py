@@ -20,7 +20,7 @@ SAME_AGAIN = {"open_app": ("name",), "press_element": ("text",), "type_into": ("
               "press_key": ("keys",), "open_shortcut": ("name",), "use_window": ("title",), "wait_until": ("text",),
               "wait": (), "open_folder": ("name",), "search_web": ("site", "words"), "set_volume": ("percent",),
               "phone_do": ("steps",)}  # on the phone, one step at a time and only by name
-ONLY_LOOKS = {"screenshot", "zoom", "list_elements", "find_element", "note_task", "show_status", "task_steps",
+ONLY_LOOKS = {"screenshot", "zoom", "list_elements", "read_page", "find_element", "note_task", "show_status", "task_steps",
                "recent_changes", "plan", "wait_for_change", "recall", "speak", "list_skills", "past_tasks", "phone_screen"}
 _FAILED = ("Blocked", "Error", "The user", "Dry run", "Guide mode", "Stopped", "Background mode", "No ", "More than one",
            "Accessibility", "That is a password")
@@ -62,6 +62,16 @@ _OF_A_FORM = re.compile(r"편지|메일|답장|댓글|장바구니|담아|채우
 def may_need_the_screen(text: str) -> bool:
     """Fields and buttons are spoken of, though not the screen: nearly always it is the page in front."""
     return wants_the_screen(text) or bool(_OF_A_FORM.search(text))
+
+
+_WHAT_IT_SAYS = re.compile(r"요약|번역|정리해|설명|읽어|무슨\s?(?:내용|말|뜻|얘기|이야기)|뭐라(?:고|는)|핵심|줄거리|(?:한|두|세|몇)\s?줄(?:로|만)|summar|translat|explain", re.I)
+_THIS_ONE = re.compile(r"(?:이|요|여기|지금|현재|보고\s?있는|열려\s?있는|방금\s?연)\s*(?:웹\s?)?(?:페이지|글|기사|뉴스|문서|메일|이메일|사이트|내용|블로그|논문|댓글|후기|리뷰|표|화면|창)|화면|여기|^이거|this\s+(?:page|article|mail|email|text|document)", re.I)
+_ELSEWHERE = re.compile(r"\.\w{2,4}(?:\s|$)|파일|폴더|드래그|선택한|복사한|클립보드|사진|그림|이미지|영상|열어|들어가|검색")
+
+
+def asks_what_it_says(text: str) -> bool:
+    """"이 페이지 요약해줘": about what is written in front, all of it, not about where to press."""
+    return bool(_WHAT_IT_SAYS.search(text) and _THIS_ONE.search(text)) and not _ELSEWHERE.search(text)
 
 
 def plain_words(text: str) -> str:
@@ -398,6 +408,10 @@ class Hands:
     def names(self) -> str:
         """The buttons and fields of the window in front, a line each, "" when there are none."""
         return self._reflex.direct.names_in_front()
+
+    def text(self) -> str:
+        """All that is written there, for a request about it."""
+        return self._reflex.direct.text_ahead()
 
     def close(self) -> None:
         self._reflex.direct.close()
