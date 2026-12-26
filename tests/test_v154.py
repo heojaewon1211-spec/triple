@@ -14,9 +14,9 @@ from test_direct import make
 
 # "멈춰": no click after it ------------------------------------------------------------------------------------
 @pytest.fixture
-def tools(tmp_path):
+def tools(tmp_path, request):
     t, ex, *_ = make()
-    t._mode_file, t.claudes = tmp_path / "r.json", True
+    t._mode_file, t.claudes = tmp_path / "r.json", getattr(request, "param", True)  # known before its watcher starts, as in the program
     t.settle = lambda: None
     t.rt
     yield t, ex, tmp_path / "r.json"
@@ -51,9 +51,9 @@ def test_no_click_after_a_stop(tools, stop, asked_again, way):
     assert t.click(1, 1) == "OK" and len(ex.calls) == 3
 
 
+@pytest.mark.parametrize("tools", [False], indirect=True)
 def test_the_programs_own_tools_do_not_stop_with_claudes_turn(tools):
     t, ex, mode = tools
-    t.claudes = False
     cut_claude(mode)
     assert t.click(1, 1) == "OK"
 

@@ -38,10 +38,18 @@ def until(fn, seconds: float = 30):
 
 def new_code() -> str:
     adb("logcat", "-c")
-    adb("shell", "input", "keyevent", "TAB")
-    adb("shell", "input", "keyevent", "ENTER")
-    found = until(lambda: re.findall(r"Triple\s*: code (\w{8})", adb("logcat", "-d", "-s", "Triple:I")), 15)
-    return found[-1] if found else ""
+    for _ in range(3):  # a key can be lost while the system is still busy with its start
+        adb("shell", "input", "keyevent", "TAB")
+        adb("shell", "input", "keyevent", "ENTER")
+        found = until(lambda: re.findall(r"Triple\s*: code (\w{8})", adb("logcat", "-d", "-s", "Triple:I")), 8)
+        if found:
+            return found[-1]
+        print("       no code yet: the app is started again")
+        picture("phone-0-no-code.png")
+        adb("shell", "am", "start", "-S", "-W", "-n", "app.triple.phone/.MainActivity")
+        turn_on()
+        time.sleep(3)
+    return ""
 
 
 def picture(name: str) -> None:
@@ -203,7 +211,7 @@ def work(phone: Phone) -> None:
     said2, _ = do({"press": "OK"})
     report("Android's question whether to delete is the user's", len(card.said) == 1 and "The user declined" in said2, f"{card.said} {said2} {said}"[:900])
     do({"key": "back"}, {"key": "home"})
-    said, _ = do({"swipe": [300, 1000, 300, 300]})
+    said, _ = do({"swipe": [150, 500, 150, 150]})
     report("swipes", "1. OK" in said, said[:600])
     look = []
     for _ in range(20):

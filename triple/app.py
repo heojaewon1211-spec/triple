@@ -1679,7 +1679,17 @@ class App:
             Phones().pair(str(code), str(address))
         except PhoneError as exc:
             raise ValueError(str(exc)) from exc
+        self._other_tools()
         return self.phones()
+
+    def _other_tools(self) -> None:
+        """Triple's tools for the phone come and go with it: Claude is started anew for the next request."""
+        with self._lock:
+            busy = self._running is not None
+        if busy:
+            self._emit("note", text="지금 하는 일이 끝난 뒤, 새 대화에서 폰을 쓸 수 있어요.")
+        else:
+            self._drop_session()
 
     def try_phone(self, phone: str) -> str:
         """Is it there now?"""
@@ -1693,6 +1703,7 @@ class App:
         except ValueError:
             pass  # not there: it is forgotten here, and can be on the phone
         Phones().forget(str(phone))
+        self._other_tools()
         return self.phones()
 
     def _ask_phone(self, phone: str, do: str) -> str:

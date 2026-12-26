@@ -452,7 +452,7 @@ const pages = {
       el('p', { textContent: '자주 틀리게 들리는 말은 한 번 고치면 다음부터 맞게 들어요. 말한 것 아래의 "잘못 들었어요"로도 고칠 수 있어요.' }), teach,
       ...words.map((w) => row(`${w.heard} → ${w.means}`, '', btn('지우기', async () => { await call('forget_word', w.heard); await pages.settings() }))),
       el('h2', { textContent: '휴대폰 연결' }),
-      el('p', { textContent: '안드로이드 폰의 Triple 앱에서 "PC 연결하기"를 누르고, 나온 코드를 적어 주세요. 폰과 PC가 같은 와이파이에 있어야 해요. 연결한 뒤 새 대화에서 "폰에서 유튜브 열어줘"처럼 말하면 돼요.' }), pair,
+      el('p', { textContent: '안드로이드 폰의 Triple 앱에서 "PC 연결하기"를 누르고, 나온 코드를 적어 주세요. 폰과 PC가 같은 와이파이에 있어야 해요. 연결한 뒤 "폰에서 유튜브 열어줘"처럼 말하면 돼요.' }), pair,
       ...phones.map((p) => row(p.name, '', btn('연결 확인', async () => note(await call('try_phone', p.phone))), btn('연결 끊기', async () => { await call('forget_phone', p.phone); await pages.settings() }))),
       el('h2', { textContent: '속도' }),
       ...(speed.length ? [el('p', { textContent: '이 PC에서 걸린 시간의 가운데 값이에요. 무엇을 시켰는지는 적지 않아요.' }), speedTable(speed)]

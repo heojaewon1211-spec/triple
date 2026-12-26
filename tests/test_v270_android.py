@@ -190,8 +190,14 @@ def test_the_settings_page_connects_tries_and_forgets(phone, phones, monkeypatch
     monkeypatch.setattr(P, "Phones", lambda: phones)
     monkeypatch.setattr(P, "find", lambda *a: [])
     a = App.__new__(App)
+    a._lock, a._running, a._session, a._session_of, a._spare = threading.RLock(), None, None, None, None
     with pytest.raises(ValueError, match="코드가 달라요"):
         a.pair_phone("ABCD2346", phone.address)
+    from types import SimpleNamespace as NS
+
+    closed = []
+    a._spare = NS(close=lambda: closed.append(1))  # started before the phone was known: it has no tools for it
     assert a.pair_phone("ABCD2345", phone.address) == [{"phone": "p1", "name": "Pixel"}]  # the page never sees the token
+    assert closed == [1] and a._spare is None
     assert a.try_phone("p1") == "폰과 잘 이어져요."
     assert a.forget_phone("p1") == [] and not phone.tokens

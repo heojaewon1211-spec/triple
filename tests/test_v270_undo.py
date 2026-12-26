@@ -53,7 +53,7 @@ def test_two_helpers_and_the_first_one_are_taken_back_together(make, home):  # n
     was = now()
     a = make(list(given({"name": "하나", "task": "a", "then": "합치기"}, {"name": "둘", "task": "b", "then": "합치기"})))
     helpers = [Writes(write, a._crew.mode_path(1), "a.xlsx"), Writes(write, a._crew.mode_path(2), "b.xlsx")]
-    crew_of(a, *helpers)
+    a._crew._make = lambda slot, path: helpers[slot - 1]  # each writes as itself, whichever starts first
     a.set_mode(True)
     a.send("둘을 고치고 합쳐줘")
     until_ended(a)
@@ -71,19 +71,38 @@ def test_two_helpers_and_the_first_one_are_taken_back_together(make, home):  # n
     assert work_now(a._mode_path) == ""  # what the Claude app writes later is not of it
 
 
-def test_a_helper_alone_offers_it_too(make, home):  # noqa: F811
+@pytest.mark.parametrize("first", ["answer", "helper"])
+def test_a_helper_alone_offers_it_too(make, home, first):  # noqa: F811
+    """Whichever ends first, the later one offers it."""
     folder, write, now = home
-    a = make(list(given({"name": "하나", "task": "a"})))
+    late = threading.Event()
+
+    def answer():
+        for e in given({"name": "하나", "task": "a"}):
+            if isinstance(e, TurnEnd):
+                late.wait(5)
+            yield e
+    a = make(answer())
     h = Writes(write, a._crew.mode_path(1), "a.xlsx", "b.xlsx")
-    h.go.set()
     crew_of(a, h)
     a.set_mode(True)
     a.send("고쳐줘")
     seen = []
-    wait(lambda: seen.extend(a.next_events(0.1)) or any(e["type"] == "helper" for e in seen))
-    assert [e["undo"] for e in seen if e["type"] == "helper"] == [True]
-    until = a.undo_task()
-    assert until == "파일 2개를 되돌렸어요." and now() == {}
+
+    def came(kind):
+        wait(lambda: seen.extend(a.next_events(0.1)) or any(e["type"] == kind for e in seen))
+        return [e["undo"] for e in seen if e["type"] == kind]
+    if first == "answer":
+        late.set()
+        assert came("ended") == [False]
+        h.go.set()
+        assert came("helper") == [True]
+    else:
+        h.go.set()
+        assert came("helper") == [False]
+        late.set()
+        assert came("ended") == [True]
+    assert a.undo_task() == "파일 2개를 되돌렸어요." and now() == {}
 
 
 @pytest.fixture
