@@ -237,6 +237,49 @@ def alarms() -> None:
     ring.take_away("later")
 
 
+PAGE = """<!doctype html><meta charset=utf-8><title>올리기</title><h1>파일 올리기</h1><p id=a>업로드 중 10%</p><p>완료되면 여기에 표시됩니다</p>
+<script>let n = 10; const t = setInterval(() => { n += 15; if (n < 100) a.textContent = `업로드 중 ${n}%`; else { a.textContent = '업로드가 완료되었습니다'; clearInterval(t) } }, 2500)</script>"""
+CONSOLE = "$Host.UI.RawUI.WindowTitle='Work 1'; 1..6 | % { \"step $_ of 6\"; Start-Sleep 2 }; 'Build succeeded'; Start-Sleep 90"
+
+
+def waited_for() -> None:
+    """이거 끝나면 알려줘: a page and a console, each behind another window, and a notification."""
+    import tempfile
+
+    from triple import awaited
+    from triple.apps import visible_windows
+
+    eyes = awaited.Eyes()
+    folder = Path(tempfile.mkdtemp())
+    (folder / "up.html").write_text(PAGE, encoding="utf-8")
+    edge = next((p for p in (Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"), Path(r"C:\Program Files\Microsoft\Edge\Application\msedge.exe")) if p.exists()), None)
+    started = [subprocess.Popen(["conhost.exe", "powershell", "-NoProfile", "-Command", CONSOLE])]
+    if edge:
+        started.append(subprocess.Popen([str(edge), f"--user-data-dir={folder / 'p'}", "--no-first-run", "--new-window", (folder / "up.html").as_uri()]))
+    for what, title in [("a console", "Work 1"), *([("a page", "올리기")] if edge else [])]:
+        hwnd = until(lambda: next((h for h, t in visible_windows().items() if title in t), 0), 25)
+        if not hwnd:
+            check(f"{what} is there to be watched", False, list(visible_windows().values()))
+            continue
+        eyes.front = lambda h=hwnd: h
+        until(lambda: eyes.window(hwnd)[1], 8)
+        t = time.perf_counter()
+        one = awaited.begin(awaited.understand("이거 끝나면 알려줘"), eyes)
+        took = (time.perf_counter() - t) * 1000
+        print("  ", awaited.told(one), f"{took:.0f} ms", one.lines[:6], flush=True)
+        over = window("full") if what == "a page" else None  # something else covers the whole screen
+        got = until(lambda: one.look(time.time(), eyes), 40, 1.0)
+        check(f"{what}: told when it is over", bool(got) and ("완료되었습니다" in got[0] or "succeeded" in got[0]), got and got[0])
+        if over:
+            over.kill()
+    one = awaited.begin(awaited.understand("Kim한테 답장 오면 알려줘"), eyes)
+    subprocess.run(["powershell", "-NoProfile", "-Command", OTHER], capture_output=True, timeout=60)
+    got = until(lambda: one.look(time.time(), eyes), 12)
+    check("a notification that was waited for", bool(got) and "Kim" in got[0], got)
+    for p in started:
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+
+
 def cost(folder: Path) -> None:
     """Looking around must not be felt on a slow PC."""
     nudges = Nudges(folder / "nudges.json")
@@ -265,7 +308,7 @@ def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     import tempfile
 
-    for part in (leave_alarms, notifications, own_notification, windows, moment, switches, alarms):
+    for part in (leave_alarms, notifications, own_notification, windows, moment, switches, waited_for, alarms):
         try:
             part()
         except Exception as exc:  # noqa: BLE001 - the other parts are checked all the same

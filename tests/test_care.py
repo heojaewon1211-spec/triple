@@ -33,8 +33,9 @@ class FakeApp:
     def _say(self, sentences):
         self.spoken += sentences
 
-    def ask_anew(self, text):
+    def ask_anew(self, text, note=""):
         self.asked.append(text)
+        self.notes = note
 
     def take_up(self, cid):
         self.asked.append(("go on", cid))

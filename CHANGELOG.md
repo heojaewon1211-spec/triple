@@ -15,6 +15,8 @@ An assistant of your own, that also speaks first.
 - **What it remembers** can be read, corrected, added and deleted on the page 비서.
 - **Timers, alarms and reminders** at once, without Claude: "10분 타이머 맞춰줘", "3시에 약 먹으라고 알려줘", "평일 아침 7시에 깨워줘", "타이머 얼마나 남았어?", "3시 알림 취소해줘". Windows
   itself rings them, also when Triple is closed; "다시 알림" is on the notification. Away from the PC they go to the phone.
+- **It keeps an eye on things for you**: "이거 끝나면 알려줘", "다운로드 끝나면 압축 풀어줘", "'결제 완료' 뜨면 알려줘", "이 화면 바뀌면 알려줘", "민수한테 답장 오면 알려줘". It watches that window
+  (also behind others), the downloads or the notifications, without Claude, and says so or goes on with what you asked.
 - **Left to it**: say "끝나면 폰으로 알려줘" or "나갔다 올게" and what was done, and every question whether it may, goes to the phone; an answer there or at the PC counts. When the phone is
   locked the question is a notification first. A question nobody answers at the PC goes to the phone after 15 seconds.
 - **Prepared, and by itself, only where you allow it**: a reply to who waits is written and shown (never sent), the file for an appointment is opened, what you always do at

@@ -35,7 +35,8 @@ def who() -> dict:
     global _read
     path = assistant_path()
     try:
-        stamp = os.stat(path).st_mtime_ns
+        there = os.stat(path)
+        stamp = there.st_mtime_ns, there.st_ino, there.st_size  # two changes within one tick of Windows' clock
     except OSError:
         return dict(START)
     if _read[:2] != (path, stamp):

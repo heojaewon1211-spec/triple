@@ -24,7 +24,7 @@ from typing import NamedTuple
 from . import __version__
 from .claude_session import (ClaudeSession, Retrying, StillStarting, TextDelta, find_claude, ToolDone, ToolUse, TurnEnd, billing_risks, claude_command,
                              plan_only_env, trouble, write_mcp_config)
-from . import assistant, briefing, claims
+from . import assistant, awaited, briefing, claims
 from .care import Care, shown
 from .answers import answer as answer_here
 from .config import default_config_path, load_config, save_settings
@@ -715,20 +715,24 @@ class App:
         from .instant import THE_PHONE
         from .reminders import understand
 
-        want = None if re.match(THE_PHONE + r"\s", said.strip()) else understand(said)
-        if want is None:
-            return ""
+        on_it = re.match(THE_PHONE + r"\s", said.strip())
+        want = None if on_it else understand(said)
+        watch = awaited.understand(said) if want is None and not on_it else None
+        if want is None and (watch is None or watch["do"] == "over" and self._running and (self._acting or self._speed.get("calls"))):
+            return ""  # while Triple works, 끝나면 is about that
         try:
-            return assistant.in_tone(self._care.reminders.do(want))
+            return assistant.in_tone(self._care.reminders.do(want) if want else self._care.wait_for(watch))
         except (ValueError, OSError, RuntimeError) as exc:
             return assistant.in_tone(str(exc))
 
     def reminders(self) -> list[dict]:
         """The page 비서: what is set."""
         its = self._care.reminders
-        return [{"id": r["id"], "text": r["name"] or r["text"], "when": its.told(r).rsplit(": ", 1)[0]} for r in its.all()]
+        return [*({"id": a.id, "text": a.about, "when": "지켜보는 중"} for a in self._care.awaited),
+                *({"id": r["id"], "text": r["name"] or r["text"], "when": its.told(r).rsplit(": ", 1)[0]} for r in its.all())]
 
     def drop_reminder(self, one: str) -> list[dict]:
+        self._care.awaited = [a for a in self._care.awaited if a.id != str(one)]
         self._care.reminders.drop([str(one)])
         return self.reminders()
 
@@ -789,12 +793,18 @@ class App:
     def brief(self) -> str:
         return self._care.brief(fresh=True)
 
-    def ask_anew(self, text: str) -> dict:
-        """In a talk of its own: one of the assistant's buttons."""
+    def ask_anew(self, text: str, note: str = "") -> dict:
+        """In a talk of its own: one of the assistant's buttons, or what was to be done later (`note`: for Claude, why now)."""
+        hands = self._hands
+        try:
+            if note and self._live and hands is not None and hands.knows(text, goes_on=False):
+                note = ""  # done here, without Claude
+        except Exception:  # noqa: BLE001 - Claude does it
+            pass
         with self._lock:
             if not self._running:
                 self._current = None
-            return self.send(text)
+            return self.send(text, note=note)
 
     def take_up(self, cid: str) -> dict:
         """A task that broke off, from its own talk."""

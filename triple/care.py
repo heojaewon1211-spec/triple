@@ -13,7 +13,8 @@ import threading
 import time
 from pathlib import Path
 
-from . import assistant, briefing, lookout
+from . import assistant, awaited, briefing, lookout
+from .awaited import Awaited, Eyes
 from .config import default_config_path
 from .filelock import locked, read_json, write_json
 from .nudges import KINDS, Nudge, Nudges
@@ -36,7 +37,7 @@ def asked_path() -> Path:
 
 class Care:
     def __init__(self, app, nudges: Nudges | None = None, signals=None, occupied=lookout.occupied, idle=lookout.idle_s, locked_screen=None, toast=None,
-                 look_up=briefing.look_up, reply_to=briefing.reply_to, every: float | None = None, ring=None) -> None:
+                 look_up=briefing.look_up, reply_to=briefing.reply_to, every: float | None = None, ring=None, eyes=None) -> None:
         from .apps import screen_locked
         from .toast import show
 
@@ -49,6 +50,7 @@ class Care:
         self._signals = signals
         self._over, self._thread = threading.Event(), None
         self.reminders, self._clock = Reminders(ring), None
+        self.eyes, self.awaited, self._watching, self._awaited_lock = eyes or Eyes(), [], None, threading.Lock()
         self._briefing = threading.Lock()
         self._failed: set[str] = set()
 
@@ -103,6 +105,69 @@ class Care:
             self.toast(assistant.name(), text, [], lambda i: self.app.expand())
         if settings["phone"] and (self.locked() or self.idle() > AWAY_S):
             self._on_the_phone(" ".join(n.text for n in said))
+
+    # "이거 끝나면 알려줘" -----------------------------------------------------------------------------------------
+    def wait_for(self, want: dict) -> str:
+        """Keeps an eye on it from now on (triple.awaited); the answer to the user, "" when there is nothing to stop."""
+        if want["do"] == "enough":
+            had, self.awaited = self.awaited, []
+            return "이제 지켜보지 않을게요." if had else ""
+        one = awaited.begin(want, self.eyes)
+        with self._awaited_lock:
+            self.awaited = [*[a for a in self.awaited if a.about != one.about], one][-10:]
+            if self.every is None and self._watching is None:
+                self._watching = threading.Thread(target=self._watch, name="triple-awaited", daemon=True)
+                self._watching.start()
+        return awaited.told(one)
+
+    def _watch(self) -> None:
+        from .pc import is_slow
+
+        least = 10.0 if is_slow(self.app._cfg()) else 4.0
+        while True:
+            t = time.perf_counter()
+            self.look_after()
+            pause = max(least, 20 * (time.perf_counter() - t))  # a long page is read less often
+            with self._awaited_lock:
+                if not self.awaited:
+                    self._watching = None
+                    return
+            time.sleep(min(pause, 60.0))
+
+    def look_after(self, now: float | None = None) -> None:
+        now = now or time.time()
+        for one in list(self.awaited):
+            try:
+                got = one.look(now, self.eyes)
+            except Exception as exc:  # noqa: BLE001 - looked at again in a moment
+                print(f"[triple] waiting for it: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+                got = None
+            if got is None and now - one.began > awaited.LONGEST_S:
+                got = f"{one.about}: 12시간이 지나서 그만 지켜볼게요.", []
+                one.then = ""
+            if got is None or one not in self.awaited:
+                continue
+            if one.then and self.app._running is not None:
+                one.happened = one.happened or got  # one thing after the other: it is said and done when Triple is free
+                continue
+            self.awaited = [a for a in self.awaited if a is not one]
+            self._happened(one, *got)
+
+    def _happened(self, one: Awaited, text: str, acts: list[dict]) -> None:
+        what = text
+        if one.then:
+            text += f" 이제 \"{one.then}\" 할게요."
+        n = Nudge("done", one.id, text, who=one.title or one.who, acts=[] if one.then else acts)
+        self.nudges.keep(n)
+        self.app._emit("nudge", rows=[shown(n)], first="")
+        settings = self.nudges.settings()
+        if self.app._talking or settings["aloud"]:
+            self.app._say([assistant.calling(text)])
+        self.toast(assistant.name(), assistant.calling(text), [a["label"] for a in n.acts], lambda i: self._from_toast(n if i is not None else None, i))
+        if one.phone or settings["phone"] and (self.locked() or self.idle() > AWAY_S):
+            self._on_the_phone(text)
+        if one.then:
+            self.app.ask_anew(one.then, f"\n(They asked for this earlier, to be done once it happened: {one.about}. Now it has: {what[:200]})")
 
     def _go(self) -> None:
         from .pc import is_slow

@@ -151,6 +151,10 @@ class Nudges:
 
         return self._change(do)
 
+    def keep(self, n: Nudge) -> None:
+        """What the user asked to be told: said in any case; its buttons work."""
+        self._change(lambda data: data["rows"].append({**asdict(n), "at": time.time(), "state": "said"}))
+
     def kept(self, now: dt.datetime | None = None) -> list[Nudge]:
         """The user is back, or free again: what was kept for now, and still of use."""
         now = now or dt.datetime.now()
