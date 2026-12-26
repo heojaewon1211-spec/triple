@@ -7,3 +7,5 @@ build/
 dist/
 .env
 installer/stage/
+android/.gradle/
+android/local.properties

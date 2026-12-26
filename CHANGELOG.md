@@ -16,6 +16,8 @@
   asked. "잠깐" holds the hands, "이어서" lets them go on, "그만" ends it. "아니, 파란색으로" changes what is being done, typed as well as said.
 - **Long tasks have a list on disk** (`plan`): parts, what shows that each is done, values for later parts. When the work breaks off only what
   is left is done; what was sent, paid or deleted in the part that broke off is looked at first and never just done again.
+- **A phone app** (`android/`, Android 11 and later, an APK of its own): connected with a code on its screen, over TLS with a key made on the
+  phone, in the same Wi-Fi. The settings page connects, checks and forgets a phone. Working on the phone comes with the next part.
 - **What came to the front is told in words**: its title and, for a small window, what it says, with the note about changes.
 - Nothing that was asked about is ever learned to be done by itself.
 

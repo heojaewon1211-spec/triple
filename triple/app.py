@@ -1622,6 +1622,49 @@ class App:
             raise ValueError("그런 설정은 없어요.")
         return self.settings()
 
+    def phones(self) -> list[dict]:
+        from .phone import Phones
+
+        return [{"phone": p["phone"], "name": p["name"]} for p in Phones().all()]
+
+    def pair_phone(self, code: str, address: str = "") -> list[dict]:
+        from .phone import PhoneError, Phones
+
+        try:
+            Phones().pair(str(code), str(address))
+        except PhoneError as exc:
+            raise ValueError(str(exc)) from exc
+        return self.phones()
+
+    def try_phone(self, phone: str) -> str:
+        """Is it there now?"""
+        return self._ask_phone(phone, "ping")
+
+    def forget_phone(self, phone: str) -> list[dict]:
+        from .phone import Phones
+
+        try:
+            self._ask_phone(phone, "forget me")  # so that it forgets this PC as well
+        except ValueError:
+            pass  # not there: it is forgotten here, and can be on the phone
+        Phones().forget(str(phone))
+        return self.phones()
+
+    def _ask_phone(self, phone: str, do: str) -> str:
+        from .phone import Phone, PhoneError, Phones
+
+        row = next((p for p in Phones().all() if p["phone"] == phone), None)
+        if row is None:
+            raise ValueError("그 폰은 연결돼 있지 않아요.")
+        link = Phone(row, Phones())
+        try:
+            link.ask(do)
+        except PhoneError as exc:
+            raise ValueError(str(exc)) from exc
+        finally:
+            link.close()
+        return "폰과 잘 이어져요."
+
     def more_settings(self) -> None:
         from .cli import open_settings_window
 
