@@ -26,6 +26,9 @@ its accessibility switched on, and missed most of this.
   the page in front, whatever page or program it is: fields, dates, round buttons, boxes, drop-down lists and the button at the end. What does
   not fit is Claude's, with what is already done. A mail too: "kim@example.com한테 제목 회의, 내용 내일 봐요로 메일 보내줘" opens "편지쓰기", fills it in
   and asks before it goes. "여기서 무선 마우스를 검색해서 제일 싼 걸 알려줘" searches at once, and Claude goes on from there.
+- **However it is said.** "야 크롬 좀 켜 줄래?", "크롬 켜 주시겠어요?", "트리플아 크롬 켜", "please open chrome" are one request now, done at once; only some of
+  these endings were known before, and English went to Claude every time. Keys by their names too: "컨트롤 에스 눌러줘", "백스페이스 세 번". What is to be
+  written stays exactly as it was said.
 - **More of what is said all day goes without Claude**: "크롬 켜고 네이버 들어가줘", "무신사 들어가서 반팔 검색해줘", "크롬 꺼줘", "왼쪽 반으로 붙여줘",
   "시크릿 창 열어줘". Of "쿠팡 들어가서 물티슈 검색해서 제일 싼 거 담아줘" the page is opened and searched at once, and Claude goes on from there. Of 78 such sentences 42 did before, 70 now.
 - **Drop-down lists** are filled by the name of the choice; when there is no such choice, Claude is told which there are.

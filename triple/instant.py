@@ -51,7 +51,7 @@ _COMMANDS: dict[str, tuple[str, dict, str]] = {
     "다음곡": ("key", {"keys": "nexttrack"}, "다음 곡"), "이전곡": ("key", {"keys": "prevtrack"}, "이전 곡"),
 }
 for _same, _words in {  # other everyday words for the same
-        "새탭": "새탭열어 새탭만들어 새탭띄워", "맨아래로": "맨아래로내려 맨아래로가 끝까지내려", "맨위로": "맨위로올려 맨위로가",
+        "새탭": "탭열어 새탭열어 새탭만들어 새탭띄워", "맨아래로": "맨아래로내려 맨아래로가 끝까지내려", "맨위로": "맨위로올려 맨위로가",
         "소리키워": "소리올려 소리높여 소리크게 볼륨키워 볼륨높여 볼륨크게", "뒤로": "뒤로가기 이전페이지로 이전페이지로가",
         "소리줄여": "소리내려 소리낮춰 소리작게 볼륨줄여 볼륨낮춰 볼륨작게", "다음탭": "다음탭으로 다음탭으로가",
         "이전탭": "이전탭으로 이전탭으로가", "다음곡": "다음노래 다음곡틀어 다음노래틀어", "이전곡": "이전노래 이전곡틀어 이전노래틀어",
@@ -106,7 +106,7 @@ _BY = re.compile(r"(?:줄여|낮춰|내려|올려|높여|키워)")
 
 def volume_in(text: str) -> int | None:
     """30 in "소리 30으로 줄여줘". "소리 30 줄여줘" may be by 30 or to 30: not here."""
-    plain = _squash(text).replace("좀", "")
+    plain = re.sub(r"최대(?:치|한)?(?:으로|로)", "100으로", _squash(text).replace("좀", ""))
     hit = None if re.search(r"\d[.,]\d", text) else _LOUD.match(plain)
     if hit is None or (_BY.search(plain) and not hit.group(2)):
         return None
@@ -148,7 +148,7 @@ SEARCHES = {"구글": "https://www.google.com/search?q={}", "네이버": "https:
             "위키백과": "https://ko.wikipedia.org/w/index.php?search={}", "쿠팡": "https://www.coupang.com/np/search?q={}"}
 _ON_THE_WEB = ("인터넷", "웹", "새탭", "크롬", "엣지", "웨일", "파이어폭스")  # the browser itself: Google
 _SEARCH = re.compile(r"^(?P<where>" + "|".join([*SEARCHES, "인터넷", "웹", r"새\s*탭", "크롬", "엣지", "웨일", "파이어폭스"]) +
-                     r")\s*(?:에서|에다가?|에|으로|로)\s+(?P<what>\S.{0,59}?)\s*(?:좀\s*)?(?:검색|검색해)" + _PLEASE)
+                     r")\s*(?:에서|에다가?|에|으로|로)\s+(?P<what>\S.{0,59}?)\s*(?:좀\s*)?(?:검색해?|(?<!버튼)(?<!버튼을)(?<!메뉴)(?<!메뉴를)(?<!링크)(?<!링크를)(?<!페이지)(?<!칸)\s*(?:찾아|쳐))" + _PLEASE)
 _MORE_THAN_WORDS = re.compile(r"\S(?:고|서|면)\s|그거|이거|저거|아까|방금|\n|(?:다음|그리고)\s")
 
 
@@ -192,7 +192,7 @@ def there_first(text: str) -> str:
 
 
 _CLOSE = re.compile(r"^(?P<name>\S.{0,19}?)\s*(?:을|를)?\s*(?:닫아|꺼|종료해|끝내)" + _PLEASE)
-_NO_PROGRAM_NAME = re.compile(r"탭$|팝업|컴퓨터|피씨|^pc|윈도우|화면|모니터|전부|모두|다$|소리|볼륨|노래|음악|영상|트리플|triple"
+_NO_PROGRAM_NAME = re.compile(r"탭$|^탭|팝업|와이파이|블루투스|비행기|네트워크|전원|알람|타이머|알림|자막|모드|컴퓨터|피씨|^pc|윈도우|화면|모니터|전부|모두|다$|소리|볼륨|노래|음악|영상|트리플|triple"
                               r"|\S(?:고|서|면)(?:\s|$)|^(?:그|저|이거|그거|저거|이것|그것|저것|아까|방금|왼쪽|오른쪽|뒤|앞)(?:에|의|\s|$)", re.I)
 
 

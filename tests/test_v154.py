@@ -82,7 +82,7 @@ EVERYDAY = {  # thirty things people say to a PC; None: Claude's, and it should 
     "창 최소화해줘": ("press_key", "super+Down", 2), "전체 화면으로 해줘": ("press_key", "F11", 1),
     "맨 아래로 내려줘": ("press_key", "ctrl+End", 1), "인쇄해줘": ("press_key", "ctrl+p", 1),
     "스크린샷 찍어줘": ("press_key", "super+shift+s", 1),
-    "다크 모드로 바꿔줘": None, "유튜브에서 아이유 노래 틀어줘": None, "다운로드 폴더 정리해줘": None, "메일 읽어줘": None}
+    "다크 모드로 바꿔줘": None, "유튜브에서 아이유 노래 틀어줘": ("search_web", "유튜브", "아이유 노래"), "다운로드 폴더 정리해줘": None, "메일 읽어줘": None}
 
 
 class Hand:
@@ -122,7 +122,7 @@ def test_everyday_words(text):
 
 
 def test_most_of_them_need_no_claude():
-    assert len(EVERYDAY) == 30 and sum(1 for t in EVERYDAY if said(t)[1]) == 26
+    assert len(EVERYDAY) == 30 and sum(1 for t in EVERYDAY if said(t)[1]) == 27
 
 
 @pytest.mark.parametrize("text", [

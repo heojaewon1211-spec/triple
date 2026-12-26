@@ -231,6 +231,11 @@ class Apps:
         if not want:
             return None
         names = self._names or {}
+        if want in ("인터넷", "브라우저", "웹브라우저", "인터넷브라우저", "internet", "browser", "webbrowser"):
+            from .browsers import choose, usual
+
+            path = choose() or registered({"ChromeHTML": "chrome.exe", "FirefoxURL": "firefox.exe", "WhaleHTML": "whale.exe"}.get(usual().split("-")[0], "msedge.exe"))
+            return (name.strip(), path) if path else None
         if want in names:
             shown, app_id = names[want]
             return shown, f"shell:AppsFolder\\{app_id}"

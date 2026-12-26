@@ -13,6 +13,7 @@ from typing import Callable
 
 from .direct import STOPPED, exe_of
 from .hands import _TO_SAVE
+from .plain import KEY, for_the_page, named_key, plain, without_call
 from .safety import BROWSERS
 from .sentences import before_said, button_name
 from .instant import (ON_THE_PHONE, _squash, close_in, find_shortcut, folder_in, forbids, in_browser, match_instant, music_in, search_in,
@@ -38,6 +39,7 @@ class Handoff(str):
 
 
 _SEARCH_FIRST = re.compile(r"^(?P<first>\S.{0,80}?\S\s*검색)\s*(?:하고(?:\s?나서)?|해서|한\s?(?:다음|뒤|후)에?)[,\s]+(?P<rest>\S.*)$", re.S)
+_PLAYED = re.compile(r"^(?P<where>유튜브|네이버)\s*에서\s+(?P<what>\S.{0,60}?)(?:을|를)?\s*(?:틀어|재생해|들려)\s?(?:줘요?|주세요|봐)$")
 _ASKS = re.compile(r"(?:줘요?|주세요|줄래|봐|봐줘)$")
 # "크롬 켜고 끄는 방법 알려줘" asks how; "크롬 열고 싶어" is no order.
 _NOT_TO_DO = re.compile(r"^(?:싶|있|보니|나니|나면|보면)|(?:방법|법|이유|차이|뜻|단축키)(?:을|를|이|은|는|도)?\s*(?:좀\s*)?(?:알려|설명|가르쳐|말해|찾아)|어떻게|왜\s|하는\s?거\s*(?:알려|가르쳐)")
@@ -122,6 +124,10 @@ class Reflex:
         skill = self._skill_named(piece)  # the user's own names first
         if skill is not None:
             return _LEARNED + skill, lambda: d.run_skill(skill)
+        key = piece if piece.startswith(KEY) else named_key(piece)
+        if key:  # "컨트롤 에스 눌러줘": no button of that name
+            keys, times = key.removeprefix(KEY).rsplit(" ", 1)
+            return f"{keys} 누름", lambda: self._key(keys, int(times))
         site = find_shortcut(piece, d.cfg.shortcuts)
         if site is not None:
             return f"{site} 열기", lambda: d.open_shortcut(site)
@@ -203,10 +209,16 @@ class Reflex:
         """Every piece of the sentence, or None when any of it is not a simple command."""
         if ON_THE_PHONE.search(text):
             return self._on_the_phone(text)
-        steps = self._simple(text)
+        whole = text.strip().strip(".!?~ ")
+        bare = text if self._skill_named(whole) or self._kept(whole) else without_call(text)
+        steps, said = self._simple(bare), plain(text)  # "야 크롬 좀 켜 줄래?", "please open chrome"
+        if steps is None and said != text:
+            steps = self._simple(said)
         if steps is None:
-            steps = self._on_page(text) or self._understood(text) or self._beginning(text)
-        return steps
+            steps = self._on_page(text) or self._understood(text) or self._beginning(bare)
+        if steps is None and said != text:
+            steps = for_the_page(said) and (self._on_page(said) or self._understood(said)) or self._beginning(said)
+        return steps or None
 
     def _beginning(self, text: str) -> list[tuple[str, Callable[[], str]]] | None:
         """"유튜브에서 아이유 검색해서 제일 긴 거 틀어줘": what only opens or searches is done at once, the rest is Claude's, with the
@@ -215,8 +227,10 @@ class Reflex:
         if "?" in sentence or forbids(sentence) or not _ASKS.search(sentence):
             return None
         sentence, first, rest = there_first(sentence), None, ""
-        found = _SEARCH_FIRST.match(sentence)
-        if found:
+        found, played = _SEARCH_FIRST.match(sentence), _PLAYED.match(sentence)
+        if played and not found and not _JOIN.search(played["what"]):  # the results are there, which of them is Claude's
+            first, rest = self._simple(f"{played['where']}에서 {played['what']} 검색해줘"), played["what"] + " 틀어줘"
+        elif found:
             first, rest = self._simple(found["first"] + "해줘"), found["rest"]
         else:
             m = _JOIN.search(sentence)
@@ -227,7 +241,7 @@ class Reflex:
             return None
 
         def handed() -> str:
-            self.direct._page_awaited()
+            getattr(self.direct, "_page_awaited", lambda: None)()
             return _Left(rest.strip())
 
         return [*first, (rest.strip(), handed)]

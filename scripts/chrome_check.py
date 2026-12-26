@@ -304,6 +304,13 @@ def check(which: str, look: bool, web: bool) -> None:
         row("a mail from one sentence, without Claude, asked about before it goes", filled and len(cards) == 1 and "보내기" in cards[0] and not any(c["what"] == "sent" for c in CAME),
             f"{s:.2f} s {said!r} {cards} {CAME[-3:]}")
         tools.rt.overlay.confirm = yes
+        address = title()
+        for words, there in (("야 새 탭 좀 열어 줄래?", lambda: title() != address), ("컨트롤 더블유 눌러 주시겠어요?", lambda: title() == address),
+                             ("please open a new tab", lambda: title() != address), ("close this tab", lambda: title() == address)):
+            said, s = timed(reflex, words)
+            row(f"however it is said: {words}", isinstance(said, str) and not isinstance(said, Handoff) and until(there, 4), f"{s:.2f} s {said!r} {title()!r}")
+        said, s = timed(reflex, "인터넷 켜 주세요")
+        row("the internet is the browser", isinstance(said, str) and not isinstance(said, Handoff), f"{s:.2f} s {said!r} {title()!r}")
         go(tools, base + "/shop")
         until(lambda: "No element" not in tools.find_element("상품 검색"), 6)
         said, s = timed(reflex, "여기서 무선 마우스를 검색해서 제일 싼 걸 알려줘")
