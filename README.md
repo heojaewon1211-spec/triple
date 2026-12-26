@@ -298,7 +298,7 @@ both cut off by Esc twice:
 
 ## An Android phone (2.7.0, in the making)
 
-`android/` is a small app for a phone with Android 11 or later, an APK of its own. So far it only connects; working on the phone comes next.
+`android/` is a small app for a phone with Android 11 or later, an APK of its own. Claude on the PC then reads the phone's screen and works on it.
 
 1. Install the APK (the checks of this repository build `phone-app-debug`; a release has none yet), open Triple on the phone and turn it on in
    Android's accessibility settings. If Android says "제한된 설정", open the app's info page and choose "제한된 설정 허용" from its ⋮ menu.
@@ -306,6 +306,9 @@ both cut off by Esc twice:
 3. On the PC: **설정 → 휴대폰 연결**, type the code. Both have to be in the same Wi-Fi; if the phone is not found, type the address it shows.
 
 The code itself is never sent, and the PC remembers the phone's key: another device at its address is refused. **연결 끊기** on either side ends it.
+Then say it: "폰에서 카톡 열어줘", "폰 설정에서 블루투스 켜줘". The phone has to be on and unlocked. Before anything is sent, paid, deleted or
+installed Triple asks on the PC. Apps for money and password fields are left to you. "잠깐" and "멈춰" on the PC count for the phone too.
+
 Nothing goes through a server of ours, and the phone app asks for no Claude login: the PC does the thinking.
 
 ## Design and code programs (1.4.3)

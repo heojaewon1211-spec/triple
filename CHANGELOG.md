@@ -17,7 +17,10 @@
 - **Long tasks have a list on disk** (`plan`): parts, what shows that each is done, values for later parts. When the work breaks off only what
   is left is done; what was sent, paid or deleted in the part that broke off is looked at first and never just done again.
 - **A phone app** (`android/`, Android 11 and later, an APK of its own): connected with a code on its screen, over TLS with a key made on the
-  phone, in the same Wi-Fi. The settings page connects, checks and forgets a phone. Working on the phone comes with the next part.
+  phone, in the same Wi-Fi. The settings page connects, checks and forgets a phone.
+- **Triple works on the phone** (`phone_screen`, `phone_do`): opens apps, presses by name, writes, scrolls, swipes, back and home, up to 15 steps
+  in one call, while the PC and its mouse stay the user's. Sending, paying, deleting, installing and what an app may use are asked about on the PC
+  first; apps for money are neither read nor touched, password fields are never read or written.
 - **되돌리기 takes back all of a task**: every file it wrote or moved, its helpers' as well, not only the last one. What was changed since stays
   and is named; what is open in a program waits until it is closed.
 - **What came to the front is told in words**: its title and, for a small window, what it says, with the note about changes.

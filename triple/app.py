@@ -74,7 +74,7 @@ _STEPS = {
     "wait_until": "기다리기", "wait_for_change": "기다리기", "remember": "기억하기", "recall": "기억 찾기",
     "forget": "기억 지우기", "past_tasks": "지난 일 찾기", "run_skill": "배운 일 하기", "undo_last": "되돌리기",
     "undo_files": "파일 되돌리기", "schedule_task": "예약하기", "cancel_schedule": "예약 취소", "list_schedules": "예약 보기",
-    "find_element": "버튼 찾기", "plan": "할 일 나누기", "list_elements": "화면 읽기", "press_element": "누르기", "press_number": "누르기",
+    "find_element": "버튼 찾기", "plan": "할 일 나누기", "phone_screen": "폰 화면 읽기", "phone_do": "폰 조작", "list_elements": "화면 읽기", "press_element": "누르기", "press_number": "누르기",
     "type_into": "칸에 입력", "open_app": "열기", "use_window": "창 고르기", "list_files": "파일 보기",
     "move_files": "파일 옮기기", "read_sheet": "표 읽기", "write_sheet": "표에 쓰기", "read_slides": "슬라이드 읽기",
     "edit_slides": "슬라이드 고치기", "read_document": "문서 읽기", "edit_document": "문서 고치기", "open_code": "코드 파일 열기", "open_shortcut": "사이트 열기", "confirm": "확인 받기",
@@ -89,7 +89,7 @@ _SILENT = {"note_task", "show_status", "speak", "task_steps", "recent_changes"} 
 # These neither look at the screen nor act on it: the window can stay where it is.
 _OFF_SCREEN = _SILENT | {"remember", "recall", "forget", "past_tasks", "schedule_task", "cancel_schedule",
                          "list_schedules", "list_skills", "forget_skill", "set_blank", "list_files", "read_sheet",
-                         "read_slides", "read_document", "notify_user", "give_to_helper", "plan"}
+                         "read_slides", "read_document", "notify_user", "give_to_helper", "plan", "phone_screen", "phone_do"}
 
 
 def tool_name(name: str) -> str:
@@ -663,6 +663,15 @@ class App:
             self._chats.save(chat)
         return "일부만 되돌렸어요. 나머지는 그 사이에 바뀌었어요." if "could not" in said else "되돌렸어요."
 
+    def _helped(self, chat: dict) -> str:
+        """Its helpers were done before this answer was: their files can be taken back with it."""
+        from .files import wrote_for
+
+        if not self._live or not wrote_for(chat.get("work", "")) or self._crew.works_on(chat["work"]):
+            return ""
+        self._undo_work = chat["work"]
+        return "files"
+
     def _undo_files(self) -> str:
         """All the files of the last task, its helpers' as well."""
         from .files import undo_work
@@ -857,6 +866,7 @@ class App:
         self._window.come_back()
         with self._lock:
             self._running = None
+            self._undo = self._undo or self._helped(chat)
             self._emit("ended", chat=chat["id"], problem=problem, trouble=self._trouble, keep=bool(self._keepable) and not problem,
                        undo=bool(self._undo) and not problem, mend=None if problem else self._mend)
             following = None if self._closed or not self._waiting else self._waiting.popleft()

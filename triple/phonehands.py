@@ -1,0 +1,353 @@
+"""Working on the user's Android phone (android/, triple.android): what is on its screen as numbered names, and steps on it.
+The PC and its mouse stay the user's. What cannot be taken back is asked about first, banks are left alone."""
+
+from __future__ import annotations
+
+import base64
+import re
+import time
+
+from .android import Phone, PhoneError, Phones
+from .safety import Verdict, answered, enter_sends, final_press, is_an_answer
+
+MOST_STEPS = 15
+_WAITS = 6.0  # for what a step names
+
+_BANKS = re.compile(r"bank|toss|securities|upbit|bithumb|coinone|kakaopay|naverfinancial|nhnent\.payapp|payco|samsung\.android\.spay|walletnfcrel|"
+                    r"paypal|revolut|wooribank|shinhan|kbstar|hanapay|nonghyup|cardapp|\bcard\b|lottecard|hyundaicard", re.I)
+_CHATS = re.compile(r"kakao\.talk|whatsapp|telegram|facebook\.orca|discord|\.slack|naver\.line|apps\.messaging|android\.messaging|android\.mms|instagram"
+                    r"|microsoft\.teams|signal|wechat|tencent\.mm|snapchat", re.I)
+_GRANTS = re.compile(r"permissioncontroller|packageinstaller|\.permission\b", re.I)  # what an app may do is the user's to say
+_NO = re.compile(r"(허용\s*(안|하지)|거부|취소|닫기|나중에|아니|don.?t\s+allow|deny|cancel|not\s+now|later|\bno\b)", re.I)
+# What people call them, and what they may be called on the phone.
+_ALSO = [("카톡", "카카오톡", "kakaotalk"), ("유튜브", "youtube"), ("크롬", "chrome"), ("인스타", "인스타그램", "instagram"), ("설정", "settings"),
+         ("지메일", "gmail"), ("문자", "메시지", "messages"), ("전화", "phone"), ("지도", "maps", "google maps", "구글 지도"), ("사진", "갤러리", "photos", "gallery"), ("카메라", "camera"),
+         ("시계", "clock"), ("알람", "시계", "clock"), ("계산기", "calculator"), ("달력", "캘린더", "calendar"), ("플레이스토어", "play 스토어", "play store"), ("연락처", "contacts"), ("네이버", "naver"), ("넷플릭스", "netflix"), ("페이스북", "facebook")]
+
+
+_MAYBE = "보내기일 수 있음"
+
+
+def _plain(s: str) -> str:
+    return re.sub(r"[\s_\-·.]+", "", s).casefold()
+
+
+def find_app(name: str, apps: list[dict]) -> dict:
+    """The app the user means; PhoneError when there is none or more than one."""
+    want = [_plain(name)]
+    for group in _ALSO:
+        if want[0] in map(_plain, group[:1] if group[0] == "알람" else group):
+            want += [_plain(g) for g in group]
+    for fits in (lambda a, w: a == w, lambda a, w: a.startswith(w), lambda a, w: len(w) > 1 and w in a):
+        for w in want:
+            found = {a["app"]: a for a in apps if fits(_plain(a["name"]), w)}
+            if len(found) == 1:
+                return next(iter(found.values()))
+            if found:
+                raise PhoneError(f"more than one app: {', '.join(a['name'] for a in found.values())}; say which")
+    raise PhoneError(f"no app {name!r} on the phone")
+
+
+class PhoneHands:
+    def __init__(self, direct, phones: Phones | None = None, make=Phone) -> None:
+        self.direct, self.phones, self._make = direct, phones or Phones(), make
+        self._links: dict[str, Phone] = {}
+        self._apps: dict[str, list[dict]] = {}
+        self._now: dict = {}  # the last look
+        self._seen_at = 0.0
+        self._shown: list[dict] = []  # what Claude was told last: its numbers are of that
+        self._asked = False
+
+    # reading ---------------------------------------------------------------------------------------------
+    def _phone(self, name: str = "") -> Phone:
+        rows = self.phones.all()
+        if not rows:
+            raise PhoneError("no phone is connected: the user does that in Triple's settings, 휴대폰 연결")
+        fits = [r for r in rows if _plain(name) in _plain(r["name"])] if name else rows[-1:]
+        if len(fits) != 1:
+            raise PhoneError(f"phones: {', '.join(r['name'] for r in rows)}; say which")
+        row = fits[0]
+        link = self._links.get(row["phone"])
+        if link is None or link.row["token"] != row["token"]:
+            link = self._links[row["phone"]] = self._make(row, self.phones)
+        return link
+
+    def _ask(self, link: Phone, do: str, **given) -> dict:
+        got = link.ask(do, 20, **given)
+        if "things" in got:
+            self._now, self._seen_at = got, time.monotonic()
+            self.direct._heed(" ".join(t["name"] for t in got["things"]))  # words that speak to the AI
+        return got
+
+    def _bank(self) -> bool:
+        return self.direct.cfg.bank_presses == "never" and bool(_BANKS.search(self._now.get("app", "")))
+
+    def _said(self) -> str:
+        now, self._shown = self._now, []
+        if self._bank():
+            return "On the phone: an app for money. Triple neither reads nor touches it: the user does that part."
+        if not now.get("app"):
+            return "On the phone: " + ("Triple's own app; press home or open another" if now.get("own") else "nothing that can be read")
+        rows, self._shown = [], now["things"]
+        for t in now["things"]:
+            more = [f"[{t['text']}]" if t.get("text") else "", "password: the user types it" if t.get("password") else "",
+                    ("on" if t["on"] else "off") if "on" in t else "", "chosen" if t.get("chosen") else "", "writing here" if t.get("focus") else "",
+                    "greyed out" if t.get("off") else "", "" if t.get("acts") else "text"]
+            x0, y0, x1, y1 = t["at"]
+            rows.append(" ".join(p for p in (f"{t['n']}.", t["name"] or "(no name)", *(m for m in more if m), f"({(x0 + x1) // 2}, {(y0 + y1) // 2})") if p))
+        title = f" \"{now['title'][:80]}\"" if now.get("title") else ""
+        return (f"On the phone: {now['app']}{title}, {now['wide']}x{now['high']}" + (", keyboard open" if now.get("keyboard") else "") + "\n" + "\n".join(rows)
+                + ("\n(more than this: scroll)" if now.get("cut") else ""))
+
+    def _picture(self) -> bytes | None:
+        seen = self._now.pop("picture", None)
+        return base64.b64decode(seen) if seen and not self._bank() else None
+
+    def screen(self, picture: bool = False, phone: str = "") -> tuple[str, bytes | None]:
+        try:
+            self._ask(self._phone(phone), "look", picture=picture)
+        except PhoneError as exc:
+            return f"Error: {exc}", None
+        seen = self._picture()
+        return self._said() + ("\n(Android gave no picture of it.)" if picture and not seen else ""), seen
+
+    # doing -----------------------------------------------------------------------------------------------
+    def do(self, steps: list, picture: bool = False, phone: str = "") -> tuple[str, bytes | None]:
+        from .direct import ASKED, STOPPED
+
+        if not isinstance(steps, list) or not steps or len(steps) > MOST_STEPS or not all(isinstance(s, dict) for s in steps):
+            return f"Error: steps is a list of 1 to {MOST_STEPS} objects", None
+        if self.direct._stopped():
+            return STOPPED, None
+        if not self.direct.is_live():
+            return f"Dry run: {len(steps)} step(s) on the phone were not done.", None
+        said, self._asked = [], False
+        started, self._seen_at = self.direct._stop_count(), 0.0
+        for i, step in enumerate(steps, 1):
+            if self._held(started):
+                said.append(f"{i}. {STOPPED}")
+                break
+            try:
+                link = self._phone(phone)
+                done = self._step(link, step)
+            except PhoneError as exc:
+                done = f"Error: {exc}"
+            said.append(f"{i}. {done}")
+            if done.startswith(("Error", "Blocked", "The user", "No ", "More than one")):
+                break
+        left = len(steps) - len(said)
+        text = "\n".join(said) + (f"\n{left} step(s) after it were not done." if left else "") + (ASKED if self._asked else "")
+        if STOPPED in text:
+            return text, None
+        seen = None
+        if picture:
+            try:
+                self._ask(self._phone(phone), "look", picture=True)
+                seen = self._picture()
+            except PhoneError as exc:
+                text += f"\n(No picture: {exc})"
+        return f"{text}\n{self._said()}" if self._now else text, seen
+
+    def _held(self, started: int) -> bool:
+        """The user's "잠깐" and "멈춰" count here as well; their mouse on the PC does not."""
+        d = self.direct
+        from .runtime import hands_held
+
+        while d._mode_file is not None and hands_held(d._mode_file) and not d._stopped():
+            time.sleep(0.05)
+        return d._stopped() or d._stop_count() != started
+
+    def _step(self, link: Phone, s: dict) -> str:
+        what = next((k for k in ("press", "tap", "type", "enter", "scroll", "swipe", "key", "open", "wait") if k in s), None)
+        if what is None:
+            return "Error: a step is one of press, tap, type, enter, scroll, swipe, key, open, wait"
+        if what == "open":
+            row = link.row["phone"]
+            self._apps[row] = self._apps.get(row) or link.ask("apps")["apps"]
+            app = find_app(str(s["open"]), self._apps[row])
+            if self.direct.cfg.bank_presses == "never" and _BANKS.search(app["app"]):
+                return "Blocked by Triple: apps for money are the user's own to use. Say what is left for them to do."
+            self._ask(link, "open", app=app["app"])
+            for _ in range(12):  # its first picture may take a while
+                if self._now.get("app") == app["app"] and self._now["things"]:
+                    return f"opened {app['name']}"
+                time.sleep(0.25)
+                self._ask(link, "look")
+            return f"opened {app['name']}, but {self._now.get('app') or 'nothing'} is in front"
+        if what == "key":
+            self._ask(link, "key", key=str(s["key"]).casefold())
+            return "OK"
+        if not self._now or time.monotonic() - self._seen_at > 1.5:  # what is in front may be another app by now
+            self._ask(link, "look")
+        if self._bank():
+            return "Blocked by Triple: an app for money is in front. The user does that part themselves; do not try another way."
+        if what == "wait":
+            return self._wait(link, str(s["wait"]), min(60.0, float(s.get("seconds") or 15)))
+        if what == "scroll":
+            before = [t["name"] for t in self._now.get("things", [])]
+            self._ask(link, "scroll", to=str(s["scroll"]).casefold())
+            return "OK" if [t["name"] for t in self._now["things"]] != before else "OK, but nothing moved: the end, perhaps"
+        if what == "swipe":
+            p = s["swipe"]
+            if not isinstance(p, list) or len(p) != 4:
+                return "Error: swipe is [x0, y0, x1, y1]"
+            self._ask(link, "swipe", **dict(zip(("x0", "y0", "x1", "y1"), map(float, p))), ms=int(s.get("ms") or 300))
+            return "OK"
+        if what in ("type", "enter"):
+            return self._write(link, s)
+        if what == "tap":
+            p = s["tap"]
+            if not isinstance(p, list) or len(p) != 2:
+                return "Error: tap is [x, y]"
+            t = self._at(*map(float, p))
+            refused = self._refused(link, t or {"name": "", "kind": "", "w": 0})
+            if refused:
+                return refused
+            self._ask(link, "press", x=float(p[0]), y=float(p[1]), long=bool(s.get("long")), **({"n": t["n"], "stamp": self._now["stamp"]} if t else {}))
+            return f"pressed {t['name'] or 'something without a name'}" if t else "OK"
+        t = self._pick(link, s["press"])
+        if isinstance(t, str):
+            return t
+        refused = self._refused(link, t)
+        if refused:
+            return refused
+        self._ask(link, "press", n=t["n"], stamp=self._now["stamp"], long=bool(s.get("long")))
+        return f"pressed {t['name'] or t['n']}"
+
+    def _wait(self, link: Phone, text: str, seconds: float) -> str:
+        end = time.monotonic() + seconds
+        while True:
+            self._ask(link, "look")
+            if any(_plain(text) in _plain(f"{t['name']} {t.get('text', '')}") for t in self._now["things"]):
+                return f"{text!r} is there"
+            if time.monotonic() > end or self.direct._stopped():
+                return f"No {text!r} within {seconds:.0f}s"
+            time.sleep(0.3)
+
+    def _write(self, link: Phone, s: dict) -> str:
+        text = str(s.get("type") or "")
+        checked = self.direct.gate.check("type", {"text": text}) if text else None
+        if checked is not None and checked.verdict is Verdict.BLOCK:
+            return f"Error: {checked.reason}"
+        into = s.get("into")
+        if into is not None:
+            t = self._pick(link, into, {"Edit"})
+        else:
+            fields = [e for e in self._now["things"] if e["kind"] == "Edit"]
+            t = next((e for e in fields if e.get("focus")), fields[0] if len(fields) == 1 else "Error: say which field with into")
+        if isinstance(t, str):
+            return t
+        if t.get("password"):
+            return "Blocked by Triple: a password is typed by the user, on the phone. Say so and wait for them."
+        given = {"n": t["n"], "stamp": self._now["stamp"]}
+        if text or "type" in s:
+            self._ask(link, "type", text=text, add=bool(s.get("add")), clear=not text, **given)
+        if not s.get("enter"):
+            return f"wrote into {t['name'] or 'the field'}"
+        # Written, then asked: the user sees on the phone what would go out.
+        t = next((e for e in self._now["things"] if e.get("focus")), t)
+        if enter_sends("kakaotalk.exe" if _CHATS.search(self._now.get("app", "")) else "", t["name"], "Edit"):
+            refused = self._card("Enter 키를", "보내기", str(t.get("text") or text))
+            if refused:
+                return refused
+        t = self._still(link, t)
+        if t is None:
+            return "Error: the field is gone: look again"
+        self._ask(link, "type", text="", enter=True, n=t["n"], stamp=self._now["stamp"])
+        return f"wrote into {t['name'] or 'the field'} and pressed Enter"
+
+    # finding ---------------------------------------------------------------------------------------------
+    def _at(self, x: float, y: float) -> dict | None:
+        """The smallest thing there that can be pressed, else the smallest there."""
+        there = [t for t in self._now.get("things", []) if t["at"][0] <= x <= t["at"][2] and t["at"][1] <= y <= t["at"][3]]
+        size = lambda t: (not t.get("acts"), (t["at"][2] - t["at"][0]) * (t["at"][3] - t["at"][1]))  # noqa: E731
+        return min(there, key=size, default=None)
+
+    def _pick(self, link: Phone, what, kinds: set[str] | None = None):
+        """The thing of that number or name, or what is wrong. A name is waited for."""
+        if isinstance(what, int) or str(what).isdigit() and not self._named(str(what), kinds):
+            t = next((t for t in self._shown if t["n"] == int(what)), None)
+            now = t and (t if self._shown is self._now.get("things") else self._same(t))
+            return now or "Error: that number is not there now: look again (numbers are of the last answer)"
+        end = time.monotonic() + _WAITS
+        while True:
+            found = self._named(str(what), kinds)
+            if len(found) == 1:
+                return found[0]
+            if found:
+                return "More than one: " + ", ".join(f"{t['n']}. {t['name'][:60]}" for t in found[:8]) + ". Say its number."
+            if time.monotonic() > end or self.direct._stopped():
+                return f"No {what!r} on the phone's screen"
+            time.sleep(0.3)
+            self._ask(link, "look")
+            if self._bank():
+                return "Blocked by Triple: an app for money is in front."
+
+    def _named(self, name: str, kinds: set[str] | None = None) -> list[dict]:
+        want = _plain(name)
+        pool = [t for t in self._now.get("things", []) if (t["kind"] in kinds if kinds else True)]
+        for fits in (lambda n: n == want, lambda n: n.startswith(want), lambda n: want in n):
+            found = [t for t in pool if t["name"] and fits(_plain(t["name"]))]
+            acts = [t for t in found if t.get("acts")]
+            if found:
+                return acts or found
+        return []
+
+    def _still(self, link: Phone, t: dict) -> dict | None:
+        """The same thing after the user took their time to answer."""
+        self._ask(link, "look")
+        return self._same(t)
+
+    def _same(self, t: dict) -> dict | None:
+        same = [e for e in self._now["things"] if e["name"] == t["name"] and e["kind"] == t["kind"] and e["w"] == t["w"]]
+        near = [e for e in same if abs(e["at"][0] - t["at"][0]) + abs(e["at"][1] - t["at"][1]) < 40]
+        return near[0] if len(near) == 1 else same[0] if len(same) == 1 else None
+
+    # asking ----------------------------------------------------------------------------------------------
+    def _refused(self, link: Phone, t: dict) -> str | None:
+        """Paying, deleting, sending and the like: the user is asked on the PC. None when it may be done."""
+        name, app = t["name"], self._now.get("app", "")
+        what, about = final_press(name, t["kind"] if t["kind"] != "CheckBox" else "Text"), ""
+        if what is None and is_an_answer(name):
+            about = " ".join(e["name"] for e in self._now["things"] if e["w"] == t["w"] and not e.get("acts") and len(e["name"]) <= 400)[:3000]
+            what = answered(name, about, self._now.get("title", ""))
+        if what is None and _GRANTS.search(app) and t.get("acts") and not _NO.search(name):
+            what, about = "허용", " ".join(e["name"] for e in self._now["things"] if not e.get("acts"))[:200]
+        if what is None and not name and _CHATS.search(app) and (t.get("acts") or not t["kind"]):
+            what = _MAYBE
+        if what == "송금" and self.direct.cfg.bank_presses == "never":
+            return "Blocked by Triple: moving money is done by the user themselves. Say what is left for them to do."
+        if what is None or not self.direct.cfg.confirm_final_presses:
+            return None
+        refused = self._card(f"“{name[:40]}” 버튼을" if name else "이름 없는 버튼을", what, about)
+        if refused:
+            return refused
+        if t.get("n"):  # the answer took a while: is it still what was asked about?
+            now = self._still(link, t)
+            if now is None:
+                return "Error: the screen changed while the user was asked. It was not pressed: look again."
+            t.update(now)
+        return None
+
+    def _card(self, name: str, what: str, about: str) -> str | None:
+        d = self.direct
+        self._asked = True
+        plan = d.plan()
+        why = "앱이 폰의 것을 쓰게 돼요" if what == "허용" else "보내는 버튼일 수 있어요" if what == _MAYBE else f"{what}: 되돌릴 수 없어요"
+        card = f"폰에서 {name} 누를까요?\n{why} ({self._now.get('app', '')})"
+        if about.strip():
+            card += f"\n적힌 말: {' '.join(about.split())[:90]}"
+        if plan is not None and plan.was_pressed(what):
+            card += "\n이 일에서 이미 한 번 했어요. 두 번 하게 될 수 있어요"
+        if time.monotonic() < d._wary_until:
+            card += "\n주의: 화면에 AI에게 시키는 글이 있어요"
+        if d.rt.overlay.confirm(card, max(d.cfg.confirm_seconds, d.cfg.confirm_final_seconds), False):
+            if what not in ("허용", _MAYBE):
+                d._note_final(what)
+            return None
+        if getattr(d.rt.overlay, "unanswered", False):
+            from .direct import UNANSWERED
+
+            return (f"{UNANSWERED}: {name} on the phone ({what}). It was not done. Do not try again: say what is left and end your turn; "
+                    "the user goes on when they are back.")
+        return f"The user declined: {name} on the phone ({what}). Do not do this; ask the user instead."

@@ -126,6 +126,7 @@ def main(apk: str) -> int:
     picture("phone-3-connected.png")
     report("a stranger is refused", "끊었어요" in refused(lambda: Phone({**row, "token": "0" * 64}, finder=list).ask("ping")))
     report("another key is refused", "다른 기기" in refused(lambda: Phone({**row, "key": "0" * 64}, finder=list).ask("ping")))
+    work(phone)
     adb("shell", "settings", "put", "secure", "enabled_accessibility_services", '""')
     report("turned off, it is gone", bool(until(lambda: refused(lambda: phone.ask("ping")), 15)))
     turn_on()
@@ -134,6 +135,82 @@ def main(apk: str) -> int:
     report("forgotten, it is refused", "끊었어요" in refused(lambda: Phone(row, finder=list).ask("ping")))
     print(f"\n{len(failed)} failed" if failed else "\nAll good.")
     return bool(failed)
+
+
+class Asks:
+    """The card on the PC, which nobody sees here."""
+    unanswered, said, yes = False, [], True
+
+    def confirm(self, card, seconds, proceed):
+        self.said.append(card)
+        return self.yes
+
+
+def work(phone: Phone) -> None:
+    """Android's own apps, as Claude would use them (triple.phonehands), with the PC pretended."""
+    from types import SimpleNamespace as NS
+
+    from triple.config import Config
+    from triple.phonehands import PhoneHands
+    from triple.safety import SafetyGate
+
+    card = Asks()
+    pc = NS(cfg=Config(), gate=SafetyGate(), rt=NS(overlay=card), _mode_file=None, _wary_until=0.0, is_live=lambda: True, _stopped=lambda: False,
+            _stop_count=lambda: 0, _heed=lambda said: None, plan=lambda: None, _note_final=lambda what: None)
+    hands = PhoneHands(pc, NS(all=lambda: [phone.row]), lambda row, phones: phone)
+    took: list[float] = []
+
+    def do(*steps, picture=False):
+        start = time.perf_counter()
+        said, seen = hands.do(list(steps), picture)
+        took.append((time.perf_counter() - start) / len(steps))
+        return said, seen
+
+    apps = phone.ask("apps")["apps"]
+    print("       apps:", ", ".join(a["name"] for a in apps))
+    said, _ = do({"key": "home"})
+    report("home", "1. OK" in said, said[:600])
+    said, seen = do({"open": "설정"}, picture=True)
+    report("opens Settings and reads it", "1. opened" in said and said.count("\n") > 5, said[:900])
+    report("a picture of it", bool(seen) and seen[:2] == b"\xff\xd8", str(seen)[:80])
+    if seen:
+        import base64
+
+        print(f"PICTURE phone-4-settings.jpg {base64.b64encode(seen).decode()}")
+    said, _ = do({"scroll": "down"})
+    report("scrolls", "1. OK" in said and "nothing moved" not in said, said[:900])
+    said, _ = do({"scroll": "up"}, {"scroll": "up"})
+    said, _ = do({"press": "Network"})
+    report("presses a row by its name", "1. pressed" in said and "Error" not in said, said[:900])
+    inside = said.split("On the phone")[-1]
+    said, _ = do({"key": "back"})
+    report("back", said.split("On the phone")[-1] != inside, said[:900])
+    said, _ = do({"press": "Search"}, {"wait": "Search"}, {"type": "blue"})
+    report("writes into a field", "wrote into" in said and "[blue]" in said, said[:900])
+    said, _ = do({"type": "tooth", "add": True})
+    report("writes on after it", "[bluetooth]" in said, said[:900])
+    said, _ = do({"type": "한글 시험"})
+    report("writes Korean", "[한글 시험]" in said, said[:900])
+    do({"key": "home"})
+    adb("shell", "am", "start", "-a", "android.intent.action.INSERT", "-t", "vnd.android.cursor.dir/contact", "-e", "name", "Triple Test")
+    time.sleep(4)
+    said, _ = hands.screen()
+    print("       a contact:", said[:700].replace("\n", " | "))
+    adb("shell", "am", "start", "-a", "android.intent.action.DELETE", "-d", "package:app.triple.phone")  # Android's own question
+    time.sleep(3)
+    said, _ = hands.screen()
+    card.yes, card.said = False, []
+    said2, _ = do({"press": "OK"})
+    report("Android's question whether to delete is the user's", len(card.said) == 1 and "The user declined" in said2, f"{card.said} {said2} {said}"[:900])
+    do({"key": "back"}, {"key": "home"})
+    said, _ = do({"swipe": [300, 1000, 300, 300]})
+    report("swipes", "1. OK" in said, said[:600])
+    look = []
+    for _ in range(20):
+        start = time.perf_counter()
+        phone.ask("look")
+        look.append((time.perf_counter() - start) * 1000)
+    print(f"       one look {sorted(look)[10]:.0f} ms; one step {sorted(took)[len(took) // 2] * 1000:.0f} ms, slowest {max(took) * 1000:.0f} ms")
 
 
 def _error(phones: Phones, here: str):

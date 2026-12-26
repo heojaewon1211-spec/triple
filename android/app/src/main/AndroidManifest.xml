@@ -4,6 +4,13 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
     <!-- The key of this phone and its PCs never leave it: no backup. -->
     <application android:label="@string/app_name" android:icon="@mipmap/icon" android:allowBackup="false"
         android:dataExtractionRules="@xml/no_backup" android:theme="@style/Triple">
