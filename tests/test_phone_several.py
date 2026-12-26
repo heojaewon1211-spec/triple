@@ -44,6 +44,18 @@ def test_a_phone_task_is_kept_and_done_again(phone):  # noqa: F811
     assert "done: 3/3" in replay(steps, phone.direct) and phone.did[-1] == ("type", "내용", "우유", False)
 
 
+def test_learned_on_the_phone_with_other_words(reflex, phone, monkeypatch):  # noqa: F811
+    from triple.hands import same_with_other_words
+
+    steps = lambda word: [{"action": "tool", "tool": "phone_do", "given": {"steps": [s]}} for s in ({"open": "메모"}, {"type": word, "into": "내용"})]  # noqa: E731
+    said, kept, blanks = same_with_other_words([{"said": "폰 메모에 우유 적어줘", "steps": steps("우유")}], "폰 메모에 계란 적어줘", steps("계란"))
+    assert kept[1]["given"]["steps"] == [{"type": "{쓸 말}", "into": "내용"}] and blanks == {"쓸 말": "우유"}
+    monkeypatch.setattr(reflex, "_all_skills", lambda: [{"name": said, "said": said, "steps": kept, "blanks": blanks}])
+    ran = []
+    monkeypatch.setattr(reflex.direct, "run_skill", lambda *a: ran.append(a) or "done: 2/2 steps", raising=False)
+    assert reflex("폰 메모에 두부 적어줘") and ran == [(said, 1, {"쓸 말": "두부"})]
+
+
 @pytest.mark.parametrize("steps, said", [
     ([{"open": "메모"}, {"tap": [3, 4]}], "1. opened 메모\n2. OK"), ([{"press": 12}], "1. pressed x"), ([{"press": "보내기"}], "1. pressed 보내기"), ([{"press": "삭제"}], "1. pressed 삭제"),
     ([{"type": "안녕", "into": "메시지", "enter": True}], "1. wrote into 메시지 and pressed Enter"), ([{"open": "메모"}, {"press": "새 메모"}], "1. opened 메모\n2. No '새 메모' on the phone's screen")])

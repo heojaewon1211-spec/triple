@@ -11,6 +11,8 @@ and never clicks blindly. It goes through the same safety gate and Esc Esc as an
 
 from __future__ import annotations
 
+import copy
+import json
 import os
 import re
 import time
@@ -243,7 +245,7 @@ class Skills:
                 kept.append(old)
             if not any(s.get("tool") not in ("wait", "wait_until", "use_window") for s in kept):
                 raise ValueError("할 일이 하나는 남아야 해요. 다 필요 없으면 지워 주세요.")
-            left = {b: w for b, w in blanks.items() if any("{" + b + "}" in str((words_of(s) or ("", ""))[1]) for s in kept)}
+            left = {b: w for b, w in blanks.items() if any("{" + b + "}" in json.dumps(s, ensure_ascii=False) for s in kept)}
             skill.update(name=title, steps=kept, blanks=left)
             if not left:
                 skill.pop("blanks")
@@ -273,6 +275,8 @@ def words_of(step: dict) -> tuple[str, str] | None:
 
 def fill(skill: dict, values: dict) -> list[dict]:
     """The steps with the blanks filled in."""
+    from .hands import typed_in
+
     blanks = {b: " ".join(str(values.get(b, "")).split()) for b in skill.get("blanks", {})}
 
     def put(text: str) -> str:
@@ -281,8 +285,10 @@ def fill(skill: dict, values: dict) -> list[dict]:
     def filled(s: dict) -> dict:
         if s["action"] == "type" and "text" in s:
             return {**s, "text": put(s["text"])}
-        if s["action"] == "tool" and "text" in s["given"] and s["tool"] in ("type_text", "type_into"):
-            return {**s, "given": {**s["given"], "text": put(s["given"]["text"])}}
+        s = copy.deepcopy(s)
+        place = typed_in(s)
+        if place:
+            place[0][place[1]] = put(place[0][place[1]])
         return s
 
     return [filled(s) if blanks else s for s in skill["steps"]]

@@ -137,6 +137,33 @@ def test_twice_the_same_is_kept(after):
     assert ask("격자 켜줘") == [] and ask("격자 켜줘") == ["격자 켜줘"] and a._keepable is None
 
 
+def _list(word, field="할 일"):
+    return [["mcp__triple__open_app", {"name": "메모장"}, True, "opened 메모장"], ["mcp__triple__type_into", {"field": field, "text": word}, True, "typed into"]]
+
+
+def test_twice_with_other_words_is_kept_for_all_words(after):
+    from triple.learn import Skills, fill
+
+    a, _ = after
+    a._after("장보기에 우유 적어줘", True, _list("우유"), "적었어요.")
+    assert Skills().all() == []
+    a._after("장보기에 계란 적어줘", True, _list("계란"), "적었어요.")
+    kept = Skills().all()
+    assert [(s["said"], s["blanks"]) for s in kept] == [("장보기에 우유 적어줘", {"쓸 말": "우유"})]
+    assert fill(kept[0], {"쓸 말": "두부"})[1]["given"] == {"field": "할 일", "text": "두부"}
+
+
+@pytest.mark.parametrize("words, calls", [("장보기에 계란 적어줘", _list("계란", "메모")), ("장보기에 계란 적어줘", _list("달걀")), ("일기에 계란 적어줘", _list("계란")),
+                                          ("장보기에 계란 적고 저장해줘", _list("계란"))])
+def test_another_way_or_other_words_around_it_is_not(after, words, calls):
+    from triple.learn import Skills
+
+    a, _ = after
+    a._after("장보기에 우유 적어줘", True, _list("우유"), "적었어요.")
+    a._after(words, True, calls, "적었어요.")
+    assert Skills().all() == []
+
+
 @pytest.mark.parametrize("words", ["메일 보내줘", "사진 전부 옮겨줘"])
 def test_what_needs_care_is_not_kept_by_itself(after, words):
     _, ask = after

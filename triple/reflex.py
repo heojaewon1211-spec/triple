@@ -259,9 +259,10 @@ class Reflex:
 
     def plan(self, text: str) -> list[tuple[str, Callable[[], str]]] | None:
         """Every piece of the sentence, or None when any of it is not a simple command."""
-        if ON_THE_PHONE.search(text):
-            return self._on_the_phone(text)
         whole = text.strip().strip(".!?~ ")
+        if ON_THE_PHONE.search(text):
+            learned = self._one(whole) if self._kept(whole) else None
+            return [learned] if learned else self._on_the_phone(text)
         bare = text if self._skill_named(whole) or self._kept(whole) else without_call(text)
         steps, said = self._simple(bare), plain(text)  # "야 크롬 좀 켜 줄래?", "please open chrome"
         if steps is None and said != text:

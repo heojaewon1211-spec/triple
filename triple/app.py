@@ -1331,7 +1331,7 @@ class App:
             steps = steps_to_keep(asked, calls)
             self._keepable = (asked, steps) if steps else None
             if did:
-                if steps and self._same_as_before(asked, steps):
+                if steps:
                     self._keep_by_itself(asked, steps)
                 self._went_to_claude(asked, steps)
 
@@ -1354,6 +1354,12 @@ class App:
         except (OSError, RuntimeError):
             pass
 
+    def _done_before(self, asked: str, steps: list[dict]) -> tuple[str, list[dict], dict] | None:
+        """(the words, the steps, the places in them) when it was done exactly so before: with these words, or with others only where Triple typed them."""
+        from .hands import same_with_other_words
+
+        return (asked, steps, {}) if self._same_as_before(asked, steps) else same_with_other_words(read_json(self._asked_path, []), asked, steps)
+
     def _same_as_before(self, asked: str, steps: list[dict]) -> bool:
         """The last time these words went to Claude, did it do exactly the same?"""
         from .instant import _squash
@@ -1362,19 +1368,29 @@ class App:
         return last is not None and last["steps"] == steps
 
     def _keep_by_itself(self, asked: str, steps: list[dict]) -> None:
-        """Twice the same words and twice the same steps: from now on it is done at once. These words only, and nothing
-        that sends, pays, deletes or changes many things at a time. 배운 일 shows it and takes it away again."""
+        """Twice the same words and twice the same steps: from now on it is done at once. These words only (or these with others where Triple
+        typed them, when two such were done the same way), and nothing that sends, pays, deletes or changes many things at a time.
+        배운 일 shows it and takes it away again."""
         from .hands import _CAREFUL
         from .learn import Skills
 
         if len(asked) > 40 or _CAREFUL.search(asked) or self._cfg().private_app or not self._cfg().keep_repeated:
             return
+        done = self._done_before(asked, steps)
+        if done is None or _CAREFUL.search(done[0]):
+            return
+        said, steps, blanks = done
         try:
-            Skills().save(asked, steps, said=asked)
+            Skills().save(said, steps, said=said, blanks=blanks or None)
         except (OSError, RuntimeError, ValueError):
             return
         self._keepable = None  # nothing left to offer
-        self._emit("note", text="두 번 똑같이 해서 배워 뒀어요. 다음부터 바로 할게요.")
+        if blanks:
+            for word in blanks.values():
+                said = said.replace(word, "○○", 1)
+            self._emit("note", text=f"비슷한 일을 두 번 같은 방법으로 해서 배워 뒀어요. 다음부터 “{said}”는 바로 할게요.")
+        else:
+            self._emit("note", text="두 번 똑같이 해서 배워 뒀어요. 다음부터 바로 할게요.")
 
     def often(self) -> list[dict]:
         """What went to Claude again and again: said, how many times, and whether it can be done at once from now on."""
