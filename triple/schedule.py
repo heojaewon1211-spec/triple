@@ -461,12 +461,13 @@ def _toast(text: str) -> None:
 
 def _claude_session(item: dict, work: Path):
     """Claude Code on the user's plan, with Triple's tools in the schedule's mode, in a private folder."""
+    from .assistant import for_claude
     from .claude_session import ClaudeSession, claude_command, write_mcp_config
     from .memory import Memory
 
     work.mkdir(parents=True, exist_ok=True)
     mcp = write_mcp_config(work / "mcp.json", live=bool(item.get("live")), speak=False, extra_args=["--own-mode"])
-    remembered = Memory().summary()
+    remembered = "\n\n".join(x for x in (for_claude(), Memory().summary()) if x)
     prompt = work / "prompt.txt"
     prompt.write_text(SCHEDULED_PROMPT + ("\nMode: LIVE." if item.get("live") else
                                           "\nMode: PREVIEW: nothing really runs; show what you would do.")

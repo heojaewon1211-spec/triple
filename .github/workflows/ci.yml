@@ -186,6 +186,18 @@ jobs:
           python scripts/korean_pc_check.py --test-machine
           if ($LASTEXITCODE -or $bad) { exit 1 }
 
+  care:
+    if: ${{ !inputs.only || inputs.only == 'care' }}
+    # What the assistant notices by itself: notifications of other programs, windows that wait or hang, films, idle hands
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -e ".[mcp,windows]"
+      - run: python scripts/care_check.py --test-machine
+
   slow-pc:
     if: ${{ !inputs.only || inputs.only == 'slow-pc' }}
     # All of Triple on one processor: does everything still come up, and what does it cost while nothing is going on?

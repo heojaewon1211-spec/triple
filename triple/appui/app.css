@@ -160,6 +160,20 @@ body:not(.empty) #hello, body:not(.empty) #ideas { display: none; }
 #setup { width: calc(100% - 48px); max-width: 680px; margin: 24px auto 0; border: 1px solid var(--line); border-radius: 18px; padding: 18px 20px; }
 #setup b { font-weight: 650; }
 #setup p { color: var(--mut); }
+#nudges { width: calc(100% - 48px); max-width: 680px; margin: 12px auto 0; display: flex; flex-direction: column; gap: 8px; flex: none; max-height: 55%; overflow-y: auto; }
+#nudges > div { border: 1px solid var(--line); border-radius: 18px; padding: 13px 16px; }
+#nudges .said { display: flex; gap: 10px; align-items: flex-start; }
+#nudges .said > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#nudges .said > div > * + * { margin-top: 8px; }
+#nudges ul { padding-left: 20px; }
+#nudges .said button { width: 28px; height: 28px; border-radius: 28px; display: grid; place-items: center; padding: 0; color: var(--mut); flex: none; }
+#nudges .said button:hover { background: var(--soft); }
+#nudges .said button svg { width: 16px; height: 16px; }
+#nudges .btns { margin-top: 10px; align-items: center; }
+#nudges .never { color: var(--mut); font-size: 13px; padding: 4px 6px; margin-left: auto; }
+#nudges .never:hover { color: var(--ink); }
+.row select, .row input[type=time] { border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; background: var(--bg); flex: none; }
+.row input[type=time] { flex: none !important; }
 #note { position: fixed; left: 50%; bottom: 104px; transform: translateX(-50%); background: var(--ink); color: var(--bg);
   border-radius: 14px; padding: 9px 16px; max-width: min(560px, calc(100% - 32px)); opacity: 0; pointer-events: none; transition: opacity .15s; }
 #note.on { opacity: 1; }
@@ -195,3 +209,4 @@ body:not(.empty) #hello, body:not(.empty) #ideas { display: none; }
 .page .mictest .read, .mictest .read { font-size: 24px; font-weight: 650; line-height: 1.4; margin: 8px 0 16px; color: var(--ink) !important; }
 .mictest .loud { height: 6px; border-radius: 6px; background: var(--soft); overflow: hidden; margin-bottom: 16px; }
 .mictest .loud i { display: block; height: 100%; width: 0; background: var(--live); transition: width .1s; }
+.brand span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

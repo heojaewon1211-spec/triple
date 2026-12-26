@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import re
 
+from .assistant import called
+
 # before the request, and changing nothing in it
 _BEFORE = re.compile(r"^(?:(?:(?:헤이|야|저기|있잖아|혹시|음+|어+|그럼|자|그러면|일단|그리고|아|오케이|좋아|미안한데|실례지만|부탁인데)(?=[\s,.!~])"
                      r"|(?:헤이\s*)?트리플(?:아|야)?(?=[\s,.!~])|(?:이제|빨리|얼른|좀|당장|바로)(?=\s)|지금(?=\s+(?!화면|페이지|창|탭|앱|폼|양식|보이)))[\s,.!~]*)+")
@@ -30,6 +32,7 @@ _CALLED = re.compile(r"^(?:(?:헤이|야|저기|오케이)[\s,]+)?트리플(?:�
 
 def without_call(text: str) -> str:
     """The sentence without what is only said to get attention, or to hurry: "야", "저기", "트리플아", "빨리"."""
+    text = called(text) or text  # by the name the user gave it
     said = _BEFORE.sub("", text.strip())
     if said and said != text and (_WORDS_IN_IT.search(text) and not _FIRST_OPENS.match(said)
                                   or _OF_A_NAME.search(text) and re.match(r"(?:지금|바로|빨리|얼른|당장|이제)\s", _CALLED.sub("", text.strip()))):

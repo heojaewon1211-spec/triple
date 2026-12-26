@@ -10,6 +10,19 @@ def _private_memory(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _nobodys_assistant(tmp_path, monkeypatch):
+    """Nor to the name and the way of speaking the user chose, or what their assistant looks after."""
+    import triple.assistant
+    import triple.briefing
+    import triple.care
+    import triple.nudges
+
+    monkeypatch.setattr(triple.assistant, "assistant_path", lambda: tmp_path / "assistant.json")
+    for module, path in ((triple.nudges, "nudges_path"), (triple.briefing, "day_path"), (triple.care, "asked_path"), (triple.care, "reminders_path")):
+        monkeypatch.setattr(module, path, lambda name=path: tmp_path / f"{name}.json")
+
+
+@pytest.fixture(autouse=True)
 def _nobody_elses_windows(monkeypatch):
     """No test closes a real window of the machine it runs on ("창 닫아줘" ended GitHub's own runner)."""
     import triple.apps

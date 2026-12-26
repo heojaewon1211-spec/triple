@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "triple"
-version = "2.7.2"
+version = "2.8.0"
 description = "Triple: a Windows desktop computer-use agent powered by Claude, with a live on-screen overlay and safety gates."
 readme = "README.md"
 license = "MIT"
@@ -48,6 +48,11 @@ windows = ["uiautomation>=2.0; sys_platform == 'win32'", "pystray>=0.19; sys_pla
            "winrt-runtime>=2.3; sys_platform == 'win32'", "winrt-Windows.Media.Ocr>=2.3; sys_platform == 'win32'",
            # pausing the player that plays (triple/sound.py)
            "winrt-Windows.Media.Control>=2.3; sys_platform == 'win32'",
+           # what every program tells the user, and Triple's own notifications (triple/lookout.py, triple/toast.py)
+           "winrt-Windows.UI.Notifications>=2.3; sys_platform == 'win32'",
+           "winrt-Windows.UI.Notifications.Management>=2.3; sys_platform == 'win32'",
+           "winrt-Windows.Data.Xml.Dom>=2.3; sys_platform == 'win32'",
+           "winrt-Windows.ApplicationModel>=2.3; sys_platform == 'win32'",
            "winrt-Windows.Globalization>=2.3; sys_platform == 'win32'",
            "winrt-Windows.Graphics.Imaging>=2.3; sys_platform == 'win32'",
            "winrt-Windows.Storage.Streams>=2.3; sys_platform == 'win32'",

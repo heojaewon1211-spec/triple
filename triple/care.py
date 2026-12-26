@@ -1,0 +1,315 @@
+"""The assistant at work (2.8.0): looks around every few seconds, says what is worth it, and gives the briefing of the day.
+
+It lives in Triple's window (or its icon beside the clock) and does nothing until the user turned it on. Everything it looks at stays
+on this PC; Claude is asked only once a day for the calendar and the mail, when the user wants that, or when one of its buttons is pressed.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import re
+import sys
+import threading
+import time
+from pathlib import Path
+
+from . import assistant, briefing, lookout
+from .config import default_config_path
+from .filelock import locked, read_json, write_json
+from .nudges import KINDS, Nudge, Nudges
+
+EVERY_S, SLOW_EVERY_S = 12, 40
+AWAY_S = 5 * 60
+FORGET_S = 30 * 60  # so long a nudge may stay without an answer
+_ASKED_KEPT = 500
+_RUNS = {".exe", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".scr", ".com", ".reg", ".lnk", ".hta", ".jar", ".msix", ".appx", ".url"}  # never opened by one press
+
+
+def asked_path() -> Path:
+    return default_config_path().with_name("asked-at.json")
+
+
+def reminders_path() -> Path:
+    return default_config_path().with_name("reminders.json")
+
+
+class Care:
+    def __init__(self, app, nudges: Nudges | None = None, signals=None, occupied=lookout.occupied, idle=lookout.idle_s, locked_screen=None, toast=None,
+                 look_up=briefing.look_up, every: float | None = None) -> None:
+        from .apps import screen_locked
+        from .toast import show
+
+        self.app, self.nudges = app, nudges or Nudges()
+        self.occupied, self.idle, self.locked = occupied, idle, locked_screen or screen_locked
+        self.toast, self.look_up = toast or show, look_up
+        self.every = every
+        self._signals = signals
+        self._over, self._thread = threading.Event(), None
+        self._briefing = threading.Lock()
+        self._failed: set[str] = set()
+
+    # the loop --------------------------------------------------------------------------------------------------
+    def start(self) -> None:
+        """Runs while it is turned on."""
+        if self._thread is None and self.nudges.settings()["on"]:
+            self._over.clear()
+            self._thread = threading.Thread(target=self._go, name="triple-care", daemon=True)
+            self._thread.start()
+
+    def stop(self) -> None:
+        self._over.set()
+        self._thread = None
+
+    def _go(self) -> None:
+        from .pc import is_slow
+
+        over, pause = self._over, self.every or (SLOW_EVERY_S if is_slow(self.app._cfg()) else EVERY_S)
+        while not over.wait(pause):
+            if not self.nudges.settings()["on"]:
+                self._thread = None
+                return
+            self.tick()
+
+    def signals(self) -> dict:
+        if self._signals is None:
+            notices, windows, downloads = lookout.Notices(), lookout.Windows(), lookout.Downloads()
+            self._signals = {"reply": lambda now: notices.look(now, _front_app()), "stuck": windows.look, "done": downloads.look}
+        return self._signals
+
+    def tick(self, now: float | None = None) -> None:
+        now = now or time.time()
+        when, settings = dt.datetime.fromtimestamp(now), self.nudges.settings()
+        found: list[Nudge] = []
+        for name, look in {**self.signals(), "soon": self._coming, "habit": self._habits, "left": self._left}.items():
+            try:
+                found += look(now)
+            except Exception as exc:  # noqa: BLE001 - one signal less is no reason to stop looking
+                if name not in self._failed:
+                    self._failed.add(name)
+                    print(f"[triple] looking around ({name}): {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+        away = self.locked() or self.idle() > AWAY_S
+        busy = bool(self.app._running) or self.occupied()
+        said = []
+        for n in found:
+            how = self.nudges.take(n, when, busy=busy, away=away)
+            if how == "now":
+                said.append(n)
+            elif how == "later" and away and settings["phone"]:
+                self._on_the_phone(n.text)
+        if said:
+            self._say(said)
+        if not away and not busy:
+            back = self.nudges.kept(when)
+            if back:
+                self._say(back, "그동안 이런 일이 있었어요." if len(back) > 1 else "")
+            if settings["briefing"] and 5 <= when.hour < 14 and self.idle() < 60 and not briefing.today(when).get("briefed"):
+                threading.Thread(target=self._morning, args=(when,), daemon=True).start()
+        for n in self.nudges.today(when):
+            if n.state == "said" and now - n.at > FORGET_S and not away:
+                self.nudges.answered(n.id, "ignored")
+
+    # signals of Triple's own -----------------------------------------------------------------------------------
+    def _coming(self, now: float) -> list[Nudge]:
+        from .files import find
+
+        when = dt.datetime.fromtimestamp(now)
+
+        def file_for(what: str) -> Path | None:
+            for word in sorted(re.findall(r"[가-힣A-Za-z]{2,}", what), key=len, reverse=True)[:2]:
+                try:
+                    return find(word)
+                except (ValueError, OSError):
+                    continue
+            return None
+
+        out = lookout.coming_up(briefing.today(when).get("events", []), when, file_for)
+        due = [r for r in self._reminders() if r["at"] <= when.strftime("%Y-%m-%d %H:%M")]
+        if due:
+            self._reminders(drop=due)
+        return out + [Nudge("soon", f"remind {r['at']} {r['text']}", r["text"], who=r["text"], until=now + 3600, now=True) for r in due]
+
+    def _reminders(self, add: dict | None = None, drop: list[dict] = ()) -> list[dict]:
+        path = reminders_path()
+        if add is None and not drop:
+            return [r for r in read_json(path, []) if isinstance(r, dict) and "at" in r and "text" in r]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with locked(path):
+            rows = [r for r in read_json(path, []) if r not in drop] + ([add] if add else [])
+            write_json(path, rows[-100:])
+        return rows
+
+    def note_asked(self, said: str, now: dt.datetime | None = None) -> None:
+        """What was asked for and when, for "늘 하던 일": short requests, on this PC only."""
+        from .memory import looks_secret
+
+        if not self.nudges.settings()["on"] or len(said) > 60 or looks_secret(said) or self.app._cfg().private_app:
+            return
+        path = asked_path()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with locked(path):
+                write_json(path, [*read_json(path, []), {"said": said, "at": (now or dt.datetime.now()).strftime("%Y-%m-%d %H:%M")}][-_ASKED_KEPT:])
+        except (OSError, RuntimeError):
+            pass
+
+    def _habits(self, now: float) -> list[Nudge]:
+        from .schedule import Schedules
+
+        asked = read_json(asked_path(), [])
+        if len(asked) < 3:
+            return []
+        n = lookout.habit(asked, dt.datetime.fromtimestamp(now), [x["task"] for x in Schedules().all()])
+        return [n] if n else []
+
+    def _left(self, now: float) -> list[Nudge]:
+        """A task that broke off in the last two days and was not taken up again."""
+        out = []
+        for row in self.app._chats.all()[:6]:
+            if not 10 * 60 < now - row["at"] < 48 * 3600:
+                continue
+            asked, trouble = self._broke_off(row["id"])
+            if trouble and (trouble != "limit" or now - row["at"] > 5 * 3600):  # Claude's limit is over by then
+                out.append(Nudge("stuck", f"left {row['id']} {int(row['at'])}", f"하다 만 일이 있어요: \"{lookout._short(asked, 50)}\" 이어서 할까요?", who=asked,
+                                 acts=[{"label": "이어서 하기", "do": "go on", "chat": row["id"]}]))
+        return out[:1]
+
+    def _broke_off(self, cid: str) -> tuple[str, str]:
+        try:
+            messages = self.app._chats.get(cid)["messages"]
+        except (ValueError, KeyError):
+            return "", ""
+        trouble = str(messages[-1].get("trouble") or "") if messages else ""
+        return next((str(m.get("text") or "") for m in reversed(messages) if m.get("role") == "user"), ""), trouble
+
+    # saying it -------------------------------------------------------------------------------------------------
+    def _say(self, those: list[Nudge], first: str = "") -> None:
+        settings = self.nudges.settings()
+        self.app._emit("nudge", rows=[shown(n) for n in those], first=assistant.in_tone(first))
+        text = assistant.calling(those[0].text) if len(those) == 1 else "\n".join([assistant.calling(first), *(f"· {assistant.in_tone(n.text)}" for n in those[:3])])
+        if self.app._talking or settings["aloud"]:
+            self.app._say([text if len(those) == 1 else assistant.calling(f"{len(those)}가지 알려 드릴 것이 있어요.")])
+        if not self.app._window.in_front():
+            one = those[0] if len(those) == 1 else None
+            self.toast(assistant.name(), text, [a["label"] for a in one.acts[:2]] if one else [], lambda i, n=one: self._from_toast(n, i))
+
+    def _from_toast(self, n: Nudge | None, pressed: int | None) -> None:
+        try:
+            if n is not None and pressed is not None:
+                self.do(n.id, pressed)
+            else:
+                self.app.expand()
+        except Exception as exc:  # noqa: BLE001 - said in the window
+            self.app._emit("note", text=str(exc))
+
+    def _on_the_phone(self, text: str) -> None:
+        from .phone import send
+
+        line = self.app._line
+        if line is not None:
+            for p in line.phones.all():
+                line.tell(p["phone"], state="done", text=assistant.calling(text), problem="")
+        threading.Thread(target=send, args=(assistant.calling(text),), daemon=True).start()
+
+    # its buttons -----------------------------------------------------------------------------------------------
+    def do(self, nid: str, number: int) -> str:
+        """One of a nudge's buttons; what was done, for the page."""
+        n = self.nudges.get(str(nid))
+        if n is None or not 0 <= int(number) < len(n.acts):
+            raise ValueError("이미 지난 알림이에요.")
+        act, said = n.acts[int(number)], ""
+        if act.get("say"):
+            self.app.ask_anew(str(act["say"]))
+        elif act.get("do") == "remind":
+            self._reminders(add={"at": act["at"], "text": re.sub(r"이라고 알려줘$", "이에요.", act["task"])})
+            said = f"{act['at'][11:]}에 알려 드릴게요."
+        elif act.get("do") == "show":
+            from .apps import bring_forward
+
+            if not bring_forward(int(act["hwnd"])):
+                said = "그 창은 이제 없어요."
+        elif act.get("do") == "open":
+            said = _open_it(str(act["path"]))
+        elif act.get("do") == "every":
+            from .schedule import schedule_task
+
+            said = schedule_task(act["when"], act["task"], live=self.app._live) + "로 넣었어요. 예약에서 지울 수 있어요."
+        elif act.get("do") == "go on":
+            self.app.take_up(str(act["chat"]))
+        self.nudges.answered(n.id, "did")
+        return assistant.in_tone(said)
+
+    # the briefing ----------------------------------------------------------------------------------------------
+    def brief(self, now: dt.datetime | None = None, fresh: bool = False) -> str:
+        """The briefing in words; Claude looks at the calendar and the mail when the user wants that and it was not done yet."""
+        from .schedule import Schedules, status
+
+        with self._briefing:
+            now, settings = now or dt.datetime.now(), self.nudges.settings()
+            day, note = briefing.today(now), ""
+            if settings["look_up"] and (not day.get("looked") or fresh and time.time() - day["looked"] > 1800):
+                got = self.look_up(now)
+                if got.get("problem"):
+                    note = f"일정과 메일은 보지 못했어요: {got['problem']}"
+                else:
+                    day = briefing.keep_today(now, **got, looked=time.time())
+                    missing = [w for w, has in (("캘린더", got["calendar"]), ("메일", got["mail"])) if not has]
+                    if missing:
+                        note = f"Claude에 연결된 {'과 '.join(missing) if len(missing) > 1 else missing[0]}{'이' if missing[-1] == '메일' else '가'} 없어요. claude.ai의 설정 > 커넥터에서 연결하면 다음부터 알려 드려요."
+            elif not settings["look_up"]:
+                note = "일정과 메일도 알려 드릴 수 있어요. 비서에서 '일정과 메일 보기'를 켜 주세요."
+            items = Schedules().all()
+            left = [asked for asked, trouble in (self._broke_off(r["id"]) for r in self.app._chats.all()[:6] if time.time() - r["at"] < 48 * 3600) if trouble]
+            kept = [n.text for n in self.nudges.today(now) if n.state in ("listed", "later") and n.kind in ("reply", "stuck", "done")]
+            said = briefing.words(now, day, briefing.planned(now, items), left, [f"{x['task']} ({status(x)})" for x in items if x.get("missed")], kept)
+            briefing.keep_today(now, briefed=True)
+            me = assistant.who()
+            said = (f"{me['call']}, " if me["call"] else "") + said + (f"\n\n{note}" if note else "")
+            return "\n".join(assistant.in_tone(line) for line in said.splitlines())
+
+    def _morning(self, when: dt.datetime) -> None:
+        if self._briefing.locked():
+            return
+        text = self.brief(when)
+        self.app._emit("briefing", text=text)
+        settings = self.nudges.settings()
+        if self.app._talking or settings["aloud"]:
+            self.app._say([briefing.aloud(text)])
+        if not self.app._window.in_front():
+            self.toast(assistant.name(), _in_short(text), [], lambda i: self.app.expand())
+
+
+def _in_short(text: str) -> str:
+    lines = [re.sub(r"\*\*|^- ", "", line) for line in text.splitlines() if line.strip()]
+    return "\n".join(lines[:4])
+
+
+def _open_it(path: str) -> str:
+    import os
+
+    if path.startswith("https://"):
+        import webbrowser
+
+        webbrowser.open(path)
+        return ""
+    p = Path(path)
+    if not p.exists():
+        return "그 파일은 이제 없어요."
+    if p.suffix.lower() in _RUNS and p.is_file():  # a program: the user starts it, if at all
+        p = p.parent
+    if sys.platform == "win32":
+        os.startfile(p)  # noqa: S606 - a document or a folder of the user
+    return ""
+
+
+def _front_app() -> str:
+    """The program in front, as Windows calls it in its notifications."""
+    if sys.platform != "win32":
+        return ""
+    from .apps import front_window, program_of
+
+    return lookout._called(program_of(front_window()), "").casefold()
+
+
+def shown(n: Nudge) -> dict:
+    return {"id": n.id, "kind": n.kind, "about": KINDS[n.kind][0], "text": assistant.in_tone(n.text), "who": n.who, "acts": [a["label"] for a in n.acts],
+            "state": n.state, "at": time.strftime("%H:%M", time.localtime(n.at))}

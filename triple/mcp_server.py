@@ -102,9 +102,10 @@ def _suggestion() -> str:
 
 def _memory_summary() -> str:
     try:
+        from .assistant import for_claude
         from .memory import Memory
 
-        return Memory().summary()
+        return "\n\n".join(x for x in (for_claude(), Memory().summary()) if x)
     except Exception:  # noqa: BLE001 - no memory is no reason not to start
         return ""
 
@@ -566,6 +567,18 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
             return "Dry run: not sent."
         tell(text)
         return "told on this PC" + (" and sent to their phone" if is_on() else " (no phone set up: `triple phone`)")
+
+    @server.tool()
+    def be_my_assistant(name: str | None = None, call_me: str | None = None, tone: str | None = None, manner: str | None = None) -> str:
+        """Only when the user says so: the name you go by ("" = Triple), what you call them, tone (polite, formal, friend), and
+        how they want you to be, in a few of their words. Kept for every later talk; use it from your next sentence on."""
+        from . import assistant
+
+        try:
+            assistant.change(**{k: v for k, v in (("name", name), ("call", call_me), ("tone", tone), ("manner", manner)) if v is not None})
+        except ValueError as exc:
+            return f"Not kept: {exc}"
+        return assistant.for_claude() or "as before: you are Triple"
 
     @server.tool()
     def list_skills() -> str:

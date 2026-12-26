@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.8.0
+
+An assistant of your own, that also speaks first.
+
+- **Its name, its tone and what it calls you.** "네 이름은 이제 자비스야", "나를 대표님이라고 불러줘", "반말로 해줘", or on the new page 비서. It answers to its name in a
+  live talk too, 트리플 still works, and its own sentences and Claude's follow the tone.
+- **It speaks first, once you turn it on.** Somebody asked something in any program and nobody answered, an appointment comes up, a long download or
+  task is over, a window waits for an answer or hangs, something you do every Monday at nine. It looks at this PC only and uses none of Claude's limit for
+  it. Each comes once, at most 8 a day, not at night, not over a film, a game or a call; away from the PC it goes to the phone. "이런 건 알리지 마" is
+  remembered, and what was closed three times is only listed. Whatever it offers starts with your press; sending, paying and deleting ask as before.
+- **A briefing** in the morning or when you ask ("오늘 뭐 있어?"): appointments and mail that waits (from the calendar and mail connected to Claude, if you turn that
+  on; it can only read them), what is planned for today and what was left unfinished.
+- **What it remembers** can be read, corrected, added and deleted on the page 비서.
+
 ## 2.7.2
 
 Chrome and Edge as people have them: started normally, with their own profile. Earlier checks used an Edge that was started for the test with

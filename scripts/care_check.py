@@ -1,0 +1,190 @@
+"""Does the assistant notice things on a real Windows: notifications of other programs, windows that wait or hang, films, idle hands?
+
+    python scripts/care_check.py --test-machine
+
+It shows notifications and opens small windows of its own; it changes nothing else.
+"""
+import argparse
+import ctypes
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from triple import care, lookout, toast  # noqa: E402
+from triple.nudges import Nudges  # noqa: E402
+
+bad: list[str] = []
+
+
+def check(name: str, ok: bool, more="") -> None:
+    print(f"{'ok  ' if ok else 'FAIL'} {name} {more}", flush=True)
+    if not ok:
+        bad.append(name)
+
+
+def until(what, seconds: float = 12.0, every: float = 0.3):
+    end = time.monotonic() + seconds
+    while True:
+        got = what()
+        if got or time.monotonic() > end:
+            return got
+        time.sleep(every)
+
+
+OTHER = r"""
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom, ContentType = WindowsRuntime] | Out-Null
+$x = [Windows.Data.Xml.Dom.XmlDocument]::new()
+$x.LoadXml('<toast><visual><binding template="ToastGeneric"><text>Kim</text><text>Could you send me the report today?</text></binding></visual></toast>')
+$id = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id).Show([Windows.UI.Notifications.ToastNotification]::new($x))
+"""
+
+WINDOW = """
+import sys, time, tkinter as tk
+kind = sys.argv[1]
+r = tk.Tk(); r.geometry('360x200+80+80')
+if kind == 'modal':
+    r.title('Report'); r.update()
+    from tkinter import messagebox
+    r.after(200, lambda: messagebox.askyesno('Save changes?', 'Do you want to save?'))
+    r.mainloop()
+elif kind == 'hang':
+    r.title('Busy program'); r.update(); time.sleep(40)
+elif kind == 'full':
+    r.title('Film'); r.attributes('-fullscreen', True); r.attributes('-topmost', True); r.update(); r.focus_force(); r.after(12000, r.destroy); r.mainloop()
+"""
+
+
+def window(kind: str) -> subprocess.Popen:
+    return subprocess.Popen([sys.executable, "-c", WINDOW, kind])
+
+
+def notifications() -> None:
+    seen = lookout.windows_notices()
+    print("  the notification centre:", "not to be seen" if seen is None else f"{len(seen)} there", flush=True)
+    check("Windows lets Triple see notifications", seen is not None)
+    if seen is None:
+        return
+    print("  ", subprocess.run(["powershell", "-NoProfile", "-Command", OTHER], capture_output=True, text=True, timeout=60).stderr[:300], flush=True)
+    got = until(lambda: [n for n in lookout.windows_notices() or [] if n.title == "Kim"])
+    check("a notification of another program is read", bool(got), got[:1])
+    if not got:
+        return
+    look = lookout.Notices()
+    now = time.time()
+    look.look(now)
+    said = [n for n in look.look(now + 400) if "Kim" in n.text]
+    check("it is told as a question nobody answered", len(said) == 1 and said[0].kind == "reply", said[:1])
+
+
+def own_notification() -> None:
+    pressed: list = []
+    check("a notification with buttons", toast.show("자비스", "회의 10분 전이에요. 자료를 열까요?", ["열기", "나중에"], pressed.append))
+    got = until(lambda: [n for n in lookout.windows_notices() or [] if "10분 전" in n.body])
+    print("  read back:", got[:1], flush=True)
+    look = lookout.Notices()
+    now = time.time()
+    look.look(now)
+    check("Triple does not answer its own notification", not [n for n in look.look(now + 400) if "자비스" in n.text or "자료" in n.text])
+
+
+def windows() -> None:
+    here = [window("modal"), window("hang")]
+    try:
+        asks = until(lambda: [w for w in lookout.all_windows() if w.asks and "Save" in w.title], 20)
+        check("a question that holds its window up", bool(asks), asks[:1])
+        # Windows calls a window hung after it left a message unanswered for five seconds
+        def hung():
+            for h, t in ((w.hwnd, w.title) for w in lookout.all_windows()):
+                if "Busy" in t:
+                    ctypes.windll.user32.PostMessageW(ctypes.c_void_p(h), 0, 0, 0)
+            return [w for w in lookout.all_windows() if w.hangs]
+        hangs = until(hung, 25, 1.0)
+        check("a program that does not answer", bool(hangs), hangs[:1])
+        look = lookout.Windows()
+        look.look(0.0)
+        said = look.look(200.0)
+        check("both are told", len(said) >= 2 and all(n.kind == "stuck" for n in said), [n.text for n in said])
+    finally:
+        for p in here:
+            p.kill()
+
+
+def moment() -> None:
+    check("nothing over the whole screen", not lookout.occupied(), f"microphone in use: {lookout.mic_in_use()}")
+    p = window("full")
+    try:
+        check("a film over the whole screen", bool(until(lookout.occupied, 15)))
+    finally:
+        p.kill()
+    time.sleep(1)
+    ctypes.windll.user32.mouse_event(1, 5, 5, 0, 0)
+    first = lookout.idle_s()
+    time.sleep(2)
+    check("how long nobody touched it", first < 1.5 and 1.5 < lookout.idle_s() < 6, f"{first:.2f} {lookout.idle_s():.2f}")
+
+
+class App:
+    _running = None
+    _talking = _closed = False
+    _window = type("W", (), {"in_front": staticmethod(lambda: False)})()
+
+    def __init__(self):
+        self.events = []
+
+    def _emit(self, kind, **values):
+        self.events.append((kind, values))
+
+    def _cfg(self):
+        from triple.config import load_config
+
+        return load_config()
+
+
+def cost(folder: Path) -> None:
+    """Looking around must not be felt on a slow PC."""
+    nudges = Nudges(folder / "nudges.json")
+    nudges.set("on", True)
+    nudges.set("briefing", False)
+    app = App()
+    one = care.Care(app, nudges, toast=lambda *a: None)
+    signals = one.signals()
+    for name, signal in signals.items():
+        signal(time.time())
+        start = time.perf_counter()
+        for _ in range(5):
+            signal(time.time())
+        print(f"  {name}: {(time.perf_counter() - start) / 5 * 1000:.1f} ms", flush=True)
+    before, start = time.process_time(), time.perf_counter()
+    for _ in range(10):
+        one.tick()
+    took, used = (time.perf_counter() - start) / 10 * 1000, (time.process_time() - before) / 10 * 1000
+    check("a look around is short", took < 400, f"{took:.0f} ms, of the processor {used:.0f} ms")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--test-machine", action="store_true", required=True)
+    parser.parse_args()
+    import tempfile
+
+    for part in (notifications, own_notification, windows, moment):
+        try:
+            part()
+        except Exception as exc:  # noqa: BLE001 - the other parts are checked all the same
+            check(part.__name__, False, f"{type(exc).__name__}: {exc}")
+    with tempfile.TemporaryDirectory() as folder:
+        cost(Path(folder))
+    print(f"\n{len(bad)} failed" if bad else "\nall right", bad)
+    return bool(bad)
+
+
+if __name__ == "__main__":
+    code = main()
+    sys.stdout.flush()
+    threading.Event().wait(0.1)
+    sys.exit(code)

@@ -17,6 +17,7 @@
   <symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="4" width="6" height="10" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v3"/></symbol>
   <symbol id="wave" viewBox="0 0 24 24"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></symbol>
   <symbol id="nomic" viewBox="0 0 24 24"><rect x="9" y="4" width="6" height="10" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v3M4 4l16 16"/></symbol>
+  <symbol id="heart" viewBox="0 0 24 24"><path d="M12 19.5s-7-4.3-7-9.6A3.9 3.9 0 0 1 12 7.6a3.9 3.9 0 0 1 7 2.3c0 5.3-7 9.6-7 9.6z"/></symbol>
   <symbol id="up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
   <symbol id="stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></symbol>
   <symbol id="ok" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></symbol>
@@ -24,8 +25,9 @@
   <symbol id="big" viewBox="0 0 24 24"><path d="M14 5h5v5M19 5l-6 6M10 19H5v-5M5 19l6-6"/></symbol>
 </svg>
 <nav id="side">
-  <div class="brand"><svg class="mark"><use href="#mark"/></svg>Triple</div>
+  <div class="brand"><svg class="mark"><use href="#mark"/></svg><span>Triple</span></div>
   <button class="item" id="b-new"><svg><use href="#new"/></svg>새 대화</button>
+  <button class="item" data-page="assistant"><svg><use href="#heart"/></svg>비서</button>
   <button class="item" data-page="schedules"><svg><use href="#clock"/></svg>예약</button>
   <button class="item" data-page="skills"><svg><use href="#learned"/></svg>배운 일</button>
   <div class="label" id="past-label" hidden>지난 대화</div>
@@ -35,7 +37,7 @@
 </nav>
 <main>
   <header>
-    <span class="small-only brand"><svg class="mark"><use href="#mark"/></svg>Triple</span>
+    <span class="small-only brand"><svg class="mark"><use href="#mark"/></svg><span>Triple</span></span>
     <label class="pick"><i id="dot"></i><select id="mode" aria-label="조작 방식"><option value="live">실제 조작</option><option value="dry">미리보기</option></select></label>
     <label class="pick quiet"><select id="model" aria-label="Claude 모델"><option value="auto">자동</option><option value="opus">Opus</option><option value="sonnet">Sonnet</option><option value="haiku">Haiku</option></select></label>
     <button class="round small-only" id="b-big" title="크게 보기" aria-label="크게 보기"><svg><use href="#big"/></svg></button>
@@ -43,6 +45,7 @@
   <div id="crew" role="status" aria-label="도우미" hidden></div>
   <section id="chat">
     <div id="setup" hidden></div>
+    <div id="nudges" role="status" aria-label="비서가 알리는 것" hidden></div>
     <h1 id="hello">무엇을 해드릴까요?</h1>
     <div id="talk" role="log" aria-live="polite"></div>
     <form id="ask">

@@ -24,11 +24,13 @@ from typing import NamedTuple
 from . import __version__
 from .claude_session import (ClaudeSession, Retrying, StillStarting, TextDelta, find_claude, ToolDone, ToolUse, TurnEnd, billing_risks, claude_command,
                              plan_only_env, trouble, write_mcp_config)
-from . import claims
+from . import assistant, briefing, claims
+from .care import Care, shown
 from .config import default_config_path, load_config, save_settings
 from .filelock import locked, read_json, write_json
 from .helpers import MOST, Crew
 from .meanwhile import how_far, kind_of
+from .nudges import KINDS
 from .pc import is_slow
 from .plan import Plan
 from .runtime import default_mode_path, hands_held, hands_paused, hold_hands, note_phone, note_request, note_work, pause_hands, request_stop, stop_requested_after, write_busy, write_mode
@@ -79,7 +81,7 @@ _STEPS = {
     "move_files": "파일 옮기기", "read_sheet": "표 읽기", "write_sheet": "표에 쓰기", "read_slides": "슬라이드 읽기",
     "edit_slides": "슬라이드 고치기", "read_document": "문서 읽기", "edit_document": "문서 고치기", "open_code": "코드 파일 열기", "open_shortcut": "사이트 열기", "confirm": "확인 받기",
     "highlight": "가리켜 보여주기", "arrow": "가리켜 보여주기", "annotate": "가리켜 보여주기", "start_learning": "보고 배우기",
-    "list_skills": "배운 일 보기", "open_folder": "폴더 열기", "search_web": "검색", "set_volume": "소리", "press_through": "끝까지 넘기기", "notify_user": "알림 보내기", "give_to_helper": "도우미에게 맡기기",
+    "list_skills": "배운 일 보기", "open_folder": "폴더 열기", "search_web": "검색", "set_volume": "소리", "press_through": "끝까지 넘기기", "notify_user": "알림 보내기", "be_my_assistant": "이름과 말투 정하기", "give_to_helper": "도우미에게 맡기기",
 }
 _NAMED_BY = {"open_app": "name", "press_element": "text", "find_element": "text", "press_key": "keys",
              "open_shortcut": "name", "run_skill": "name", "type_into": "field", "use_window": "title",
@@ -89,7 +91,7 @@ _SILENT = {"note_task", "show_status", "speak", "task_steps", "recent_changes"} 
 # These neither look at the screen nor act on it: the window can stay where it is.
 _OFF_SCREEN = _SILENT | {"remember", "recall", "forget", "past_tasks", "schedule_task", "cancel_schedule",
                          "list_schedules", "list_skills", "forget_skill", "set_blank", "list_files", "read_sheet",
-                         "read_slides", "read_document", "notify_user", "give_to_helper", "plan", "phone_screen", "phone_do", "phone_send_file"}
+                         "read_slides", "read_document", "notify_user", "be_my_assistant", "give_to_helper", "plan", "phone_screen", "phone_do", "phone_send_file"}
 
 
 def tool_name(name: str) -> str:
@@ -357,6 +359,7 @@ class App:
         self._listening = False
         self._crew = Crew(self._helper_session, self._mode_path, lambda all_: self._emit("crew", all=all_), self._helper_over, step_label,
                           most=1 if is_slow(self._cfg()) else MOST)
+        self._care = Care(self)
         self._used = time.monotonic()  # when the user or Triple last did something here
         claims.free(path=self._mode_path.with_name("claims.json"))  # left by a window that did not end well
         self._talking = self._acting = self._cut_in = False  # the live talk; at work on the screen; talked over
@@ -399,7 +402,8 @@ class App:
         threading.Thread(target=self._look_for_update, daemon=True).start()
         threading.Thread(target=self._get_hands, daemon=True).start()
         threading.Thread(target=self._phone_line, daemon=True).start()
-        return {"version": __version__, "live": self._live, "model": self._model, "chats": self._chats.all(), "crew": self._crew.all(),
+        self._care.start()
+        return {"version": __version__, "me": self.me(), "live": self._live, "model": self._model, "chats": self._chats.all(), "crew": self._crew.all(),
                 "busy": self._running["id"] if self._running else None}
 
     def _look_for_update(self) -> None:
@@ -551,7 +555,7 @@ class App:
                                extra_args=["--app", "--own-mode", "--monitor", str(cfg.monitor)])
         mode = ("Mode: LIVE - your actions really click and type." if self._live else
                 "Mode: PREVIEW - actions are only drawn on the screen, nothing really happens. Say so when you finish.")
-        parts = [PROMPT, mode, cfg.extra_instructions, Memory().summary()]
+        parts = [PROMPT, mode, cfg.extra_instructions, assistant.for_claude(), Memory().summary()]
         prompt = work / "prompt.txt"
         prompt.write_text("\n\n".join(p for p in parts if p), encoding="utf-8")
         model = "opus" if self._model == "auto" else self._model
@@ -630,6 +634,8 @@ class App:
 
     def _at_once(self, chat: dict, answer: dict, text: str, spoken: bool) -> str | None:
         """A sentence that needs no Claude is done here: None. Else what Claude gets."""
+        if self._about_itself(chat, answer, text, spoken):
+            return None
         hands = self._hands
         try:
             if not self._live or hands is None or not hands.knows(text, goes_on=len(chat["messages"]) > 2):
@@ -650,7 +656,7 @@ class App:
             answer["parts"].append({"step": label})
             self._emit("step", chat=chat["id"], text=label)
         if not self._stopping:
-            said = "하지 않았어요." if done.endswith("하지 않았어요") else "했어요."
+            said = assistant.in_tone("하지 않았어요." if done.endswith("하지 않았어요") else "했어요.")
             answer["parts"].append({"text": said})
             self._emit("text", chat=chat["id"], text=said)
             if spoken:
@@ -658,6 +664,101 @@ class App:
         self._undo = "hands" if hands.can_undo and not self._stopping else ""
         chat["untold"] = [*chat.get("untold", []), f"{text} ({done})"][-10:]  # Claude hears of it with the next message
         return None
+
+    def _about_itself(self, chat: dict, answer: dict, text: str, spoken: bool) -> bool:
+        """Its name, its way of speaking, what it calls the user (triple.assistant)."""
+        said = assistant.called(text) or text
+        if briefing.asked_for(said) and ("브리핑" in said or self._care.nudges.settings()["look_up"]):
+            said = self._care.brief(fresh=True)
+            answer["parts"].append({"text": said})
+            self._emit("text", chat=chat["id"], text=said)
+            if spoken:
+                self._say([briefing.aloud(said)])
+            chat["untold"] = [*chat.get("untold", []), f"gave the briefing of the day: {said[:1500]}"][-10:]
+            return True
+        about = assistant.understood(said)
+        if about is None:
+            return False
+        values, said = about
+        try:
+            if values:
+                self._become(values)
+        except ValueError as exc:
+            said = assistant.in_tone(str(exc))
+        answer["parts"].append({"text": said})
+        self._emit("text", chat=chat["id"], text=said)
+        if spoken:
+            self._say([said])
+        if values:
+            chat["untold"] = [*chat.get("untold", []), f"{text} (settled; from now on: {assistant.for_claude() or 'as before, as Triple'})"][-10:]
+        return True
+
+    def _become(self, values: dict) -> dict:
+        me = assistant.change(**values)
+        if "name" in values:
+            self._ears_anew()  # they listen for the name
+        with self._lock:
+            spare, self._spare = self._spare, None  # started with the words of before
+        if spare is not None:
+            spare.close()
+        self._emit("me", **self.me())
+        return me
+
+    def me(self) -> dict:
+        return {**assistant.who(), "called": assistant.name(), "hello": assistant.hello()}
+
+    def set_me(self, key: str, value: str) -> dict:
+        """The page 비서: one thing at a time."""
+        self._become({str(key): str(value)})
+        if not self._running:
+            with self._starting:
+                self._drop_session()
+        return self.me()
+
+    # what it says by itself (triple.care) --------------------------------------------------------------------
+    def care(self) -> dict:
+        """The page 비서: what it looks after, what it said today, and what the user does not want to hear of."""
+        nudges = self._care.nudges
+        settings = nudges.settings()
+        return {**settings, "rows": [shown(n) for n in nudges.today()][:12], "muted": nudges.muted(),
+                "about": [{"key": k, "label": label, "about": about, "on": settings["kinds"][k]} for k, (label, about) in KINDS.items()]}
+
+    def set_care(self, key: str, value) -> dict:
+        self._care.nudges.set(str(key), value)
+        if key == "on":
+            self._care.nudges.set("asked", True)
+            self._care.start() if value else self._care.stop()
+        return self.care()
+
+    def nudge_do(self, nid: str, number: int) -> str:
+        return self._care.do(nid, number)
+
+    def nudge_no(self, nid: str, never: bool = False) -> dict:
+        self._care.nudges.answered(str(nid), "never" if never else "no")
+        return self.care()
+
+    def hear_again(self, group: str) -> dict:
+        self._care.nudges.unmute(str(group))
+        return self.care()
+
+    def brief(self) -> str:
+        return self._care.brief(fresh=True)
+
+    def ask_anew(self, text: str) -> dict:
+        """In a talk of its own: one of the assistant's buttons."""
+        with self._lock:
+            if not self._running:
+                self._current = None
+            return self.send(text)
+
+    def take_up(self, cid: str) -> dict:
+        """A task that broke off, from its own talk."""
+        with self._lock:
+            self._not_while_working()
+            self._chats.get(cid)
+            self._current = cid
+        self._emit("open", chat=self._chats.get(cid))
+        return self.go_on()
 
     def undo_task(self) -> str:
         """되돌리기: the last step of the task just done. "" when Claude was asked to do it."""
@@ -828,6 +929,7 @@ class App:
             said = how_far(steps, paused, Plan(self._mode_path).where())
         else:
             return True  # a nod
+        said = assistant.in_tone(said)
         self._emit("aside", chat=self._running["id"], asked=text, text=said, paused=hands_paused(self._mode_path))
         if spoken:
             self._say([said])
@@ -842,6 +944,8 @@ class App:
                                  **({"quote": quote[:300]} if quote else {}),
                                  **({"spoken": True} if spoken else {})})
         self._running, self._stopping = chat, False
+        if not along.note:
+            self._care.note_asked(text)
         if along.phone:
             self._phone_chats[along.phone] = chat["id"]
         try:
@@ -1690,7 +1794,38 @@ class App:
         from .memory import Memory
 
         Memory().forget(int(fact_id))
+        self._remembers_anew()
         return self.facts()
+
+    def change_fact(self, fact_id: int, text: str) -> list[dict]:
+        """The page 비서: another wording for something remembered; 0 is something new."""
+        from .memory import Memory, looks_secret
+
+        if int(fact_id):
+            Memory().change(int(fact_id), str(text))
+        elif looks_secret(str(text)) or not str(text).strip():
+            raise ValueError("비밀번호나 번호 같은 것은 적어 두지 않아요." if str(text).strip() else "기억할 것을 적어 주세요.")
+        else:
+            Memory().remember(str(text))
+        self._remembers_anew()
+        return self.facts()
+
+    def _remembers_anew(self) -> None:
+        if not self._running:
+            with self._starting:
+                self._drop_session()  # Claude has what it remembers from its start
+
+    def did(self) -> list[dict]:
+        from .memory import Memory
+
+        return [{"at": t["at"], "said": t["request"], "result": t["result"]} for t in Memory().tasks(limit=6)][::-1]
+
+    def forget_did(self) -> list[dict]:
+        from .memory import Memory
+
+        Memory().clear_tasks()
+        self._remembers_anew()
+        return self.did()
 
     # settings ------------------------------------------------------------------------------------------------
     _SWITCHES = (("voice_speak_replies", "소리 내어 대답하기", "말로 시킨 일에는 목소리로 대답해요"),
@@ -1735,11 +1870,8 @@ class App:
             save_settings({key: ("yes" if on else "no") if key == "slow_pc" else bool(on)})
             if key == "phone_asks":
                 self._phone_line()
-            if key in ("early_actions", "fast_ears", "spoken_click", "confirm_final_presses") and self._ears and not self._talking:
-                ears, self._ears = self._ears, None  # it reads the settings when it starts
-                ears.close()
-                if self._listening:
-                    self.listen(True)
+            if key in ("early_actions", "fast_ears", "spoken_click", "confirm_final_presses"):
+                self._ears_anew()
             if not self._running:
                 with self._starting:
                     self._drop_session()  # Triple's tools read the settings when they start
@@ -1747,6 +1879,13 @@ class App:
         else:
             raise ValueError("그런 설정은 없어요.")
         return self.settings()
+
+    def _ears_anew(self) -> None:
+        if self._ears and not self._talking:
+            ears, self._ears = self._ears, None  # it reads the settings when it starts
+            ears.close()
+            if self._listening:
+                self.listen(True)
 
     def phones(self) -> list[dict]:
         from .android import Phones
@@ -1902,6 +2041,7 @@ class App:
 
     def _close(self) -> None:
         self._closed = True
+        self._care.stop()
         self._waiting.clear()
         if self._running:
             self.stop()

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 
+from .assistant import called
+
 _CALLED = re.compile(r"^(야\s*)?트리플(아|야)?[\s,!.]*", re.I)
 _HOLD = re.compile(r"(잠깐|잠시)(만)?(요|만요|기다려|기다려줘|기다려주세요|멈춰|멈춰줘|쉬어)?|기다려(봐|줘|주세요|봐요)?|(holdon|wait|pause)")
 _GO_ON = re.compile(r"(이제|자)?(이어서|계속|마저|다시)(해|하자|해줘|해주세요|진행해|진행해줘|시작해|가|가자)?(요)?|(goon|continue|resume)")
@@ -17,7 +19,7 @@ _CHANGES = re.compile(r"^(아니|아냐|아 아니|그거 말고|그게 아니|�
 
 def kind_of(text: str) -> str:
     """hold, go on, stop, status, nod or change; "" is a new request."""
-    text = _CALLED.sub("", text.strip())
+    text = _CALLED.sub("", (called(text) or text).strip())
     asked = "?" in text
     plain = re.sub(r"[^\w]", "", text).casefold()
     if not plain:

@@ -221,7 +221,8 @@ def test_the_page_can_call_only_what_it_should(make):
                      "add_schedule", "remove_schedule", "skills", "forget_skill", "facts", "forget_fact", "settings",
                      "set_setting", "more_settings", "check", "expand", "live_talk", "live_pause", "get_ready", "keep_task",
                      "undo_task", "go_on", "mic_test", "mic_learn", "misheard", "teach_word", "forget_word", "heard_wrong", "find_chats", "skill", "change_skill", "mend_task", "speed", "often", "keep_often",
-                     "missed_schedule", "stop_helper", "phones", "pair_phone", "try_phone", "forget_phone"}
+                     "missed_schedule", "stop_helper", "phones", "pair_phone", "try_phone", "forget_phone", "me", "set_me", "care", "set_care", "nudge_do",
+                     "nudge_no", "hear_again", "brief", "ask_anew", "take_up", "change_fact", "did", "forget_did"}
 
 
 def test_signed_in_or_not():

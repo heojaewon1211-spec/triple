@@ -282,7 +282,41 @@ $('#model').onchange = safely((e) => call('set_model', e.target.value))
 function mode (live) { $('#mode').value = live ? 'live' : 'dry'; document.body.classList.toggle('dry', !live) }
 
 // what happens ------------------------------------------------------------------------------------------------
+// what the assistant says by itself ------------------------------------------------------------------------------
+const nudges = $('#nudges')
+function card (inside, buttons, away) {
+  const one = el('div', null, el('div', { className: 'said' }, el('div', null, ...inside),
+    el('button', { type: 'button', title: '닫기', onclick: safely(async () => { gone(one); if (away) await away() }) }, icon('x'))),
+  ...(buttons.length ? [el('div', { className: 'btns' }, ...buttons)] : []))
+  return one
+}
+function gone (one) { one.remove(); nudges.hidden = !nudges.children.length }
+function put (one) { nudges.prepend(one); while (nudges.children.length > 4) nudges.lastChild.remove(); nudges.hidden = false }
+function nudge (n) {
+  const one = card([el('p', { textContent: n.text })], [
+    ...n.acts.map((label, i) => btn(label, async () => { gone(one); const said = await call('nudge_do', n.id, i); if (said) note(said) }, !i)),
+    el('button', { type: 'button', className: 'never', textContent: '이런 건 알리지 마', onclick: safely(async () => { gone(one); await call('nudge_no', n.id, true); note('네, 이런 것은 다시 알리지 않을게요. 비서에서 되돌릴 수 있어요.') }) })
+  ], () => call('nudge_no', n.id))
+  return one
+}
+function offer (care) { // once: it looks at nothing before the user says so
+  if (care.asked || care.on) return
+  const one = card([el('b', { textContent: '제가 먼저 챙겨 드릴까요?' }),
+    el('p', { textContent: '답을 기다리는 글, 다가오는 약속, 끝난 다운로드, 멈춘 창을 살펴보고 필요할 때만 말할게요. 이 PC 안에서만 보고, 보내기와 삭제는 언제나 먼저 물어봐요.' })],
+  [btn('켜기', async () => { gone(one); await call('set_care', 'on', true); note('이제 먼저 챙겨 드릴게요. 비서에서 고를 수 있어요.') }, true), btn('괜찮아요', async () => { gone(one); await call('set_care', 'asked', true) })],
+  () => call('set_care', 'asked', true))
+  put(one)
+}
+function called (me) { // it goes by the name the user gave it, everywhere in the window
+  document.querySelectorAll('.brand span').forEach((b) => { b.textContent = me.called === '트리플' ? 'Triple' : me.called })
+  $('#hello').textContent = me.hello
+}
+
 const on = {
+  nudge (e) { for (const n of e.rows) put(nudge(n)); if (e.first) put(card([el('b', { textContent: e.first })], [])) },
+  briefing (e) { put(card(markdown(e.text), [])) },
+  me (e) { called(e) },
+  open (e) { show(e.chat) },
   began (e) {
     document.querySelectorAll('.after').forEach((b) => b.remove())
     busy = e.chat; past(e.chats)
@@ -393,6 +427,54 @@ const mic = {
 }
 
 const pages = {
+  async assistant (data) {
+    const [me, care, facts, did] = await Promise.all([call('me'), data || call('care'), call('facts'), call('did')])
+    const again = async (next) => { const at = $('#page').scrollTop; await pages.assistant(next); $('#page').scrollTop = at }
+    const field = (key, label, about, hint) => {
+      const box = el('input', { value: me[key], placeholder: hint, maxLength: key === 'manner' ? 200 : 12 }); box.setAttribute('aria-label', label)
+      box.onchange = safely(async () => { try { called(await call('set_me', key, box.value)); note('네, 그렇게 할게요.') } catch (e) { box.value = me[key] } })
+      return row(label, about, box)
+    }
+    const tone = el('select', null, ...[['polite', '다정한 존댓말'], ['formal', '깍듯한 존댓말'], ['friend', '친구 같은 반말']].map(([v, t]) => el('option', { value: v, textContent: t })))
+    tone.value = me.tone; tone.setAttribute('aria-label', '말투')
+    tone.onchange = safely(async () => { await call('set_me', 'tone', tone.value); note('네, 그렇게 할게요.') })
+    const flip = (key, label, about, is) => {
+      const box = el('input', { type: 'checkbox', checked: is }); box.setAttribute('aria-label', label)
+      box.onchange = safely(async () => again(await call('set_care', key, box.checked)))
+      return row(label, about, box)
+    }
+    const from = el('input', { type: 'time', value: care.quiet[0] }), to = el('input', { type: 'time', value: care.quiet[1] })
+    from.setAttribute('aria-label', '조용한 시간 시작'); to.setAttribute('aria-label', '조용한 시간 끝')
+    from.onchange = to.onchange = safely(() => call('set_care', 'quiet', [from.value, to.value]))
+    const most = el('select', null, ...[3, 5, 8, 12, 20].map((n) => el('option', { value: n, textContent: `${n}번` }))); most.value = care.a_day; most.setAttribute('aria-label', '하루에 많아야')
+    most.onchange = safely(() => call('set_care', 'a_day', Number(most.value)))
+    const more = el('input', { placeholder: '예: 보고서는 항상 PDF로 저장해' }); more.setAttribute('aria-label', '기억할 것')
+    const add = el('form', { className: 'form' }, more, el('button', { className: 'btn', textContent: '기억하기' }))
+    add.onsubmit = (e) => { e.preventDefault(); safely(async () => { await call('change_fact', 0, more.value); await again() })() }
+    $('#page').replaceChildren(el('h1', { textContent: '비서' }),
+      el('p', { textContent: '나만의 비서로 만들어 보세요. "네 이름은 이제 자비스야", "나를 대표님이라고 불러줘", "반말로 해줘"처럼 말로 해도 돼요.' }),
+      field('name', '이름', '이 이름으로 불러도 대답해요', '트리플'), field('call', '나를 부르는 말', '', '예: 대표님'),
+      row('말투', '', tone), field('manner', '성격', '어떤 비서면 좋을지 적어 주세요', '예: 짧고 재치 있게'),
+      el('h2', { textContent: '먼저 챙기기' }),
+      flip('on', '먼저 말 걸기', '이 PC 안에서만 살펴보고, 살펴볼 때는 Claude 한도를 쓰지 않아요', care.on),
+      ...(care.on ? [...care.about.map((k) => flip(k.key, k.label, k.about, k.on)),
+        flip('briefing', '아침 브리핑', '그날 처음 PC를 쓸 때 오늘 할 일을 알려줘요', care.briefing),
+        flip('aloud', '소리로도 알려주기', '화면 알림과 함께 말로도 해요', care.aloud),
+        flip('phone', '자리에 없으면 폰으로', '연결한 폰으로 알려줘요', care.phone),
+        row('조용한 시간', '이때는 모아 뒀다가 나중에 알려줘요', from, to), row('하루에 많아야', '넘으면 아래 목록에만 남겨요', most)] : []),
+      flip('look_up', '일정과 메일 보기', '브리핑할 때 Claude에 연결한 캘린더와 메일을 읽기만 해요. 하루 한두 번, 한도를 조금 써요', care.look_up),
+      el('div', { className: 'btns' }, btn('지금 브리핑 듣기', async () => { note('살펴보고 있어요.'); const text = await call('brief'); page(null); on.briefing({ text }) })),
+      ...(care.rows.length ? [el('h2', { textContent: '오늘 알린 것' }), ...care.rows.map((n) => row(n.text, `${n.at} ${n.about}`,
+        ...(n.state === 'done' ? [] : n.acts.slice(0, 1).map((label) => btn(label, async () => { const said = await call('nudge_do', n.id, 0); if (said) note(said); await again() })))))] : []),
+      ...(care.muted.length ? [el('h2', { textContent: '알리지 않는 것' }), ...care.muted.map((m) => row(m.who || '전체', (care.about.find((k) => k.key === m.kind) || {}).label || '', btn('다시 알리기', async () => again(await call('hear_again', m.group)))))] : []),
+      el('h2', { textContent: '기억하고 있는 것' }), add,
+      ...facts.map((f) => {
+        const box = el('input', { value: f.text, maxLength: 300 }); box.setAttribute('aria-label', '기억')
+        box.onchange = safely(async () => { try { await call('change_fact', f.id, box.value); note('고쳤어요.') } catch (e) { box.value = f.text } })
+        return el('div', { className: 'row' }, box, btn('지우기', async () => { await call('forget_fact', f.id); await again() }))
+      }),
+      ...(did.length ? [el('h2', { textContent: '최근에 한 일' }), ...did.map((d) => row(d.said, `${d.at} ${d.result}`)), el('div', { className: 'btns' }, btn('모두 지우기', async () => { if (confirm('최근에 한 일을 모두 지울까요?')) { await call('forget_did'); await again() } }))] : []))
+  },
   async schedules (rows, what) {
     rows = rows || await call('schedules')
     const when = el('input', { placeholder: '매일 9시' }), task = el('input', { placeholder: '메일 정리해줘' })
@@ -432,7 +514,7 @@ const pages = {
       ...(s.said ? [el('p', { textContent: `"${s.said}"(이)라고 하면 시작해요. {쓸 말} 자리에는 그때 말한 것이 들어가요.` })] : []), form)
   },
   async settings (data) {
-    const [set, facts, claude, speed, often, words, test, phones] = await Promise.all([data || call('settings'), call('facts'), call('setup'), call('speed'), call('often'), call('misheard'), call('mic_test', 'look'), call('phones')])
+    const [set, claude, speed, often, words, test, phones] = await Promise.all([data || call('settings'), call('setup'), call('speed'), call('often'), call('misheard'), call('mic_test', 'look'), call('phones')])
     const code = el('input', { placeholder: '폰에 나온 코드', autocomplete: 'off', maxLength: 12 }), where = el('input', { placeholder: '폰 주소 (못 찾을 때만)', autocomplete: 'off' })
     code.setAttribute('aria-label', '폰에 나온 코드'); where.setAttribute('aria-label', '폰 주소')
     const pair = el('form', { className: 'form' }, code, where, el('button', { className: 'btn', textContent: '연결' }))
@@ -465,9 +547,6 @@ const pages = {
         : [el('p', { textContent: '일을 시키면 걸린 시간이 여기에 나와요.' })]),
       ...(often.length ? [el('h2', { textContent: '자주 시키는 말' }), ...often.map((o) => row(o.said, o.can ? `Claude가 ${o.times}번 했어요. 바로 하게 하면 기다리지 않아요` : `Claude가 ${o.times}번 했어요. 할 때마다 화면을 봐야 해서 Claude가 필요해요`,
         ...(o.can ? [btn('바로 하게 하기', async () => { await call('keep_often', o.said); await pages.settings(); mine(); note('다음부터 바로 할게요.') })] : [])))] : []),
-      el('h2', { textContent: '기억하고 있는 것' }),
-      ...(facts.length ? facts.map((f) => row(f.text, '', btn('지우기', async () => { await call('forget_fact', f.id); await pages.settings() })))
-        : [el('p', { textContent: '"기억해줘"라고 하면 여기에 남아요.' })]),
       el('div', { className: 'btns' }, btn('자세한 설정', () => call('more_settings')), btn('점검', () => call('check'))))
   }
 }
@@ -507,9 +586,10 @@ function crew (all) { // the helpers, what each does now, and a stop for each
 
 async function begin () {
   const s = await call('start')
-  crew(s.crew)
+  crew(s.crew); called(s.me)
   mode(s.live); $('#model').value = s.model; busy = s.busy; past(s.chats); show(null)
   events(); safely(mine)(); await setup()
+  if ($('#setup').hidden) offer(await call('care'))
 }
 if (window.pywebview && window.pywebview.api) safely(begin)()
 else window.addEventListener('pywebviewready', safely(begin), { once: true })

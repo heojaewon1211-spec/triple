@@ -75,6 +75,19 @@ class Memory:
             self._save(data)
             return new_id
 
+    def change(self, fact_id: int, text: str) -> None:
+        """The user puts right what is remembered."""
+        text = " ".join(str(text).split())[:MAX_FACT]
+        if not text or looks_secret(text):
+            raise ValueError("비밀번호나 번호 같은 것은 적어 두지 않아요." if text else "빈 것은 기억할 수 없어요.")
+        with locked(self.path):
+            data = self._load()
+            fact = next((f for f in data["facts"] if f["id"] == int(fact_id)), None)
+            if fact is None:
+                raise ValueError("이미 지운 기억이에요.")
+            fact.update(text=text, at=time.strftime("%Y-%m-%d %H:%M"))
+            self._save(data)
+
     def facts(self, query: str = "") -> list[dict]:
         q = query.strip().casefold()
         return [f for f in self._load()["facts"] if q in f["text"].casefold()]
