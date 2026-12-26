@@ -35,6 +35,19 @@ _TO_WORK_OUT = re.compile(r"오늘|내일|모레|어제|지금|현재|날짜|알
 _MORE_IN_IT = re.compile(r"\S(?:고|면|서|까지|지|거나|든지|는데|니까)\s|말고|처럼|같은|제일|가장|맨\s")
 
 
+# "이름은 영어로": in what way, not what. "있는 걸로": which one is not said.
+_MANNER = re.compile(r"^(?:한글|영어|영문|한국어|일본어|중국어|한자|숫자|대문자|소문자|존댓말|반말|이모지|실명|본명|가명|별명|비공개|익명|랜덤|무작위|새|다른|같은|똑같|기본|원래|간단하?게?|짧게|길게)$|(?:걸|것|거|대로)$")
+# What a field of this kind can hold at all: "이메일은 회사 메일로" is to be looked up first.
+_HOLDS = [(re.compile(r"이메일|메일주소|email|e-mail"), re.compile(r"\S@\S")), (re.compile(r"전화|휴대폰|핸드폰|phone|mobile|계좌|카드번호|우편번호|zip|postalcode"), re.compile(r"(?:\d[\s\-+().]*){4,}")),
+          (re.compile(r"생년월일|생일|날짜|일자|birth|^date|수량|개수|갯수|인원|나이|연령|금액|가격|quantity|^qty|^age$|amount|price"), re.compile(r"\d"))]
+
+
+def can_hold(field: str, value: str) -> bool:
+    """May this be what the field of that name is for?"""
+    field = re.sub(r"\s+", "", field.casefold())
+    return all(what.search(value) for kind, what in _HOLDS if kind.search(field))
+
+
 def button_name(said: str) -> str | None:
     """맞춤법 in "화면에서 맞춤법"; None when the words are more than a name, or a tab stands before it."""
     said = _strip(said)
@@ -99,7 +112,7 @@ def _fields(sentence: str) -> list[tuple] | None:
         elif last and len(parts) == 1:
             return None  # "메모장에 우유 적어줘": a program, not a field
         if not field or not value or _VAGUE.search(field) or _MORE_IN_IT.search(value + " ") or _VAGUE.search(value) \
-                or not quoted and _TO_WORK_OUT.search(value):
+                or not quoted and (_TO_WORK_OUT.search(value) or how in ("로", "으로") and _MANNER.search(value)) or not can_hold(field, value):
             return None
         out.append(("fill", field, value))
     return out if len({f for _, f, _ in out}) == len(out) else None

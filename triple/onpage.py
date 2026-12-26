@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-from .sentences import _LEADS, _MORE_IN_IT, _TO_WORK_OUT, _VAGUE, _batchim, before_said
+from .sentences import _LEADS, _MANNER, _MORE_IN_IT, _TO_WORK_OUT, _VAGUE, _batchim, before_said, can_hold
 
 FIELDS, TICKS, BUTTONS = {"Edit", "ComboBox"}, {"CheckBox", "RadioButton"}, {"Button", "SplitButton", "Hyperlink"}
 # Different words for the same field or choice, as people say them and as pages write them.
@@ -136,7 +136,7 @@ def _value(words: str, how: str, wording: bool = False) -> str | None:
             words += how  # "종로": no ending after ㅇ
         elif how in ("이라고", "라고"):
             words = before_said(words + how[:-2]) or ""  # 고양이라고: 고양이, or 고양?
-    if not words or _VAGUE.search(words) or _MORE_IN_IT.search(words + " ") or (_NOT_WORDING if wording and " " in words else _TO_WORK_OUT).search(words):
+    if not words or how in ("로", "으로") and _MANNER.search(words) or _VAGUE.search(words) or _MORE_IN_IT.search(words + " ") or (_NOT_WORDING if wording and " " in words else _TO_WORK_OUT).search(words):
         return None
     return words
 
@@ -155,7 +155,7 @@ def _part(chunk: str, how: str, fields: list, ticks: list, everything: list) -> 
             field = _the_one(name, fields) if name else None
             if field is not None:
                 value = _value(rest, how, bool(_group(_key(field.name)) & {"제목", "내용"}))
-                return None if value is None else ("fill", field, value)
+                return None if value is None or field.kind == "Edit" and not can_hold(_key(field.name), value) else ("fill", field, value)
     off = _OFF.search(chunk)
     said = chunk[:off.start()] if off else chunk
     box = _choice(said, ticks)
@@ -202,7 +202,10 @@ def fit(sentence: str, things: list) -> list[tuple] | None:
     end, then = _END.match(body), _THEN.match(body)
     steps = end and _parts(end["body"], end["how"] or "", fields, ticks, things)
     if steps:
-        button = _the_one("보내기", buttons) or _the_one("send", buttons) if send else None
+        # Nothing goes out empty, or to a name that is still to be looked up.
+        to = next((s[2] for s in steps if s[0] == "fill" and "받는사람" in _group(_key(s[1].name))), "")
+        ready = send and len(steps) > 1 and re.search(r"\S@\S|\d{4}", to)
+        button = _the_one("보내기", buttons) or _the_one("send", buttons) if ready else None
         return steps + ([] if not send or left else [("press", button)] if button is not None else [("rest", "보내줘")])
     steps = then and _parts(then["body"] + " ", "", fields, ticks, things)
     if not steps:

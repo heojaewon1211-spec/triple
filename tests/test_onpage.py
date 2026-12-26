@@ -52,6 +52,8 @@ def said(steps):
      [("fill", "받는 사람", "kim@example.com"), ("fill", "제목", "회의"), ("fill", "편지 본문", "내일 3시에 회의실로 와주세요")]),
     (MAIL, "kim@example.com한테 제목 회의, 내용 내일 봐요로 메일 보내줘", [("fill", "받는 사람", "kim@example.com"), ("fill", "제목", "회의"), ("fill", "편지 본문", "내일 봐요"), ("press", "보내기")]),
     (MAIL, "a@b.co에게 '내일 늦어요'라고 메일 써줘", [("fill", "받는 사람", "a@b.co"), ("fill", "편지 본문", "내일 늦어요")]),
+    (MAIL, "받는 사람 엄마, 제목 회의로 메일 보내줘", [("fill", "받는 사람", "엄마"), ("fill", "제목", "회의"), ("rest", "보내줘")]),
+    (MAIL, "a@b.co한테 '회의 3시, 회의실'이라고 메일 보내줘", [("fill", "받는 사람", "a@b.co"), ("fill", "편지 본문", "회의 3시, 회의실"), ("press", "보내기")]),
     (EN, "이름 Kim Minsu, 전화번호 010-1111-2222, 여자, 국가 Korea로 채워줘",
      [("fill", "Full name", "Kim Minsu"), ("fill", "Phone number", "010-1111-2222"), ("tick", "Female", True), ("fill", "Country", "Korea")]),
     (EN, "Email은 a@b.co로 적고 Save 눌러줘", [("fill", "Email", "a@b.co"), ("press", "Save")]),
@@ -69,6 +71,7 @@ def test_what_fits(where, text, steps):
     (JOIN, "이름 김민수, 취미 낚시로 채워줘"), (JOIN, "이름은 고양이라고 적어줘"), (JOIN, "이름 김민수 적지 마"), (JOIN, "이름 김민수로 채우면 돼?"), (JOIN, "이름 김민수, 이름 김하나로 채워줘"),
     (JOIN, "동의 체크해줘"), (JOIN, "전부 체크해줘"), (JOIN, "시 한 편 써줘"), (JOIN, "재미있는 이름 써줘"), (TWO, "이름은 김하나로 적어줘"),
     (SHOP, "무선 마우스 검색해줘"), (SHOP, "여기서 그거 검색해줘"), (page("이름"), "여기서 커피 검색해줘"), (MAIL, "제목은 알아서 적어줘"), (MAIL, "내용은 김 과장님께 드릴 사과의 말을 써줘"),
+    (JOIN, "이름 한글로 적어줘"), (JOIN, "이메일은 회사 메일로 적어줘"), (JOIN, "전화번호는 있는 걸로 적어줘"), (JOIN, "주소 서울, 이름 김민수로 적어줘"), (SHOP, "수량 두 개로 바꿔줘"),
     (page("메모"), "메모장에 우유 적어줘"), (JOIN, "직업은 회사원이고 이름은 김민수야"), (JOIN, "")])
 def test_what_does_not_fit_is_claudes(where, text):
     assert fit(text, where) is None

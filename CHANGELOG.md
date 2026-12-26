@@ -33,8 +33,8 @@ its accessibility switched on, and missed most of this.
   a letter that presses a button (Y), programs opened from a folder, access given to other apps, calls, dangerous commands in a terminal. Of 262
   such presses written down as examples 2.7.1 asked about 63; all of them are asked about now, and none of 394 harmless ones. The card says why.
 - **What a small window says is told to Claude** ("The file could not be saved"), not only its buttons.
-- **Words put into a window that is still coming up stay there.** A save window wrote its own name over them (Paint); they are looked at once more
-  right before the next press.
+- **Save windows save under the name that was put in.** They did not hear of it and answered "You can't save to 'This PC'" or used their own name
+  (Paint, and every program with the same window). Words put into a window that is still coming up are looked at once more before the next press.
 - **An address is opened as it was typed**, not with the rest the browser adds from pages visited before.
 - **Faster,** on GitHub's Windows machine: the list of programs is there in 0.04-0.15 s (4.7 s before), Edge's window in 0.3-0.4 s (4.4 s), Chrome's in
   0.4 s (0.7 s), a name that is not on a long page is known in 0.7-0.8 s (3.2-3.7 s). With Claude (four tasks on test pages, on Linux): a form of eight

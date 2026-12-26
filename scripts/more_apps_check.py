@@ -145,12 +145,6 @@ def main() -> int:
             colours = len(Image.open(file).convert("RGB").getcolors(1 << 20) or [])
         else:
             print(f"    in front: {title()!r} {front_exe()}; {' | '.join(tools.list_elements().splitlines()[:40])[:1500]}")
-            tools.press_element("OK")
-            time.sleep(0.5)
-            print("    the names there:", [(e.kind, e.name, tools.uia.value_of(e)) for e in tools._matches("File name")])
-            el = tools._pick("File name", tools._TYPABLE)[0]
-            if el is not None:
-                print("    by the keyboard:", tools._type_there(el, str(there / "그림.png"), replace=True), tools.press_element("Save"), until(lambda: next(there.glob("그림*"), None), 5))
             home = Path.home()
             print("    made elsewhere:", [str(f) for d in ("Pictures", "Documents", "Desktop", "Downloads", "OneDrive/Pictures") for f in (home / d).glob("*") if time.time() - f.stat().st_mtime < 60])
         row("the picture saved, with the shape on it", file and colours > 1, f"{file} {colours} colours, {said!r}")
