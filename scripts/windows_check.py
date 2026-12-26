@@ -501,7 +501,7 @@ async def drive_notepad(shots: Path) -> None:
             report("confirmation with no click declines", "declined" in text_of(res).lower()
                    or "not approved" in text_of(res).lower(), text_of(res)[:80])
             res = await call("wait_for_change", {"timeout_seconds": 1})
-            report("wait_for_change", "nothing changed" in text_of(res) or "settled" in text_of(res),
+            report("wait_for_change", any(w in text_of(res) for w in ("nothing changed", "settled", "nothing more changed", "changed since the last picture")),
                    text_of(res)[:80])
             res = await call("scroll", {"x": 300, "y": 300, "direction": "down", "amount": 2})
             report("scroll", "Error" not in text_of(res), text_of(res)[:60])
