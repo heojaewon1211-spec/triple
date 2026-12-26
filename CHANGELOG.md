@@ -1,5 +1,63 @@
 # Changelog
 
+## 2.7.2
+
+Chrome and Edge as people have them: started normally, with their own profile. Earlier checks used an Edge that was started for the test with
+its accessibility switched on, and missed most of this.
+
+- **Browsers and programs open by any of their names.** "Chrome", "크롬", "구글 크롬", "크롬 브라우저", "Edge", "Notepad": before, only the name in
+  the Start menu or its one Korean nickname worked, and nothing did in the first seconds after the start. Versions and makers do not matter
+  ("Photoshop" finds "Adobe Photoshop 2026"), help files beside a program are not taken for it, and when several fit, they are named.
+- **Pages open in the browser you use.** The one named ("크롬에서 유튜브 열어줘"), else the one in front, else the one chosen in Windows. They went to
+  Windows' own default before, often Edge while Chrome was open, and stayed behind other windows.
+- **Mail, chats and notes in a page get the words.** Such parts showed what Triple put there, but the page never heard of it, and a mail went out
+  empty. They are typed now, as by hand; what the user wrote there already stays, and what Triple typed itself is put right. Dates and times too,
+  in whatever order the page shows them.
+- **Cards and icons that are only a box with a click** are pressed with the pointer, after they are scrolled into view; not when something lies
+  over them. Choices far down a page open now.
+- **A page is waited for.** A browser says what is on a page only a moment after it was first asked (up to 3 s in Edge); until then Triple found
+  nothing.
+- **Grey buttons** get a moment to wake up and are told as "greyed out". The numbered list tells what is filled in and what is on or off, so that
+  fewer pictures are needed.
+- **The browser's own questions** (확인 in "정말 할까요?") take no press in their first half second; it is pressed again.
+- **피그마, 캔바, 노션, 디스코드, 슬랙, 스포티파이, 인스타그램 and others** open on the web where the program is not on the PC.
+- A step of `do_steps` can wait for a name (`wait_until`). An answer with several matches says where each one is.
+- **Forms from one sentence, without Claude.** "이름 김민수, 생년월일 2000-03-05, 여자, 직업은 회사원, 약관 동의로 채우고 저장해줘" is fitted to the names on
+  the page in front, whatever page or program it is: fields, dates, round buttons, boxes, drop-down lists and the button at the end. What does
+  not fit is Claude's, with what is already done. A mail too: "kim@example.com한테 제목 회의, 내용 내일 봐요로 메일 보내줘" opens "편지쓰기", fills it in
+  and asks before it goes. "여기서 무선 마우스를 검색해서 제일 싼 걸 알려줘" searches at once, and Claude goes on from there.
+- **However it is said.** "야 크롬 좀 켜 줄래?", "크롬 켜 주시겠어요?", "트리플아 크롬 켜", "please open chrome" are one request now, done at once; only some of
+  these endings were known before, and English went to Claude every time. Keys by their names too: "컨트롤 에스 눌러줘", "백스페이스 세 번". What is to be
+  written stays exactly as it was said.
+- **More of what is said all day goes without Claude**: "크롬 켜고 네이버 들어가줘", "무신사 들어가서 반팔 검색해줘", "크롬 꺼줘", "왼쪽 반으로 붙여줘",
+  "시크릿 창 열어줘". Of "쿠팡 들어가서 물티슈 검색해서 제일 싼 거 담아줘" the page is opened and searched at once, and Claude goes on from there. Of 78 such sentences 42 did before, 70 now.
+- **Everyday requests at once, without Claude**: "세 번째 탭으로 가줘", "탭 두 개 닫아줘", "쭉 내려줘", "바탕화면에 있는 회의록 열어줘", "방금 받은 파일 열어줘", "블루투스 설정 열어줘", "오늘 날씨 검색해줘" (the search
+  field of what is in front, else Google), "지금 몇 시야", and a laptop's brightness. Each took Claude some seconds before. Files that are programs are not opened this way.
+- **Programs by how their name sounds.** "캡컷", "라인", "원드라이브", "깃허브" find CapCut, LINE, OneDrive, GitHub Desktop: by a rule on the sounds, not a list, and only when exactly one program fits.
+- **On a Korean PC.** With the Korean keyboard in 한 mode a shortcut of one letter ("R" in Figma, "K" on YouTube) went in as ㄱ; it is the letter now, and the mode is put back. The browsers' own
+  questions have 확인 where an English one has OK: either name finds the other. "예" no longer presses 예약, nor "OK" Facebook. Checked with Chrome and Edge in Korean and a desktop kept in OneDrive.
+- **Text that arrives in part is typed again**: a mail or chat field is read once more after the typing.
+- **No waiting for what has come already.** Claude sometimes waited up to 5 s for a change its last picture showed already; such a wait ends after a second.
+- **Only what is meant goes into a field.** "제목은 안녕하세요 내용은 잘 지내시죠로 써줘" (no comma) put all of it into the title; "제목 다시 써줘" wrote "다시" there and "제목 앞에 [공지] 넣어줘"
+  "앞에 [공지]". Two fields are told apart now, and words that say how, where or what sort go to Claude; in quotes or with "라고" they are written as they are.
+- **The page's own buttons by what they do**: "장바구니에 담아줘", "저장해줘". In a browser that pressed ctrl+S before, which saves the page as a file.
+- **Drop-down lists** are filled by the name of the choice; when there is no such choice, Claude is told which there are.
+- **What cannot be taken back is asked about in more places.** Windows that only tell ("항목이 삭제됩니다." 확인), "동의하고 계속", "Leave group",
+  a letter that presses a button (Y), programs opened from a folder, access given to other apps, calls, dangerous commands in a terminal. Of 262
+  such presses written down as examples 2.7.1 asked about 63; all of them are asked about now, and none of 394 harmless ones. The card says why.
+- **What a small window says is told to Claude** ("The file could not be saved"), not only its buttons.
+- **A program is only "opened" when it is.** When another window was just closing, the one below it was taken for the program, and the next words
+  were typed there. A program that is already in front no longer keeps Triple waiting for ten seconds.
+- **Save windows save under the name that was put in.** They did not hear of it and answered "You can't save to 'This PC'" or used their own name
+  (Paint, and every program with the same window). Words put into a window that is still coming up are looked at once more before the next press.
+- **An address is opened as it was typed**, not with the rest the browser adds from pages visited before.
+- **Faster,** on GitHub's Windows machine: the list of programs is there in 0.04-0.15 s (4.7 s before), Edge's window in 0.3-0.4 s (4.4 s), Chrome's in
+  0.4 s (0.7 s), a name that is not on a long page is known in 0.7-0.8 s (3.2-3.7 s). With Claude (four tasks on test pages, on Linux): a form of eight
+  parts 0.9 s (20.5 s), a product found and put in the cart 6-7 s (15 s), a mail 0.4 s (4.2 s), a question about a table 2.3-2.9 s (2.8 s).
+- New checks on a real Windows: `scripts/korean_pc_check.py` (Korean keyboard, folders in OneDrive), `scripts/chrome_check.py` (Chrome and Edge, a page with every kind of field, Google, YouTube, Naver, Wikipedia,
+  drawing on a canvas and in tldraw and Excalidraw) and `scripts/more_apps_check.py` (Notepad, Calculator, Settings, Explorer, Paint, Task
+  Manager, PowerShell, Firefox, 7-Zip, Control Panel). They look at what the page or the file got, not at what Triple says.
+
 ## 2.7.1
 
 - **Claude has its hands and eyes in the window again.** The installed window ran with Triple's own Python packages only, the tools it gives

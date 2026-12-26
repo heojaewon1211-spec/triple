@@ -382,7 +382,13 @@ class Bridge:
         early.name = name
         if acting:
             try:
-                if (self._opener or __import__("webbrowser").open)(self.cfg.shortcuts[name]) is False:
+                if self._opener is None:
+                    from .browsers import choose, show
+
+                    took = show(self.cfg.shortcuts[name], choose(), __import__("webbrowser").open)
+                else:
+                    took = self._opener(self.cfg.shortcuts[name])
+                if took is False:
                     early.name = None  # no browser took it: the whole sentence decides
                     return
             except Exception as exc:  # noqa: BLE001 - nothing opened; Claude still gets the sentence

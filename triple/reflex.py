@@ -11,11 +11,14 @@ import re
 import time
 from typing import Callable
 
-from .direct import STOPPED
+from . import everyday
+from .direct import STOPPED, exe_of
 from .hands import _TO_SAVE
-from .sentences import button_name
-from .instant import (ON_THE_PHONE, _squash, find_shortcut, folder_in, forbids, match_instant, music_in, search_in, volume_in,
-                      window_in)
+from .plain import KEY, for_the_page, named_key, plain, without_call
+from .safety import BROWSERS
+from .sentences import before_said, button_name
+from .instant import (ON_THE_PHONE, _squash, close_in, find_shortcut, folder_in, forbids, in_browser, match_instant, music_in, out_there, search_in,
+                      there_first, volume_in, window_in)
 
 _FAILED = ("Blocked", "The user declined", "The user did not", "Error", "No ", "More than one", "Guide mode", "Background mode", "Accessibility",
            "That is a password")
@@ -25,6 +28,10 @@ _LEARNED = "배운 작업: "
 _ANSWERS = {"예", "네", "아니요", "아니오", "확인", "취소", "저장", "저장하기", "yes", "no", "ok", "cancel", "save"}
 
 
+class _Left(str):
+    """The part of a sentence that is Claude's, after what was done here."""
+
+
 class Handoff(str):
     """Not finished here: what Claude should be told instead of the sentence itself."""
 
@@ -32,10 +39,17 @@ class Handoff(str):
     learned: tuple[str, int] | None = None  # the learned task and its step whose button was not found
 
 
+_SEARCH_FIRST = re.compile(r"^(?P<first>\S.{0,80}?\S\s*검색)\s*(?:하고(?:\s?나서)?|해서|한\s?(?:다음|뒤|후)에?)[,\s]+(?P<rest>\S.*)$", re.S)
+_PLAYED = re.compile(r"^(?P<where>유튜브|네이버)\s*에서\s+(?P<what>\S.{0,60}?)(?:을|를)?\s*(?:틀어|재생해|들려)\s?(?:줘요?|주세요|봐)$")
+_A_SEARCH = re.compile(r"^(?P<what>\S.{0,59}?)(?:을|를)?\s*(?:좀\s*)?검색\s?해\s?(?:줘요|줘|주세요|봐)?$")
+_ASKS = re.compile(r"(?:줘요?|주세요|줄래|봐|봐줘)$")
+# "크롬 켜고 끄는 방법 알려줘" asks how; "크롬 열고 싶어" is no order.
+_NOT_TO_DO = re.compile(r"^(?:싶|있|보니|나니|나면|보면)|(?:방법|법|이유|차이|뜻|단축키)(?:을|를|이|은|는|도)?\s*(?:좀\s*)?(?:알려|설명|가르쳐|말해|찾아)|어떻게|왜\s|하는\s?거\s*(?:알려|가르쳐)")
+_SEARCH_THERE = re.compile(r"^(?P<where>\S.{0,19}?)\s*(?:을|를|에|으로|로)?\s*(?:들어가서|들어가고|가서|열고|열어서|켜고|켜서|접속해서|실행하고|실행해서|에서)\s+(?P<what>\S.{0,59}?)(?:을|를)?\s*검색\s?해?\s?(?:줘요|줘|주세요|봐)?$")
 # One piece of a sentence that goes on ("메모장 열고", "저장 누르고"), then the last one ("... 눌러줘").
-_JOIN = re.compile(r"(열고|열어서|켜고|켜서|실행하고|실행해서|누르고|눌러서|클릭하고|클릭해서|쓰고|입력하고|적고|복사하고|내리고|올리고)"
+_JOIN = re.compile(r"(들어가서|들어가고|띄우고|띄워서|열고|열어서|켜고|켜서|실행하고|실행해서|누르고|눌러서|클릭하고|클릭해서|쓰고|입력하고|적고|복사하고|내리고|올리고)"
                    r"(?:\s*나서)?[\s,.]+")
-_ENDS = {"열고": "열어줘", "열어서": "열어줘", "켜고": "켜줘", "켜서": "켜줘", "실행하고": "실행해줘", "실행해서": "실행해줘",
+_ENDS = {"들어가서": "열어줘", "들어가고": "열어줘", "띄우고": "열어줘", "띄워서": "열어줘", "열고": "열어줘", "열어서": "열어줘", "켜고": "켜줘", "켜서": "켜줘", "실행하고": "실행해줘", "실행해서": "실행해줘",
          "누르고": "눌러줘", "눌러서": "눌러줘", "클릭하고": "눌러줘", "클릭해서": "눌러줘", "쓰고": "써줘", "입력하고": "써줘",
          "적고": "써줘", "복사하고": "복사해줘", "내리고": "내려줘", "올리고": "올려줘"}
 _PRESS = re.compile(r"^(.{1,40}?)\s*(?:버튼|메뉴|링크|탭)?\s*(?:을|를|좀)?\s*(?:눌러|클릭해)\s*(?:줘요|줘|주세요|요)?$")
@@ -57,12 +71,7 @@ def _said_text(raw: str) -> str | None:
     if not text or _TO_SOMEONE.search(text) or _POINTING.search(text + " ") \
             or re.search(r"\S고\s", text):  # "... 닫고 ...": another command may be in there
         return None
-    if text.endswith("이"):
-        return None
-    last = text[-1]
-    if "가" <= last <= "힣" and (ord(last) - ord("가")) % 28:  # 받침 + 라고 is not how it is said: misheard
-        return None
-    return text
+    return before_said(text)
 
 
 class Reflex:
@@ -117,17 +126,40 @@ class Reflex:
         skill = self._skill_named(piece)  # the user's own names first
         if skill is not None:
             return _LEARNED + skill, lambda: d.run_skill(skill)
+        key = piece if piece.startswith(KEY) else named_key(piece)
+        if key:  # "컨트롤 에스 눌러줘": no button of that name
+            keys, times = key.removeprefix(KEY).rsplit(" ", 1)
+            return f"{keys} 누름", lambda: self._key(keys, int(times))
         site = find_shortcut(piece, d.cfg.shortcuts)
         if site is not None:
             return f"{site} 열기", lambda: d.open_shortcut(site)
+        browser, inside = in_browser(piece)  # "크롬에서 유튜브 열어줘"
+        there = find_shortcut(inside, d.cfg.shortcuts) if browser else None
+        if there is not None:
+            return f"{browser}에서 {there} 열기", lambda: d.open_shortcut(there, browser)
         hit = match_instant(piece)
         if hit is not None:
             action, params, label = hit
             if action == "scroll":
                 return label, lambda: self._scroll(params["direction"])
-            return label, lambda: d.press_key(params["keys"], params.get("repeat", 1))
-        app = d.apps.asked(piece)
+            if params.get("only") == "browser" and exe_of(d._front_app()) not in BROWSERS:
+                return None  # ctrl+d deletes in Explorer
+            if params["keys"] == "ctrl+s" and exe_of(getattr(d, "_front_app", str)()) in BROWSERS:
+                there = self._on_page("저장해줘")  # the page's own button; the key would save the page as a file
+                if there:
+                    return there[0]
+            return label, lambda: self._key(params["keys"], params.get("repeat", 1))
+        now = self._everyday(piece)
+        if now is not None:
+            return now
+        close = close_in(piece)
+        if close is not None:
+            return f"{close or '창'} 닫기", lambda: d.close_program(close)
+        app = d.apps.asked(re.sub(r"\s*(?:에|으로|로)?\s*(?:들어가|접속해|이동해|띄워|틀어)\s?(?:줘요|줘|주세요|봐)?$", " 열어줘", piece))
         if app is not None:
+            there = self._on_page(f"{app[0]} 눌러줘") if app[1].startswith("ms-settings:") and "윈도우" not in piece else None  # "알림 설정" of the page in front
+            if there:
+                return there[0]
             return f"{app[0]} 열기", lambda: d.open_app(app[0])
         found = search_in(piece)
         if found is not None:
@@ -154,6 +186,38 @@ class Reflex:
             return (f"{name} 누름", lambda: self._press(name)) if name else None
         return None
 
+    def _everyday(self, piece: str) -> tuple[str, Callable[[], str]] | None:
+        d, said = self.direct, " ".join(piece.split()).strip(".!?~ ")
+        in_tabs = exe_of(getattr(d, "_front_app", str)()) in BROWSERS
+        key, shut, far, page = everyday.tab(said), everyday.tabs_closed(said), everyday.how_far(said), everyday.page_key(said)
+        if in_tabs and key:
+            return "맨 뒤 탭" if key == "ctrl+9" else f"{key[-1]}번째 탭", lambda: self._key(key, 1)
+        if in_tabs and shut:
+            return f"탭 {shut}개 닫기", lambda: self._key("ctrl+w", shut)
+        if far:
+            return "스크롤 " + ("올림" if far[0] == "up" else "내림"), lambda: self._scroll(*far)
+        if page:
+            return "한 화면 " + ("아래로" if page == "Page_Down" else "위로"), lambda: self._key(page, 1)
+        told = everyday.clock(said)
+        if told:
+            return told, lambda: "OK"
+        light = everyday.bright(said)
+        if light is not None:
+            return "화면 밝기", lambda: d.set_brightness(light)
+        wanted = everyday.file_named(said)
+        if wanted is not None:
+            return f"{wanted[1] or '방금 받은 파일'} 열기", lambda: d.open_file(wanted[1], wanted[0])
+        return None
+
+    def _key(self, keys: str, repeat: int) -> str:
+        if keys != "ctrl+w":
+            return self.direct.press_key(keys, repeat)
+        self.direct._said_themselves = ("key", keys)
+        try:
+            return self.direct.press_key(keys, repeat)
+        finally:
+            self.direct._said_themselves = ()
+
     def is_an_answer(self, name: str) -> bool:
         """Would pressing it answer a window that asks whether to save?"""
         return bool(_TO_SAVE.search(name)) or (_squash(name) in _ANSWERS and self.direct.asks_to_save())
@@ -164,9 +228,9 @@ class Reflex:
             return "No press here: the window asks whether to save; ask the user which"
         return self.direct.press_element(name, wait_s=self._wait)
 
-    def _scroll(self, direction: str) -> str:
+    def _scroll(self, direction: str, much: int = 5) -> str:
         front = getattr(self.direct, "scroll_front", None)
-        return front(direction, 5, self.center) if front else self.direct.scroll(*self.center, direction, 5)
+        return front(direction, much, self.center) if front else self.direct.scroll(*self.center, direction, much)
 
     def _stops(self) -> int:
         try:
@@ -180,7 +244,107 @@ class Reflex:
         """Every piece of the sentence, or None when any of it is not a simple command."""
         if ON_THE_PHONE.search(text):
             return self._on_the_phone(text)
-        return self._simple(text) or self._understood(text)
+        whole = text.strip().strip(".!?~ ")
+        bare = text if self._skill_named(whole) or self._kept(whole) else without_call(text)
+        steps, said = self._simple(bare), plain(text)  # "야 크롬 좀 켜 줄래?", "please open chrome"
+        if steps is None and said != text:
+            steps = self._simple(said)
+        if steps is None:
+            steps = self._on_page(text) or self._understood(text) or self._beginning(bare)
+        if steps is None and said != text:
+            steps = for_the_page(said) and (self._on_page(said) or self._understood(said)) or self._beginning(said)
+        return steps or self._a_search(said)
+
+    def _a_search(self, said: str) -> list[tuple[str, Callable[[], str]]] | None:
+        """"오늘 날씨 검색해줘": in the search field of what is in front, else on the web."""
+        from .memory import looks_secret
+
+        hit = _A_SEARCH.match(" ".join(said.split()).strip(".!?~ "))
+        words = hit["what"].strip().strip("\"'“”‘’") if hit else ""
+        if not words or forbids(said) or not out_there(words) or _POINTING.search(words + " ") or _TO_SOMEONE.search(words + " ") or re.search(r"\S(?:고|서|면)\s", words) \
+                or looks_secret(words) or re.search(r"\d{3,4}-\d{4}|@|^(?:오늘|내일|모레|이번\s?주|다음\s?주)\s.*(?:일정|약속|할\s?일|회의)$", words):  # their own
+            return None
+        return [(f"“{words[:20]}” 검색", lambda: self.direct.search_somewhere(words))]
+
+    def _beginning(self, text: str) -> list[tuple[str, Callable[[], str]]] | None:
+        """"유튜브에서 아이유 검색해서 제일 긴 거 틀어줘": what only opens or searches is done at once, the rest is Claude's, with the
+        screen as it is then."""
+        sentence = text.strip().strip(".!~ ")
+        if "?" in sentence or forbids(sentence) or not _ASKS.search(sentence):
+            return None
+        sentence, first, rest = there_first(sentence), None, ""
+        found, played = _SEARCH_FIRST.match(sentence), _PLAYED.match(sentence)
+        if played and not found and not _JOIN.search(played["what"]) and out_there(played["what"]):  # the results are there, which of them is Claude's
+            first, rest = self._simple(f"{played['where']}에서 {played['what']} 검색해줘"), played["what"] + " 틀어줘"
+        elif found:
+            first, rest = self._simple(found["first"] + "해줘"), found["rest"]
+        else:
+            m = _JOIN.search(sentence)
+            if m and _ENDS[m.group(1)] in ("열어줘", "켜줘", "실행해줘"):
+                one = self._one(sentence[: m.start()].strip() + " " + _ENDS[m.group(1)])
+                first, rest = [one] if one else None, sentence[m.end():]
+        if not first or not rest.strip() or _NOT_TO_DO.search(rest):
+            return None
+
+        def handed() -> str:
+            getattr(self.direct, "_page_awaited", lambda: None)()
+            return _Left(rest.strip())
+
+        return [*first, (rest.strip(), handed)]
+
+    _fitted: tuple = ("", 0.0, None)
+
+    def _on_page(self, text: str) -> list[tuple[str, Callable[[], str]]] | None:
+        """Fields, choices and buttons that are in the window in front, by their names there."""
+        fits, now = getattr(self.direct, "fits_here", None), time.monotonic()
+        if fits is None:
+            return None
+        if self._fitted[0] != text or now - self._fitted[1] > 1.0:  # asked twice: can it be done here, and then do it
+            try:
+                self._fitted = text, now, fits(text)
+            except Exception:  # noqa: BLE001 - the window is changing
+                self._fitted = text, now, None
+        steps, d = self._fitted[2], self.direct
+        if not steps:
+            return None
+        acts, does, names = [], [], []
+        for kind, *what in steps:
+            if kind == "fill":
+                does.append({"action": "type_into", "field": what[0].name, "text": what[1]})
+                names.append(f"{what[0].name} “{what[1][:20]}”")
+            elif kind == "tick":
+                names.append(f"{what[0].name} {'선택' if what[1] else '해제'}")
+                if (what[0].state == "on") != what[1]:
+                    does.append({"action": "press_element", "text": what[0].name})
+        if names:
+            acts.append((", ".join(names), lambda: d.do_steps(does) if does else "OK"))
+        for kind, *what in steps:
+            if kind == "press":
+                acts.append((f"{what[0].name} 누름", lambda b=what[0]: self._press(b.name)))
+            elif kind == "search":
+                acts.append((f"“{what[1][:20]}” 검색", lambda w=what: d.search_here(*w)))
+            elif kind == "rest":
+                acts.append((what[0], lambda w=what[0]: _Left(w)))
+            elif kind == "open":
+                acts += [(f"{what[0].name} 누름", lambda b=what[0]: self._press(b.name)), ("나온 칸 채움", lambda: self._opened(text))]
+        return acts
+
+    def _opened(self, text: str) -> str:
+        """The fields that come up after "편지쓰기", as soon as they are there."""
+        end, stops = time.monotonic() + 3.0, self._stops()
+        while self._stops() == stops:
+            self._fitted = "", 0.0, None
+            acts = self._on_page(text)
+            if acts and not (self._fitted[2] and self._fitted[2][0][0] == "open"):
+                for _, act in acts:
+                    result = act()
+                    if isinstance(result, _Left) or result == STOPPED or result.startswith(_FAILED) or "\nsteps " in result:
+                        break
+                return result
+            if time.monotonic() > end:
+                return _Left(text)
+            time.sleep(0.05)
+        return STOPPED
 
     def _on_the_phone(self, text: str) -> list[tuple[str, Callable[[], str]]] | None:
         if self.there is None:
@@ -238,6 +402,17 @@ class Reflex:
         sentence = text.strip().strip(".!?~ ")
         if forbids(sentence):
             return None
+        sentence = there_first(sentence)
+        from .memory import looks_secret
+
+        apart = _SEARCH_THERE.match(sentence)
+        if apart and search_in(sentence) is None:  # "무신사 들어가서 반팔 검색해줘": any site, any program that has a search field
+            words = apart["what"].strip().strip("\"'“”‘’")
+            first = self._one(apart["where"].strip() + " 열어줘")
+            if first is not None and words and not _POINTING.search(words + " ") and not re.search(r"\S(?:고|서|면)\s", words) \
+                    and not looks_secret(words):
+                return [first, (f"“{words[:20]}” 검색", lambda: self.direct.search_on_page(words))]
+            return None
         if not _JOIN.search(sentence) or _WHOLE_QUOTE.match(sentence) or self._skill_named(sentence) \
                 or self._kept(sentence):
             whole = self._one(sentence)
@@ -277,6 +452,11 @@ class Reflex:
             stopped = "\nstopped at step" in result  # a learned task that could not go on
             if stopped and (STOPPED in result or "The user declined" in result or "The user did not" in result):  # the user ended it: so it ends
                 return " → ".join([*labels, f"{label}: 멈췄어요"])
+            if isinstance(result, _Left):
+                note = f"\n(Triple already did: {', '.join(labels)}. Left for you: {str(result)!r}. The screen is as it is after that.)"
+                left = Handoff(text + note)
+                left.note = note
+                return left
             half = result.startswith("Error: the user is typing") or "took only part" in result
             slow = result.startswith("started") and i + 1 < len(steps)  # its window is not in front: nothing goes in yet
             if result.startswith(_FAILED) or stopped or slow:

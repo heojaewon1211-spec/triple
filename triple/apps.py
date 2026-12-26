@@ -17,39 +17,166 @@ import time
 from pathlib import Path
 
 from .config import default_config_path
+from .sounds import alike
 
-DAY = 24 * 3600
+KEPT_S = 3600.0  # the list of programs is made anew after that
 # What people say -> what the Start list may call it, then a command that always works on Windows.
 ALIASES: dict[str, tuple[tuple[str, ...], str]] = {
     "메모장": (("notepad",), "notepad.exe"), "계산기": (("calculator",), "calc.exe"),
     "그림판": (("paint",), "mspaint.exe"), "탐색기": (("file explorer",), "explorer.exe"),
     "파일탐색기": (("file explorer",), "explorer.exe"), "내컴퓨터": ((), "explorer.exe"),
-    "윈도우설정": (("settings",), "ms-settings:"), "작업관리자": (("task manager",), "taskmgr.exe"),
-    "크롬": (("google chrome", "chrome"), ""), "엣지": (("microsoft edge", "edge"), ""),
-    "웨일": (("naver whale", "whale", "네이버 웨일"), ""), "파이어폭스": (("firefox",), ""),
-    "엑셀": (("excel", "microsoft excel"), ""), "워드": (("word", "microsoft word"), ""),
-    "파워포인트": (("powerpoint", "microsoft powerpoint"), ""), "피피티": (("powerpoint",), ""),
-    "아웃룩": (("outlook", "outlook (classic)"), ""), "한글": (("한글", "한컴오피스 한글", "hwp"), ""),
+    "윈도우설정": (("settings",), "ms-settings:"), "설정": (("settings",), "ms-settings:"), "작업관리자": (("task manager",), "taskmgr.exe"),
+    "크롬": (("google chrome", "chrome", "구글 크롬"), "chrome.exe"),
+    "엣지": (("microsoft edge", "edge", "마이크로소프트 엣지"), "msedge.exe"),
+    "웨일": (("naver whale", "whale", "네이버 웨일"), "whale.exe"), "파이어폭스": (("firefox",), "firefox.exe"),
+    "엑셀": (("excel", "microsoft excel"), "excel.exe"), "워드": (("word", "microsoft word"), "winword.exe"),
+    "파워포인트": (("powerpoint", "microsoft powerpoint"), "powerpnt.exe"), "피피티": (("powerpoint", "ppt"), "powerpnt.exe"),
+    "아웃룩": (("outlook", "outlook (classic)"), "outlook.exe"), "한글": (("한글", "한컴오피스 한글", "hwp"), "hwp.exe"),
     "카톡": (("카카오톡", "kakaotalk"), ""), "카카오톡": (("kakaotalk",), ""),
     "디스코드": (("discord",), ""), "슬랙": (("slack",), ""), "노션": (("notion",), ""),
     "줌": (("zoom", "zoom workplace"), ""), "스팀": (("steam",), ""), "스포티파이": (("spotify",), ""),
-    "브이에스코드": (("visual studio code",), ""), "비주얼스튜디오코드": (("visual studio code",), ""),
-    "클로드": (("claude",), ""), "캡처도구": (("snipping tool",), ""), "포토샵": (("adobe photoshop",), ""),
+    "브이에스코드": (("visual studio code", "vs code"), ""), "비주얼스튜디오코드": (("visual studio code",), ""),
+    "클로드": (("claude",), ""), "캡처도구": (("snipping tool", "캡쳐도구"), ""), "포토샵": (("adobe photoshop", "photoshop"), ""),
+    "피그마": (("figma",), ""), "캔바": (("canva",), ""), "일러스트레이터": (("adobe illustrator", "illustrator"), ""),
+    "일러스트": (("adobe illustrator", "illustrator"), ""), "프리미어": (("adobe premiere pro", "premiere pro"), ""),
+    "애프터이펙트": (("adobe after effects", "after effects"), ""), "인텔리제이": (("intellij idea", "intellij idea community edition"), ""),
+    "파이참": (("pycharm", "pycharm community edition"), ""), "안드로이드스튜디오": (("android studio",), ""), "커서": (("cursor",), ""),
+    "팀즈": (("microsoft teams", "teams"), ""), "원노트": (("onenote",), ""), "텔레그램": (("telegram", "telegram desktop"), ""),
+    "사진": (("photos",), ""), "카메라": (("camera",), ""), "시계": (("clock", "alarms & clock", "알람 및 시계"), ""), "날씨": (("weather",), ""),
+    "스토어": (("microsoft store", "마이크로소프트 스토어", "앱스토어", "store"), "ms-windows-store:"), "스티커메모": (("sticky notes", "포스트잇"), ""),
+    "녹음기": (("sound recorder", "voice recorder", "음성 녹음기"), ""), "휴대폰과연결": (("phone link", "your phone", "폰 연결", "사용자 휴대폰"), ""),
+    "미디어플레이어": (("media player", "windows media player"), ""), "롤": (("league of legends", "리그 오브 레전드"), ""), "배그": (("pubg: battlegrounds", "pubg", "배틀그라운드"), ""),
+    "한컴": (("한컴오피스 한글", "한글", "한컴오피스", "hwp"), "hwp.exe"),
+    "제어판": (("control panel",), "control.exe"), "명령프롬프트": (("command prompt", "cmd"), "cmd.exe"),
+    "파워셸": (("windows powershell", "powershell", "파워쉘"), "powershell.exe"), "터미널": (("terminal", "windows terminal"), "wt.exe"),
 }
+_KIND = re.compile(r"(?:브라우저|browser|프로그램|어플|앱)$")
 _OPEN = re.compile(r"(?:을|를|좀)?(?:열어줘요|열어줘|열어요|열어|켜줘요|켜줘|켜요|켜|실행해줘요|실행해줘|실행해|실행|틀어줘)$")
 _LOCK = threading.Lock()
 
 
 def squash(text: str) -> str:
-    return re.sub(r"[\s.,!?~。…]+", "", text).casefold()
+    return re.sub("[\\s.,!?~。…\u200b-\u200f\u2060\ufeff]+", "", text).casefold()  # Edge calls itself "Microsoft\u200b Edge"
+
+
+def registered(exe: str) -> str:
+    """Where a program is that told Windows its short name ("chrome.exe"), "" when it is not installed."""
+    if sys.platform != "win32":
+        return ""
+    import winreg
+
+    for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            path = winreg.QueryValue(root, "Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\" + exe).strip('" ')
+        except OSError:
+            continue
+        if os.path.isfile(path):
+            return path
+    return ""
+
+
+# These are on every Windows; the other commands count only where the program is installed.
+_ALWAYS = {"notepad.exe", "calc.exe", "mspaint.exe", "explorer.exe", "taskmgr.exe", "ms-settings:", "ms-windows-store:", "control.exe", "cmd.exe",
+           "powershell.exe"}
+# Programs that are as good on the web: that page, where the program itself is not on this PC.
+SITES = {
+    "https://www.figma.com/files": ("피그마", "figma"), "https://www.canva.com": ("캔바", "canva"), "https://www.notion.so": ("노션", "notion"),
+    "https://discord.com/app": ("디스코드", "discord"), "https://app.slack.com": ("슬랙", "slack"), "https://open.spotify.com": ("스포티파이", "spotify"),
+    "https://miro.com/app": ("미로", "miro"), "https://claude.ai": ("클로드", "claude"), "https://www.instagram.com": ("인스타그램", "인스타", "instagram"),
+    "https://www.netflix.com": ("넷플릭스", "netflix"), "https://chatgpt.com": ("챗지피티", "챗gpt", "chatgpt"),
+    "https://map.naver.com": ("네이버지도", "네이버맵"), "https://news.naver.com": ("네이버뉴스",), "https://shopping.naver.com": ("네이버쇼핑",),
+    "https://mail.naver.com": ("네이버메일",), "https://cafe.naver.com": ("네이버카페",), "https://blog.naver.com": ("네이버블로그",), "https://comic.naver.com": ("네이버웹툰",),
+    "https://papago.naver.com": ("파파고", "papago"), "https://map.kakao.com": ("카카오맵",), "https://www.daum.net": ("다음사이트", "daum"), "https://www.tistory.com": ("티스토리", "tistory"),
+    "https://www.facebook.com": ("페이스북", "페북", "facebook"), "https://x.com": ("트위터", "엑스사이트", "twitter"), "https://www.threads.net": ("스레드", "threads"),
+    "https://www.tiktok.com": ("틱톡", "tiktok"), "https://www.reddit.com": ("레딧", "reddit"), "https://www.linkedin.com": ("링크드인", "linkedin"),
+    "https://www.coupang.com": ("쿠팡", "coupang"), "https://www.11st.co.kr": ("11번가",), "https://www.gmarket.co.kr": ("지마켓", "gmarket"), "https://www.auction.co.kr": ("옥션",),
+    "https://www.musinsa.com": ("무신사", "musinsa"), "https://www.daangn.com": ("당근", "당근마켓"), "https://www.amazon.com": ("아마존", "amazon"), "https://www.aliexpress.com": ("알리익스프레스", "알리"),
+    "https://docs.google.com/document": ("구글문서", "구글독스", "googledocs"), "https://docs.google.com/spreadsheets": ("구글시트", "구글스프레드시트", "googlesheets"),
+    "https://docs.google.com/presentation": ("구글슬라이드", "googleslides"), "https://photos.google.com": ("구글포토", "googlephotos"), "https://maps.google.com": ("구글지도", "구글맵", "googlemaps"),
+    "https://meet.google.com": ("구글미트", "googlemeet"), "https://gemini.google.com": ("제미나이", "gemini"), "https://www.perplexity.ai": ("퍼플렉시티", "perplexity"),
+    "https://ko.wikipedia.org": ("위키백과", "위키피디아", "wikipedia"), "https://namu.wiki": ("나무위키",), "https://stackoverflow.com": ("스택오버플로", "stackoverflow"),
+    "https://www.tving.com": ("티빙", "tving"), "https://www.wavve.com": ("웨이브", "wavve"), "https://www.disneyplus.com": ("디즈니플러스", "디즈니", "disneyplus"), "https://www.twitch.tv": ("트위치", "twitch"),
+    "https://chzzk.naver.com": ("치지직", "chzzk"), "https://music.youtube.com": ("유튜브뮤직", "youtubemusic"), "https://trello.com": ("트렐로", "trello"), "https://calendar.google.com": ("구글캘린더",),
+}
 
 
 def apps_path() -> Path:
     return default_config_path().with_name("apps.json")
 
 
+# The pages of Windows' own settings, by what people call them ("블루투스 설정").
+_PAGES = {name: page for page, called in {
+    "bluetooth": "블루투스 bluetooth", "display": "디스플레이 화면 모니터 해상도 display", "sound": "소리 사운드 볼륨 스피커 마이크 sound", "network-wifi": "와이파이 무선랜 wifi",
+    "network-status": "네트워크 인터넷 network", "windowsupdate": "업데이트 update", "powersleep": "전원 절전 power", "batterysaver": "배터리 battery", "personalization": "개인설정 테마 personalization",
+    "personalization-background": "배경 배경화면 바탕화면", "notifications": "알림 notifications", "printers": "프린터 printer", "mousetouchpad": "마우스 mouse", "devices-touchpad": "터치패드 touchpad",
+    "typing": "키보드 입력 keyboard", "storagesense": "저장소 저장공간 용량 storage", "defaultapps": "기본앱 기본프로그램", "appsfeatures": "설치된앱 앱및기능", "startupapps": "시작프로그램 시작앱",
+    "dateandtime": "날짜및시간 날짜와시간", "regionlanguage": "언어 language", "privacy-microphone": "마이크권한", "privacy-webcam": "카메라권한", "nightlight": "야간모드 블루라이트",
+    "easeofaccess": "접근성", "about": "컴퓨터정보 시스템정보 pc정보", "taskbar": "작업표시줄", "lockscreen": "잠금화면", "multitasking": "멀티태스킹", "clipboard": "클립보드", "network-vpn": "vpn", "signinoptions": "로그인옵션"}.items() for name in called.split()}
+_PAGES_ALONE = {"윈도우업데이트"}
+_MAKERS = ("adobe", "microsoft", "jetbrains", "google", "autodesk")
+_VERSION = re.compile(r"[\d.]*(\(?(x64|x86|64-?bit|32-?bit|64비트)\)?)?")
+_ABOUT = re.compile(r"\bhelp$|도움말$|manuals?\b|설명서|documentation|release notes|website|웹 ?사이트", re.I)  # beside the program
+_NO_PROGRAM = re.compile(r"uninstall|제거|read ?me|https?://", re.I)
+
+
+def _from_the_shell() -> dict[str, str]:
+    """What Start shows, asked of Windows' own shell: 0.05 s, where PowerShell takes 2 to 5."""
+    import comtypes
+    import comtypes.client
+
+    comtypes.CoInitialize()
+    try:
+        items = comtypes.client.CreateObject("Shell.Application", dynamic=True).NameSpace("shell:AppsFolder").Items()
+        found = {}
+        for i in range(items.Count):
+            item = items.Item(i)
+            name, app_id = str(item.Name or "").strip(), str(item.Path or "").strip()
+            if name and app_id and not _NO_PROGRAM.search(f"{name}\t{app_id}"):
+                found[name] = app_id
+        return found
+    finally:
+        items = item = None
+        comtypes.CoUninitialize()
+
+
+def files_called(name: str) -> list[str]:
+    """The files of that name in the folder that Explorer shows in front: it may leave the ".exe" out."""
+    try:
+        import ctypes
+
+        import comtypes
+        import comtypes.client
+
+        comtypes.CoInitialize()
+        try:
+            front = ctypes.windll.user32.GetForegroundWindow()
+            windows = comtypes.client.CreateObject("Shell.Application", dynamic=True).Windows()
+            folders = [str(w.Document.Folder.Self.Path) for w in (windows.Item(i) for i in range(windows.Count)) if w is not None and w.HWND == front]
+        finally:
+            windows = None
+            comtypes.CoUninitialize()
+    except Exception:  # noqa: BLE001 - not a folder, or not Windows
+        folders = []
+    home = os.path.expanduser("~")
+    folders = folders or [os.path.join(home, "Desktop"), os.path.join(home, "OneDrive", "Desktop"), os.path.join(home, "OneDrive", "바탕 화면")]
+    found = []
+    for folder in folders:
+        try:
+            with os.scandir(folder) as there:
+                found += [e.name for e in there if name in (e.name, os.path.splitext(e.name)[0])]
+        except OSError:
+            pass
+    return found
+
+
 def _start_apps() -> dict[str, str]:
     """{"메모장": "Microsoft.WindowsNotepad_...!App"}: what Start shows, from Windows itself."""
+    try:
+        found = _from_the_shell()
+        if len(found) > 3:
+            return found
+    except Exception as exc:  # noqa: BLE001 - the slow way then
+        print(f"[triple] programs, the quick way: {type(exc).__name__}: {exc}", file=sys.stderr)
     script = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
               "Get-StartApps | ForEach-Object { $_.Name + \"`t\" + $_.AppID }")
     r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True,
@@ -57,7 +184,7 @@ def _start_apps() -> dict[str, str]:
     found = {}
     for line in r.stdout.decode("utf-8", "replace").splitlines():
         name, _, app_id = line.partition("\t")
-        if name.strip() and app_id.strip() and not re.search(r"uninstall|제거|read ?me|https?://", line, re.I):
+        if name.strip() and app_id.strip() and not _NO_PROGRAM.search(line):
             found[name.strip()] = app_id.strip()
     return found
 
@@ -79,6 +206,8 @@ class Apps:
         self.path = Path(path) if path else apps_path()
         self._scan = scan
         self._names: dict[str, tuple[str, str]] | None = None  # squashed -> (name, app id)
+        self._thread: threading.Thread | None = None
+        self._looked = -1e9  # when look_again did
 
     def _use(self, found: dict[str, str]) -> None:
         self._names = {squash(k): (k, v) for k, v in found.items() if squash(k)}
@@ -92,8 +221,9 @@ class Apps:
             pass
         found = data.get("apps") if isinstance(data, dict) else None
         self._use(found if isinstance(found, dict) else {})
-        if sys.platform == "win32" and not (found and 0 <= time.time() - float(data.get("at", 0)) < DAY):
-            threading.Thread(target=self.refresh, name="triple-apps", daemon=True).start()
+        if sys.platform == "win32" and not (found and 0 <= time.time() - float(data.get("at", 0)) < KEPT_S):
+            self._thread = threading.Thread(target=self.refresh, name="triple-apps", daemon=True)
+            self._thread.start()
 
     def refresh(self) -> None:
         with _LOCK:
@@ -117,37 +247,122 @@ class Apps:
         if not want:
             return None
         names = self._names or {}
+        if want in ("인터넷", "브라우저", "웹브라우저", "인터넷브라우저", "internet", "browser", "webbrowser"):
+            from .browsers import choose, usual
+
+            path = choose() or registered({"ChromeHTML": "chrome.exe", "FirefoxURL": "firefox.exe", "WhaleHTML": "whale.exe"}.get(usual().split("-")[0], "msedge.exe"))
+            return (name.strip(), path) if path else None
+        page = _PAGES.get(re.sub(r"(?:설정(?:화면|창)?|settings?)$", "", want.removeprefix("윈도우"))) if want.endswith(("설정", "설정화면", "설정창", "settings")) or want in _PAGES_ALONE else None
+        if page and want not in ("설정", "윈도우설정", "settings"):
+            return name.strip(), "ms-settings:" + page
         if want in names:
             shown, app_id = names[want]
             return shown, f"shell:AppsFolder\\{app_id}"
-        if want in ALIASES:
-            others, command = ALIASES[want]
-            for other in others:
-                if squash(other) in names:
-                    return name.strip(), f"shell:AppsFolder\\{names[squash(other)][1]}"
-            return (name.strip(), command) if command else None
-        if len(want) >= 3:
-            starts = {v for k, v in names.items() if k.startswith(want)}
-            if len(starts) == 1:
-                shown, app_id = starts.pop()
-                return shown, f"shell:AppsFolder\\{app_id}"
-        return None
+        # "크롬", "Chrome", "구글 크롬", "크롬 브라우저": one program, whatever Start calls it
+        for said in dict.fromkeys((want, _KIND.sub("", want))):
+            if said in names:
+                return names[said][0], f"shell:AppsFolder\\{names[said][1]}"
+            for key, (others, command) in ALIASES.items():
+                if said != key and said not in map(squash, others):
+                    continue
+                for other in (key, *others):
+                    if squash(other) in names:
+                        return name.strip(), f"shell:AppsFolder\\{names[squash(other)][1]}"
+                for other in (key, *others):
+                    same = self._versions(squash(other))
+                    if len(same) == 1:
+                        return name.strip(), f"shell:AppsFolder\\{same[0][1]}"
+                if command and (command in _ALWAYS or registered(command)):
+                    return name.strip(), command
+        likes = self._like(want)
+        if len(want) < 3:
+            likes = likes and self._versions(want)  # "한쇼": 한쇼 2022
+        likes = likes or self._by_sound(want)
+        if len(likes) == 1:
+            shown, app_id = likes[0]
+            return shown, f"shell:AppsFolder\\{app_id}"
+        meant = {key for key, (others, _) in ALIASES.items() if any(alike(want, o) for o in others)} if not likes else set()
+        if len(meant) == 1 and (key := meant.pop()) != want:  # "노트패드", where Start calls it 메모장
+            hit = self.find(key)
+            if hit:
+                return name.strip(), hit[1]
+        return next(((name.strip(), url) for url, said in SITES.items() if want in said), None)
+
+    def _versions(self, want: str) -> list[tuple[str, str]]:
+        """Of that name but for its version ("Windows PowerShell 5.1") and its maker ("Adobe Photoshop 2026")."""
+        found = set()
+        for shown, app_id in (self._names or {}).values():
+            whole = squash(shown)
+            at = whole.find(want)
+            if at >= 0 and whole[:at] in ("", *_MAKERS) and _VERSION.fullmatch(whole[at + len(want):]):
+                found.add((shown, app_id))
+        return sorted(found)
+
+    def _like(self, want: str) -> list[tuple[str, str]]:
+        """Those whose name begins with it, else those that have it as a whole word ("Acrobat": Adobe Acrobat)."""
+        names = self._names or {}
+        same = self._versions(want)
+        if len(same) == 1:
+            return same
+        begins = {v for k, v in names.items() if k.startswith(want)}
+        if begins:
+            return sorted({v for v in begins if not _ABOUT.search(v[0])} or begins)
+
+        def has(shown: str) -> bool:
+            words = [squash(w) for w in shown.split()]
+            return any("".join(words[i:j]) == want for i in range(len(words)) for j in range(i + 1, len(words) + 1))
+
+        return sorted({v for v in names.values() if has(v[0])})
+
+    def _by_sound(self, want: str) -> list[tuple[str, str]]:
+        """"캡컷": CapCut; the whole name first, then how a longer one begins ("깃허브": GitHub Desktop)."""
+        whole, begins = set(), set()
+        for shown, app_id in (self._names or {}).values():
+            words = re.sub(r"\(.*?\)", " ", shown).split()
+            words = words[1:] if len(words) > 1 and words[0].casefold() in _MAKERS else words
+            while len(words) > 1 and _VERSION.fullmatch(squash(words[-1])):
+                words.pop()
+            if alike(want, " ".join(words)):
+                whole.add((shown, app_id))
+            elif not _ABOUT.search(shown) and any(alike(want, " ".join(words[:n])) for n in range(1, len(words))):
+                begins.add((shown, app_id))
+        return sorted(whole or begins)
+
+    def look_again(self, name: str) -> tuple[str, str] | None:
+        """For what was installed since the list was made, and for the first minute, when there is no list yet."""
+        if sys.platform != "win32" and self._scan is _start_apps:
+            return None
+        if self._thread is not None and self._thread.is_alive():
+            self._thread.join(20)
+        elif time.monotonic() - self._looked < 60:
+            return None
+        else:
+            self.refresh()
+        self._looked = time.monotonic()
+        return self.find(name)
+
+    def near(self, name: str) -> list[str]:
+        """What it may have been, to ask or choose from."""
+        want = squash(name)
+        return [shown for shown, _ in self._like(want)][:8] if len(want) >= 2 else []
 
     def asked(self, text: str) -> tuple[str, str] | None:
         """The program in "메모장 열어줘": only its name and an opening verb, nothing else."""
         plain = squash(text)
         bare = _OPEN.sub("", plain)
-        return self.find(bare) if bare and bare != plain else None
+        return (self.find(bare) or self.look_again(bare)) if bare and bare != plain else None
 
 
 def launch(target: str) -> None:
     """Start it the way Start does (so a program that is a store app works too)."""
     if sys.platform != "win32":
         raise OSError("opening programs is for Windows")
-    if target.startswith("shell:"):
+    try:  # Windows' shell itself: a window 0.2 to 0.4 s sooner than through a new explorer.exe
+        os.startfile(target)  # noqa: S606 - from the Start list, or a fixed command from ALIASES
+    except OSError:
+        if not target.startswith("shell:"):
+            raise
         subprocess.Popen(["explorer.exe", target])
-    else:
-        os.startfile(target)  # noqa: S606 - a fixed command from ALIASES
 
 
 # windows ----------------------------------------------------------------------------------------------
@@ -176,14 +391,46 @@ def visible_windows() -> dict[int, str]:
 
 
 def window_called(name: str) -> int:
-    """The window of the program people call `name` (the one used last when it has several), else 0. The program is
+    return next(iter(windows_called(name)), 0)
+
+
+def windows_called(name: str) -> list[int]:
+    """The window of the program people call `name` (the one used last first). The program is
     the last part of a title ("매출.xlsx - Excel"): a page about it is not it."""
-    want = squash(name)
-    names = {want, *(squash(o) for o in ALIASES.get(want, ((), ""))[0])}
-    for hwnd, title in visible_windows().items():  # the front one first
-        if squash(re.split(r"\s+[-–—]\s+", title.strip())[-1]) in names:
-            return hwnd
-    return 0
+    want = _KIND.sub("", squash(name)) or squash(name)
+    names, exes = {want}, set()
+    for key, (others, command) in ALIASES.items():
+        if want == key or want in map(squash, others):
+            names |= {key, *map(squash, others)}
+            exes |= {command} if command.endswith(".exe") and command != "explorer.exe" else set()
+    windows = visible_windows()
+    programs = {h: re.split(r"\s+[-–—|]\s+", title.strip())[-1] for h, title in windows.items()}
+    called = [h for h, own in programs.items() if squash(own) in names or alike(want, own)]  # the front one first
+    # A browser may have its profile or nothing of its own at the end of the title.
+    return called + [h for h in windows if exes and h not in called and program_of(h).replace("\\", "/").rsplit("/", 1)[-1].lower() in exes]
+
+
+def program_of(hwnd: int) -> str:
+    """The path of the program a window belongs to, "" when it cannot be told."""
+    if sys.platform != "win32" or not hwnd:
+        return ""
+    import ctypes
+    from ctypes import wintypes as w
+
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.OpenProcess.restype, kernel32.OpenProcess.argtypes = w.HANDLE, [w.DWORD, w.BOOL, w.DWORD]
+    kernel32.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, ctypes.POINTER(w.DWORD)]
+    kernel32.CloseHandle.argtypes = [w.HANDLE]
+    pid = w.DWORD()
+    ctypes.windll.user32.GetWindowThreadProcessId(w.HWND(hwnd), ctypes.byref(pid))
+    process = kernel32.OpenProcess(0x1000, False, pid.value)
+    if not process:
+        return ""
+    try:
+        path, size = ctypes.create_unicode_buffer(1024), w.DWORD(1024)
+        return path.value if kernel32.QueryFullProcessImageNameW(process, 0, path, ctypes.byref(size)) else ""
+    finally:
+        kernel32.CloseHandle(process)
 
 
 def window_rect(hwnd: int) -> tuple[int, int, int, int]:
@@ -210,6 +457,25 @@ def front_window() -> int:
     import ctypes
 
     return int(ctypes.windll.user32.GetForegroundWindow() or 0)
+
+
+def _minimized(hwnd: int) -> bool:
+    if sys.platform != "win32":
+        return False
+    import ctypes
+
+    return bool(ctypes.windll.user32.IsIconic(ctypes.c_void_p(hwnd)))
+
+
+def is_own(hwnd: int) -> bool:
+    """A window of Triple itself."""
+    if sys.platform != "win32" or not hwnd:
+        return False
+    import ctypes
+
+    pid = ctypes.c_ulong()
+    ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    return pid.value == os.getpid()
 
 
 def above_us(hwnd: int) -> bool:
@@ -321,9 +587,10 @@ def close_window(hwnd: int) -> bool:
     return bool(ctypes.windll.user32.PostMessageW(hwnd, 0x0010, 0, 0))  # WM_CLOSE
 
 
-def open_and_wait(target: str, timeout: float = 6.0, should_stop=lambda: False, start=launch) -> str:
+def open_and_wait(target: str, timeout: float = 6.0, should_stop=lambda: False, start=launch, name: str = "") -> str:
     """Start a program and wait only until its window is there and in front. Returns its title, or ""."""
     before, first = visible_windows(), front_window()
+    below = next((h for h, title in before.items() if h != first and title != "Program Manager" and not _minimized(h)), 0)
     start(target)
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline and not should_stop():
@@ -338,7 +605,10 @@ def open_and_wait(target: str, timeout: float = 6.0, should_stop=lambda: False, 
                 time.sleep(0.1)
             return ""  # there, but behind another window: nothing may be typed as if it were in front
         front = front_window()
-        if front != first and front in now:  # it was running: its window came forward
-            return now[front]
+        if front != first and front in now and (
+                first in now and not _minimized(first) or front != below or name and front in windows_called(name)):
+            return now[front]  # it was running: its window came forward, not only what lay below one that has just closed
+        if name and front == first and time.monotonic() - deadline + timeout > 1.0 and front in windows_called(name):
+            return now.get(front, "")  # there is one of it, and it was in front already
         time.sleep(0.03)
     return ""

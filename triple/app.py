@@ -1148,14 +1148,14 @@ class App:
     def _with_the_screen(self, chat: dict, session, asked: str, text: str, along: Along,
                          stuck: bool) -> tuple[list[bytes], str]:
         """The screen goes with a request that is about it: Claude acts at once instead of looking first."""
-        from .hands import wants_the_screen
+        from .hands import may_need_the_screen
 
         hands = self._hands
         fresh = not (session.session_id and len(chat["messages"]) > 2)  # else its tools may be on another monitor
         glance, self._glance = self._glance, None
         if hands is None or along.pictures or not (fresh or hands.one_monitor):
             return along.pictures, text
-        if not (stuck or wants_the_screen(asked)):
+        if not (stuck or may_need_the_screen(asked)):
             seen = glance.result(1.0) if glance is not None and not along.note else None
             if not seen:
                 return along.pictures, text

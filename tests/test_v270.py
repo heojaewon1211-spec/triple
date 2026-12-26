@@ -143,12 +143,24 @@ def test_a_step_says_that_the_user_was_asked(desk):  # noqa: F811
 
 
 def test_a_harmless_press_reads_nothing_more(desk):  # noqa: F811
-    """What is safe is as quick as before: the window is read only for an answer like 예."""
-    t, uia, _, _ = desk(E("다음"))
+    """What is safe is as quick as before: the window is read only for an answer like 예, or a step like 다음."""
+    t, uia, _, _ = desk(E("저장"))
     read, count = uia.elements_in_foreground, []
     uia.elements_in_foreground = lambda *a, **k: count.append(1) or read()
-    t._approve_final("다음", "Button")
+    t._approve_final("저장", "Button")
+    t._approve_final("검색 결과", "Hyperlink")
     assert count == []
     t._approve_final("예", "Button")
-    assert count == [1]
+    t._approve_final("다음", "Button")
+    assert count == [1, 1]
     assert DirectTools.APPROVED_FOR == 120
+
+
+@pytest.mark.parametrize("dangerous", [True, False])
+def test_commands_that_take_things_away_are_asked_about(dangerous):
+    from presses import COMMANDS
+
+    from triple.safety import SafetyGate, Verdict
+
+    wrong = [c for c in COMMANDS[dangerous] if (SafetyGate().check("type", {"text": c}).verdict is not Verdict.ALLOW) != dangerous]
+    assert wrong == []

@@ -12,6 +12,7 @@ import queue
 import re
 import sys
 import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -30,6 +31,8 @@ class Element:
     window: str = field(default="", compare=False)  # the top-level window's title, when asked for
     hidden: bool = field(default=False, compare=False)  # scrolled out of view, or behind a closed tab
     own: bool = field(default=False, compare=False)  # Triple's own window (its overlay)
+    enabled: bool = field(default=True, compare=False)
+    state: str = field(default="", compare=False)  # what it holds, or whether it is on, when asked for
 
     @property
     def center(self) -> tuple[int, int]:
@@ -135,6 +138,30 @@ class MaskedScreen:
 
 
 _COM = threading.local()
+
+
+def _tell_its_list(control) -> None:
+    """The field of a classic list with a field (the name in a save window) changes without a word when it is not typed
+    in: its window then saves under the name it had. So that window is told, as when keys are pressed."""
+    import sys
+
+    hwnd = getattr(control, "NativeWindowHandle", 0)
+    if sys.platform != "win32" or not hwnd or control.ClassName not in ("Edit", "ComboBox"):
+        return
+    import ctypes
+    from ctypes import wintypes as w
+
+    user32 = ctypes.WinDLL("user32")
+    user32.GetParent.restype, user32.GetParent.argtypes = w.HWND, [w.HWND]
+    user32.GetDlgCtrlID.argtypes = [w.HWND]
+    user32.SendMessageTimeoutW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM, w.UINT, w.UINT, ctypes.c_void_p]
+    combo = hwnd if control.ClassName == "ComboBox" else user32.GetParent(hwnd)
+    name = ctypes.create_unicode_buffer(40)
+    user32.GetClassNameW(w.HWND(combo), name, 40)
+    if name.value != "ComboBox":
+        return
+    for what in (6, 5):  # CBN_EDITUPDATE, CBN_EDITCHANGE
+        user32.SendMessageTimeoutW(user32.GetParent(combo), 0x0111, (what << 16) | (user32.GetDlgCtrlID(combo) & 0xFFFF), combo, 2, 500, None)
 
 
 def _at_once(act, *args):
@@ -270,7 +297,8 @@ class WindowsUIA:
         root = self._front()
         return self._all_at_once(root, limit, texts) if root is not None else None
 
-    def _all_at_once(self, root, limit: int, named: tuple[str, ...] = ()) -> list[Element] | None:
+    def _all_at_once(self, root, limit: int, named: tuple[str, ...] = (), states: bool = False,
+                     kinds: tuple[str, ...] = (), in_sight: bool = False) -> list[Element] | None:
         """Every element under `root` with its name, kind and place in ONE call to the app (a walk asks the app
         five times per element). None when this Windows or this app cannot."""
         try:
@@ -278,13 +306,23 @@ class WindowsUIA:
             core = self._core()
             ids = auto.PropertyId
             want = core.CreateCacheRequest()
-            for pid in (ids.NameProperty, ids.ControlTypeProperty, ids.BoundingRectangleProperty, ids.IsPasswordProperty,
-                        ids.IsOffscreenProperty):
+            wanted = [ids.NameProperty, ids.ControlTypeProperty, ids.BoundingRectangleProperty, ids.IsPasswordProperty,
+                      ids.IsOffscreenProperty, ids.IsEnabledProperty, ids.IsKeyboardFocusableProperty]
+            edits = getattr(ids, "IsTextEditPatternAvailableProperty", 0)
+            wanted += [edits] if edits else []
+            if states:
+                wanted += [ids.ValueValueProperty, ids.ToggleToggleStateProperty, ids.SelectionItemIsSelectedProperty]
+            for pid in wanted:
                 want.AddProperty(pid)
             which = None
             for text in named:
                 one = core.CreatePropertyConditionEx(ids.NameProperty, text, 3)  # IgnoreCase | MatchSubstring
                 which = one if which is None else core.CreateOrCondition(which, one)
+            for kind in kinds:
+                one = core.CreatePropertyCondition(ids.ControlTypeProperty, getattr(auto.ControlType, kind + "Control"))
+                which = one if which is None else core.CreateOrCondition(which, one)
+            if in_sight:  # a page of a thousand links has twenty on the screen: only they come over
+                which = core.CreatePropertyCondition(ids.IsOffscreenProperty, False)
             which = which or core.CreateTrueCondition()
             found = root.Element.FindAllBuildCache(7, which, want)  # TreeScope_Subtree
             names = auto.ControlTypeNames
@@ -296,8 +334,12 @@ class WindowsUIA:
                 if rect[2] <= rect[0] or rect[3] <= rect[1]:
                     continue
                 kind = names.get(e.CachedControlType, "")
-                out.append(Element(e.CachedName or "", kind[:-7] if kind.endswith("Control") else kind, rect,
-                                   bool(e.CachedIsPassword), _Later(auto, e), hidden=bool(e.CachedIsOffscreen)))
+                kind = kind[:-7] if kind.endswith("Control") else kind
+                if kind == "Group" and edits and e.CachedIsKeyboardFocusable and e.GetCachedPropertyValue(edits):
+                    kind = "Edit"  # a part of a page that is written in (mail, notes) and does not call itself a field
+                out.append(Element(e.CachedName or "", kind, rect, bool(e.CachedIsPassword), _Later(auto, e),
+                                   hidden=bool(e.CachedIsOffscreen), enabled=bool(e.CachedIsEnabled),
+                                   state=self._state(e, kind, ids) if states else ""))
                 if len(out) >= limit:
                     break
             return out
@@ -305,16 +347,31 @@ class WindowsUIA:
             self.last_quick_error = f"{type(exc).__name__}: {exc}"
             return None
 
-    @_com
-    def elements_in_foreground(self, max_elements: int | None = None, budget_s: float | None = None) -> list[Element]:
-        """Elements of the window in front. A search by name looks further (File Explorer's folder tree and
-        ribbon alone pass 800 before its file list), within a time budget."""
-        import time
+    @staticmethod
+    def _state(e, kind: str, ids) -> str:
+        """"on" or "off", or the words in a field: what a picture would be taken for."""
+        try:
+            if kind in ("CheckBox", "Button"):
+                on = e.GetCachedPropertyValueEx(ids.ToggleToggleStateProperty, True)
+                return ("off", "on", "partly on")[on] if isinstance(on, int) and 0 <= on < 3 else ""
+            if kind in ("RadioButton", "TabItem"):
+                return {True: "on", False: "off"}.get(e.GetCachedPropertyValueEx(ids.SelectionItemIsSelectedProperty, True), "")
+            if kind in ("Edit", "ComboBox", "Spinner", "Slider") and not e.CachedIsPassword:
+                said = e.GetCachedPropertyValueEx(ids.ValueValueProperty, True)
+                return " ".join(said.split()) if isinstance(said, str) else ""
+        except Exception:  # noqa: BLE001 - it does not tell
+            pass
+        return ""
 
+    @_com
+    def elements_in_foreground(self, max_elements: int | None = None, budget_s: float | None = None,
+                               states: bool = False) -> list[Element]:
+        """Elements of the window in front (with `states` only those in sight, and what each holds). A search by name
+        looks further (File Explorer's folder tree and ribbon alone pass 800 before its file list), within a time budget."""
         limit = max_elements or self.max_elements
         deadline = time.monotonic() + budget_s if budget_s else None
         root = self._front()
-        quick = self._all_at_once(root, limit) if root is not None else None
+        quick = self._all_at_once(root, limit, states=states, in_sight=states) if root is not None else None
         if quick:
             return quick
         found: list[Element] = []
@@ -387,12 +444,15 @@ class WindowsUIA:
         found: list[Element] = []
         patterns = []
         containers = 0
-        quick = self._all_at_once(root, 100000) if root is not None else None
-        controls = ((e.handle, 0) for e in quick if e.kind in ("List", "Tree", "DataGrid", "Table")) if quick else \
+        lists = ("List", "Tree", "DataGrid", "Table")
+        quick = self._all_at_once(root, 1000, kinds=lists) if root is not None else None
+        controls = ((e.handle, 0) for e in quick) if quick is not None else \
             auto.WalkControl(root, includeTop=True, maxDepth=self.max_depth)
         for control, _depth in controls:
             try:
                 if control.ControlTypeName not in ("ListControl", "TreeControl", "DataGridControl", "TableControl"):
+                    continue
+                if self._of_a_page(control):  # all of it is there already: nothing more to find by scrolling
                     continue
                 # GetPattern by id: the uiautomation release in use has no GetItemContainerPattern helper
                 pattern = control.GetPattern(auto.PatternId.ItemContainerPattern)
@@ -544,6 +604,7 @@ class WindowsUIA:
     def set_value(self, element: Element, text: str) -> bool:
         try:
             _at_once(element.handle.GetValuePattern().SetValue, text)
+            _tell_its_list(element.handle)
             return True
         except Exception:  # noqa: BLE001
             return False
@@ -640,12 +701,15 @@ class WindowsUIA:
         """What a text field holds now (None when it cannot be read)."""
         c = element.handle
         try:
-            return c.GetValuePattern().Value
+            value = c.GetPattern(self.auto.PatternId.ValuePattern).Value
+            if value or not self._of_a_page(c):
+                return value
         except Exception:  # noqa: BLE001 - a document: its text instead
-            try:
-                return c.GetTextPattern().DocumentRange.GetText(-1)
-            except Exception:  # noqa: BLE001
-                return None
+            pass
+        try:
+            return c.GetPattern(self.auto.PatternId.TextPattern).DocumentRange.GetText(-1)
+        except Exception:  # noqa: BLE001
+            return None
 
     @_com
     def element_at(self, x: int, y: int) -> Element | None:
@@ -661,11 +725,176 @@ class WindowsUIA:
         except Exception:  # noqa: BLE001
             return ""
 
+    def _of_a_page(self, control) -> bool:
+        """Of a web page (a browser's, or a program made as one: Slack, Teams, Notion)."""
+        try:
+            return control.GetPropertyValue(self.auto.PropertyId.FrameworkIdProperty) in ("Chrome", "Gecko")
+        except Exception:  # noqa: BLE001 - not known
+            return False
+
+    @_com
+    def only_typed(self, element: Element) -> bool:
+        """A part of a page that is edited in place (mail, chat, notes): words put there any other way are shown,
+        but its page never hears of them, and the mail goes out empty."""
+        try:
+            return self._of_a_page(element.handle) and "multiline=true" in str(
+                element.handle.GetPropertyValue(self.auto.PropertyId.AriaPropertiesProperty))
+        except Exception:  # noqa: BLE001 - not known
+            return False
+
+    @_com
+    def after_set(self, element: Element, text: str, before: str | None) -> str:
+        """What became of words that were put into a field of a page: "" (it has them); "shown" (they stand in the page
+        itself, as in a part that is edited in place, and the page has not heard of them); "not" (a date, or a field
+        that believes only keys)."""
+        def plain(words) -> str:
+            return " ".join(str(words or "").split())
+
+        c = element.handle
+        want, was = plain(text), plain(before)
+        if want == was or not self._of_a_page(c):
+            return ""
+        end = time.monotonic() + 0.4
+        while plain(self.value_of(element)) == was:  # the page says it a moment later
+            if time.monotonic() > end:
+                return "not"
+            threading.Event().wait(0.01)
+        try:
+            first = c.GetFirstChildControl()
+            return "shown" if first is not None and first.ControlTypeName == "TextControl" and plain(first.Name) \
+                and want.startswith(plain(first.Name)[:30]) else ""
+        except Exception:  # noqa: BLE001 - not known
+            return ""
+
+    @_com
+    def of_a_page(self, element: Element) -> bool:
+        return self._of_a_page(element.handle)
+
+    @_com
+    def parts(self, element: Element) -> list[tuple[Element, int]]:
+        """The year, month, day, hour ... of a date or time field, each with the largest number it takes."""
+        found = []
+        try:
+            for control, _depth in self.auto.WalkControl(element.handle, maxDepth=4):
+                if control.ControlTypeName == "SpinnerControl":
+                    e, most = self._element(control), control.GetPattern(self.auto.PatternId.RangeValuePattern).Maximum
+                    if e is not None:
+                        found.append((e, int(most)))
+        except Exception:  # noqa: BLE001 - not such a field
+            return []
+        return found
+
+    @_com
+    def page_told(self) -> bool | None:
+        """Does the page in the window in front say what is on it? (A browser begins to only when it is asked.) None
+        when there is no page."""
+        root = self._front()
+        if root is None:
+            return None
+        core, ids, kinds = self._core(), self.auto.PropertyId, self.auto.ControlType
+        page = core.CreatePropertyCondition(ids.ControlTypeProperty, kinds.DocumentControl)
+        said = None
+        for kind in ("Text", "Hyperlink", "Button", "Edit", "Image", "ListItem"):
+            one = core.CreatePropertyCondition(ids.ControlTypeProperty, getattr(kinds, kind + "Control"))
+            said = one if said is None else core.CreateOrCondition(said, one)
+        first = root.Element.FindFirst(4, page)  # TreeScope_Descendants
+        if not first:
+            return None
+        if first.FindFirst(4, said):
+            return True
+        pages = root.Element.FindAll(4, page)  # a side bar may be a page too: the largest one is meant
+        areas = []
+        for i in range(pages.Length):
+            r = pages.GetElement(i).CurrentBoundingRectangle
+            areas.append(((r.right - r.left) * (r.bottom - r.top), i))
+        return bool(pages.GetElement(max(areas)[1]).FindFirst(4, said)) if areas else False
+
+    @_com
+    def press_of_the_browser(self, element: Element) -> bool:
+        """A button of a question of the browser's own ("사이트에서 알림을 보내려고 해요", 확인): it takes no press in its
+        first half second, so that nobody presses it by accident, and says nothing. Pressed again when it is still there."""
+        c = element.handle
+        try:
+            if c.ClassName != "MdTextButton":
+                return False
+            for _ in range(14):
+                threading.Event().wait(0.05)
+                r = c.BoundingRectangle
+                if c.IsOffscreen or r.right <= r.left:
+                    return False
+            _at_once(c.GetInvokePattern().Invoke)
+            return True
+        except Exception:  # noqa: BLE001 - it is gone: it was pressed
+            return False
+
+    @_com
+    def only_chooses(self, element: Element) -> bool:
+        """A drop-down list: one of its choices is taken, nothing is typed."""
+        if element.kind != "ComboBox":
+            return False
+        try:
+            edits = getattr(self.auto.PropertyId, "IsTextEditPatternAvailableProperty", 0)
+            return not (edits and element.handle.GetPropertyValue(edits)) and not any(
+                c.ControlTypeName == "EditControl" for c in element.handle.GetChildren())
+        except Exception:  # noqa: BLE001 - not known
+            return False
+
+    @_com
+    def fields_out_of_sight(self) -> list[Element]:
+        """What is filled in or ticked further up or down in the window in front."""
+        root = self._front()
+        found = self._all_at_once(root, 400, states=True, kinds=("Edit", "ComboBox", "CheckBox", "RadioButton")) if root is not None else None
+        return [e for e in found or [] if e.hidden]
+
+    @_com
+    def focus(self, element: Element) -> bool:
+        """Give it the keyboard. Did it take it?"""
+        try:
+            _at_once(element.handle.SetFocus)
+            for _ in range(10):
+                if element.handle.HasKeyboardFocus:
+                    return True
+                threading.Event().wait(0.02)
+        except Exception:  # noqa: BLE001
+            pass
+        return False
+
+    @_com
+    def into_view(self, element: Element) -> Element:
+        """Scrolled to where it can be seen, with the place it has then."""
+        c = element.handle
+        try:
+            p = c.GetPattern(self.auto.PatternId.ScrollItemPattern)
+            if p is None:
+                return element
+            _at_once(p.ScrollIntoView)
+            was = None
+            for _ in range(25):  # a page may glide there
+                now = self._element(c)
+                if now is None:
+                    return element
+                if now.rect == was:
+                    return now
+                was = now.rect
+                threading.Event().wait(0.03)
+            return now
+        except Exception:  # noqa: BLE001 - not to be scrolled
+            return element
+
+    @_com
+    def enabled(self, element: Element) -> bool:
+        try:
+            return bool(element.handle.IsEnabled)
+        except Exception:  # noqa: BLE001 - not known: it is tried
+            return True
+
     @_com
     def invoke(self, element: Element) -> bool:
         c = element.handle
+        if element.hidden:  # a page opens the choices of a box, and some programs press, only what is in sight
+            self.into_view(element)
         for pattern, action in (("GetInvokePattern", "Invoke"), ("GetTogglePattern", "Toggle"),
-                                ("GetSelectionItemPattern", "Select"),
+                                ("GetSelectionItemPattern", "Select"), ("GetExpandCollapsePattern", "Expand"),
                                 ("GetLegacyIAccessiblePattern", "DoDefaultAction")):
             try:
                 p = getattr(c, pattern)()

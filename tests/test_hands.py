@@ -44,7 +44,7 @@ class Direct:
         return "edit"
 
     def __getattr__(self, name):
-        if name.startswith("_") or name in ("new_request",):
+        if name.startswith("_") or name in ("new_request", "fits_here"):
             raise AttributeError(name)
         return lambda *a, **k: self.did.append((name, *a, *k.values())) or self.answers.get(name, "OK")
 

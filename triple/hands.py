@@ -54,6 +54,14 @@ def wants_the_screen(text: str) -> bool:
     return bool(_ON_THE_SCREEN.search(text))
 
 
+_OF_A_FORM = re.compile(r"편지|메일|답장|댓글|장바구니|담아|채우|채워|로그인|가입|양식|이름|전화번호|주소|생년월일|동의|고르|골라|표(?:에|를|의|에서)\s")
+
+
+def may_need_the_screen(text: str) -> bool:
+    """Fields and buttons are spoken of, though not the screen: nearly always it is the page in front."""
+    return wants_the_screen(text) or bool(_OF_A_FORM.search(text))
+
+
 def plain_words(text: str) -> str:
     """The page's own '배운 일 "보고" 해줘' as the user would say it."""
     named = re.fullmatch(r"배운 일 \"(.+)\" 해줘", text.strip())
