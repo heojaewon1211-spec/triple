@@ -1,0 +1,49 @@
+name: Demo recording
+# Records Triple for a demo film. Runs only when asked for by a push; taken out again afterwards.
+on:
+  push:
+    branches: ["claude/**"]
+    paths: ["scripts/demo_*.py", ".github/workflows/demo.yml"]
+permissions:
+  contents: read
+jobs:
+  pc:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix: { take: [main, files, web, pages, live] }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - run: python -m pip install -q -e ".[mcp,voice,windows,edge]" imageio-ffmpeg pywin32
+      - run: python scripts/demo_${{ matrix.take == 'live' && 'live' || 'video' }}.py ${{ matrix.take }}
+        env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }
+  phone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v5
+        with: { gradle-version: 9.6.0 }
+      - run: gradle --no-daemon assembleDebug
+        working-directory: android
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        env: { PYTHONUNBUFFERED: "1" }
+        with:
+          api-level: "37.0"
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -change-locale ko-KR
+          script: pip install -q pillow && python scripts/demo_phone.py android/app/build/outputs/apk/debug/app-debug.apk
