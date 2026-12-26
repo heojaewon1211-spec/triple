@@ -175,12 +175,13 @@ def test_a_request_from_the_phone_has_a_talk_of_its_own_and_is_told_there(make):
     a._ask_from_phone("p1", "이 메모를 자세히 봐줘", [])
     seen = until_ended(a)
     chat = next(e["chat"] for e in seen if e["type"] == "began")
+    wait(lambda: a._line.told[-1].get("state") == "done")  # the page hears it first, then the phone
     assert a._current is None and a._line.told[0]["state"] == "working" and a._line.told[0]["practice"] is True
     assert a._line.told[-1] == {"state": "done", "text": "메모장을 열었어요.", "problem": ""}
     assert any("step" in t for t in a._line.told)
     a._ask_from_phone("p1", "그리고 이것도 자세히 봐줘", [])
     assert next(e["chat"] for e in until_ended(a) if e["type"] == "began") == chat
-    assert asked_on(a._mode_path) == ""  # over: at the PC it is asked at the PC again
+    wait(lambda: asked_on(a._mode_path) == "")  # over: at the PC it is asked at the PC again
 
 
 def test_files_go_along_or_are_only_kept(make, tmp_path):  # noqa: F811
