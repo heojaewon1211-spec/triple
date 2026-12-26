@@ -155,6 +155,8 @@ class Care:
 
     def _happened(self, one: Awaited, text: str, acts: list[dict]) -> None:
         what = text
+        if one.how == "download" and acts and self.app._live and re.match(r"(?:그거\s*|파일\s*)?(?:바로\s*)?열어", one.then):  # the file itself
+            text, one.then = f"{text}. {_open_it(str(acts[0]['path'])) or '열었어요.'}", ""
         if one.then:
             text += f" 이제 \"{one.then}\" 할게요."
         n = Nudge("done", one.id, text, who=one.title or one.who, acts=[] if one.then else acts)

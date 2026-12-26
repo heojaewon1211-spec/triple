@@ -29,7 +29,7 @@ Sooner, and with less of Claude's limit.
   the like bring the text along. A page of 26,000 letters is read in 0.35 to 0.47 seconds in Chrome and Edge on GitHub's Windows machine; a summary of a page five screens long by the real
   Claude took 4.1 seconds and one turn instead of 8.5 seconds and five turns (each tried once, on a pretend desktop).
 - **PDF files** are read as text, page by page, without opening them, tables too; scanned pages with Windows' own text recognition.
-- **Sums, dates, the battery, the room on the disk, whether the internet is there, the time** are answered here, without Claude.
+- **Sums, units, dates, the battery, the room on the disk, whether the internet is there, the time** are answered here, without Claude.
 - **Wi-Fi, Bluetooth, dark mode, two windows side by side, a new folder, "이거 복사해줘", lock, sleep, screen off** at once, without a settings window; **shutting down, restarting, emptying the bin**
   after one question.
 - **What is asked twice in the same way with other words is learned**: after "장보기에 우유 적어줘" and "장보기에 계란 적어줘", done alike by Claude, "장보기에 두부 적어줘" needs no Claude. Tasks on the phone are

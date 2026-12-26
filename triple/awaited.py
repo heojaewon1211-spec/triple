@@ -12,6 +12,8 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .lookout import _WENT_WRONG
+
 LONGEST_S = 12 * 3600
 STILL_S = 90
 _TELL = r"\s*(?P<phone>(?:내\s*)?(?:폰|핸드폰|휴대폰)으로\s*)?(?:(?:바로|좀|나한테|나|저|꼭)\s*){0,2}(?:알려|말해|얘기해|불러|알림\s*(?:줘|해|보내))\s*(?:줘요|줘|주세요|줄래|봐)?$"
@@ -19,10 +21,16 @@ _DO = r"\s*(?P<then>\S.{0,70}?(?:줘요|줘|주세요|줄래|해|하자))$"
 _THIS = r"이거|이것|저거|지금\s?(?:하는|하고\s?있는|도는|돌아가는)\s?(?:거|것|작업)|이\s?(?:작업|창|페이지|화면|프로그램|탭)|화면|여기"
 # What goes on in a computer for a while: kinds of work, not programs.
 _WORK = r"렌더링?|설치|업로드|올리는\s?거|변환|인코딩|빌드|컴파일|테스트|복사|이동|압축(?:\s?풀기)?|백업|업데이트|동기화|검사|분석|처리|로딩|불러오기|학습|저장|전송|인쇄|내보내기|작업|진행|계산|생성|대기열?|스캔"
-_OVER = re.compile(rf"^(?:(?:{_THIS})\s*)?(?:(?P<work>{_WORK})\s*(?:이|가|은|는)?\s*)?(?:이|가)?\s*(?:다\s*)?(?:끝나|완료되|완료|되|멈추|마치)면(?P<rest>.*)$")
-_CHANGED = re.compile(rf"^(?:{_THIS})(?:이|가)?\s*(?:바뀌|변하|달라지|움직이|갱신되)면(?P<rest>.*)$")
-_SHOWN = re.compile(rf"^(?:(?:{_THIS})에\s*)?[\"'“‘](?P<words>[^\"'”’]{{1,40}})[\"'”’](?:이|가|라고)?\s*(?:뜨|나오|보이|나타나)면(?P<rest>.*)$")
-_LOADED = re.compile(rf"^(?:(?:이|지금\s?받는)\s*)?(?:다운로드|다운|내려받기|파일\s?받는\s?거|받는\s?거|받고\s?있는\s?거)\s*(?:이|가)?\s*(?:다\s*)?(?:끝나|완료되|완료|되|받아지)면(?P<rest>.*)$")
+# What a program does by itself and is then done, in whatever words: "영상 다 뽑히면", "사진 다 올라가면".
+_BY_ITSELF = r"뽑히|만들어지|올라가|옮겨지|깔리|구워지|저장되|바꿔지|풀어지|보내지|불러와지|열리|그려지|돌아가고 나"
+_OVER = re.compile(rf"^(?:(?:{_THIS})(?:이|가)?\s*)?(?:(?:(?:\S{{1,12}}\s+)?(?P<work>{_WORK})\s*(?:이|가|은|는)?\s*)?(?:다\s*)?(?:끝나|완료되|완료|되|멈추|마치)|(?:\S{{1,12}}\s+)?다\s*(?:{_BY_ITSELF}))면(?P<rest>.*)$")
+_CHANGED = re.compile(rf"^(?:(?:{_THIS})(?:이|가)?\s*(?:바뀌|변하|달라지|움직이|갱신되)|(?:{_THIS}|(?:이|저)\s?(?:글|게시판|표|목록|방|채팅방|사이트))(?:에)?\s*(?:뭐(?:가)?\s*|새로?(?:운)?\s*|\S{{1,6}}(?:이|가)\s*){{0,3}}(?:올라오|추가되|생기|업데이트되|들어오))면(?P<rest>.*)$")
+_SHOWN = re.compile(rf"^(?:(?:{_THIS})에\s*)?[\"'“‘](?P<words>[^\"'”’]{{1,40}})[\"'”’](?:이|가|라고|이라고)?\s*(?:뜨|나오|보이|나타나)면(?P<rest>.*)$")
+_SHOWN_PLAIN = re.compile(rf"^(?:(?:{_THIS})에\s*)?(?P<words>[^\s\"']{{2,15}}?)(?:이라고|라고|이|가)?\s*(?:뜨|나오|나타나)면(?P<rest>.*)$")
+_GONE = re.compile(rf"^(?:(?:{_THIS})에서?\s*)?[\"'“‘]?(?P<words>[^\s\"'”’]{{2,20}}?)[\"'”’]?(?:\s?(?:표시|글자|말|버튼))?(?:이|가)?\s*(?:없어지|사라지|풀리)면(?P<rest>.*)$")
+_WRONG = re.compile(rf"^(?:(?:{_THIS})(?:에|에서)?\s*)?(?:혹시\s*)?(?:오류|에러|문제)(?:가|이)?\s*(?:나|생기|뜨|발생하|있으)면(?P<rest>.*)$")
+_WHILE = re.compile(r"(?:(?:이|가|을|를)\s+)?(?P<end>언제\s?(?:다\s?)?(?:끝나|되)는지\s*)?(?:계속\s*|잘\s*)?(?:지켜\s?)?보(?:고)?\s?(?:있)?다가\s*")
+_LOADED = re.compile(rf"^(?:(?:이|지금\s?받는)\s*)?(?:(?:다운로드|다운|내려받기|파일\s?받는\s?거|받는\s?거|받고\s?있는\s?거)\s*(?:이|가)?\s*(?:다\s*)?(?:끝나|완료되|완료|되|받아지)|(?:파일\s*(?:이|을)?\s*)?다\s*(?:다운\s?)?받(?:으|아지))면(?P<rest>.*)$")
 _CAME = re.compile(rf"^(?:(?P<who>\S.{{0,20}}?)(?:한테서?|에게서?|께서?|의)?\s+)?(?P<what>답장|답|연락|문자|메일|이메일|메시지|카톡|톡|전화|알림|댓글)\s*(?:이|가)?\s*(?:오|도착하|들어오)면(?P<rest>.*)$")
 _ENOUGH = re.compile(r"^(?:이제\s*)?(?:그만\s*(?:봐|지켜봐|기다려)|(?:지켜보|기다리)(?:는|던)\s?(?:거|것)\s*(?:은\s*|를\s*|좀\s*)?(?:그만|취소)\S*|안\s?(?:지켜봐|기다려))\s*(?:도\s?(?:돼|되|괜찮아)|줘|주세요)?(?:요)?$")
 _SAYS_OVER = re.compile(r"완료|끝났|끝남|마쳤|마침|성공|실패|오류|에러|중단(?:됨|되었|됐)|취소됨|\b(?:finished|completed?|done|success(?:ful(?:ly)?)?|succeeded|failed|failure|error|aborted)\b|(?<!\d)100\s?%", re.I)
@@ -37,7 +45,8 @@ def understand(said: str) -> dict | None:
         return None
     if _ENOUGH.match(text):
         return {"do": "enough"}
-    for how, way in (("download", _LOADED), ("over", _OVER), ("change", _CHANGED), ("show", _SHOWN), ("notice", _CAME)):
+    text = _WHILE.sub(lambda m: " 끝나면 " if m["end"] else " ", text, count=1).strip()  # "이거 언제 끝나는지 보고 있다가 알려줘"
+    for how, way in (("download", _LOADED), ("over", _OVER), ("wrong", _WRONG), ("change", _CHANGED), ("show", _SHOWN), ("notice", _CAME), ("gone", _GONE), ("show?", _SHOWN_PLAIN)):
         hit = way.match(text)
         if hit:
             got = hit.groupdict()
@@ -107,12 +116,17 @@ class Awaited:
     def _window(self, now: float, source):
         got, show = source.window(self.hwnd), [{"label": "보기", "do": "show", "hwnd": self.hwnd}]
         if got is None:
-            return (f"'{self.title[:40]}' 창이 닫혔어요.", []) if self.how != "show" else ("보고 있던 창이 닫혀서 그만 지켜볼게요.", [])
+            return (f"'{self.title[:40]}' 창이 닫혔어요.", []) if self.how in ("over", "change") else ("보고 있던 창이 닫혀서 그만 지켜볼게요.", [])
         title, lines = got
         if self.how != "over" and _core(title) != _core(self.title) or self.how == "over" and _core(self.title) and not (set(re.findall(r"\w{2,}", title)) & set(re.findall(r"\w{2,}", self.title))):
             return None  # another tab, another document in it: not what is waited for
         text = [title, *lines]
         new = [t for t in text if t not in self.known]
+        if self.how == "gone":
+            return (f"'{self.words}' 표시가 없어졌어요.", show) if lines and not any(_bare(self.words) in _bare(t) for t in text) else None
+        if self.how == "wrong":
+            hit = next((t for t in new if len(t) <= 200 and _WENT_WRONG.search(t) and not _NOT_YET.search(t)), None)
+            return (f"문제가 생긴 것 같아요: \"{hit[:80]}\"", show) if hit else None
         if self.how == "show":
             hit = next((t for t in new if _bare(self.words) in _bare(t)), None)
             return (f"나왔어요: \"{hit[:80]}\"", show) if hit else None
@@ -214,14 +228,23 @@ def _begin(want: dict, eyes) -> Awaited:
     if got is None:
         raise ValueError("지켜볼 창이 없어요. 창을 앞에 두고 다시 말해 주세요.")
     title, lines = got
-    what = {"over": "끝나면", "change": "바뀌면", "show": f"'{want['words']}' 나오면"}[want["do"]]
-    one = Awaited(want["do"], f"'{title[:30]}' {what} 알리기", want["phone"], words=want["words"], hwnd=hwnd, title=title, lines=lines, known={title, *lines}, moved=time.time())
-    if want["do"] == "show" and any(_bare(want["words"]) in _bare(t) for t in (title, *lines)):
+    how, there = want["do"], any(_bare(want["words"]) in _bare(t) for t in (title, *lines)) if want["words"] else False
+    if how == "show?":  # said without quotes: what is there already is to change
+        how = "change" if there else "show"
+    if how == "gone" and not there:
+        raise ValueError(f"'{want['words']}'은(는) 지금 화면에 안 보여요.")
+    if how == "show" and there:
         raise ValueError(f"'{want['words']}'은(는) 이미 화면에 있어요.")
+    what = _when(how, want["words"])
+    one = Awaited(how, f"'{title[:30]}' {what} 알리기", want["phone"], words=want["words"], hwnd=hwnd, title=title, lines=lines, known={title, *lines}, moved=time.time())
     if want["do"] == "over":
         percents = [int(p) for t in (title, *lines) if len(t) <= 160 for p in _PERCENT.findall(t) if int(p) <= 100]
         one.percent = max(percents) if percents else None
     return one
+
+
+def _when(how: str, words: str) -> str:
+    return {"over": "끝나면", "change": "바뀌면", "show": f"'{words}' 나오면", "gone": f"'{words}' 없어지면", "wrong": "문제가 생기면"}[how]
 
 
 def told(one: Awaited) -> str:
@@ -230,5 +253,4 @@ def told(one: Awaited) -> str:
     if one.how in ("download", "notice"):
         what = one.about.removesuffix(" 알리기").split(' "')[0]
         return f"네, {what} {after}"
-    when = {"over": "끝나면", "change": "바뀌면", "show": f"'{one.words}' 나오면"}[one.how]
-    return f"네, '{one.title[:30]}' 창을 지켜보다가 {when} {after}"
+    return f"네, '{one.title[:30]}' 창을 지켜보다가 {_when(one.how, one.words)} {after}"

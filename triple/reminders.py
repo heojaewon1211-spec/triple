@@ -25,6 +25,7 @@ _N = r"(?:\d{1,3}|" + "|".join(_NUMBERS) + r"|스무|서른)"
 _SPAN = rf"(?=\S)(?:(?P<h>{_N})\s*시간\s*)?(?:(?P<half>반)|(?P<m>{_N})\s*분)?\s*(?:(?P<s>{_N})\s*초)?"
 _TIMER = re.compile(rf"^(?:{_SPAN})\s*(?:짜리\s*)?(?:타이머|알람)(?:를|을)?\s*(?:좀\s*)?(?:맞춰|켜|설정해|시작해|걸어|재|돌려|해)?{_END}")
 _TIMER2 = re.compile(rf"^(?:(?P<name>\S.{{0,20}}?)\s+)?타이머(?:를|을)?\s*(?:{_SPAN})(?:으로|로|만)?\s*(?:맞춰|켜|설정해|시작해|걸어|재|돌려|해)?{_END}")
+_MEASURE = re.compile(rf"^(?:{_SPAN})\s*만\s*(?:좀\s*)?(?:재|잴|잰|세)(?:어)?\s?(?:줘요|줘|주세요|줄래|봐|게|다)?$")
 _LATER = re.compile(rf"^(?:{_SPAN})\s*(?:뒤|후|이?따가?|있다가?)(?:에)?\s+(?P<what>.*\S)$")
 _TELL = re.compile(rf"\s*(?:(?P<wake>깨워)|(?P<sure>(?:알람|알림|리마인더|리마인드)(?:을|를)?\s*(?:맞춰|해|울려|설정해|켜|걸어|보내|띄워|넣어))|알려|말해|얘기해|불러){_END}")
 _LEFT = re.compile(r"^(?:지금\s*)?(?:(?P<name>\S.{0,20}?)\s+)?(?:타이머|알람|알림)(?:이|가|은|는)?\s*(?:(?:얼마나|몇\s?분|언제)\s*(?:남았|울려|끝나|울리)\S*(?:\s*(?:알려|말해)" + _END[:-1] + r")?)$")
@@ -133,7 +134,7 @@ def understand(said: str, now: dt.datetime | None = None) -> dict | None:
     text = " ".join(said.split()).strip(" .!?~")
     if len(text) > 100 or "\n" in said:
         return None
-    for way in (_TIMER, _TIMER2):
+    for way in (_TIMER, _TIMER2, _MEASURE):
         hit = way.match(text)
         if hit and _span(hit):
             name = (hit.groupdict().get("name") or "").strip()

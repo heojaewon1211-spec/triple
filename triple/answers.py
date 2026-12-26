@@ -124,11 +124,79 @@ def _reckoned(said: str) -> str:
     return f"{_shown(v)}{units.pop() if len(units) == 1 and '/' not in tokens else ''}"
 
 
+_WON = rf"(?P<a>{_NUMBER})\s*(?P<unit>원|달러|개|명|kg|km|cm|m|g)?"
+_BY = r"(?P<b>\d[\d,]*(?:\.\d+)?)"
+_SAID_SUMS = [("+", re.compile(rf"^{_WON}에(?:다가?)?\s*(?P<b>{_NUMBER})\s*(?:원|달러|개|명)?(?:을|를)?\s*더하면{_ASK}")), ("-", re.compile(rf"^{_WON}에서\s*(?P<b>{_NUMBER})\s*(?:원|달러|개|명)?(?:을|를)?\s*(?:빼면|쓰면){_ASK}")),
+              ("*", re.compile(rf"^{_WON}(?:에|을|를|짜리)?\s*(?P<b>{_NUMBER})\s*(?:을|를)?\s*(?:곱하면|개(?:면|를?\s*사면)|배(?:면|는|은)?|번이면){_ASK}")),
+              ("/", re.compile(rf"^{_WON}(?:을|를)?\s*{_BY}\s*(?:명|사람|개|등분)?(?:이서|으로|로|이|한테|에게)?\s*(?:똑같이\s*)?나누면{_ASK}")),
+              ("/", re.compile(rf"^{_BY}\s*(?:명|사람)(?:이서|이|한테|에게)?\s*{_WON}(?:을|를)?\s*(?:똑같이\s*)?나누면{_ASK}"))]
+_POWER_OF = re.compile(rf"^(?P<a>\d[\d,]*(?:\.\d+)?)의?\s*(?:(?P<n>\d{{1,3}})\s*제?곱|(?P<two>제곱)|(?P<three>세제곱)){_ASK}")
+_ROOT = re.compile(rf"^(?:루트|제곱근)\s*(?P<a>\d[\d,]*(?:\.\d+)?){_ASK}")
+# kind: {unit: how many of the first}; the words people use, the longer first
+_UNITS = {"m": {"미터": "1", "킬로미터": "1000", "km": "1000", "센티미터": "0.01", "센티": "0.01", "센치": "0.01", "cm": "0.01", "밀리미터": "0.001", "mm": "0.001", "m": "1", "마일": "1609.344", "야드": "0.9144", "피트": "0.3048", "인치": "0.0254"},
+          "g": {"그램": "1", "g": "1", "킬로그램": "1000", "킬로": "1000", "kg": "1000", "톤": "1000000", "밀리그램": "0.001", "mg": "0.001", "파운드": "453.59237", "온스": "28.349523125", "근": "600", "돈": "3.75"},
+          "m2": {"제곱미터": "1", "평방미터": "1", "m2": "1", "㎡": "1", "평": "3.3057851", "헥타르": "10000", "에이커": "4046.8564224", "제곱킬로미터": "1000000"},
+          "s": {"초": "1", "분": "60", "시간": "3600", "일": "86400", "주일": "604800", "주": "604800"},
+          "l": {"리터": "1", "l": "1", "밀리리터": "0.001", "ml": "0.001", "cc": "0.001", "갤런": "3.785411784"},
+          "b": {"바이트": "1", "킬로바이트": "1024", "kb": "1024", "메가바이트": "1048576", "메가": "1048576", "mb": "1048576", "기가바이트": "1073741824", "기가": "1073741824", "gb": "1073741824", "테라바이트": "1099511627776", "테라": "1099511627776", "tb": "1099511627776"},
+          "v": {"킬로미터퍼아워": "1", "km/h": "1", "마일퍼아워": "1.609344", "mph": "1.609344", "노트": "1.852"}}
+_UNIT_WORD = "|".join(sorted({re.escape(u) for units in _UNITS.values() for u in units}, key=len, reverse=True))
+_CONVERT = re.compile(rf"^(?P<a>{_NUMBER})\s*(?P<from>{_UNIT_WORD})(?:\s*(?P<a2>\d[\d,]*(?:\.\d+)?)\s*(?P<from2>{_UNIT_WORD}))?(?:은|는|이|가|을|를|면|이면)?\s*(?:몇\s*(?P<to>{_UNIT_WORD})|(?P<to2>{_UNIT_WORD})(?:로|으로)\s*(?:얼마|몇|바꾸면|바꿔|하면)?(?:\s*(?P<to3>{_UNIT_WORD}))?)"
+                      r"\s*(?:이야|야|이지|지|이에요|예요|인지|이죠|죠|얼마야|돼|되지)?\s*(?:알려\s?줘|말해\s?줘)?$", re.I)
+_HEAT = re.compile(r"^(?:(?P<unit>섭씨|화씨)\s*)?(?P<a>-?\d+(?:\.\d+)?)\s*도(?:는|은|가|를|면)?\s*(?P<to>섭씨|화씨)(?:로|론|으로)?\s*(?:몇\s*도|얼마)?\s*(?:야|이야|지|이지|예요|인지|죠)?$")
+
+
+def _converted(said: str) -> str:
+    hit = _HEAT.match(said)
+    if hit and hit["unit"] != hit["to"]:
+        a = Decimal(hit["a"])
+        v = a * 9 / 5 + 32 if hit["to"] == "화씨" else (a - 32) * 5 / 9
+        return f"{hit['to']} {_shown(v.quantize(Decimal('0.1')))}도"
+    hit = _CONVERT.match(said)
+    if hit is None:
+        return ""
+    to = (hit["to"] or hit["to3"] or hit["to2"]).lower()
+    units = next((u for u in _UNITS.values() if hit["from"].lower() in u and to in u and (not hit["from2"] or hit["from2"].lower() in u)), None)
+    if units is None:
+        return ""
+    whole = _value(hit["a"]) * Decimal(units[hit["from"].lower()]) + (_value(hit["a2"]) * Decimal(units[hit["from2"].lower()]) if hit["from2"] else 0)
+    v = whole / Decimal(units[to])
+    near = v.quantize(Decimal("0.01")) if abs(v) >= 1 else v.quantize(Decimal("0.0001"))
+    return ("" if near == v else "약 ") + _shown(near) + (hit["to"] or hit["to3"] or hit["to2"])
+
+
+def _said_sum(said: str) -> str:
+    for sign, way in _SAID_SUMS:
+        hit = way.match(said)
+        if hit:
+            a, b = _value(hit["a"]), _value(hit["b"])
+            v = a + b if sign == "+" else a - b if sign == "-" else a * b if sign == "*" else a / b
+            whole = v.quantize(Decimal(1)) if hit["unit"] == "원" else v  # nobody pays a part of a won
+            return f"{'' if whole == v else '약 '}{_shown(whole)}{hit['unit'] or ''}"
+    hit = _POWER_OF.match(said)
+    if hit:
+        n = 2 if hit["two"] else 3 if hit["three"] else int(hit["n"])
+        return _shown(_value(hit["a"]) ** n) if n <= 60 else ""
+    hit = _ROOT.match(said)
+    return _shown(_value(hit["a"]).sqrt()) if hit else ""
+
+
 def _day(at: dt.date, now: dt.date) -> str:
     return f"{f'{at.year}년 ' if at.year != now.year else ''}{at.month}월 {at.day}일 {_WEEK[at.weekday()]}요일"
 
 
+_NEAR = re.compile(r"^(?P<d>그저께|어제|내일|모레|글피)(?:은|는|이|가)?\s*(?:며칠|몇\s?일|무슨\s?요일|몇\s?월\s?며칠)\s*(?:이야|야|이지|지|이었지|이었어|였지|이에요|예요|이죠|인지)?\s*(?:알려\s?줘|말해\s?줘)?$")
+_MONTH_LEFT = re.compile(r"^(?P<w>이번\s?달|이달|올해)(?:은|이|도)?\s*(?:며칠|몇\s?일|얼마나)\s*남\S*$")
+
+
 def _date(said: str, today: dt.date) -> str:
+    hit = _NEAR.match(said)
+    if hit:
+        return _day(today + dt.timedelta(days={"그저께": -2, "어제": -1, "내일": 1, "모레": 2, "글피": 3}[hit["d"]]), today) + "이에요."
+    hit = _MONTH_LEFT.match(said)
+    if hit:
+        end = dt.date(today.year, 12, 31) if hit["w"] == "올해" else (today.replace(day=28) + dt.timedelta(days=4)).replace(day=1) - dt.timedelta(days=1)
+        return f"{(end - today).days}일 남았어요." if end > today else "오늘이 마지막 날이에요."
     hit = _OF_WEEK.match(said)
     if hit:
         week = {"이번": 0, "다음": 1, "다다음": 2, "저번": -1, "지난": -1}[hit["w"]]
@@ -217,7 +285,7 @@ def answer(asked: str, now: dt.datetime | None = None) -> str:
         if re.search(r"\d", said):
             with localcontext() as c:
                 c.prec = 30
-                got = _reckoned(said)
+                got = _converted(said) or _said_sum(said) or _reckoned(said)
             if got:
                 return f"{got}{'이에요' if _ends_closed(got) else '예요'}."
         got = _date(said, (now or dt.datetime.now()).date()) or _done(said, (now or dt.datetime.now()).date())

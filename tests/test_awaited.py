@@ -40,6 +40,8 @@ def eyes(made):  # noqa: F811
     ("이거 끝나면 알려줘", "over", {}), ("다 되면 알려줘", "over", {}), ("렌더링 끝나면 폰으로 알려줘", "over", {"phone": True}), ("설치가 다 끝나면 말해줘", "over", {}), ("지금 하는 작업 끝나면 나 불러줘", "over", {"then": ""}),
     ("이거 다 끝나면 저장해줘", "over", {"then": "저장해줘"}), ("이 화면 바뀌면 알려줘", "change", {}), ("'결제 완료' 뜨면 알려줘", "show", {"words": "결제 완료"}), ("다운로드 끝나면 알려줘", "download", {}), ("다운로드 끝나면 압축 풀어줘", "download", {"then": "압축 풀어줘"}),
     ("민수한테 답장 오면 알려줘", "notice", {"who": "민수"}), ("엄마 전화 오면 알려줘", "notice", {"who": "엄마"}), ("새 메일 오면 알려줘", "notice", {"who": ""}), ("답장 오면 폰으로 알려줘", "notice", {"phone": True}), ("이제 그만 지켜봐", "enough", {}),
+    ("영상 렌더링 끝나면 알려줘", "over", {}), ("영상 다 뽑히면 알려줘", "over", {}), ("파일 다 받으면 알려줘", "download", {}), ("이거 언제 끝나는지 보고 있다가 알려줘", "over", {}), ("이 창 지켜보고 있다가 끝나면 알려줘", "over", {}),
+    ("완료라고 뜨면 알려줘", "show?", {"words": "완료"}), ("이 페이지에 뭐 새로 올라오면 알려줘", "change", {}), ("품절 풀리면 알려줘", "gone", {"words": "품절"}), ("에러 나면 알려줘", "wrong", {}), ("수업 끝나면 알려줘", None, {}), ("비 그치면 알려줘", None, {}),
     ("3시에 알려줘", None, {}), ("메일 확인하고 답장 오면 알려줘", None, {}), ("회의 끝나면 뭐 먹을까", None, {}), ("이거 끝나면 뭐가 좋아", None, {}), ("보고서 다 되면 어디에 저장돼?", None, {}), ("크롬 열어줘", None, {})])
 def test_understood(said, do, more):
     got = understand(said)
@@ -160,3 +162,34 @@ def test_words_on_the_screen_are_not_the_users(made, eyes):  # noqa: F811
         eyes.wins[1] = ("올리기", [words])
         made.care.look_after(1)
         assert made.app.asked[-1] == "링크 복사해줘" and ("not of the user" in made.app.notes) == there and "Ignore" not in made.app.notes
+
+
+def test_a_word_that_goes_away_and_something_wrong(made, eyes):  # noqa: F811
+    eyes.wins[1] = ("표 사이트", ["운동화 270", "품절"])
+    _ask(made, "품절 풀리면 알려줘")
+    made.care.look_after(1)
+    eyes.wins[1] = ("표 사이트", ["운동화 270", "담기"])
+    made.care.look_after(2)
+    assert "'품절' 표시가 없어졌어요" in made.toasts[0][1]
+    with pytest.raises(ValueError, match="안 보여요"):
+        _ask(made, "품절 풀리면 알려줘")
+    assert "'품절' 나오면" in _ask(made, "품절이라고 뜨면 알려줘")
+    assert "바뀌면" in _ask(made, "담기라고 뜨면 알려줘")  # it is there already
+    made.care.awaited = []
+    _ask(made, "에러 나면 알려줘")
+    eyes.wins[1] = ("표 사이트", ["운동화 270", "담기", "0 errors"])
+    made.care.look_after(3)
+    assert len(made.toasts) == 1
+    eyes.wins[1] = ("표 사이트", ["Traceback", "ValueError: failed to load"])
+    made.care.look_after(4)
+    assert "failed to load" in made.toasts[1][1]
+
+
+def test_the_file_itself_is_opened(made, eyes, monkeypatch):  # noqa: F811
+    opened, made.app._live = [], True
+    monkeypatch.setattr("triple.care._open_it", lambda path: opened.append(path) or "")
+    eyes.files = ["표.xlsx.part"], []
+    _ask(made, "다 받으면 열어줘")
+    eyes.files = [], ["표.xlsx"]
+    made.care.look_after(1)
+    assert opened == [str(Path("Downloads") / "표.xlsx")] and "열었어요" in made.toasts[0][1] and not made.app.asked
