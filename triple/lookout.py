@@ -109,12 +109,13 @@ class Notices:
     """Somebody asks and it stands there, not opened and not answered. Programs take a notification back when it was read."""
 
     def __init__(self, source=None) -> None:
-        self.source = source or windows_notices
+        self.source, self.blind = source or windows_notices, False
         self.seen: dict[str, float] = {}
         self.over: set[str] = set()
 
     def look(self, now: float, front: str = "") -> list[Nudge]:
         notices = self.source()
+        self.blind = notices is None  # the user can allow it in the settings of Windows
         if notices is None:
             return []
         here = {n.id for n in notices}
@@ -177,7 +178,7 @@ def windows_notices() -> list[Notice] | None:
     async def go() -> list[Notice] | None:
         if not _listener:
             one = UserNotificationListener.current
-            if await one.request_access_async() != UserNotificationListenerAccessStatus.ALLOWED:
+            if one.get_access_status() != UserNotificationListenerAccessStatus.ALLOWED and await one.request_access_async() != UserNotificationListenerAccessStatus.ALLOWED:
                 return None
             _listener.append(one)
         out = []
@@ -425,7 +426,31 @@ def occupied() -> bool:
     state = ctypes.c_int()
     if ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state)) == 0 and state.value in (2, 3, 4):
         return True
-    return mic_in_use()
+    return covers_the_screen() or mic_in_use()
+
+
+def covers_the_screen() -> bool:
+    """The window in front lies over a whole monitor, the taskbar too, without a title bar: a film in a browser is not always told by Windows."""
+    import ctypes
+    from ctypes import wintypes
+
+    from .apps import front_window, is_own
+
+    class Monitor(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("all", wintypes.RECT), ("work", wintypes.RECT), ("flags", wintypes.DWORD)]
+
+    user32, hwnd = ctypes.windll.user32, ctypes.c_void_p(front_window())
+    if not hwnd or is_own(hwnd.value):
+        return False
+    name, rect, monitor = ctypes.create_unicode_buffer(64), wintypes.RECT(), Monitor(ctypes.sizeof(Monitor))
+    user32.GetClassNameW(hwnd, name, 64)
+    if name.value in ("Progman", "WorkerW", "Shell_TrayWnd") or name.value.startswith("Windows.UI.Core"):  # the desktop, the start menu, the lock screen
+        return False
+    user32.MonitorFromWindow.restype = ctypes.c_void_p
+    if not user32.GetWindowRect(hwnd, ctypes.byref(rect)) or not user32.GetMonitorInfoW(ctypes.c_void_p(user32.MonitorFromWindow(hwnd, 2)), ctypes.byref(monitor)):
+        return False
+    a, titled = monitor.all, user32.GetWindowLongW(hwnd, -16) & 0xC00000 == 0xC00000
+    return not titled and rect.left <= a.left and rect.top <= a.top and rect.right >= a.right and rect.bottom >= a.bottom
 
 
 def mic_in_use() -> bool:

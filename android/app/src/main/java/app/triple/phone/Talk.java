@@ -34,7 +34,7 @@ import org.json.JSONObject;
 final class Talk {
     static volatile Runnable watching; // the window of the talk
 
-    private static final String CHANNEL = "answers", FOLDER = "Triple";
+    private static final String CHANNEL = "answers", QUESTIONS = "questions", FOLDER = "Triple";
     private static final int MOST_SAID = 60, MOST_PIECE = 768 * 1024;
     private static final long MOST_BYTES = 2L << 30, STAYS = 10 * 60_000;
 
@@ -70,6 +70,7 @@ final class Talk {
         File[] old = folder.listFiles();
         if (old != null) for (File f : old) f.delete();
         context.getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(CHANNEL, "PC의 대답", NotificationManager.IMPORTANCE_DEFAULT));
+        context.getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(QUESTIONS, "PC가 물어보는 것", NotificationManager.IMPORTANCE_HIGH));
     }
 
     private static void changed() {
@@ -238,10 +239,25 @@ final class Talk {
         return new JSONObject().put("ok", true);
     }
 
+    /** The phone is locked: a question of the PC, as a notification. `false`: notifications are not allowed. */
+    boolean asks(String title, String body) {
+        if (!context.getSystemService(NotificationManager.class).areNotificationsEnabled()) return false;
+        notify(2, QUESTIONS, "PC에서 물어봐요", body.isBlank() ? title : title + "\n" + body);
+        return true;
+    }
+
+    void asksNoMore() {
+        context.getSystemService(NotificationManager.class).cancel(2);
+    }
+
     private void announce(String text) {
+        notify(1, CHANNEL, "PC의 Triple", text);
+    }
+
+    private void notify(int id, String channel, String title, String text) {
         try {
-            context.getSystemService(NotificationManager.class).notify(1, new Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.note)
-                .setContentTitle("PC의 Triple").setContentText(text).setStyle(new Notification.BigTextStyle().bigText(text)).setAutoCancel(true)
+            context.getSystemService(NotificationManager.class).notify(id, new Notification.Builder(context, channel).setSmallIcon(R.drawable.note)
+                .setContentTitle(title).setContentText(text).setStyle(new Notification.BigTextStyle().bigText(text)).setAutoCancel(true)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setContentIntent(PendingIntent.getActivity(context, 0, new Intent(context, AskActivity.class), PendingIntent.FLAG_IMMUTABLE)).build());
         } catch (SecurityException ignored) { // not allowed: it stands in the window

@@ -48,6 +48,7 @@ class Care:
         self.toast, self.look_up = toast or show, look_up
         self.every, self.reply_to = every, reply_to
         self._told = (0.0, "")
+        self.notices: lookout.Notices | None = None
         self._signals = signals
         self._over, self._thread = threading.Event(), None
         self._briefing = threading.Lock()
@@ -78,6 +79,7 @@ class Care:
     def signals(self) -> dict:
         if self._signals is None:
             notices, windows, downloads = lookout.Notices(), lookout.Windows(), lookout.Downloads()
+            self.notices = notices
             self._signals = {"reply": lambda now: notices.look(now, _front_app()), "stuck": windows.look, "done": downloads.look}
         return self._signals
 

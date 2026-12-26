@@ -725,8 +725,9 @@ class App:
         """The page 비서: what it looks after, what it said today, and what the user does not want to hear of."""
         nudges = self._care.nudges
         settings = nudges.settings()
-        return {**settings, "rows": [shown(n) for n in nudges.today()][:12], "muted": nudges.muted(),
-                "about": [{"key": k, "label": label, "about": about, "on": settings["kinds"][k]} for k, (label, about) in KINDS.items()]}
+        return {**settings, "blind": bool(self._care.notices and self._care.notices.blind), "rows": [shown(n) for n in nudges.today()][:12], "muted": nudges.muted(),
+                "about": [{"key": k, "label": label, "about": about, "on": settings["kinds"][k],
+                           **({"auto": settings["auto"][k]} if k in settings["auto"] else {})} for k, (label, about) in KINDS.items()]}
 
     def set_care(self, key: str, value) -> dict:
         self._care.nudges.set(str(key), value)
@@ -734,6 +735,11 @@ class App:
             self._care.nudges.set("asked", True)
             self._care.start() if value else self._care.stop()
         return self.care()
+
+    def let_see(self) -> None:
+        """The place in Windows where programs are allowed to see the notifications."""
+        if sys.platform == "win32":
+            os.startfile("ms-settings:privacy-notifications")  # noqa: S606
 
     def nudge_do(self, nid: str, number: int) -> str:
         return self._care.do(nid, number)

@@ -63,8 +63,30 @@ def window(kind: str) -> subprocess.Popen:
     return subprocess.Popen([sys.executable, "-c", WINDOW, kind])
 
 
+def allow() -> None:
+    """On this test machine nobody can press "allow" in the settings: what that button does."""
+    import winreg
+
+    from winrt.windows.ui.notifications.management import UserNotificationListener
+
+    print("  access before:", UserNotificationListener.current.get_access_status(), flush=True)
+    for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        base = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\userNotificationListener"
+        for path in (base, base + r"\NonPackaged"):
+            try:
+                with winreg.CreateKey(root, path) as key:
+                    print("  was:", [winreg.EnumValue(key, i)[:2] for i in range(winreg.QueryInfoKey(key)[1])], flush=True)
+                    winreg.SetValueEx(key, "Value", 0, winreg.REG_SZ, "Allow")
+            except OSError as exc:
+                print("  ", exc, flush=True)
+    print("  access after:", UserNotificationListener.current.get_access_status(), flush=True)
+
+
 def notifications() -> None:
     seen = lookout.windows_notices()
+    if seen is None:
+        allow()
+        seen = lookout.windows_notices()
     print("  the notification centre:", "not to be seen" if seen is None else f"{len(seen)} there", flush=True)
     check("Windows lets Triple see notifications", seen is not None)
     if seen is None:
@@ -118,7 +140,10 @@ def moment() -> None:
     check("nothing over the whole screen", not lookout.occupied(), f"microphone in use: {lookout.mic_in_use()}")
     p = window("full")
     try:
-        check("a film over the whole screen", bool(until(lookout.occupied, 15)))
+        ok = until(lookout.occupied, 15)
+        state = ctypes.c_int()
+        ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state))
+        check("a film over the whole screen", bool(ok), f"Windows says {state.value}, in front: {[w for w in lookout.all_windows() if w.front]}")
     finally:
         p.kill()
     time.sleep(1)
@@ -170,6 +195,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--test-machine", action="store_true", required=True)
     parser.parse_args()
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     import tempfile
 
     for part in (notifications, own_notification, windows, moment):

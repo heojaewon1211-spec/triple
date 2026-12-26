@@ -155,6 +155,102 @@ def test_a_task_that_broke_off_is_offered(made):
     assert not made.app.events  # the limit is not over yet
 
 
+def test_a_reply_is_there_to_look_at(made):
+    made.care.reply_to = lambda who, body: made.looks.append((who, body)) or "네, 오전에 보내드릴게요."
+    made.found = [_n(who="김부장", more={"app": "메신저", "body": "견적서 언제 되나요?"})]
+    made.care.tick()
+    assert made.looks == [] and "이렇게 답할까요" not in made.app.events.pop()[1]["rows"][0]["text"]  # not before it is turned on
+    made.care.nudges.set("drafts", True)
+    made.found = [_n("b", who="김부장", more={"app": "메신저", "body": "견적서 언제 되나요?"})]
+    made.care.tick()
+    row = made.app.events.pop()[1]["rows"][0]
+    assert made.looks == [("김부장", "견적서 언제 되나요?")] and row["acts"] == ["이 답장 넣기", "열기"] and "오전에 보내드릴게요" in row["text"]
+    made.care.do(row["id"], 0)
+    assert made.app.asked[-1].endswith("네, 오전에 보내드릴게요.") and "보내지는 말고" in made.app.asked[-1]
+
+
+def test_what_it_may_do_by_itself(made, tmp_path):
+    (tmp_path / "예산안.xlsx").write_text("x")
+    soon = {"kind": "soon", "text": "9분 뒤 15:00 예산 회의", "who": "예산 회의", "now": True,
+            "acts": [{"label": "들어가기", "do": "open", "path": "https://meet.example/a"}, {"label": "열기", "do": "open", "path": str(tmp_path / "예산안.xlsx")}]}
+    habit = {"kind": "habit", "text": "평일 이맘때 \"메일 확인해줘\"를 시키셨어요. 지금 할까요?", "who": "메일 확인해줘", "acts": [{"label": "하기", "say": "메일 확인해줘"}]}
+    made.found = [Nudge(key="1", **soon), Nudge(key="2", **habit)]
+    made.care.tick()
+    assert made.app.asked == [] and [r["state"] for r in made.app.events.pop()[1]["rows"]] == ["new", "new"]
+    made.care.nudges.set("auto soon", True)
+    made.care.nudges.set("auto habit", True)
+    made.found = [Nudge(key="3", **soon), Nudge(key="4", **habit)]
+    made.care.tick()
+    rows = made.app.events.pop()[1]["rows"]
+    assert "'예산안.xlsx' 열어 뒀어요" in rows[0]["text"] and rows[1]["text"].startswith("늘 하시던 때라 시작할게요") and made.app.asked == ["메일 확인해줘"]
+    assert [r["state"] for r in rows] == ["done", "done"]
+    made.app._running, made.found = {"id": "x"}, [Nudge(key="5", **habit)]  # never into the middle of something
+    made.care.tick()
+    assert made.app.asked == ["메일 확인해줘"]
+    with pytest.raises(ValueError):
+        made.care.nudges.set("auto reply", True)
+
+
+def test_the_phone_hears_the_end_of_what_was_left_to_it(made, monkeypatch):
+    waits = []
+    monkeypatch.setattr(care.threading, "Timer", lambda s, do: waits.append(do) or SimpleNamespace(start=lambda: None))
+    made.care.over("표 만들어줘", "만들었어요.", "", 5.0, False)
+    assert not waits and not made.app.told  # short: the user sees it
+    made.care.over("표 만들고 끝나면 알려줘", "만들었어요.", "", 5.0, True)
+    assert made.app.told == ["\"표 만들고 끝나면 알려줘\" 다 했어요.\n\n만들었어요."] and "만들었어요" in made.care.told_lately()
+    made.care.over("표 만들어줘", "", "인터넷이 끊겼어요.", 100.0, False)
+    made.idle = 3.0
+    waits.pop()()
+    assert len(made.app.told) == 1  # they are here
+    made.care.over("표 만들어줘", "", "인터넷이 끊겼어요.", 100.0, False)
+    made.idle = 70.0
+    waits.pop()()
+    assert "끝내지 못했어요. 인터넷이 끊겼어요." in made.app.told[-1]
+    made.care.nudges.set("phone", False)
+    made.care.over("표 만들고 끝나면 알려줘", "", "", 5.0, True)
+    assert len(made.app.told) == 2
+
+
+def test_a_card_nobody_answers_goes_to_the_phone(monkeypatch):
+    from triple import android
+
+    class Aside:
+        row, _phones, asked = {}, None, []
+
+        def ask(self, do, *a, **k):
+            self.asked.append((do, k.get("up"), k.get("hold")))
+            return {"answer": "yes"}
+
+        def hang_up(self): ...
+        def close(self): ...
+
+    class Card:
+        unanswered = False
+
+        def __init__(self, answers_after):
+            self.over, self.said, self.after = threading.Event(), False, answers_after
+
+        def confirm(self, card, seconds, proceed):
+            return self.said if self.over.wait(self.after) else True
+
+        def answer_card(self, ok):
+            self.said = ok
+            self.over.set()
+
+    quick, late = Card(0.05), Card(5)
+    assert android.ask_both(quick, None, Aside(), "", "c", "t", "b", 60, after=0.5) == "yes" and Aside.asked == []
+    assert android.ask_both(late, None, Aside(), "", "c", "t", "b", 60, after=0.1) == "yes" and Aside.asked == [("confirm", 59, True)] and late.over.is_set()
+
+
+def test_who_leaves_is_asked_on_the_phone_at_once(tmp_path, monkeypatch):
+    from triple.runtime import asked_on, has_left, note_phone
+
+    note_phone("", tmp_path / "m.json", True)
+    assert has_left(tmp_path / "m.json") and asked_on(tmp_path / "m.json") == ""
+    note_phone("", tmp_path / "m.json")
+    assert not has_left(tmp_path / "m.json")
+
+
 def test_what_was_asked_for_and_when(made):
     made.care.note_asked("메일 확인해줘", dt.datetime(2026, 12, 28, 9, 0))
     made.care.note_asked("비밀번호는 hunter22", dt.datetime(2026, 12, 28, 9, 0))
