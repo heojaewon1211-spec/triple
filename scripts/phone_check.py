@@ -45,7 +45,29 @@ def new_code() -> str:
 
 
 def picture(name: str) -> None:
-    Path(name).write_bytes(adb("exec-out", "screencap", "-p", binary=True))
+    png = adb("exec-out", "screencap", "-p", binary=True)
+    Path(name).write_bytes(png)
+    try:  # small, in the log as well: it can be looked at without downloading anything
+        import base64
+        import io
+
+        from PIL import Image
+
+        small = Image.open(io.BytesIO(png)).convert("RGB")
+        small.thumbnail((900, 900))
+        out = io.BytesIO()
+        small.save(out, "JPEG", quality=60)
+        print(f"PICTURE {name} {base64.b64encode(out.getvalue()).decode()}", flush=True)
+    except (ImportError, OSError) as exc:
+        print(f"       no picture: {exc}")
+
+
+SERVICE = "app.triple.phone/app.triple.phone.Hands"
+
+
+def turn_on() -> None:
+    adb("shell", "settings", "put", "secure", "enabled_accessibility_services", SERVICE)
+    adb("shell", "settings", "put", "secure", "accessibility_enabled", "1")
 
 
 def refused(fn) -> str:
@@ -60,12 +82,20 @@ def main(apk: str) -> int:
     report("installs", "Success" in (said := adb("install", "-r", apk)), said)
     adb("shell", "am", "start", "-W", "-n", "app.triple.phone/.MainActivity")
     picture("phone-1-off.png")
-    adb("shell", "settings", "put", "secure", "enabled_accessibility_services", "app.triple.phone/app.triple.phone.Hands")
-    adb("shell", "settings", "put", "secure", "accessibility_enabled", "1")
     adb("forward", f"tcp:{PORT}", f"tcp:{PORT}")
     here = f"127.0.0.1:{PORT}"
     phones = Phones(Path(tempfile.mkdtemp()) / "phones.json")
-    report("answers once it is on", bool(until(lambda: "no code" in str(_error(phones, here)))), str(_error(phones, here)))
+    def is_on():
+        turn_on()  # again and again: just after the installation the system may not know the service yet
+        return until(lambda: "no code" in str(_error(phones, here)), 5)
+
+    on = bool(until(is_on, 60))
+    report("answers once it is on", on, str(_error(phones, here)))
+    if not on:
+        picture("phone-0-not-on.png")
+        print(adb("shell", "settings", "get", "secure", "enabled_accessibility_services"), adb("shell", "dumpsys", "accessibility")[:3000],
+              adb("logcat", "-d", "-t", "400", "*:W")[-6000:], sep="\n--\n")
+        return 1
     code = new_code()
     picture("phone-2-code.png")
     report("shows a code", bool(code), adb("logcat", "-d", "-t", "80"))
@@ -96,7 +126,7 @@ def main(apk: str) -> int:
     report("another key is refused", "다른 기기" in refused(lambda: Phone({**row, "key": "0" * 64}, finder=list).ask("ping")))
     adb("shell", "settings", "put", "secure", "enabled_accessibility_services", '""')
     report("turned off, it is gone", bool(until(lambda: refused(lambda: phone.ask("ping")), 15)))
-    adb("shell", "settings", "put", "secure", "enabled_accessibility_services", "app.triple.phone/app.triple.phone.Hands")
+    turn_on()
     report("turned on again, it comes back by itself", bool(until(lambda: not refused(lambda: phone.ask("ping")))))
     phone.ask("forget me")
     report("forgotten, it is refused", "끊었어요" in refused(lambda: Phone(row, finder=list).ask("ping")))

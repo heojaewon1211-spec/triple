@@ -590,7 +590,7 @@ async def drive_website(shots: Path) -> None:
             t0 = time.perf_counter()
             res = await session.call_tool("press_element", {"text": "보내기"})
             report("web: a send button asks first, and no answer means no",
-                   "declined" in text_of(res) and time.perf_counter() - t0 > 5 and "받음" not in browser_title(),
+                   "did not answer" in text_of(res) and time.perf_counter() - t0 > 5 and "받음" not in browser_title(),
                    f"{text_of(res)[:80]} after {time.perf_counter() - t0:.0f}s")
             res = await free.call_tool("press_element", {"text": "보내기"})
             report("web: press_element presses a button", not missing(res), text_of(res)[:100])
