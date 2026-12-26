@@ -124,7 +124,12 @@ public class Hands extends AccessibilityService {
                 if (changed >= looked) settle(looked, 0);
             }
         }
-        return eyes.look(asked.optBoolean("picture"));
+        JSONObject seen = eyes.look(asked.optBoolean("picture"));
+        while (!seen.has("app") && !seen.optBoolean("own") && SystemClock.uptimeMillis() - began < 2500) { // between two screens there is none
+            SystemClock.sleep(60);
+            seen = eyes.look(asked.optBoolean("picture"));
+        }
+        return seen;
     }
 
     /** Until nothing changes any more; what has not begun to change after `begins` ms does not. */

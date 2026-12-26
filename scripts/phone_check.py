@@ -168,7 +168,7 @@ class Asks:
     over, there = threading.Event(), False
 
 
-PAGE = """<!doctype html><meta name=viewport content="width=device-width"><title>Triple test</title><body style="font-size:20px">
+PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width"><title>Triple test</title><body style="font-size:20px">
 <h1>Shop</h1><p><input type=password aria-label="Password" value="hunter2" style="background:#fc0;height:40px"></p>
 <p><input type=text aria-label="비밀번호 보기" value="hunter3" style="background:#fc0;height:40px"></p><p><input aria-label="Note" style="height:40px"></p>
 <p><button onclick="this.textContent='Gone '+Date.now()" style="height:50px;width:200px">Delete</button></p>"""
@@ -182,6 +182,7 @@ def placed(what: str, seconds: float = 12) -> list[str] | None:
 
 def safety(phone: Phone, hands, card: Asks) -> None:
     """멈춤, the card, apps for money and secrets, on the phone itself."""
+    time.sleep(11)  # the button of the steps before is gone
     adb("logcat", "-c")
     phone.ask("key", key="home", task="one")
     time.sleep(0.5)
@@ -211,7 +212,11 @@ def safety(phone: Phone, hands, card: Asks) -> None:
     adb("shell", "echo 'chrome --disable-fre --no-default-browser-check --no-first-run' > /data/local/tmp/chrome-command-line")
     adb("shell", "am", "set-debug-app", "--persistent", "com.android.chrome")
     adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", "http://127.0.0.1:8123/", "com.android.chrome")
-    said, _ = hands.do([{"wait": "Delete", "seconds": 40}])
+    for _ in range(3):
+        said, _ = hands.do([{"wait": "Delete", "seconds": 12}])
+        if "No thanks" not in said:
+            break
+        hands.do([{"press": "No thanks"}])  # Chrome's own question at its first start
     said, seen = hands.screen(picture=True)
     ok = "Delete" in said
     report("reads a web page", ok, said[:1200])
@@ -297,6 +302,9 @@ def work(phone: Phone) -> None:
     report("writes into a field", "wrote into" in said and "[blue]" in said, said[:900])
     said, _ = do({"type": "tooth", "add": True})
     report("writes on after it", "[bluetooth]" in said, said[:900])
+    if "[bluetooth]" not in said:
+        picture("phone-0-search.png")
+        print(adb("logcat", "-d", "-t", "4000", "AndroidRuntime:E", "ActivityManager:I", "ActivityTaskManager:I", "*:S")[-3500:])
     said, _ = do({"type": "한글 시험"})
     report("writes Korean", "[한글 시험]" in said, said[:900])
     do({"key": "home"})
