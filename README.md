@@ -298,7 +298,7 @@ both cut off by Esc twice:
 
 ## An Android phone (2.7.0, in the making)
 
-`android/` is a small app for a phone with Android 11 or later, an APK of its own. Claude on the PC then reads the phone's screen and works on it.
+`android/` is a small app for a phone with Android 17, an APK of its own. Claude on the PC then reads the phone's screen and works on it.
 
 1. Install the APK (the checks of this repository build `phone-app-debug`; a release has none yet), open Triple on the phone and turn it on in
    Android's accessibility settings. If Android says "제한된 설정", open the app's info page and choose "제한된 설정 허용" from its ⋮ menu.

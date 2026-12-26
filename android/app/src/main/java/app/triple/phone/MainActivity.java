@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -31,9 +32,13 @@ public class MainActivity extends Activity {
         ScrollView all = new ScrollView(this);
         all.addView(page);
         all.setFillViewport(true);
+        all.setFitsSystemWindows(true); // the app is drawn under the bars of the system
         all.setDefaultFocusHighlightEnabled(false);
         setContentView(all);
     }
+
+    private static final String NEAR = android.Manifest.permission.ACCESS_LOCAL_NETWORK;
+    private boolean asked;
 
     @Override protected void onResume() {
         super.onResume();
@@ -61,6 +66,16 @@ public class MainActivity extends Activity {
             button("앱 정보 열기", false, () -> startActivity(
                 new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getPackageName(), null))));
             return;
+        }
+        if (checkSelfPermission(NEAR) != PackageManager.PERMISSION_GRANTED) { // without it Android lets no PC of this Wi-Fi through
+            LinearLayout card = card();
+            add(card, "같은 와이파이의 PC와 이어지려면 로컬 네트워크 권한이 필요해요.", 15, R.color.ink, false, 0);
+            button(card, "허용하기", true, () -> {
+                if (asked && !shouldShowRequestPermissionRationale(NEAR)) // Android does not ask again by itself
+                    startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getPackageName(), null)));
+                else requestPermissions(new String[] {NEAR}, 1);
+                asked = true;
+            });
         }
         if (!hands.link.pcs.all().isEmpty()) button("PC에 시키기", true, () -> startActivity(new Intent(this, AskActivity.class)));
         text(hands.link.connected() ? "PC와 이어져 있어요" : "켜져 있어요. PC를 기다려요", 16, R.color.live, true, 8);

@@ -8,7 +8,6 @@ import android.content.pm.PackageManager;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -121,10 +120,10 @@ public class AskActivity extends Activity {
         if (text != null && words.getText().length() == 0) words.setText(text.length() > 20_000 ? text.subSequence(0, 20_000) : text);
         List<Uri> uris = new ArrayList<>();
         if (action.equals(Intent.ACTION_SEND)) {
-            Uri one = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            Uri one = intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
             if (one != null) uris.add(one);
         } else {
-            ArrayList<Uri> all = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            ArrayList<Uri> all = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri.class);
             if (all != null) uris.addAll(all);
         }
         take(uris);
@@ -179,7 +178,7 @@ public class AskActivity extends Activity {
     private void send() {
         String text = words.getText().toString().trim();
         if (text.isEmpty() && files.isEmpty()) return;
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 2); // for the answer, when this window is closed
         safely(() -> {
             Hands.here.talk.ask(pc, text, new ArrayList<>(files));

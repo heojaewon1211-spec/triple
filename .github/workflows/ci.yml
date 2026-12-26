@@ -247,7 +247,9 @@ jobs:
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v5
-        with: { gradle-version: 8.14.3 }
+        with: { gradle-version: 9.6.0 }
+      - name: What there is of Android 17
+        run: '"$ANDROID_HOME"/cmdline-tools/latest/bin/sdkmanager --list 2>/dev/null | grep -E "android-37" | sort -u | cut -c1-120'
       - name: Build the phone app
         working-directory: android
         run: gradle --no-daemon testDebugUnitTest lintDebug assembleDebug assembleRelease
@@ -259,7 +261,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      matrix: { api: [30, 35] }
+      matrix: { api: [37] }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6

@@ -108,6 +108,12 @@ def main(apk: str) -> int:
         print(adb("shell", "settings", "get", "secure", "enabled_accessibility_services"), adb("shell", "dumpsys", "accessibility")[:3000],
               adb("logcat", "-d", "-t", "400", "*:W")[-6000:], sep="\n--\n")
         return 1
+    picture("phone-1-network.png")  # it asks for the local network
+    print("       found without the permission for the local network:", bool(find(3, ["127.0.0.1"])))
+    adb("shell", "pm", "grant", "app.triple.phone", "android.permission.ACCESS_LOCAL_NETWORK")
+    adb("shell", "input", "keyevent", "HOME")
+    adb("shell", "am", "start", "-W", "-n", "app.triple.phone/.MainActivity")
+    time.sleep(2)
     code = new_code()
     picture("phone-2-code.png")
     report("shows a code", bool(code), adb("logcat", "-d", "-t", "80"))
