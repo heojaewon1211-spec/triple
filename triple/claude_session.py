@@ -500,7 +500,7 @@ class ClaudeSession:
         if not state:
             return "Claude Code의 설정이나 회사 정책이 Triple의 도구를 막고 있어요."
         try:
-            try_tools(self._mcp)
+            try_tools(self._mcp, 30)
         except (OSError, ValueError, KeyError, RuntimeError) as exc:
             why = str(exc) or type(exc).__name__
         else:

@@ -90,6 +90,21 @@ class Guard:
         with self._lock:
             self._last_user_input = now
 
+    _SHAKE_PX, _SHAKE_S = 8, 0.6
+    _rest = (0.0, 0.0, 0.0)  # where the mouse lay, and since when
+
+    def on_mouse_move(self, x: float, y: float, injected: bool | None = None, now: float | None = None) -> None:
+        """A sensor that trembles or a bumped desk is not the user: that would hold every step back for ever."""
+        now = time.monotonic() if now is None else now
+        if self._ours(now, injected):
+            self._rest = (x, y, now)
+            return
+        x0, y0, since = self._rest
+        if now - since > self._SHAKE_S:
+            self._rest = (x, y, now)
+        elif max(abs(x - x0), abs(y - y0)) >= self._SHAKE_PX:
+            self.on_user_input(now, injected)
+
     def on_escape(self, now: float | None = None, injected: bool | None = None) -> None:
         now = time.monotonic() if now is None else now
         if self._ours(now, injected):
@@ -114,7 +129,7 @@ class Guard:
             self.on_user_input(injected=flag(rest))
 
         def on_move(x, y, *rest):
-            self.on_user_input(injected=flag(rest))
+            self.on_mouse_move(x, y, flag(rest))
 
         def on_click(x, y, button, pressed, *rest):
             self.on_user_input(injected=flag(rest))

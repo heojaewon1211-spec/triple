@@ -88,6 +88,21 @@ ASKED = " (the user was asked)"
 UNANSWERED = "The user did not answer"
 
 
+ADMIN = ("No key or click reaches the window in front: its program runs as administrator and Triple does not, so Windows drops them "
+         "without a word. Do not try again. Ask the user to do this step, or to start Triple with a right click, 관리자 권한으로 실행.")
+_IN_FRONT = {"press_number", "press_element", "press_through", "type_into", "type_text", "press_key"}
+_AT_A_POINT = {"click", "drag", "scroll"}  # may be meant for another window beside it
+
+
+def _above_us() -> bool:
+    from . import apps
+
+    try:
+        return apps.above_us(apps.front_window())
+    except Exception:  # noqa: BLE001 - not known: it is tried
+        return False
+
+
 def _recorded(fn):
     """Keep the step in Triple's record (triple/steps.py): only the outermost, a press is not also a click."""
     @functools.wraps(fn)
@@ -99,7 +114,11 @@ def _recorded(fn):
         self._was_asked = False
         app = "" if self.cfg.private_app else self._front_app().replace("\\", "/").rsplit("/", 1)[-1]
         try:
+            if fn.__name__ in _IN_FRONT and self.is_live() and _above_us():
+                return ADMIN
             result = fn(self, *args, **kwargs)
+            if fn.__name__ in _AT_A_POINT and isinstance(result, str) and result.startswith("OK") and _above_us():
+                result += f" ({ADMIN})"
         finally:
             self._depth.n = 0
         if self._was_asked and isinstance(result, str) and result.startswith(("OK", "pressed", "1.")):

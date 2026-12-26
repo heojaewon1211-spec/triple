@@ -236,6 +236,40 @@ def test_a_black_picture_is_not_taken_for_a_screen(monkeypatch, colour, said):
     assert ("completely black" in str(got)) is said
 
 
+def test_a_window_of_an_administrator_is_said_and_not_pressed_in_vain(monkeypatch):
+    from tests.test_core import FakeExecutor, FakeScreen, RecordingOverlay
+    from triple import apps
+    from triple.config import Config
+    from triple.direct import ADMIN, DirectTools, Runtime
+    from triple.guard import Guard
+    from triple.hands import _FAILED
+
+    ex = FakeExecutor()
+    t = DirectTools(Config(live=True, confirm_seconds=0), lambda c: Runtime(FakeScreen(), ex, RecordingOverlay(), Guard()), uia=None)
+    monkeypatch.setattr(apps, "above_us", lambda hwnd: True)
+    assert t.type_text("안녕") == ADMIN and t.press_key("enter") == ADMIN and not ex.calls and ADMIN.startswith(_FAILED)
+    assert ADMIN in t.click(5, 5) and ex.calls  # it may be for the window beside it
+    monkeypatch.setattr(apps, "above_us", lambda hwnd: False)
+    assert "administrator" not in t.click(5, 5) + t.type_text("안녕")
+
+
+def test_a_trembling_mouse_is_not_the_user_and_a_hand_is():
+    from triple.guard import Guard
+
+    g = Guard()
+    base = 1000.0
+    for i in range(200):  # ten seconds of a sensor that jumps by a pixel or two
+        g.on_mouse_move(500 + i % 3, 400 - i % 2, injected=False, now=base + i * 0.05)
+    assert g._last_user_input == 0
+    for i in range(6):  # a slow hand
+        g.on_mouse_move(500 + i * 4, 400, injected=False, now=base + 20 + i * 0.02)
+    assert g._last_user_input > base + 20
+    h = Guard()
+    for i in range(50):  # Triple itself
+        h.on_mouse_move(i * 20, 0, injected=True, now=base + i * 0.01)
+    assert h._last_user_input == 0
+
+
 # the window ----------------------------------------------------------------------------------------------------
 DRAWN = [ToolUse("mcp__triple__click", {}, "1"), ToolDone("1", True, "Dry run: shown on the user's screen but not executed"), TurnEnd(True, "그려 봤어요")]
 

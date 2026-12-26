@@ -212,6 +212,44 @@ def front_window() -> int:
     return int(ctypes.windll.user32.GetForegroundWindow() or 0)
 
 
+def above_us(hwnd: int) -> bool:
+    """Is this the window of a program that runs as administrator, while Triple does not? Windows drops every key and
+    click for it without a word. Tens of microseconds."""
+    if sys.platform != "win32" or not hwnd:
+        return False
+    import ctypes
+    from ctypes import wintypes as w
+
+    kernel32, advapi32 = ctypes.WinDLL("kernel32", use_last_error=True), ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32.GetCurrentProcess.restype = kernel32.OpenProcess.restype = w.HANDLE
+    kernel32.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]
+    kernel32.CloseHandle.argtypes = [w.HANDLE]
+    advapi32.OpenProcessToken.argtypes = [w.HANDLE, w.DWORD, ctypes.POINTER(w.HANDLE)]
+    advapi32.GetTokenInformation.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD, ctypes.POINTER(w.DWORD)]
+
+    def raised(process) -> bool | None:
+        token, on, size = w.HANDLE(), w.DWORD(), w.DWORD()
+        if not advapi32.OpenProcessToken(process, 0x0008, ctypes.byref(token)):
+            return True if ctypes.get_last_error() == 5 else None  # not even to be asked
+        try:
+            known = advapi32.GetTokenInformation(token, 20, ctypes.byref(on), ctypes.sizeof(on), ctypes.byref(size))
+            return bool(on.value) if known else None
+        finally:
+            kernel32.CloseHandle(token)
+
+    if raised(kernel32.GetCurrentProcess()) is not False:
+        return False
+    pid = w.DWORD()
+    ctypes.windll.user32.GetWindowThreadProcessId(w.HWND(hwnd), ctypes.byref(pid))
+    process = kernel32.OpenProcess(0x1000, False, pid.value)
+    if not process:
+        return False
+    try:
+        return raised(process) is True
+    finally:
+        kernel32.CloseHandle(process)
+
+
 def bring_forward(hwnd: int) -> bool:
     """Put a window in front. Windows keeps new windows of other programs back unless asked by the thread
     that has the focus, so join that thread for a moment."""

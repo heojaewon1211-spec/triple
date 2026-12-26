@@ -248,7 +248,10 @@ def run(hidden: bool = False, on_ready=None) -> int:
     if sys.platform != "win32":
         print("[triple] Triple's own window is for Windows.", file=sys.stderr)
         return 1
-    try:
+    from .screen import enable_dpi_awareness
+
+    enable_dpi_awareness()  # before the web view, which would settle for the scale of the main monitor: what is done
+    try:  # here without Claude would then miss on a second monitor with another scale
         import webview
     except ImportError:
         raise RuntimeError("창에 필요한 것이 설치되지 않았어요. 설치 파일(MSI)로 다시 설치하거나 "

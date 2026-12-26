@@ -17,6 +17,11 @@
 - **Monitors that come and go.** A chosen monitor that is not plugged in gives way to the main one (before, every tool failed). Unplugging one or
   changing its size while Triple runs no longer leaves pictures and clicks at the old places, and a capture that died with sleep or the
   lock screen is opened again. When Windows gives no picture (locked, UAC) or a black one, Claude is told and says so.
+- **Two monitors with different scales** (a laptop at 150 % beside a screen at 100 %): what the window does without Claude looked and pressed at
+  the wrong place on the second one.
+- **A program that runs as administrator** takes no keys and clicks from Triple: Windows drops them without a word, and Triple said it had pressed.
+  Now it says so and what helps.
+- A mouse whose sensor trembles by a few pixels no longer counts as the user's hand, which held every click back.
 - `triple doctor` starts Claude's tools and says how many there are, or why there are none.
 
 ## 2.7.0

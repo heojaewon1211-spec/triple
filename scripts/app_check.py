@@ -201,6 +201,9 @@ def drive(shots: Path, claude: Pretend, page, app, window, leave) -> None:
 
         s = Screen()
         s.screenshot().save(shots / "app-home.png")
+        aware = ctypes.c_int(-1)
+        ctypes.windll.shcore.GetProcessDpiAwareness(None, ctypes.byref(aware))
+        row("sees every monitor in its own scale", aware.value == 2, str(aware.value))
         first_choice(js)
         js("$('#text').value = '메모장 봐줘'; $('#ask').requestSubmit(); 0")
         working = claude.at_work.wait(10)

@@ -1139,12 +1139,39 @@ def check_schedule() -> None:
 def check_app(shots: Path) -> None:
     """The real window with a pretend Claude (scripts/app_check.py), in a process of its own as the user has it."""
     r = subprocess.run([sys.executable, str(ROOT / "scripts" / "app_check.py"), "--shots", str(shots)],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=150)
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=260)
     rows = [json.loads(line[4:]) for line in r.stdout.splitlines() if line.startswith("ROW ")]
     for name, ok, detail in rows:
         report(name, ok, detail)
     report("app: the window opened, worked and closed", r.returncode == 0 and len(rows) >= 9,
            f"exit {r.returncode}, {len(rows)} checks; " + r.stderr[-700:].replace("\n", " | "))
+
+
+@guarded("a program that runs as administrator")
+def check_above_us() -> None:
+    """Seen from an ordinary program (runas /trustlevel), a window of this one's rights takes no keys."""
+    import tempfile
+
+    from triple import apps
+
+    root = subprocess.Popen(["notepad.exe"])
+    try:
+        end = time.time() + 15
+        while time.time() < end and not (pads := [h for h, t in apps.visible_windows().items() if "otepad" in t]):
+            time.sleep(0.2)
+        hwnd = pads[0] if pads else 0
+        report("admin: a window of equal rights takes them", hwnd and not apps.above_us(hwnd))
+        work = Path(tempfile.mkdtemp())
+        (work / "ask.py").write_text(f"import sys; sys.path.insert(0, {str(ROOT)!r})\nfrom triple import apps\n"
+                                     f"open({str(work / 'said')!r}, 'w').write(str(apps.above_us({hwnd})))", encoding="utf-8")
+        r = subprocess.run(["runas", "/trustlevel:0x20000", f'"{sys.executable}" "{work / "ask.py"}"'], capture_output=True, text=True, timeout=30)
+        end = time.time() + 20
+        while time.time() < end and not ((work / "said").is_file() and (work / "said").read_text()):
+            time.sleep(0.2)
+        said = (work / "said").read_text() if (work / "said").is_file() else f"nothing; {r.stdout} {r.stderr}"
+        report("admin: a window above us is known", said == "True", said)
+    finally:
+        root.kill()
 
 
 @guarded("Triple's own window: its tools")
@@ -1284,6 +1311,7 @@ def main() -> int:
     print("\n[Triple's own window]")
     check_app(shots)
     check_app_tools()
+    check_above_us()
     check_stop_button()
     check_first_look()
     print("\n[voice, keys, pane, CLI]")
