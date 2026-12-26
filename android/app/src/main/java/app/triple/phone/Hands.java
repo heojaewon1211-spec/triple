@@ -132,7 +132,7 @@ public class Hands extends AccessibilityService {
             default: throw new Not("unknown: " + what);
         }
         boolean old = BuildConfig.DEBUG && asked.optBoolean("old");
-        if (!what.equals("look") && !old) settle(began, before, what, asked.optString("until"));
+        if (!what.equals("look") && !old) settle(began, before, asked, what);
         if (!what.equals("look") && old) settle(began, what.equals("open") ? 1200 : 400);
         if (old && (what.equals("press") || what.equals("key"))) { // a new screen can take its time after the button has moved
             before = eyes.seen;
@@ -142,6 +142,7 @@ public class Hands extends AccessibilityService {
                 if (changed >= looked) settle(looked, 0);
             }
         }
+        if (!what.equals("look")) clearCache(); // what is told is what is there, not what Android remembers of it
         JSONObject seen = eyes.look(asked.optBoolean("picture"));
         while (!seen.has("app") && !seen.optBoolean("own") && SystemClock.uptimeMillis() - began < 2500) { // between two screens there is none
             SystemClock.sleep(60);
@@ -154,7 +155,9 @@ public class Hands extends AccessibilityService {
      * Until what was done shows: the screen differs from before and is still, or `until`, a name the PC goes on with that was not there, has
      * come. Where nothing differs it is waited longer: a new screen can take its time after the button has moved.
      */
-    private void settle(long began, String before, String what, String until) throws JSONException {
+    private void settle(long began, String before, JSONObject asked, String what) throws JSONException {
+        String until = asked.optString("until"), app = what.equals("open") ? asked.optString("app") : "";
+        int quiet = BuildConfig.DEBUG ? asked.optInt("still", STILL) : STILL;
         long looked = 0, most = what.equals("press") || what.equals("key") ? 2000 : what.equals("open") ? 1200 : 400;
         boolean differs = false;
         for (long now; (now = SystemClock.uptimeMillis()) < began + 3000; SystemClock.sleep(15)) {
@@ -165,7 +168,9 @@ public class Hands extends AccessibilityService {
                 if (!until.isEmpty() && glance.has(until)) return;
             }
             long still = now - Math.max(changed, began);
-            if (changed < looked && (differs ? still > STILL : now - began > most || changed > began && still > 220 && most == 400)) return;
+            if (changed >= looked) continue;
+            if (differs || !app.isEmpty() && glance.app.equals(app) && !glance.things.isEmpty() ? still > quiet // (it was open already)
+                : now - began > (changed > began ? most : Math.min(most, 800)) || changed > began && still > 220 && most == 400) return;
         }
     }
 

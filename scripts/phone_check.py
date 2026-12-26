@@ -406,48 +406,50 @@ def both_ways(phone: Phone, phones: Phones) -> None:
 
 
 def speeds(phone: Phone) -> None:
-    """How long steps take, the old way and the new one by turns, and whether the answer had all that is there 1.2 s later."""
-    names = lambda seen: [t["name"] for t in seen["things"]]  # noqa: E731
+    """How long steps take, the ways by turns, and whether the answer had all that is there 1.2 s later."""
+    ways = {"old": {"old": True}, "150": {"still": 150}, "80": {"still": 80}}
+    names = lambda seen: [(t["name"], t.get("text")) for t in seen["things"]]  # noqa: E731
     took, whole = {}, {}
-    field = lambda seen: next((t for t in seen["things"] if t["kind"] == "Edit"), None)  # noqa: E731
 
-    def one(kind, old, do, **given):
+    def one(kind, way, do, **given):
         start = time.perf_counter()
-        got = phone.ask(do, old=old, **given)
+        got = phone.ask(do, **ways[way], **given)
         ms = (time.perf_counter() - start) * 1000
         time.sleep(1.2)
         after = phone.ask("look")
-        took.setdefault((kind, old), []).append(ms)
-        whole.setdefault((kind, old), []).append(names(got) == names(after))
+        took.setdefault((kind, way), []).append(ms)
+        whole.setdefault((kind, way), []).append(names(got) == names(after))
         return after
 
     def named(seen, name):
         t = next(t for t in seen["things"] if t["name"].startswith(name))
         return {"n": t["n"], "stamp": seen["stamp"]}
 
+    settings = "com.android.settings"
     for i in range(12):
-        old = i % 2 == 0
+        way = list(ways)[i % 3]
         try:
-            adb("shell", "am", "force-stop", "com.android.settings")
-            one("home", old, "key", key="home")
-            seen = one("open, not running", old, "open", app="com.android.settings")
-            one("home", old, "key", key="home")
-            seen = one("open, running", old, "open", app="com.android.settings")
-            seen = one("press a row", old, "press", **named(seen, "Connected devices"))
-            one("back", old, "key", key="back")
-            one("scroll", old, "scroll", to="down")
-            seen = one("scroll", old, "scroll", to="up")
-            seen = one("press the search", old, "press", **named(seen, "Search"))
-            f = field(seen)
-            if f:
-                one("type", old, "type", text=f"blue{i}", n=f["n"], stamp=seen["stamp"])
+            adb("shell", "am", "force-stop", settings)
+            phone.ask("key", key="home")
+            seen = one("open, not running", way, "open", app=settings)
+            one("home", way, "key", key="home")
+            one("home, at home", way, "key", key="home")
+            one("open, running", way, "open", app=settings)
+            seen = one("open, in front", way, "open", app=settings)
+            one("press a row", way, "press", **named(seen, "Network"))
+            seen = one("back", way, "key", key="back")
+            seen = one("press the search", way, "press", **named(seen, "Search"))
+            field = next(t for t in seen["things"] if t["kind"] == "Edit")
+            one("type", way, "type", text=f"blue{i}", n=field["n"], stamp=seen["stamp"])
+            adb("shell", "am", "force-stop", settings)
+            seen = one("open, not running", way, "open", app=settings)
+            one("scroll", way, "scroll", to="down")
         except (PhoneError, StopIteration) as exc:
-            print(f"       speeds, round {i}: {type(exc).__name__} {exc}")
+            print(f"       speeds, round {i}: {type(exc).__name__} {exc} {phone.ask('look')}"[:900])
     for kind in dict.fromkeys(k for k, _ in took):
-        for old in (True, False):
-            t = sorted(took.get((kind, old), [0]))
-            w = whole.get((kind, old), [])
-            print(f"SPEED {kind:20} {'old' if old else 'new'} median {t[len(t) // 2]:5.0f} ms, slowest {t[-1]:5.0f}, whole {sum(w)}/{len(w)}")
+        for way in ways:
+            t, w = sorted(took.get((kind, way), [0])), whole.get((kind, way), [])
+            print(f"SPEED {kind:20} {way:4} median {t[len(t) // 2]:5.0f} ms, slowest {t[-1]:5.0f}, whole {sum(w)}/{len(w)}")
     adb("shell", "input", "keyevent", "HOME")
 
 
