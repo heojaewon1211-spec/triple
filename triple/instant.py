@@ -131,16 +131,20 @@ def window_in(text: str) -> str | None:
 SEARCHES = {"구글": "https://www.google.com/search?q={}", "네이버": "https://search.naver.com/search.naver?query={}",
             "다음": "https://search.daum.net/search?q={}", "유튜브": "https://www.youtube.com/results?search_query={}",
             "위키백과": "https://ko.wikipedia.org/w/index.php?search={}", "쿠팡": "https://www.coupang.com/np/search?q={}"}
-_ON_THE_WEB = ("인터넷", "웹", "새탭", "크롬", "엣지", "웨일")  # the browser itself: Google
-_SEARCH = re.compile(r"^(?P<where>" + "|".join([*SEARCHES, "인터넷", "웹", r"새\s*탭", "크롬", "엣지", "웨일"]) +
+_ON_THE_WEB = ("인터넷", "웹", "새탭", "크롬", "엣지", "웨일", "파이어폭스")  # the browser itself: Google
+_SEARCH = re.compile(r"^(?P<where>" + "|".join([*SEARCHES, "인터넷", "웹", r"새\s*탭", "크롬", "엣지", "웨일", "파이어폭스"]) +
                      r")\s*(?:에서|에다가?|에|으로|로)\s+(?P<what>\S.{0,59}?)\s*(?:좀\s*)?(?:검색|검색해)" + _PLEASE)
 _MORE_THAN_WORDS = re.compile(r"\S(?:고|서|면)\s|그거|이거|저거|아까|방금|\n|(?:다음|그리고)\s")
 
 
-def search_in(text: str) -> tuple[str, str] | None:
+def search_in(text: str) -> tuple[str, ...] | None:
     """("유튜브", "아이유") in "유튜브에서 아이유 검색해줘". Without a place it may be the page's own search: Claude's."""
     from .memory import looks_secret
 
+    browser, inside = in_browser(" ".join(text.split()).rstrip(".!?~ "))
+    if browser and _SEARCH.match(inside):  # "크롬에서 유튜브에서 아이유 검색해줘"
+        found = search_in(inside)
+        return (*found[:2], browser) if found else None
     hit = _SEARCH.match(" ".join(text.split()).rstrip(".!?~ "))
     if hit is None:
         return None
@@ -153,7 +157,19 @@ def search_in(text: str) -> tuple[str, str] | None:
     where = hit["where"].replace(" ", "")
     if where == "다음" and not re.match(r"다음\s*에서", text.strip()):  # "다음에 ...": next time
         return None
+    if where in _BROWSERS:
+        return "구글", what.strip(), where  # in that one, not in the one Windows would take
     return ("구글" if where in _ON_THE_WEB else where), what.strip()
+
+
+_BROWSERS = ("크롬", "엣지", "웨일", "파이어폭스")
+_IN_BROWSER = re.compile(rf"^(?:구글\s*)?({'|'.join(_BROWSERS)})(?:\s*브라우저)?\s*(?:에서|으로|로|에)\s+(\S.*)$")
+
+
+def in_browser(text: str) -> tuple[str, str]:
+    """("크롬", "유튜브 열어줘") in "크롬에서 유튜브 열어줘"; ("", text) when none is named."""
+    hit = _IN_BROWSER.match(text.strip())
+    return (hit.group(1), hit.group(2)) if hit else ("", text)
 
 
 _OPEN_ENDINGS = ("열어줘요", "열어줘", "열어요", "열어", "켜줘", "켜", "가줘", "가", "이동해줘", "이동해", "보여줘", "보여")

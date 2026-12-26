@@ -424,10 +424,10 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         return with_news(lambda: direct.wait(seconds))
 
     @server.tool()
-    def search_web(site: str, words: str):
-        """Open the results of a search in the user's browser. site: 구글, 네이버, 다음, 유튜브, 위키백과 or 쿠팡.
-        Returns the screen after, in live mode."""
-        return with_screen(lambda: direct.search_web(site, words))
+    def search_web(site: str, words: str, browser: str = ""):
+        """Open the results of a search in the browser the user is using. site: 구글, 네이버, 다음, 유튜브, 위키백과 or 쿠팡.
+        browser: only when the user named one (크롬, 엣지, 웨일, 파이어폭스). Returns the screen after, in live mode."""
+        return with_screen(lambda: direct.search_web(site, words, browser))
 
     @server.tool()
     def open_folder(name: str):
@@ -781,9 +781,9 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
             return direct.listen(timeout_seconds)
 
     @server.tool()
-    def open_shortcut(name: str) -> str:
-        """Open a site the user registered by name, e.g. "깃허브", in the default browser."""
-        return direct.open_shortcut(name)
+    def open_shortcut(name: str, browser: str = "") -> str:
+        """Open a site by its registered name, e.g. "깃허브", in the browser the user is using; browser: only when they named one."""
+        return direct.open_shortcut(name, browser)
 
     if task_tools:  # Triple's own Claude API agent; left out for `triple voice`
         @server.tool()

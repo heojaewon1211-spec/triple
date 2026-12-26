@@ -14,7 +14,7 @@ from typing import Callable
 from .direct import STOPPED
 from .hands import _TO_SAVE
 from .sentences import button_name
-from .instant import (ON_THE_PHONE, _squash, find_shortcut, folder_in, forbids, match_instant, music_in, search_in, volume_in,
+from .instant import (ON_THE_PHONE, _squash, find_shortcut, folder_in, forbids, in_browser, match_instant, music_in, search_in, volume_in,
                       window_in)
 
 _FAILED = ("Blocked", "The user declined", "The user did not", "Error", "No ", "More than one", "Guide mode", "Background mode", "Accessibility",
@@ -120,6 +120,10 @@ class Reflex:
         site = find_shortcut(piece, d.cfg.shortcuts)
         if site is not None:
             return f"{site} 열기", lambda: d.open_shortcut(site)
+        browser, inside = in_browser(piece)  # "크롬에서 유튜브 열어줘"
+        there = find_shortcut(inside, d.cfg.shortcuts) if browser else None
+        if there is not None:
+            return f"{browser}에서 {there} 열기", lambda: d.open_shortcut(there, browser)
         hit = match_instant(piece)
         if hit is not None:
             action, params, label = hit

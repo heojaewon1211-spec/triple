@@ -10,6 +10,7 @@ from __future__ import annotations
 import functools
 import re
 import subprocess
+import sys
 import threading
 import time
 import unicodedata
@@ -1369,9 +1370,10 @@ class DirectTools:
         """Start a program by its name and return once its window is in front."""
         from .apps import open_and_wait
 
-        found = self.apps.find(name)
+        found = self.apps.find(name) or self.apps.look_again(name)
         if found is None:
-            return f"No program called {name!r} in the Start menu, or more than one."
+            near = self.apps.near(name)
+            return f"No program called {name!r} in the Start menu" + (f"; more than one is like it: {', '.join(near)}" if near else "") + "."
         shown, target = found
         rt = self.rt
         if self._stopped():
@@ -1448,8 +1450,8 @@ class DirectTools:
         return f"opened {name}: {title!r} is in front" if title else f"started {name}; its window has not come yet"
 
     @_recorded
-    def search_web(self, site: str, words: str) -> str:
-        """The results page of a search, in the user's own browser."""
+    def search_web(self, site: str, words: str, browser: str = "") -> str:
+        """The results page of a search, in the browser named, else the one the user is using."""
         from urllib.parse import quote_plus
 
         from .instant import SEARCHES
@@ -1459,7 +1461,7 @@ class DirectTools:
         no = self._may_open(f"검색: {words[:40]}")
         if no:
             return no
-        self._opener(SEARCHES[site].format(quote_plus(words[:200])))
+        self._show_page(SEARCHES[site].format(quote_plus(words[:200])), browser)
         return f"opened the results for {words[:60]!r} on {site}"
 
     @_recorded
@@ -2351,7 +2353,18 @@ class DirectTools:
         return text or "(못 알아들었어요. 다시 말해 달라고 하세요.)"
 
     @_recorded
-    def open_shortcut(self, name: str) -> str:
+    def _show_page(self, url: str, browser: str = "") -> None:
+        from .browsers import choose, show
+
+        if sys.platform != "win32" or self._opener is not webbrowser.open:
+            self._opener(url)
+            return
+        rt = self.rt
+        started = rt.guard.stop_count
+        show(url, choose(browser, self._front_app()), self._opener, 2.5 * self._patience,
+             should_stop=lambda: rt.guard.stop_count != started)
+
+    def open_shortcut(self, name: str, browser: str = "") -> str:
         if self._stopped():
             return STOPPED
         shortcuts = self.cfg.shortcuts
@@ -2370,5 +2383,5 @@ class DirectTools:
             return f"Dry run: would open {key} ({url}); nothing was opened."
         if self._wait_then_stopped(rt, rt.guard.stop_count):
             return STOPPED
-        self._opener(url)
+        self._show_page(url, browser)
         return f"opened {url}"

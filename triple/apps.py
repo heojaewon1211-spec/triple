@@ -24,24 +24,46 @@ ALIASES: dict[str, tuple[tuple[str, ...], str]] = {
     "메모장": (("notepad",), "notepad.exe"), "계산기": (("calculator",), "calc.exe"),
     "그림판": (("paint",), "mspaint.exe"), "탐색기": (("file explorer",), "explorer.exe"),
     "파일탐색기": (("file explorer",), "explorer.exe"), "내컴퓨터": ((), "explorer.exe"),
-    "윈도우설정": (("settings",), "ms-settings:"), "작업관리자": (("task manager",), "taskmgr.exe"),
-    "크롬": (("google chrome", "chrome"), ""), "엣지": (("microsoft edge", "edge"), ""),
-    "웨일": (("naver whale", "whale", "네이버 웨일"), ""), "파이어폭스": (("firefox",), ""),
-    "엑셀": (("excel", "microsoft excel"), ""), "워드": (("word", "microsoft word"), ""),
-    "파워포인트": (("powerpoint", "microsoft powerpoint"), ""), "피피티": (("powerpoint",), ""),
-    "아웃룩": (("outlook", "outlook (classic)"), ""), "한글": (("한글", "한컴오피스 한글", "hwp"), ""),
+    "윈도우설정": (("settings",), "ms-settings:"), "설정": (("settings",), "ms-settings:"), "작업관리자": (("task manager",), "taskmgr.exe"),
+    "크롬": (("google chrome", "chrome", "구글 크롬"), "chrome.exe"),
+    "엣지": (("microsoft edge", "edge", "마이크로소프트 엣지"), "msedge.exe"),
+    "웨일": (("naver whale", "whale", "네이버 웨일"), "whale.exe"), "파이어폭스": (("firefox",), "firefox.exe"),
+    "엑셀": (("excel", "microsoft excel"), "excel.exe"), "워드": (("word", "microsoft word"), "winword.exe"),
+    "파워포인트": (("powerpoint", "microsoft powerpoint"), "powerpnt.exe"), "피피티": (("powerpoint",), "powerpnt.exe"),
+    "아웃룩": (("outlook", "outlook (classic)"), "outlook.exe"), "한글": (("한글", "한컴오피스 한글", "hwp"), "hwp.exe"),
     "카톡": (("카카오톡", "kakaotalk"), ""), "카카오톡": (("kakaotalk",), ""),
     "디스코드": (("discord",), ""), "슬랙": (("slack",), ""), "노션": (("notion",), ""),
     "줌": (("zoom", "zoom workplace"), ""), "스팀": (("steam",), ""), "스포티파이": (("spotify",), ""),
-    "브이에스코드": (("visual studio code",), ""), "비주얼스튜디오코드": (("visual studio code",), ""),
+    "브이에스코드": (("visual studio code", "vs code"), ""), "비주얼스튜디오코드": (("visual studio code",), ""),
     "클로드": (("claude",), ""), "캡처도구": (("snipping tool",), ""), "포토샵": (("adobe photoshop",), ""),
 }
+_KIND = re.compile(r"(?:브라우저|browser|프로그램|어플|앱)$")
 _OPEN = re.compile(r"(?:을|를|좀)?(?:열어줘요|열어줘|열어요|열어|켜줘요|켜줘|켜요|켜|실행해줘요|실행해줘|실행해|실행|틀어줘)$")
 _LOCK = threading.Lock()
 
 
 def squash(text: str) -> str:
-    return re.sub(r"[\s.,!?~。…]+", "", text).casefold()
+    return re.sub("[\\s.,!?~。…\u200b-\u200f\u2060\ufeff]+", "", text).casefold()  # Edge calls itself "Microsoft\u200b Edge"
+
+
+def registered(exe: str) -> str:
+    """Where a program is that told Windows its short name ("chrome.exe"), "" when it is not installed."""
+    if sys.platform != "win32":
+        return ""
+    import winreg
+
+    for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            path = winreg.QueryValue(root, "Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\" + exe).strip('" ')
+        except OSError:
+            continue
+        if os.path.isfile(path):
+            return path
+    return ""
+
+
+# These are on every Windows; the other commands count only where the program is installed.
+_ALWAYS = {"notepad.exe", "calc.exe", "mspaint.exe", "explorer.exe", "taskmgr.exe", "ms-settings:"}
 
 
 def apps_path() -> Path:
@@ -79,6 +101,8 @@ class Apps:
         self.path = Path(path) if path else apps_path()
         self._scan = scan
         self._names: dict[str, tuple[str, str]] | None = None  # squashed -> (name, app id)
+        self._thread: threading.Thread | None = None
+        self._looked = -1e9  # when look_again did
 
     def _use(self, found: dict[str, str]) -> None:
         self._names = {squash(k): (k, v) for k, v in found.items() if squash(k)}
@@ -93,7 +117,8 @@ class Apps:
         found = data.get("apps") if isinstance(data, dict) else None
         self._use(found if isinstance(found, dict) else {})
         if sys.platform == "win32" and not (found and 0 <= time.time() - float(data.get("at", 0)) < DAY):
-            threading.Thread(target=self.refresh, name="triple-apps", daemon=True).start()
+            self._thread = threading.Thread(target=self.refresh, name="triple-apps", daemon=True)
+            self._thread.start()
 
     def refresh(self) -> None:
         with _LOCK:
@@ -120,18 +145,54 @@ class Apps:
         if want in names:
             shown, app_id = names[want]
             return shown, f"shell:AppsFolder\\{app_id}"
-        if want in ALIASES:
-            others, command = ALIASES[want]
-            for other in others:
-                if squash(other) in names:
-                    return name.strip(), f"shell:AppsFolder\\{names[squash(other)][1]}"
-            return (name.strip(), command) if command else None
-        if len(want) >= 3:
-            starts = {v for k, v in names.items() if k.startswith(want)}
-            if len(starts) == 1:
-                shown, app_id = starts.pop()
-                return shown, f"shell:AppsFolder\\{app_id}"
+        # "크롬", "Chrome", "구글 크롬", "크롬 브라우저": one program, whatever Start calls it
+        for said in dict.fromkeys((want, _KIND.sub("", want))):
+            if said in names:
+                return names[said][0], f"shell:AppsFolder\\{names[said][1]}"
+            for key, (others, command) in ALIASES.items():
+                if said != key and said not in map(squash, others):
+                    continue
+                for other in (key, *others):
+                    if squash(other) in names:
+                        return name.strip(), f"shell:AppsFolder\\{names[squash(other)][1]}"
+                if command and (command in _ALWAYS or registered(command)):
+                    return name.strip(), command
+        likes = self._like(want)
+        if len(want) >= 3 and len(likes) == 1:
+            shown, app_id = likes[0]
+            return shown, f"shell:AppsFolder\\{app_id}"
         return None
+
+    def _like(self, want: str) -> list[tuple[str, str]]:
+        """Those whose name begins with it, else those that have it as a whole word ("Acrobat": Adobe Acrobat)."""
+        names = self._names or {}
+        begins = {v for k, v in names.items() if k.startswith(want)}
+        if begins:
+            return sorted(begins)
+
+        def has(shown: str) -> bool:
+            words = [squash(w) for w in shown.split()]
+            return any("".join(words[i:j]) == want for i in range(len(words)) for j in range(i + 1, len(words) + 1))
+
+        return sorted({v for v in names.values() if has(v[0])})
+
+    def look_again(self, name: str) -> tuple[str, str] | None:
+        """For what was installed since the list was made, and for the first minute, when there is no list yet."""
+        if sys.platform != "win32" and self._scan is _start_apps:
+            return None
+        if self._thread is not None and self._thread.is_alive():
+            self._thread.join(20)
+        elif time.monotonic() - self._looked < 60:
+            return None
+        else:
+            self.refresh()
+        self._looked = time.monotonic()
+        return self.find(name)
+
+    def near(self, name: str) -> list[str]:
+        """What it may have been, to ask or choose from."""
+        want = squash(name)
+        return [shown for shown, _ in self._like(want)][:8] if len(want) >= 2 else []
 
     def asked(self, text: str) -> tuple[str, str] | None:
         """The program in "메모장 열어줘": only its name and an opening verb, nothing else."""
@@ -178,12 +239,41 @@ def visible_windows() -> dict[int, str]:
 def window_called(name: str) -> int:
     """The window of the program people call `name` (the one used last when it has several), else 0. The program is
     the last part of a title ("매출.xlsx - Excel"): a page about it is not it."""
-    want = squash(name)
-    names = {want, *(squash(o) for o in ALIASES.get(want, ((), ""))[0])}
-    for hwnd, title in visible_windows().items():  # the front one first
+    want = _KIND.sub("", squash(name)) or squash(name)
+    names, exes = {want}, set()
+    for key, (others, command) in ALIASES.items():
+        if want == key or want in map(squash, others):
+            names |= {key, *map(squash, others)}
+            exes |= {command} if command.endswith(".exe") and command != "explorer.exe" else set()
+    windows = visible_windows()
+    for hwnd, title in windows.items():  # the front one first
         if squash(re.split(r"\s+[-–—]\s+", title.strip())[-1]) in names:
             return hwnd
-    return 0
+    # A browser may have its profile or nothing of its own at the end of the title.
+    return next((h for h in windows if exes and program_of(h).replace("\\", "/").rsplit("/", 1)[-1].lower() in exes), 0)
+
+
+def program_of(hwnd: int) -> str:
+    """The path of the program a window belongs to, "" when it cannot be told."""
+    if sys.platform != "win32" or not hwnd:
+        return ""
+    import ctypes
+    from ctypes import wintypes as w
+
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.OpenProcess.restype, kernel32.OpenProcess.argtypes = w.HANDLE, [w.DWORD, w.BOOL, w.DWORD]
+    kernel32.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, ctypes.POINTER(w.DWORD)]
+    kernel32.CloseHandle.argtypes = [w.HANDLE]
+    pid = w.DWORD()
+    ctypes.windll.user32.GetWindowThreadProcessId(w.HWND(hwnd), ctypes.byref(pid))
+    process = kernel32.OpenProcess(0x1000, False, pid.value)
+    if not process:
+        return ""
+    try:
+        path, size = ctypes.create_unicode_buffer(1024), w.DWORD(1024)
+        return path.value if kernel32.QueryFullProcessImageNameW(process, 0, path, ctypes.byref(size)) else ""
+    finally:
+        kernel32.CloseHandle(process)
 
 
 def window_rect(hwnd: int) -> tuple[int, int, int, int]:

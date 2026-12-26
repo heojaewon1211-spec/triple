@@ -1,7 +1,7 @@
 """Chrome and Edge the way people have them: started by their name, in the user's own profile, without a switch that
 helps. Pages of our own say what really arrived.
 
-    python scripts/chrome_check.py [--browser 크롬] [--look] [--web]
+    python scripts/chrome_check.py [--browser chrome] [--look] [--web]
 
 --look prints what Triple sees, --web visits real sites too (they may be different every day: nothing fails there).
 """
@@ -117,7 +117,53 @@ def go(tools, url: str) -> str:
     return tools.do_steps([{"action": "press_key", "keys": "ctrl+l"}, {"action": "type_text", "text": url}, {"action": "press_key", "keys": "Return"}])
 
 
-def check(browser: str, look: bool, web: bool) -> None:
+def as_used_before() -> None:
+    """A PC whose browsers were started before: their first questions are answered (on a test machine only)."""
+    import os
+    import winreg
+
+    there = Path(os.environ["LOCALAPPDATA"], "Google", "Chrome", "User Data")
+    there.mkdir(parents=True, exist_ok=True)
+    (there / "First Run").touch()
+    with winreg.CreateKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Policies\Microsoft\Edge") as key:
+        winreg.SetValueEx(key, "HideFirstRunExperience", 0, winreg.REG_DWORD, 1)
+
+
+def close_all(exe: str) -> None:
+    from triple.apps import close_window
+
+    for h in windows(exe):
+        close_window(h)
+    until(lambda: not windows(exe), 5)
+
+
+def ways(exe: str, app_id: str) -> None:
+    """How long until the window is there, by each way Windows has to start a program."""
+    import os
+    import statistics
+
+    from triple.apps import registered
+
+    path = registered(exe) or exe
+    for name, start in (("explorer", lambda: subprocess.Popen(["explorer.exe", "shell:AppsFolder\\" + app_id])),
+                        ("shell", lambda: os.startfile("shell:AppsFolder\\" + app_id)), ("path", lambda: os.startfile(path))):
+        took = []
+        for _ in range(4):
+            close_all(exe)
+            time.sleep(0.7)
+            t = time.perf_counter()
+            start()
+            took.append(time.perf_counter() - t if until(lambda: windows(exe), 10) else 99)
+        print(f"    {exe} by {name}: {' '.join(f'{x:.2f}' for x in took)} s, middle {statistics.median(took):.2f}", flush=True)
+    close_all(exe)
+
+
+NAMES = {"chrome": ("Chrome", "크롬", "chrome.exe", "chrome"), "edge": ("Edge", "엣지", "msedge.exe", "microsoftedge")}
+
+
+def check(which: str, look: bool, web: bool) -> None:
+    english, browser, exe, app = NAMES[which]
+    from triple.reflex import Reflex
     from triple.config import Config
     from triple.direct import DirectTools, build_default_runtime
 
@@ -126,11 +172,17 @@ def check(browser: str, look: bool, web: bool) -> None:
     base = f"http://127.0.0.1:{server.server_port}"
     tools = DirectTools(Config(live=True, overlay=False), build_default_runtime)
     tools.rt.overlay.confirm = lambda *a, **k: True
-    exe = {"크롬": "chrome.exe", "엣지": "msedge.exe"}.get(browser, "")
     print(f"\n== {browser}", flush=True)
     try:
+        said, s = timed(tools.open_app, english)
+        row("it opens by its English name, the first time ever", said.startswith("opened"), f"{said[:120]!r} {s:.1f} s")
+        names = tools.apps._names or {}
+        print("    programs:", ", ".join(n for n, _ in names.values())[:1500], flush=True)
+        if app in names or "google" + app in names:
+            ways(exe, (names.get(app) or names.get("google" + app))[1])
+            ways("notepad.exe", next(v[1] for k, v in names.items() if k == "notepad"))
         said, s = timed(tools.open_app, browser)
-        row("it opens by its name", said.startswith("opened"), f"{said[:120]!r} {s:.1f} s")
+        row("it opens by its Korean name", said.startswith("opened"), f"{said[:120]!r} {s:.1f} s")
         if look:
             for after in (0, 0.5, 1.5, 3):
                 time.sleep(after)
@@ -196,6 +248,12 @@ def check(browser: str, look: bool, web: bool) -> None:
         tools.switch_window("메모장")
         said, s = timed(tools.open_app, browser)
         row("opened again while it runs", exe in front_exe(), f"{said[:100]!r} {s:.1f} s; {title()!r}; windows {before} -> {len(windows(exe))}")
+        reflex = Reflex(tools, (500, 400))
+        for words, mark in ((f"{browser}에서 서울 날씨 검색해줘", "날씨"), (f"{browser}에서 유튜브 열어줘", "YouTube"), ("네이버 열어줘", "NAVER")):
+            tools.switch_window("메모장") if browser in words else None
+            said, s = timed(reflex, words)
+            row(f"{words!r} without Claude, in that browser", front_exe() == exe, f"{said!r} {s:.2f} s; {title()!r}")
+            row("   its page came", until(lambda: mark in title(), 10), title(), required=False)
         if web:
             real(tools, look)
     finally:
@@ -245,12 +303,15 @@ def windows(exe: str) -> list[int]:
 
 def main() -> int:
     p = argparse.ArgumentParser()
-    p.add_argument("--browser", action="append")
+    p.add_argument("--browser", action="append", choices=list(NAMES))
     p.add_argument("--look", action="store_true")
+    p.add_argument("--test-machine", action="store_true", help="answer the browsers' first questions beforehand (changes this PC)")
     p.add_argument("--web", action="store_true")
     a = p.parse_args()
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
-    for browser in a.browser or ["크롬", "엣지"]:
+    if a.test_machine:
+        as_used_before()
+    for browser in a.browser or list(NAMES):
         try:
             check(browser, a.look, a.web)
         except Exception as exc:  # noqa: BLE001 - said, and the next one
