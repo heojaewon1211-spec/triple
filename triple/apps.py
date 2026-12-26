@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 from .config import default_config_path
+from .sounds import alike
 
 KEPT_S = 3600.0  # the list of programs is made anew after that
 # What people say -> what the Start list may call it, then a command that always works on Windows.
@@ -29,18 +30,23 @@ ALIASES: dict[str, tuple[tuple[str, ...], str]] = {
     "엣지": (("microsoft edge", "edge", "마이크로소프트 엣지"), "msedge.exe"),
     "웨일": (("naver whale", "whale", "네이버 웨일"), "whale.exe"), "파이어폭스": (("firefox",), "firefox.exe"),
     "엑셀": (("excel", "microsoft excel"), "excel.exe"), "워드": (("word", "microsoft word"), "winword.exe"),
-    "파워포인트": (("powerpoint", "microsoft powerpoint"), "powerpnt.exe"), "피피티": (("powerpoint",), "powerpnt.exe"),
+    "파워포인트": (("powerpoint", "microsoft powerpoint"), "powerpnt.exe"), "피피티": (("powerpoint", "ppt"), "powerpnt.exe"),
     "아웃룩": (("outlook", "outlook (classic)"), "outlook.exe"), "한글": (("한글", "한컴오피스 한글", "hwp"), "hwp.exe"),
     "카톡": (("카카오톡", "kakaotalk"), ""), "카카오톡": (("kakaotalk",), ""),
     "디스코드": (("discord",), ""), "슬랙": (("slack",), ""), "노션": (("notion",), ""),
     "줌": (("zoom", "zoom workplace"), ""), "스팀": (("steam",), ""), "스포티파이": (("spotify",), ""),
     "브이에스코드": (("visual studio code", "vs code"), ""), "비주얼스튜디오코드": (("visual studio code",), ""),
-    "클로드": (("claude",), ""), "캡처도구": (("snipping tool",), ""), "포토샵": (("adobe photoshop", "photoshop"), ""),
+    "클로드": (("claude",), ""), "캡처도구": (("snipping tool", "캡쳐도구"), ""), "포토샵": (("adobe photoshop", "photoshop"), ""),
     "피그마": (("figma",), ""), "캔바": (("canva",), ""), "일러스트레이터": (("adobe illustrator", "illustrator"), ""),
     "일러스트": (("adobe illustrator", "illustrator"), ""), "프리미어": (("adobe premiere pro", "premiere pro"), ""),
     "애프터이펙트": (("adobe after effects", "after effects"), ""), "인텔리제이": (("intellij idea", "intellij idea community edition"), ""),
     "파이참": (("pycharm", "pycharm community edition"), ""), "안드로이드스튜디오": (("android studio",), ""), "커서": (("cursor",), ""),
     "팀즈": (("microsoft teams", "teams"), ""), "원노트": (("onenote",), ""), "텔레그램": (("telegram", "telegram desktop"), ""),
+    "사진": (("photos",), ""), "카메라": (("camera",), ""), "시계": (("clock", "alarms & clock", "알람 및 시계"), ""), "날씨": (("weather",), ""),
+    "스토어": (("microsoft store", "마이크로소프트 스토어", "앱스토어", "store"), "ms-windows-store:"), "스티커메모": (("sticky notes", "포스트잇"), ""),
+    "녹음기": (("sound recorder", "voice recorder", "음성 녹음기"), ""), "휴대폰과연결": (("phone link", "your phone", "폰 연결", "사용자 휴대폰"), ""),
+    "미디어플레이어": (("media player", "windows media player"), ""), "롤": (("league of legends", "리그 오브 레전드"), ""), "배그": (("pubg: battlegrounds", "pubg", "배틀그라운드"), ""),
+    "한컴": (("한컴오피스 한글", "한글", "한컴오피스", "hwp"), "hwp.exe"),
     "제어판": (("control panel",), "control.exe"), "명령프롬프트": (("command prompt", "cmd"), "cmd.exe"),
     "파워셸": (("windows powershell", "powershell", "파워쉘"), "powershell.exe"), "터미널": (("terminal", "windows terminal"), "wt.exe"),
 }
@@ -70,7 +76,7 @@ def registered(exe: str) -> str:
 
 
 # These are on every Windows; the other commands count only where the program is installed.
-_ALWAYS = {"notepad.exe", "calc.exe", "mspaint.exe", "explorer.exe", "taskmgr.exe", "ms-settings:", "control.exe", "cmd.exe",
+_ALWAYS = {"notepad.exe", "calc.exe", "mspaint.exe", "explorer.exe", "taskmgr.exe", "ms-settings:", "ms-windows-store:", "control.exe", "cmd.exe",
            "powershell.exe"}
 # Programs that are as good on the web: that page, where the program itself is not on this PC.
 SITES = {
@@ -98,6 +104,7 @@ def apps_path() -> Path:
     return default_config_path().with_name("apps.json")
 
 
+_MAKERS = ("adobe", "microsoft", "jetbrains", "google", "autodesk")
 _VERSION = re.compile(r"[\d.]*(\(?(x64|x86|64-?bit|32-?bit|64비트)\)?)?")
 _ABOUT = re.compile(r"\bhelp$|도움말$|manuals?\b|설명서|documentation|release notes|website|웹 ?사이트", re.I)  # beside the program
 _NO_PROGRAM = re.compile(r"uninstall|제거|read ?me|https?://", re.I)
@@ -256,9 +263,17 @@ class Apps:
                 if command and (command in _ALWAYS or registered(command)):
                     return name.strip(), command
         likes = self._like(want)
-        if len(want) >= 3 and len(likes) == 1:
+        if len(want) < 3:
+            likes = likes and self._versions(want)  # "한쇼": 한쇼 2022
+        likes = likes or self._by_sound(want)
+        if len(likes) == 1:
             shown, app_id = likes[0]
             return shown, f"shell:AppsFolder\\{app_id}"
+        meant = {key for key, (others, _) in ALIASES.items() if any(alike(want, o) for o in others)} if not likes else set()
+        if len(meant) == 1 and (key := meant.pop()) != want:  # "노트패드", where Start calls it 메모장
+            hit = self.find(key)
+            if hit:
+                return name.strip(), hit[1]
         return next(((name.strip(), url) for url, said in SITES.items() if want in said), None)
 
     def _versions(self, want: str) -> list[tuple[str, str]]:
@@ -267,7 +282,7 @@ class Apps:
         for shown, app_id in (self._names or {}).values():
             whole = squash(shown)
             at = whole.find(want)
-            if at >= 0 and whole[:at] in ("", "adobe", "microsoft", "jetbrains") and _VERSION.fullmatch(whole[at + len(want):]):
+            if at >= 0 and whole[:at] in ("", *_MAKERS) and _VERSION.fullmatch(whole[at + len(want):]):
                 found.add((shown, app_id))
         return sorted(found)
 
@@ -286,6 +301,20 @@ class Apps:
             return any("".join(words[i:j]) == want for i in range(len(words)) for j in range(i + 1, len(words) + 1))
 
         return sorted({v for v in names.values() if has(v[0])})
+
+    def _by_sound(self, want: str) -> list[tuple[str, str]]:
+        """"캡컷": CapCut; the whole name first, then how a longer one begins ("깃허브": GitHub Desktop)."""
+        whole, begins = set(), set()
+        for shown, app_id in (self._names or {}).values():
+            words = re.sub(r"\(.*?\)", " ", shown).split()
+            words = words[1:] if len(words) > 1 and words[0].casefold() in _MAKERS else words
+            while len(words) > 1 and _VERSION.fullmatch(squash(words[-1])):
+                words.pop()
+            if alike(want, " ".join(words)):
+                whole.add((shown, app_id))
+            elif not _ABOUT.search(shown) and any(alike(want, " ".join(words[:n])) for n in range(1, len(words))):
+                begins.add((shown, app_id))
+        return sorted(whole or begins)
 
     def look_again(self, name: str) -> tuple[str, str] | None:
         """For what was installed since the list was made, and for the first minute, when there is no list yet."""
@@ -363,7 +392,8 @@ def windows_called(name: str) -> list[int]:
             names |= {key, *map(squash, others)}
             exes |= {command} if command.endswith(".exe") and command != "explorer.exe" else set()
     windows = visible_windows()
-    called = [h for h, title in windows.items() if squash(re.split(r"\s+[-–—]\s+", title.strip())[-1]) in names]  # the front one first
+    programs = {h: re.split(r"\s+[-–—|]\s+", title.strip())[-1] for h, title in windows.items()}
+    called = [h for h, own in programs.items() if squash(own) in names or alike(want, own)]  # the front one first
     # A browser may have its profile or nothing of its own at the end of the title.
     return called + [h for h in windows if exes and h not in called and program_of(h).replace("\\", "/").rsplit("/", 1)[-1].lower() in exes]
 

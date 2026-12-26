@@ -152,6 +152,15 @@ def go(tools, url: str) -> str:
     return tools.do_steps([{"action": "press_key", "keys": "ctrl+l"}, {"action": "type_text", "text": url}, {"action": "press_key", "keys": "Return"}])
 
 
+def in_korean() -> None:
+    """Chrome and Edge as a Korean Windows has them: their own words are Korean (on a test machine only)."""
+    import winreg
+
+    for path in (r"SOFTWARE\Policies\Google\Chrome", r"SOFTWARE\Policies\Microsoft\Edge"):
+        with winreg.CreateKey(winreg.HKEY_LOCAL_MACHINE, path) as key:
+            winreg.SetValueEx(key, "ApplicationLocaleValue", 0, winreg.REG_SZ, "ko")
+
+
 def as_used_before() -> None:
     """A PC whose browsers were started before: their first questions are answered (on a test machine only)."""
     import os
@@ -487,11 +496,14 @@ def main() -> int:
     p.add_argument("--look", action="store_true")
     p.add_argument("--test-machine", action="store_true", help="answer the browsers' first questions beforehand (changes this PC)")
     p.add_argument("--web", action="store_true")
+    p.add_argument("--korean", action="store_true", help="the browsers' own words in Korean (with --test-machine)")
     p.add_argument("--draw", action="store_true", help="only the canvas and the editors on the web")
     a = p.parse_args()
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
     if a.test_machine:
         as_used_before()
+        if a.korean:
+            in_korean()
     for browser in a.browser or list(NAMES):
         try:
             draw(browser) if a.draw else check(browser, a.look, a.web)

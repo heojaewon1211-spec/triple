@@ -165,7 +165,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [chrome, edge, draw, apps]
+        part: [chrome, edge, draw, apps, korean]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -178,6 +178,13 @@ jobs:
         run: python scripts/chrome_check.py --test-machine --browser chrome --draw
       - if: matrix.part == 'apps'
         run: python scripts/more_apps_check.py --test-machine
+      - if: matrix.part == 'korean'
+        # Korean browsers, then the Korean keyboard and a desktop kept in OneDrive
+        run: |
+          python scripts/chrome_check.py --test-machine --korean --browser chrome --browser edge
+          if ($LASTEXITCODE) { $bad = 1 }
+          python scripts/korean_pc_check.py --test-machine
+          if ($LASTEXITCODE -or $bad) { exit 1 }
 
   slow-pc:
     if: ${{ !inputs.only || inputs.only == 'slow-pc' }}
