@@ -110,8 +110,7 @@ class Care:
     def wait_for(self, want: dict) -> str:
         """Keeps an eye on it from now on (triple.awaited); the answer to the user, "" when there is nothing to stop."""
         if want["do"] == "enough":
-            had, self.awaited = self.awaited, []
-            return "이제 지켜보지 않을게요." if had else ""
+            return "이제 지켜보지 않을게요." if self.leave() else ""
         one = awaited.begin(want, self.eyes)
         with self._awaited_lock:
             self.awaited = [*[a for a in self.awaited if a.about != one.about], one][-10:]
@@ -119,6 +118,13 @@ class Care:
                 self._watching = threading.Thread(target=self._watch, name="triple-awaited", daemon=True)
                 self._watching.start()
         return awaited.told(one)
+
+    def leave(self, one: str = "") -> bool:
+        """Looks no more after this one, or after any."""
+        with self._awaited_lock:
+            had = len(self.awaited)
+            self.awaited = [a for a in self.awaited if one and a.id != one]
+            return len(self.awaited) < had
 
     def _watch(self) -> None:
         from .pc import is_slow
@@ -150,8 +156,8 @@ class Care:
             if one.then and self.app._running is not None:
                 one.happened = one.happened or got  # one thing after the other: it is said and done when Triple is free
                 continue
-            self.awaited = [a for a in self.awaited if a is not one]
-            self._happened(one, *got)
+            if self.leave(one.id):  # not when the user said 그만 지켜봐 in this very moment
+                self._happened(one, *got)
 
     def _happened(self, one: Awaited, text: str, acts: list[dict]) -> None:
         what = text

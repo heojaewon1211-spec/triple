@@ -732,7 +732,7 @@ class App:
                 *({"id": r["id"], "text": re.sub(r" 지났어요!$", " 타이머", r["text"]), "when": its.told(r).rsplit(": ", 1)[0]} for r in its.all())]
 
     def drop_reminder(self, one: str) -> list[dict]:
-        self._care.awaited = [a for a in self._care.awaited if a.id != str(one)]
+        self._care.leave(str(one) or "none")
         self._care.reminders.drop([str(one)])
         return self.reminders()
 
