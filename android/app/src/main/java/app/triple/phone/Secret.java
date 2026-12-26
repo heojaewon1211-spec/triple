@@ -9,7 +9,7 @@ import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
 import javax.crypto.spec.SecretKeySpec;
 
-/** The code a PC is connected with, and the proof that both sides know it. The same as in triple/phone.py. */
+/** The code a PC is connected with, and the proof that both sides know it. The same as in triple/android.py. */
 final class Secret {
     private static final String LETTERS = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"; // none that look alike
     static final int ROUNDS = 200_000;

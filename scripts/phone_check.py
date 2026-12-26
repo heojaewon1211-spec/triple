@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from triple.phone import PORT, ASK_PORT, Phone, PhoneError, Phones, find  # noqa: E402
+from triple.android import PORT, ASK_PORT, Phone, PhoneError, Phones, find  # noqa: E402
 
 failed = []
 
@@ -105,7 +105,7 @@ def main(apk: str) -> int:
 
 
 def _error(phones: Phones, here: str):
-    from triple.phone import _Wire
+    from triple.android import _Wire
 
     try:
         wire = _Wire(here)

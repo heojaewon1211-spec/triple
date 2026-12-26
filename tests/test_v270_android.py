@@ -13,8 +13,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-from triple import phone as P
-from triple.phone import Phone, PhoneError, Phones, _key, _proof
+from triple import android as P
+from triple.android import Phone, PhoneError, Phones, _key, _proof
 
 
 class Pretend:

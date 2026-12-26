@@ -1623,12 +1623,12 @@ class App:
         return self.settings()
 
     def phones(self) -> list[dict]:
-        from .phone import Phones
+        from .android import Phones
 
         return [{"phone": p["phone"], "name": p["name"]} for p in Phones().all()]
 
     def pair_phone(self, code: str, address: str = "") -> list[dict]:
-        from .phone import PhoneError, Phones
+        from .android import PhoneError, Phones
 
         try:
             Phones().pair(str(code), str(address))
@@ -1641,7 +1641,7 @@ class App:
         return self._ask_phone(phone, "ping")
 
     def forget_phone(self, phone: str) -> list[dict]:
-        from .phone import Phones
+        from .android import Phones
 
         try:
             self._ask_phone(phone, "forget me")  # so that it forgets this PC as well
@@ -1651,7 +1651,7 @@ class App:
         return self.phones()
 
     def _ask_phone(self, phone: str, do: str) -> str:
-        from .phone import Phone, PhoneError, Phones
+        from .android import Phone, PhoneError, Phones
 
         row = next((p for p in Phones().all() if p["phone"] == phone), None)
         if row is None:

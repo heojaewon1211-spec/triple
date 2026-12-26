@@ -5,7 +5,7 @@ import static org.junit.Assert.*;
 import org.junit.Test;
 
 public class SecretTest {
-    /** The same numbers stand in tests/test_v270_phone.py: both sides reckon alike. */
+    /** The same numbers stand in tests/test_v270_android.py: both sides reckon alike. */
     @Test public void bothSidesReckonAlike() throws Exception {
         byte[] key = Secret.key("ABCD2345", "certificate".getBytes("UTF-8"));
         assertEquals("1df0e4abdd838a9e29a625bc82127a4724616674e94f0ebdc337a84a468537dd", Secret.hex(key));
