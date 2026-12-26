@@ -190,7 +190,7 @@ class Phone:
         self.row, self._phones, self._find = dict(row), phones, finder
         self._wire: _Wire | None = None
         self._lock = threading.Lock()
-        self._n = 0
+        self._n, self._hung_up = 0, False
         self.about: dict = {}
 
     def _connect(self, address: str) -> None:
@@ -233,6 +233,9 @@ class Phone:
             fresh = self._wire is None
             if fresh:
                 self._open()
+            if self._hung_up:  # while it was still connecting
+                self._drop()
+                raise PhoneError("not asked any more")
             self._n += 1
             asked = {"id": self._n, "do": do, **given}
             try:
@@ -256,7 +259,7 @@ class Phone:
 
     def hang_up(self) -> None:
         """Ends the connection under a question that is still waiting for its answer (which then fails)."""
-        wire = self._wire
+        self._hung_up, wire = True, self._wire
         if wire is not None:
             try:
                 wire.sock.shutdown(socket.SHUT_RDWR)
@@ -293,14 +296,18 @@ def ask_both(overlay, work: Phone | None, aside: Phone, task: str, card: str, ti
         ok, late = there["answer"] == "yes", there["answer"] not in ("yes", "no", "stop")
     if not over.is_set():  # answered here: the phone's card goes
         free = work or Phone(aside.row, aside._phones)
-        try:
-            free.ask("answered", 5)
-        except PhoneError:
-            pass
+        end = time.monotonic() + 3
+        while not over.is_set() and time.monotonic() < end:  # said again: the card may only just be coming up there
+            try:
+                free.ask("answered", 5)
+            except PhoneError:
+                break
+            over.wait(0.15)
         if work is None:
             free.close()
-        over.wait(3)
-    aside.close()
+    aside.hang_up()  # and one that has not come up by now never does
+    if over.is_set():
+        aside.close()
     if there["answer"] in ("stop", "no"):
         return there["answer"]
     return "yes" if ok else "late" if late and there["answer"] != "yes" else "no"

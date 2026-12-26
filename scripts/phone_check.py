@@ -408,7 +408,7 @@ def both_ways(phone: Phone, phones: Phones) -> None:
 
 def speeds(phone: Phone) -> None:
     """How long steps take, the ways by turns, and whether the answer had all that is there 1.2 s later."""
-    ways = {"old": {"old": True}, "new": {}, "60": {"still": 60}}
+    ways = {"old": {"old": True}, "new": {}}
     took, whole = {}, {}
 
     def one(kind, way, do, **given):
@@ -429,8 +429,8 @@ def speeds(phone: Phone) -> None:
         return {"n": t["n"], "stamp": seen["stamp"]}
 
     settings = "com.android.settings"
-    for i in range(15):
-        way = list(ways)[i % 3]
+    for i in range(8):
+        way = list(ways)[i % 2]
         try:
             adb("shell", "am", "force-stop", "com.google.android.settings.intelligence")
             adb("shell", "am", "force-stop", settings)

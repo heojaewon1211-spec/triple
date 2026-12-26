@@ -33,6 +33,8 @@ class Pretend:
     def close(self):
         pass
 
+    hang_up = close
+
     def look(self):
         self.stamp += 1
         rows = [{**t, "n": i} for i, t in enumerate(self.screens.get(self.app, []), 1)]
@@ -56,7 +58,7 @@ class Pretend:
         if do == "apps":
             return {"apps": APPS}
         if do != "look":
-            self.did.append((do, {k: v for k, v in g.items() if k not in ("stamp", "long", "add", "clear", "ms")}))
+            self.did.append((do, {k: v for k, v in g.items() if k not in ("stamp", "long", "add", "clear", "ms", "until")}))
         rows = self.screens.get(self.app, [])
         if "n" in g:
             assert g["stamp"] == self.stamp, "the phone would refuse it"

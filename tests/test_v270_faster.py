@@ -91,3 +91,30 @@ def test_an_app_is_opened_while_claude_writes_the_rest(tmp_path, size):
         for line in events("u", {"steps": [first, {"open": "설정"}]}, "mcp__triple__phone_do", size):
             h.line(line)
     assert opened == ["카톡"] and H.take(tmp_path / "r.json", []) == ([], None)
+
+
+def test_a_card_answered_at_once_does_not_stay_on_the_phone(monkeypatch):
+    from types import SimpleNamespace as NS
+
+    from triple.android import ask_both
+
+    up, gone, told = threading.Event(), threading.Event(), []
+
+    class Aside:
+        row, _phones = {}, None
+        def ask(self, do, seconds, **g):
+            threading.Event().wait(0.3)  # the card takes its time to come
+            up.set()
+            gone.wait(3)
+            return {"answer": "elsewhere"}
+        def hang_up(self): told.append("hung up")
+        def close(self): ...
+
+
+    class Work:
+        def ask(self, do, seconds):
+            told.append(do)
+            if up.is_set():  # before that there is nothing to take away
+                gone.set()
+    said = ask_both(NS(interactive=True, unanswered=False, confirm=lambda *a: True, answer_card=lambda ok: None), Work(), Aside(), "", "c", "t", "b", 60)
+    assert said == "yes" and gone.is_set() and told.count("answered") > 1 and told[-1] == "hung up"
