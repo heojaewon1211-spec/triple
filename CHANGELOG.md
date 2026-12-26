@@ -31,6 +31,9 @@ its accessibility switched on, and missed most of this.
   written stays exactly as it was said.
 - **More of what is said all day goes without Claude**: "크롬 켜고 네이버 들어가줘", "무신사 들어가서 반팔 검색해줘", "크롬 꺼줘", "왼쪽 반으로 붙여줘",
   "시크릿 창 열어줘". Of "쿠팡 들어가서 물티슈 검색해서 제일 싼 거 담아줘" the page is opened and searched at once, and Claude goes on from there. Of 78 such sentences 42 did before, 70 now.
+- **Only what is meant goes into a field.** "제목은 안녕하세요 내용은 잘 지내시죠로 써줘" (no comma) put all of it into the title; "제목 다시 써줘" wrote "다시" there and "제목 앞에 [공지] 넣어줘"
+  "앞에 [공지]". Two fields are told apart now, and words that say how, where or what sort go to Claude; in quotes or with "라고" they are written as they are.
+- **The page's own buttons by what they do**: "장바구니에 담아줘", "저장해줘". In a browser that pressed ctrl+S before, which saves the page as a file.
 - **Drop-down lists** are filled by the name of the choice; when there is no such choice, Claude is told which there are.
 - **What cannot be taken back is asked about in more places.** Windows that only tell ("항목이 삭제됩니다." 확인), "동의하고 계속", "Leave group",
   a letter that presses a button (Y), programs opened from a folder, access given to other apps, calls, dangerous commands in a terminal. Of 262

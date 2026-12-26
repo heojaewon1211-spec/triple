@@ -130,3 +130,46 @@ def test_what_opens_the_fields(where, text, name):
 
     hit = opener(text, where)
     assert (hit and hit.name) == name
+
+
+def shown(sentence, things):
+    steps = fit(sentence, things)
+    return None if steps is None else [(kind, *[getattr(w, "name", w) for w in what]) for kind, *what in steps]
+
+
+@pytest.mark.parametrize("sentence, things, steps", [
+    ("이름 김민수 전화번호 010-1234-5678 넣고 저장해줘", JOIN, [("fill", "이름 *", "김민수"), ("fill", "휴대폰 번호 (필수)", "010-1234-5678"), ("press", "저장")]),
+    ("제목은 안녕하세요 내용은 잘 지내시죠로 써줘", MAIL, [("fill", "제목", "안녕하세요"), ("fill", "편지 본문", "잘 지내시죠")]),
+    ("제목 '회의 안내' 내용 '내일 봐요' 적어줘", MAIL, [("fill", "제목", "회의 안내"), ("fill", "편지 본문", "내일 봐요")]),
+    ("이름은 김민수 성별은 여자 채워줘", JOIN, [("fill", "이름 *", "김민수"), ("tick", "여", True)]),
+    ("제목 회의 내용 정리 적어줘", MAIL, None),  # a title of these words, or a title and a text
+    ("제목은 회의고 내용은 내일 봐요 써줘", MAIL, None), ("제목은 최고로 내용은 안녕으로 써줘", MAIL, None),
+    ("내용에 회의 제목 변경 써줘", MAIL, [("fill", "편지 본문", "회의 제목 변경")]),
+    ("생일은 2000년 3월 5일로 해줘", JOIN, [("fill", "생년월일", "2000년 3월 5일")]), ("수량 3개로 해줘", SHOP, [("fill", "수량", "3")]),
+    ("받는 사람 이메일은 kim@a.co로 써줘", MAIL, None), ("내용에 이름은 김민수입니다 써줘", MAIL, [("fill", "편지 본문", "이름은 김민수입니다")]),
+    ("제목은 파란색으로 해줘", MAIL, None), ("이름은 굵게로 해줘", JOIN, None),
+    ("장바구니에 담아줘", SHOP, [("press", "장바구니 담기")]), ("저장해줘", JOIN, [("press", "저장")]), ("취소해줘", JOIN, [("press", "취소")]),
+    ("구매해줘", SHOP, None), ("검색해줘", SHOP, None), ("장바구니 확인해줘", SHOP, None), ("이거 저장해줘", JOIN, None), ("임시 저장해줘", MAIL, [("press", "임시저장")])])
+def test_two_fields_without_a_comma_and_buttons_by_what_they_do(sentence, things, steps):
+    assert shown(sentence, things) == steps
+
+
+@pytest.mark.parametrize("sentence", """제목 다시 써줘|제목 좀 멋있게 써줘|제목은 짧게 써줘|제목 앞에 [공지] 넣어줘|제목 뒤에 느낌표 넣어줘|내용 끝에 감사합니다 넣어줘|제목 글꼴 바꿔줘|내용을 표로 바꿔줘|내용에 링크 넣어줘|내용에 사진 넣어줘
+이름은 나중에 채워줘|이름 옆에 적어줘|직업은 학생이 아니라 회사원으로 골라줘|이름은 김민수 말고 이민수로 써줘|수량은 두 배로 해줘|이름이랑 전화번호 채워줘|이름은 그대로 두고 저장해줘|내용 좀 더 길게 써줘|이름 순으로 정렬해줘""".replace("\n", "|").split("|"))
+def test_how_or_where_is_not_written_into_the_field(sentence):
+    from triple.sentences import understand
+
+    assert fit(sentence, JOIN) is None and fit(sentence, MAIL) is None and fit(sentence, SHOP) is None and not understand(sentence)
+
+
+def test_the_same_words_when_they_are_meant():
+    assert shown("제목은 '다시'로 써줘", MAIL) == [("fill", "제목", "다시")] and shown("제목은 다시라고 써줘", MAIL) == [("fill", "제목", "다시")]
+    for words in ("나중에 봐요라고", "나중에 봐요", "이따 갈게", "잘 지내시죠", "30분 뒤에 도착해요", "앞으로 잘 부탁드려요"):
+        assert shown(f"내용에 {words} 써줘", MAIL) == [("fill", "편지 본문", words.removesuffix("라고"))], words
+
+
+def test_two_fields_are_not_one_where_the_window_is_not_seen():
+    from triple.sentences import understand
+
+    assert understand("제목은 안녕하세요 내용은 잘 지내시죠라고 적어줘") is None
+    assert understand("이름은 김하나, 전화는 010이라고 적어줘") is None or understand("이름은 김하나, 주소는 서울이라고 적어줘") == [("fill", "이름", "김하나"), ("fill", "주소", "서울")]

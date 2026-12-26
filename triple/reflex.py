@@ -16,7 +16,7 @@ from .hands import _TO_SAVE
 from .plain import KEY, for_the_page, named_key, plain, without_call
 from .safety import BROWSERS
 from .sentences import before_said, button_name
-from .instant import (ON_THE_PHONE, _squash, close_in, find_shortcut, folder_in, forbids, in_browser, match_instant, music_in, search_in,
+from .instant import (ON_THE_PHONE, _squash, close_in, find_shortcut, folder_in, forbids, in_browser, match_instant, music_in, out_there, search_in,
                       there_first, volume_in, window_in)
 
 _FAILED = ("Blocked", "The user declined", "The user did not", "Error", "No ", "More than one", "Guide mode", "Background mode", "Accessibility",
@@ -142,6 +142,10 @@ class Reflex:
                 return label, lambda: self._scroll(params["direction"])
             if params.get("only") == "browser" and exe_of(d._front_app()) not in BROWSERS:
                 return None  # ctrl+d deletes in Explorer
+            if params["keys"] == "ctrl+s" and exe_of(getattr(d, "_front_app", str)()) in BROWSERS:
+                there = self._on_page("저장해줘")  # the page's own button; the key would save the page as a file
+                if there:
+                    return there[0]
             return label, lambda: self._key(params["keys"], params.get("repeat", 1))
         close = close_in(piece)
         if close is not None:
@@ -228,7 +232,7 @@ class Reflex:
             return None
         sentence, first, rest = there_first(sentence), None, ""
         found, played = _SEARCH_FIRST.match(sentence), _PLAYED.match(sentence)
-        if played and not found and not _JOIN.search(played["what"]):  # the results are there, which of them is Claude's
+        if played and not found and not _JOIN.search(played["what"]) and out_there(played["what"]):  # the results are there, which of them is Claude's
             first, rest = self._simple(f"{played['where']}에서 {played['what']} 검색해줘"), played["what"] + " 틀어줘"
         elif found:
             first, rest = self._simple(found["first"] + "해줘"), found["rest"]

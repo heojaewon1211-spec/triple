@@ -148,8 +148,20 @@ SEARCHES = {"구글": "https://www.google.com/search?q={}", "네이버": "https:
             "위키백과": "https://ko.wikipedia.org/w/index.php?search={}", "쿠팡": "https://www.coupang.com/np/search?q={}"}
 _ON_THE_WEB = ("인터넷", "웹", "새탭", "크롬", "엣지", "웨일", "파이어폭스")  # the browser itself: Google
 _SEARCH = re.compile(r"^(?P<where>" + "|".join([*SEARCHES, "인터넷", "웹", r"새\s*탭", "크롬", "엣지", "웨일", "파이어폭스"]) +
-                     r")\s*(?:에서|에다가?|에|으로|로)\s+(?P<what>\S.{0,59}?)\s*(?:좀\s*)?(?:검색해?|(?<!버튼)(?<!버튼을)(?<!메뉴)(?<!메뉴를)(?<!링크)(?<!링크를)(?<!페이지)(?<!칸)\s*(?:찾아|쳐))" + _PLEASE)
+                     r")\s*(?:에서|에다가?|에|으로|로)\s+(?P<what>\S.{0,59}?)\s*(?:좀\s*)?(?:검색해?|(?P<find>찾아|쳐))" + _PLEASE)
 _MORE_THAN_WORDS = re.compile(r"\S(?:고|서|면)\s|그거|이거|저거|아까|방금|\n|(?:다음|그리고)\s")
+
+
+# "내 메일", "로그인 버튼", "제일 싼 거": the user's own, a part of the page, or still to be chosen. Not words to search for.
+_NOT_OUT_THERE = re.compile(
+    r"^(?:내|제|나의|우리|이|그|저|요|여기|거기|저기|아까|방금|어제|그제|지난번?|최근|안|못|다음|이전|첫|마지막|제일|가장|맨|아무\S*|보던|듣던|하던|쓰던|받은|보낸|구독\S*|저장\S*|다운로드\S*|올린|(?:\S+\s)?\S*번째)(?:\s|$)"
+    r"|(?:거|것|걸|데|버튼|메뉴|설정|칸|창|탭|링크|페이지|화면|글자|아이디|비밀번호|비번|암호|로그인|댓글|메일|이메일|편지|메시지|쪽지|파일|폴더|내역|장바구니|찜|북마크|즐겨찾기|기록|목록|알림|계정|프로필|저장소|채널|엔터|자막|소리)$"
+    r"|^(?:영상|동영상|노래|음악|비디오|사진|글|뉴스)$")
+
+
+def out_there(words: str) -> bool:
+    """Are these words for a search ("아이유 노래", "비행기 표")?"""
+    return not _NOT_OUT_THERE.search(words.strip())
 
 
 def search_in(text: str) -> tuple[str, ...] | None:
@@ -168,7 +180,7 @@ def search_in(text: str) -> tuple[str, ...] | None:
     last = what[-2:-1]
     if "가" <= last <= "힣" and what[-1] == ("을" if (ord(last) - 0xAC00) % 28 else "를"):  # 여름을, 아이유를; not 가을
         what = what[:-1]
-    if not what.strip() or _MORE_THAN_WORDS.search(what + " ") or looks_secret(what):
+    if not what.strip() or _MORE_THAN_WORDS.search(what + " ") or looks_secret(what) or hit["find"] and not out_there(what):
         return None
     where = hit["where"].replace(" ", "")
     if where == "다음" and not re.match(r"다음\s*에서", text.strip()):  # "다음에 ...": next time

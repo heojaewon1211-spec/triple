@@ -32,11 +32,38 @@ _NOT_SENT = re.compile(r"[.,]?\s*(?:제출|전송|저장|등록)(?:은|는)?\s?(
 _VAGUE = re.compile(r"그거|이거|저거|그걸|이걸|저걸|여기|저기|거기|번째|아까|방금|뭐|무엇|아무|전부|모두|(?:^|\s)다(?:\s|$)|(?:^|\s)둘")
 # What to write there has to be worked out first ("날짜는 오늘"), or the word carries more than itself ("회의를", "회의 좀").
 _TO_WORK_OUT = re.compile(r"오늘|내일|모레|어제|지금|현재|날짜|알아서|적당|(?:^|\s)(?:내|제|우리|아무)\s|(?:을|를|좀)$")
-_MORE_IN_IT = re.compile(r"\S(?:고|면|서|까지|지|거나|든지|는데|니까)\s|말고|처럼|같은|제일|가장|맨\s")
+_MORE_IN_IT = re.compile(r"\S(?:고|면|서|까지|지|거나|든지|는데|니까)\s|말고|아니라|아닌\s|대신|처럼|같은|제일|가장|맨\s")
 
 
 # "이름은 영어로": in what way, not what. "있는 걸로": which one is not said.
 _MANNER = re.compile(r"^(?:한글|영어|영문|한국어|일본어|중국어|한자|숫자|대문자|소문자|존댓말|반말|이모지|실명|본명|가명|별명|비공개|익명|랜덤|무작위|새|다른|같은|똑같|기본|원래|간단하?게?|짧게|길게)$|(?:걸|것|거|대로)$")
+# How or where to write, or what kind of thing: "제목 다시 써줘", "제목 앞에 [공지] 넣어줘", "설명에 링크 넣어줘", "글꼴 굵게 바꿔줘".
+_NOT_WHAT = re.compile(
+    r"^(?:(?:앞|뒤|옆|끝|위|아래|밑|안|중간|가운데|사이|처음|마지막|맨\s?\S+)(?:에다가?|에|쪽\S*))(?:\s|$)"
+    r"|^(?:링크|주소|사진|이미지|그림|표|글꼴|폰트|서체|색|색상|색깔|배경|크기|사이즈|테두리|그림자|느낌표|물음표|마침표|쉼표|이모지|이모티콘|서명|파일|첨부\S*|번호|목록|제목|내용|본문|글|글자|문구|문장|설명|맞춤법|오타|띄어쓰기|줄바꿈|줄|칸)$"
+    r"|(?:^|\s)(?:\S+\s?배|절반|반)$|\s(?:계열|종류|스타일|느낌|정도|쪽|순서?|식)$|\S쯤$")
+_HOW_TO = re.compile(r"^(?:좀|더|덜|다시|새로|또|나중에|이따가?|먼저|직접|잘|대충|자세히|조금|그대로|그냥|계속|자동으로|빨리|천천히|하나|여러)(?:\s|$)")
+_LATER = re.compile(r"\d\s*(?:초|분|시간|일|주|달|개월|년)\s*(?:뒤|후|전|앞|더|일찍|늦게)$")  # "30분 뒤" is counted from something
+
+
+def _manner(word: str) -> bool:
+    """멋있게, 길게; not 갈게, which is said to somebody."""
+    return len(word) > 1 and word.endswith("게") and (not _ends_in_l(word[-2]) or word.endswith(("길게", "늘게", "들게", "글게")))
+
+
+def _ends_in_l(letter: str) -> bool:
+    return "가" <= letter <= "힣" and (ord(letter) - ord("가")) % 28 == 8
+
+
+def not_what(words: str, how: str | None, letter: bool = False) -> bool:
+    """Do these words say how, where or what sort, not what to write? In quotes or with 라고 they are meant as they are.
+    `letter`: the text of a mail or a note, which may well begin with "잘 지내시죠"."""
+    if how in ("이라고", "라고") or not words:
+        return False
+    manner = _manner(words.split()[-1])
+    return bool(manner or _NOT_WHAT.search(words) or _LATER.search(words) and not letter or _HOW_TO.search(words) and not (letter and " " in words))
+
+
 # What a field of this kind can hold at all: "이메일은 회사 메일로" is to be looked up first.
 _HOLDS = [(re.compile(r"이메일|메일주소|email|e-mail"), re.compile(r"\S@\S")), (re.compile(r"전화|휴대폰|핸드폰|phone|mobile|계좌|카드번호|우편번호|zip|postalcode"), re.compile(r"(?:\d[\s\-+().]*){4,}")),
           (re.compile(r"생년월일|생일|날짜|일자|birth|^date|수량|개수|갯수|인원|나이|연령|금액|가격|quantity|^qty|^age$|amount|price"), re.compile(r"\d"))]
@@ -83,6 +110,13 @@ def before_said(text: str) -> str | None:
     return text if _batchim(word) is False else None if _OWN_I.search(word) else word
 
 
+def _another_field(value: str) -> bool:
+    """"안녕하세요 내용은 잘 지내시죠" after 제목: two fields in one."""
+    from .onpage import is_a_field
+
+    return any(is_a_field(m[1]) for m in re.finditer(r"(?:^|\s)(\S+?)(?:은|는|:)\s", value))
+
+
 def _fields(sentence: str) -> list[tuple] | None:
     """"이름은 김하나, 전화는 010이라고 적어줘": each field with what goes in. What is not certain is not here."""
     body = _NOT_SENT.sub("", sentence).strip()
@@ -112,7 +146,7 @@ def _fields(sentence: str) -> list[tuple] | None:
         elif last and len(parts) == 1:
             return None  # "메모장에 우유 적어줘": a program, not a field
         if not field or not value or _VAGUE.search(field) or _MORE_IN_IT.search(value + " ") or _VAGUE.search(value) \
-                or not quoted and (_TO_WORK_OUT.search(value) or how in ("로", "으로") and _MANNER.search(value)) or not can_hold(field, value):
+                or not quoted and (not_what(value, how if last else None) or _another_field(value) or _TO_WORK_OUT.search(value) or how in ("로", "으로") and _MANNER.search(value)) or not can_hold(field, value):
             return None
         out.append(("fill", field, value))
     return out if len({f for _, f, _ in out}) == len(out) else None

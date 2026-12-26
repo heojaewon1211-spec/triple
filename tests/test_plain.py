@@ -40,7 +40,7 @@ def test_what_is_to_be_written_stays_as_said(said, typed):
 @pytest.mark.parametrize("said", """크롬 켜 놨어|어제 창 닫아 줬잖아|저장해 뒀어?|이거 봐|화면 봐줘|아 됐어|열어 봤는데 안 돼|크롬이 안 켜져|저장이 안 돼|왜 안 열려?|소리가 너무 커|창이 안 닫혀|복사가 뭐야?
 크롬 켜져 있어?|크롬 껐어?|메모장 켜지 말아줄래?|창 닫지 말아 줄래?|저장해 주면 안 돼|저장하면 안 돼|스크롤 내려도 돼?|컨트롤 에스가 뭐야?|엔터 치지 마|알트 에프포 누르지 마|집에 가자|고마워|공부해|기억해|생각해 봐|날씨 봐줘
 save the whales|open source is great|go home|copy that|back to work|I want to open a store|what is a new tab|how do I close chrome|don't open chrome|do not save|open the door|open the first result|close the deal|write an email to mom
-write a poem|type the answer|click it|click that|open it|search for it|print money|save me|undo everything|go back to sleep|next song is bad|google it|delete|delete everything|write it down|type it again|야 뭐해라고 적어줘
+write a poem|type the answer|click it|click that|open it|search for it|print money|save me|undo everything|go back to sleep|next song is bad|google it|delete|delete everything|press the first link|write it down|type it again|야 뭐해라고 적어줘
 엄마한테 카톡으로 와줘 고마워|와이파이 꺼줘|컨트롤 엔터 눌러줘 하지 마""".replace("\n", "|").split("|"))
 def test_what_only_looks_like_a_request_does_nothing(said):
     assert did(said) == []
@@ -71,3 +71,32 @@ def test_the_internet_is_the_browser(monkeypatch):
     known = apps.Apps(path="/nowhere", scan=dict)
     known._use({"메모장": "notepad"})
     assert known.find("인터넷") == ("인터넷", "C:/Edge/chrome.exe") and known.asked("브라우저 열어줘")
+
+
+@pytest.mark.parametrize("front, there, done", [("chrome.exe", True, ("press_element", "저장")), ("chrome.exe", False, ("press_key", "ctrl+s", 1)), ("winword.exe", True, ("press_key", "ctrl+s", 1))])
+def test_a_page_is_saved_by_its_own_button(front, there, done):
+    """ctrl+s in a browser would save the page as a file."""
+    from test_everyday import PC
+    from test_onpage import page
+
+    from triple.onpage import fit
+    from triple.reflex import Reflex
+
+    pc = PC()
+    pc._front_app = lambda: "C:/x/" + front
+    pc.fits_here = lambda text: fit(text, page("이름", "<저장>") if there else page("이름"))
+    Reflex(pc, (0, 0), skills=lambda: type("S", (), {"all": lambda s: []})())("저장해 줄래?")
+    assert [d for d in pc.did if d[0] != "settle"] == [done]
+
+
+@pytest.mark.parametrize("said, words", [("유튜브에서 신나는 노래 틀어줘", "신나는 노래"), ("네이버에서 맛집 찾아줘", "맛집"), ("구글에서 비행기 표 찾아 줄래?", "비행기 표"), ("네이버에 환율 쳐줘", "환율"),
+                                         ("유튜브 켜서 아이유 노래 틀어줘", "아이유 노래"), ("쿠팡에서 휴지 찾아줘", "휴지")])
+def test_finding_and_playing_is_searching(said, words):
+    assert [d for d in did(said) if d[0] == "search_web"] == [("search_web", said[:3].strip().removesuffix("에"), words)]
+
+
+@pytest.mark.parametrize("said", """유튜브에서 영상 틀어줘|유튜브에서 아까 그거 틀어줘|유튜브에서 제일 인기 있는 거 틀어줘|유튜브에서 다음 영상 틀어줘|유튜브에서 아무거나 틀어줘|유튜브에서 보던 거 틀어줘|유튜브에서 두 번째 영상 틀어줘|유튜브에서 자막 틀어줘
+유튜브에서 내 재생목록 틀어줘|네이버에서 내 메일 찾아줘|네이버에서 안 읽은 메일 찾아줘|네이버에서 로그인 버튼 찾아줘|네이버에서 이 글자 찾아줘|크롬에서 다운로드한 파일 찾아줘|크롬에서 비밀번호 찾아줘|쿠팡에서 주문 내역 찾아줘|쿠팡에서 제일 싼 거 찾아줘
+네이버에서 엔터 쳐줘|네이버에 내 이름 쳐줘|구글에 이 사진 찾아줘""".replace("\n", "|").split("|"))
+def test_what_is_the_users_own_or_on_the_page_is_not_searched_for(said):
+    assert not [d for d in did(said) if d[0].startswith("search")]

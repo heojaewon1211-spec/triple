@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-from .sentences import _LEADS, _MANNER, _MORE_IN_IT, _TO_WORK_OUT, _VAGUE, _batchim, before_said, can_hold
+from .sentences import _LEADS, _MANNER, _MORE_IN_IT, _TO_WORK_OUT, _VAGUE, _batchim, before_said, can_hold, not_what
 
 FIELDS, TICKS, BUTTONS = {"Edit", "ComboBox"}, {"CheckBox", "RadioButton"}, {"Button", "SplitButton", "Hyperlink"}
 # Different words for the same field or choice, as people say them and as pages write them.
@@ -31,6 +31,11 @@ _BETWEEN = re.compile(rf"{_HOW.format('')}(?:{_ON_WORDS})[,\s]+|\s*,\s+(?:그리
 _END = re.compile(rf"^(?P<body>.+?){_HOW.format('')}\s*{_LAST_WORDS}$", re.S)
 _THEN = re.compile(rf"^(?P<body>.+?{_HOW.format('')}(?:{_ON_WORDS}))[,\s]+(?P<rest>(?:(?!{_ON_WORDS})[^,])+)$", re.S)
 _PRESS = re.compile(r"^(?P<name>[^,.]{1,20}?)\s*(?:버튼)?\s*(?:을|를|좀)?\s*(?:눌러|클릭\s?해|해)\s?(?:줘요|줘|주세요)$")
+_SET_TO = re.compile(r"^(?P<body>.+?)(?P<how>으로|로)\s*(?:해|부탁해)\s?(?:줘요|줘|주세요)$", re.S)
+_BY_NAME = {"담아": "담기", "열어": "열기", "닫아": "닫기", "넣어": "넣기", "내려받아": "내려받기", "지워": "지우기", "해": ""}
+_DOES = re.compile(rf"^(?P<what>[^,.\"']{{2,20}}?)\s*(?P<verb>{'|'.join(_BY_NAME)})\s?(?:줘요|줘|주세요)$")
+# Done with one press; "번역해줘", "확인해줘", "예약해줘" may be more than the button of that name.
+_ONE_PRESS = re.compile(r"(?:저장|삭제|취소|적용|새로고침|다운로드|좋아요|구독|팔로우|재생|정지|초기화|인쇄|시작|종료|계속|동의|거절|거부|수락|승인|차단|숨기기|고정|북마크|즐겨찾기|스크랩|찜)$")
 _NOT_SENT = re.compile(r"[.,!]?\s*(?:아직\s?)?(?:제출|전송|저장|등록|보내|발송|누르)\S*(?:은|는)?\s?(?:하지\s?)?(?:마(?:세요)?|말고|말아\s?(?:줘|주세요))[.!~ ]*$")
 _HERE = re.compile(r"^(?:여기(?:에서|서|에다가|에다|에)?|이\s?(?:사이트|페이지|화면|창|앱|양식|폼|표|칸)(?:에서|에|를|을)?|지금\s?(?:화면|페이지|창)(?:에서|에)|(?:양식|폼|빈칸)(?:에|을|를)?)\s+")
 _SEARCH = re.compile(r"^(?P<words>.+?)(?:을|를)?\s*검색\s*(?:해\s?(?:줘요|줘|주세요|봐)$|(?:해서|하고(?:\s?나서)?|한\s?(?:다음|뒤|후)에?)[,\s]+(?P<rest>.+)$)", re.S)
@@ -83,7 +88,8 @@ def opener(sentence: str, things: list):
 def may_fit(sentence: str) -> bool:
     """Is it worth a look at the window? A tenth of a second, for every sentence that fills in, chooses or searches."""
     text = _NOT_SENT.sub("", sentence.strip()).strip(" .!~")
-    return bool(_MAY_FIT.search(text) or _LETTER.match(text))
+    does = _DOES.match(text)
+    return bool(_MAY_FIT.search(text) or _LETTER.match(text) or _SET_TO.match(text) or does and (does["verb"] != "해" or _ONE_PRESS.search(does["what"])))
 
 
 def _key(name: str) -> str:
@@ -93,6 +99,11 @@ def _key(name: str) -> str:
 
 def _group(key: str) -> set[str]:
     return next((g for g in _SAME if key in g), {key})
+
+
+def is_a_field(word: str) -> bool:
+    """Do people call a field by this word?"""
+    return len(_group(_key(word))) > 1
 
 
 def _the_one(said: str, things: list):
@@ -124,7 +135,7 @@ def _choice(said: str, ticks: list):
 _NOT_WORDING = re.compile(r"알아서|적당|(?:을|를|좀)$")  # "내일 봐요" in a mail is what it says; "사과의 말을" is still to be written
 
 
-def _value(words: str, how: str, wording: bool = False) -> str | None:
+def _value(words: str, how: str, wording: bool = False, in_a_list: bool = False) -> str | None:
     """What goes in, without the ending that belongs to the sentence; None when that cannot be told apart."""
     words = words.strip()
     quoted = re.fullmatch(r"[\"'“‘](.+)[\"'”’]", words, re.S)
@@ -136,9 +147,58 @@ def _value(words: str, how: str, wording: bool = False) -> str | None:
             words += how  # "종로": no ending after ㅇ
         elif how in ("이라고", "라고"):
             words = before_said(words + how[:-2]) or ""  # 고양이라고: 고양이, or 고양?
-    if not words or how in ("로", "으로") and _MANNER.search(words) or _VAGUE.search(words) or _MORE_IN_IT.search(words + " ") or (_NOT_WORDING if wording and " " in words else _TO_WORK_OUT).search(words):
+    if not words or not_what(words, how, wording) and not in_a_list or how in ("로", "으로") and _MANNER.search(words) or _VAGUE.search(words) or _MORE_IN_IT.search(words + " ") or (_NOT_WORDING if wording and " " in words else _TO_WORK_OUT).search(words):
         return None
     return words
+
+
+_MARKED = re.compile(r"(?:은|는|이|가|에는|에|엔|칸에|란에|칸은|란은|:)$")
+_OF_ITS_KIND = re.compile(r"[\d+(][\d\s().+\-/:년월일]*|\S+@\S+")
+_ENDS_OPEN = re.compile(r"(?:로|고|며|랑|라고|하고)$")
+
+
+def _apart(chunk: str, fields: list, ticks: list, things: list) -> list[str] | None:
+    """"제목은 인사 내용은 잘 지내시죠" names two fields without a comma: [each]. None when it may be one or two ("제목 회의 내용 정리")."""
+    words = list(re.finditer(r"[\"'“‘][^\"'”’]*[\"'”’]\S*|\S+", chunk))  # what is in quotes is one word
+    bare = [re.sub(rf"{_JOSA}$", "", w.group()) or w.group() for w in words]
+    labels = [t for t in things if t.kind == "Text"] if ticks else []
+
+    def named(i: int, n: int, marked: bool):
+        if any(w.group()[0] in "\"'“‘" for w in words[i:i + n]):
+            return None
+        want = _key("".join([w.group() for w in words[i:i + n - 1]] + [bare[i + n - 1]]))
+        hits = [t for t in fields + labels if want and (_key(t.name) == want or _key(t.name) in _group(want))]
+        return hits[0] if hits else _the_one(want, fields) if marked and len(want) > 1 else None
+
+    first = next(((named(0, n, True), n) for n in (3, 2, 1) if len(words) > n and named(0, n, True)), None)
+    if first is None:
+        return [chunk]
+    (now, i), at, out = first, 0, []
+    i += 1  # one word at least is its value
+    while i < len(words):
+        for n in (2, 1):
+            if i + n >= len(words):
+                continue
+            marked = bool(_MARKED.search(words[i + n - 1].group()))
+            other = named(i, n, marked)
+            if other is None or other is now:
+                continue
+            after = words[i + n].group()
+            sure = marked or words[i - 1].group()[-1] in "\"'”’" or _OF_ITS_KIND.fullmatch(after) or other in labels and _choice(after, ticks) is not None
+            wording = _group(_key(now.name)) & {"내용"}
+            if not sure and (wording or other in labels):
+                continue  # the words of a letter
+            before = chunk[at:words[i].start()].strip()
+            if not sure or wording and marked or _ENDS_OPEN.search(before):
+                return None
+            out.append(before)
+            now, at, i = other, words[i].start(), i + n
+            break
+        i += 1
+    return [*out, chunk[at:]]
+
+
+_HOW_MANY = {"수량", "인원", "나이"}
 
 
 def _part(chunk: str, how: str, fields: list, ticks: list, everything: list) -> tuple | None:
@@ -154,7 +214,13 @@ def _part(chunk: str, how: str, fields: list, ticks: list, everything: list) -> 
         for name in dict.fromkeys((said, re.sub(rf"{_JOSA}$", "", said))):
             field = _the_one(name, fields) if name else None
             if field is not None:
-                value = _value(rest, how, bool(_group(_key(field.name)) & {"제목", "내용"}))
+                kin = _group(_key(field.name))
+                more = re.match(r"(\S+?)(?:은|는|:)$", words[n])
+                if more and "내용" not in kin and is_a_field(more[1]):
+                    return None  # "받는 분 이름은 김민수": "이름은" is no part of the name
+                value = _value(rest, how, bool(kin & {"제목", "내용"}), field.kind == "ComboBox" and bool(re.match(r"\d", rest)))
+                if value and field.kind == "Edit" and _HOW_MANY & _group(_key(field.name)):
+                    value = re.sub(r"(?<=\d)\s?(?:개|명|분|장|권|병|잔|박|살|세)$", "", value)
                 return None if value is None or field.kind == "Edit" and not can_hold(_key(field.name), value) else ("fill", field, value)
     off = _OFF.search(chunk)
     said = chunk[:off.start()] if off else chunk
@@ -199,6 +265,17 @@ def fit(sentence: str, things: list) -> list[tuple] | None:
             words = search["words"].strip().strip("\"'“”‘’")
             return [("search", field, words, button)] + ([("rest", search["rest"])] if search["rest"] else [])
         return None
+    does = _DOES.match(body)
+    if does and not left and (does["verb"] != "해" or _ONE_PRESS.search(does["what"])):  # "장바구니에 담아줘": the button "장바구니 담기"
+        what = re.sub(r"(?:에|을|를|에다|에다가)?\s*$", "", does["what"])
+        names = {_key(what + _BY_NAME[does["verb"]])} if does["verb"] != "해" else {_key(what), _key(what + "하기")}
+        hits = [b for b in buttons if len(what) > 1 and _key(b.name) in names]
+        if len(hits) == 1:
+            return [("press", hits[0])]
+    set_to = _SET_TO.match(body)
+    if set_to:  # "생일은 2000년 3월 5일로 해줘"; "제목은 파란색으로 해줘" is about its looks
+        steps = _parts(set_to["body"], set_to["how"], fields, ticks, things)
+        return steps if steps and all(s[0] == "tick" or s[1].kind == "ComboBox" or re.search(r"\d|@", s[2]) for s in steps) else None
     end, then = _END.match(body), _THEN.match(body)
     steps = end and _parts(end["body"], end["how"] or "", fields, ticks, things)
     if steps:
@@ -223,5 +300,8 @@ def _parts(body: str, ending: str, fields: list, ticks: list, things: list) -> l
             parts.append((body[at:m.start()], m["how"] or ""))
             at = m.end()
     parts.append((body[at:], ending))
-    steps = [_part(chunk, how, fields, ticks, things) for chunk, how in parts if chunk.strip()]
+    apart = [(_apart(chunk, fields, ticks, things), how) for chunk, how in parts if chunk.strip()]
+    if not all(chunks for chunks, _ in apart):
+        return None
+    steps = [_part(chunk, how if chunk is chunks[-1] else "", fields, ticks, things) for chunks, how in apart for chunk in chunks]
     return steps if steps and all(steps) and len({id(s[1]) for s in steps}) == len(steps) else None

@@ -118,7 +118,7 @@ _PLACES = {"youtube": "유튜브", "naver": "네이버", "google": "구글", "gm
            "calculator": "계산기", "notepad": "메모장", "paint": "그림판", "task manager": "작업관리자", "chrome": "크롬", "edge": "엣지", "firefox": "파이어폭스", "my email": "이메일", "email": "이메일", "mail": "이메일",
            "recycle bin": "휴지통", "the browser": "브라우저", "browser": "브라우저", "a browser": "브라우저", "the internet": "브라우저", "the calculator": "계산기"}
 _FOLDERS = {"downloads": "다운로드", "documents": "문서", "pictures": "사진", "photos": "사진", "music": "음악", "videos": "동영상", "desktop": "바탕화면"}
-_NOT_IT = r"(?!(?:it|that|this|these|those|them|him|her|me|us|one|a|an|my|your|some|any|all|every\w*|first|second|third|last|next|other|same|sleep|work|bed|down|up|again)\b)"
+_NOT_IT = r"(?!(?:the )?(?:it|that|this|these|those|them|him|her|me|us|one|a|an|my|your|some|any|all|every\w*|first|second|third|last|next|other|same|sleep|work|bed|down|up|again)\b)"
 _SAYS = [(re.compile(p, re.I), ko) for p, ko in (
     (r"(?:open |show |go to )?(?:the |my )?(?P<folder>downloads|documents|pictures|photos|music|videos|desktop) folder", "{folder} 폴더 열어줘"), (r"show (?:me )?(?:the |my )?desktop", "바탕화면 보여줘"),
     (r"(?:open|make|create)?\s*(?:a |another )?new tab", "새 탭 열어줘"), (r"(?:open|make|create)?\s*(?:a |another )?new window", "새 창 열어줘"), (r"(?:open )?(?:a |an )?(?:new )?(?:incognito|private)(?: window| tab)?", "시크릿 창 열어줘"),

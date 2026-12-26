@@ -304,6 +304,10 @@ def check(which: str, look: bool, web: bool) -> None:
         row("a mail from one sentence, without Claude, asked about before it goes", filled and len(cards) == 1 and "보내기" in cards[0] and not any(c["what"] == "sent" for c in CAME),
             f"{s:.2f} s {said!r} {cards} {CAME[-3:]}")
         tools.rt.overlay.confirm = yes
+        CAME.clear()
+        said, s = timed(reflex, "제목은 안녕하세요 내용은 잘 지내시죠로 써 줄래?")
+        want = {("subject", "안녕하세요"), ("body", "잘 지내시죠")}
+        row("two fields without a comma", until(lambda: want <= {(c["what"], c["more"]) for c in CAME}, 4), f"{s:.2f} s {said!r} {CAME[-3:]}")
         address = title()
         for words, there in (("야 새 탭 좀 열어 줄래?", lambda: title() != address), ("컨트롤 더블유 눌러 주시겠어요?", lambda: title() == address),
                              ("please open a new tab", lambda: title() != address), ("close this tab", lambda: title() == address)):
