@@ -26,6 +26,7 @@ from .claude_session import (ClaudeSession, Retrying, StillStarting, TextDelta, 
                              plan_only_env, trouble, write_mcp_config)
 from . import assistant, briefing, claims
 from .care import Care, shown
+from .answers import answer as answer_here
 from .config import default_config_path, load_config, save_settings
 from .filelock import locked, read_json, write_json
 from .helpers import MOST, Crew
@@ -683,8 +684,9 @@ class App:
                 self._say([briefing.aloud(said)])
             chat["untold"] = [*chat.get("untold", []), f"gave the briefing of the day: {said[:1500]}"][-10:]
             return True
-        told = self._reminder(said)
+        told = self._reminder(said) or assistant.in_tone(answer_here(said))
         if told:
+            self._speed.update(kind="바로", first=time.monotonic())
             answer["parts"].append({"text": told})
             self._emit("text", chat=chat["id"], text=told)
             if spoken:

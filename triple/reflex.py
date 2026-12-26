@@ -47,11 +47,12 @@ _ASKS = re.compile(r"(?:줘요?|주세요|줄래|봐|봐줘)$")
 _NOT_TO_DO = re.compile(r"^(?:싶|있|보니|나니|나면|보면)|(?:방법|법|이유|차이|뜻|단축키)(?:을|를|이|은|는|도)?\s*(?:좀\s*)?(?:알려|설명|가르쳐|말해|찾아)|어떻게|왜\s|하는\s?거\s*(?:알려|가르쳐)")
 _SEARCH_THERE = re.compile(r"^(?P<where>\S.{0,19}?)\s*(?:을|를|에|으로|로)?\s*(?:들어가서|들어가고|가서|열고|열어서|켜고|켜서|접속해서|실행하고|실행해서|에서)\s+(?P<what>\S.{0,59}?)(?:을|를)?\s*검색\s?해?\s?(?:줘요|줘|주세요|봐)?$")
 # One piece of a sentence that goes on ("메모장 열고", "저장 누르고"), then the last one ("... 눌러줘").
-_JOIN = re.compile(r"(들어가서|들어가고|띄우고|띄워서|열고|열어서|켜고|켜서|실행하고|실행해서|누르고|눌러서|클릭하고|클릭해서|쓰고|입력하고|적고|복사하고|내리고|올리고)"
+_JOIN = re.compile(r"(들어가서|들어가고|띄우고|띄워서|열고|열어서|켜고|켜서|실행하고|실행해서|누르고|눌러서|클릭하고|클릭해서|쓰고|입력하고|적고|선택하고|선택해서|복사하고|내리고|올리고)"
                    r"(?:\s*나서)?[\s,.]+")
 _ENDS = {"들어가서": "열어줘", "들어가고": "열어줘", "띄우고": "열어줘", "띄워서": "열어줘", "열고": "열어줘", "열어서": "열어줘", "켜고": "켜줘", "켜서": "켜줘", "실행하고": "실행해줘", "실행해서": "실행해줘",
          "누르고": "눌러줘", "눌러서": "눌러줘", "클릭하고": "눌러줘", "클릭해서": "눌러줘", "쓰고": "써줘", "입력하고": "써줘",
-         "적고": "써줘", "복사하고": "복사해줘", "내리고": "내려줘", "올리고": "올려줘"}
+         "적고": "써줘", "선택하고": "선택해줘", "선택해서": "선택해줘", "복사하고": "복사해줘", "내리고": "내려줘", "올리고": "올려줘"}
+_WHAT_IS_MARKED = re.compile(r"^(?:이거|이것|이\s?글|이\s?부분|선택한\s?(?:거|것|글|부분|내용)|드래그한\s?(?:거|것|글|부분|내용))(?:을|를)?\s*(?:좀\s*)?(?:복사해|카피해)\s*(?:줘요|줘|주세요|봐)?$")
 _PRESS = re.compile(r"^(.{1,40}?)\s*(?:버튼|메뉴|링크|탭)?\s*(?:을|를|좀)?\s*(?:눌러|클릭해)\s*(?:줘요|줘|주세요|요)?$")
 _TYPE = re.compile(r"^(.{1,200})라고\s*(?:써|입력해|적어|타이핑해|쳐)\s*(?:줘요|줘|주세요|요)?$")
 _QUOTED = re.compile(r"^[\"'“‘](.+)[\"'”’](?:이)?$")
@@ -186,6 +187,14 @@ class Reflex:
             return (f"{name} 누름", lambda: self._press(name)) if name else None
         return None
 
+    def _copy_marked(self) -> str:
+        """"이거 복사해줘": what is marked; when nothing is, Claude looks what is meant."""
+        try:
+            marked = self.direct.uia.selected_text()
+        except Exception:  # noqa: BLE001 - it does not tell
+            marked = ""
+        return self._key("ctrl+c", 1) if marked.strip() else "No text is marked"
+
     def _everyday(self, piece: str) -> tuple[str, Callable[[], str]] | None:
         d, said = self.direct, " ".join(piece.split()).strip(".!?~ ")
         in_tabs = exe_of(getattr(d, "_front_app", str)()) in BROWSERS
@@ -198,6 +207,8 @@ class Reflex:
             return "스크롤 " + ("올림" if far[0] == "up" else "내림"), lambda: self._scroll(*far)
         if page:
             return "한 화면 " + ("아래로" if page == "Page_Down" else "위로"), lambda: self._key(page, 1)
+        if _WHAT_IS_MARKED.match(said):
+            return "선택한 것 복사", self._copy_marked
         told = everyday.clock(said)
         if told:
             return told, lambda: "OK"
