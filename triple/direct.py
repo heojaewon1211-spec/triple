@@ -577,14 +577,32 @@ class DirectTools:
                 self.settle(**({"quick": True} if name in ("press_key", "drag") and self._on_a_canvas() else {}))
         return "\n".join(lines)
 
-    def wait_for_change(self, timeout: float) -> str:
-        """Wait until the screen changes, then settles: for a download, a reply, a page that loads."""
+    _shown: bytes | None = None  # the screen as the last answer showed it, after an action that changed it
+
+    def showed(self) -> None:
+        try:
+            self._shown = self.rt.screen.signature()
+        except Exception:  # noqa: BLE001 - no screen to compare with
+            self._shown = None
+
+    def wait_for_change(self, timeout: float, shown: bytes | None = None) -> str:
+        """Wait until the screen changes, then settles: for a download, a reply, a page that loads.
+        `shown`: what the picture Claude has already shows; a short wait for what is in it ends after a second."""
         from .screen import wait_for_change
 
         if self._stopped():
             return STOPPED
         timeout = max(0.5, min(float(timeout), 120.0))
         rt = self.rt
+        if shown is not None:
+            if rt.screen.signature() != shown:
+                self.settle()
+                return "the screen has changed since the last picture"
+            if 1.0 < timeout <= 10.0:
+                changed, seconds = wait_for_change(rt.screen.signature, 1.0, should_stop=self._stopped)
+                return STOPPED if self._stopped() else f"the screen changed and settled after {seconds:.1f}s" if changed else (
+                    "nothing more changed in 1s: what your last action did was in its picture already, go on from there "
+                    "(call this again only for something slow that has yet to come)")
         started = rt.guard.stop_count
         changed, seconds = wait_for_change(rt.screen.signature, timeout,
                                            should_stop=lambda: rt.guard.stopped or rt.guard.stop_count != started)
@@ -2224,6 +2242,18 @@ class DirectTools:
 
     _typed_there: tuple = ()
 
+    def _all_there(self, el, text: str, there: str = "") -> bool:
+        """False only when the field plainly holds the beginning of it, and no more comes."""
+        want, had, end = "".join((there + text).split()), len("".join(there.split())), time.monotonic() + 1.0 * self._patience
+        while not self._stopped():
+            now = "".join(str(self.uia.value_of(el) or "").split())
+            if len(now) <= had or now == want or not want.startswith(now):
+                return True
+            if time.monotonic() > end:
+                return False
+            time.sleep(0.03)
+        return True
+
     def _type_there(self, el, text: str, replace: bool = False) -> str:
         """Into a part of a page that is edited in place: by the keyboard, as its page expects."""
         if self.mode() != "drive":
@@ -2243,6 +2273,13 @@ class DirectTools:
         elif there:
             self._act("key", {"text": "ctrl+End"})
         said = self.type_text(text)
+        if said == "OK" and not self._all_there(el, text, there):
+            if there:
+                return f"Error: {el.name} took only part of the text; look at it"
+            self._act("key", {"text": "ctrl+a"})
+            said = self.type_text(text)
+            if said == "OK" and not self._all_there(el, text):
+                return f"Error: {el.name} took only part of the text; look at it"
         if said != "OK":
             return said
         self._typed_there = (el.name, " ".join(text.split())) if not there else ()

@@ -81,14 +81,27 @@ def bright(said: str) -> int | str | None:
     return 100 if got.get("most") else "+" if got.get("up") else "-"
 
 
-def set_brightness(to: int | str) -> int:
-    """The light of a laptop's own screen (Windows' WMI; a monitor on a cable has none). Raises OSError where it cannot."""
+def _brightness() -> int:
+    """How bright the laptop's own screen is, asked in this process: a PC without one is told apart at once."""
     if sys.platform != "win32":
         raise OSError("the brightness is for Windows")
-    level = f"[int]{to}" if isinstance(to, int) else f"[Math]::Max(5, [Math]::Min(100, $now {to} 20))"
-    script = ("$ErrorActionPreference='Stop'; $now = (Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness | Select-Object -First 1).CurrentBrightness; "
-              f"if ($null -eq $now) {{ exit 3 }}; $to = {level}; Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods | "
-              "Invoke-CimMethod -MethodName WmiSetBrightness -Arguments @{Timeout=[uint32]0; Brightness=[byte]$to} | Out-Null; $to")
+    try:
+        import comtypes
+        import comtypes.client
+
+        comtypes.CoInitialize()
+        screens = comtypes.client.CoGetObject("winmgmts:root/WMI", dynamic=True).InstancesOf("WmiMonitorBrightness")
+        return int(next(iter(screens)).CurrentBrightness)
+    except Exception as exc:  # noqa: BLE001 - "Not supported" on a monitor with a cable
+        raise OSError(f"this screen's brightness cannot be set from Windows ({type(exc).__name__})") from None
+
+
+def set_brightness(to: int | str) -> int:
+    """The light of a laptop's own screen (Windows' WMI; a monitor on a cable has none). Raises OSError where it cannot."""
+    now = _brightness()
+    level = to if isinstance(to, int) else max(5, min(100, now + (20 if to == "+" else -20)))
+    script = ("$ErrorActionPreference='Stop'; Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods | "
+              f"Invoke-CimMethod -MethodName WmiSetBrightness -Arguments @{{Timeout=[uint32]0; Brightness=[byte]{level}}} | Out-Null; {level}")
     try:
         r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True, timeout=8,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))

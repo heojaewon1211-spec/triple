@@ -278,7 +278,7 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         after a wait (what was waited for may have come before the call). `over`: asked with the
         action's answer whether the task is done with it; then no picture is needed. `begun`: a part of it was done
         before, so the screen as it is now is no measure of what changed."""
-        before = None
+        before = direct._shown = None
         if direct.is_live() and cfg.action_screenshots and cfg.action_changed_only and not whole and not begun:
             try:
                 before = direct.raw_screenshot()  # compared only, never sent
@@ -304,6 +304,8 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
                 return f"{result}\n(The screen did not change.)"
             new = new_names()
             direct.looked()
+            if not whole:
+                direct.showed()
             if new:
                 result += "\nNew in" + BY_NAME + "\n".join(new)
             img = direct.screenshot()
@@ -630,7 +632,8 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
     def wait_for_change(timeout_seconds: float = 10):
         """Wait until the screen changes and then settles (a page loads, a download ends, a reply arrives),
         at most timeout_seconds (up to 120). Faster than wait: it returns the moment the change is done, in live mode with the screen."""
-        return with_screen(lambda: direct.wait_for_change(timeout_seconds), whole=True)
+        shown = direct._shown
+        return with_screen(lambda: direct.wait_for_change(timeout_seconds, shown), whole=True)
 
     @server.tool()
     def annotate(x: float, y: float, text: str) -> str:

@@ -67,3 +67,8 @@ def test_a_page_of_the_settings():
     a._use({"설정": "s", "Chrome": "c"})
     assert a.find("블루투스 설정")[1] == "ms-settings:bluetooth" and a.find("윈도우 업데이트")[1] == "ms-settings:windowsupdate" and a.find("와이파이 설정")[1] == "ms-settings:network-wifi"
     assert a.find("화면 설정")[1] == "ms-settings:display" and a.find("설정")[1].endswith("\\s") and a.find("크롬 설정") is None and a.find("계정 설정") is None
+
+
+def test_a_pc_without_a_screen_of_its_own_says_so():
+    with pytest.raises(OSError):
+        everyday.set_brightness("+")

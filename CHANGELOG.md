@@ -31,6 +31,13 @@ its accessibility switched on, and missed most of this.
   written stays exactly as it was said.
 - **More of what is said all day goes without Claude**: "크롬 켜고 네이버 들어가줘", "무신사 들어가서 반팔 검색해줘", "크롬 꺼줘", "왼쪽 반으로 붙여줘",
   "시크릿 창 열어줘". Of "쿠팡 들어가서 물티슈 검색해서 제일 싼 거 담아줘" the page is opened and searched at once, and Claude goes on from there. Of 78 such sentences 42 did before, 70 now.
+- **Everyday requests at once, without Claude**: "세 번째 탭으로 가줘", "탭 두 개 닫아줘", "쭉 내려줘", "바탕화면에 있는 회의록 열어줘", "방금 받은 파일 열어줘", "블루투스 설정 열어줘", "오늘 날씨 검색해줘" (the search
+  field of what is in front, else Google), "지금 몇 시야", and a laptop's brightness. Each took Claude some seconds before. Files that are programs are not opened this way.
+- **Programs by how their name sounds.** "캡컷", "라인", "원드라이브", "깃허브" find CapCut, LINE, OneDrive, GitHub Desktop: by a rule on the sounds, not a list, and only when exactly one program fits.
+- **On a Korean PC.** With the Korean keyboard in 한 mode a shortcut of one letter ("R" in Figma, "K" on YouTube) went in as ㄱ; it is the letter now, and the mode is put back. The browsers' own
+  questions have 확인 where an English one has OK: either name finds the other. "예" no longer presses 예약, nor "OK" Facebook. Checked with Chrome and Edge in Korean and a desktop kept in OneDrive.
+- **Text that arrives in part is typed again**: a mail or chat field is read once more after the typing.
+- **No waiting for what has come already.** Claude sometimes waited up to 5 s for a change its last picture showed already; such a wait ends after a second.
 - **Only what is meant goes into a field.** "제목은 안녕하세요 내용은 잘 지내시죠로 써줘" (no comma) put all of it into the title; "제목 다시 써줘" wrote "다시" there and "제목 앞에 [공지] 넣어줘"
   "앞에 [공지]". Two fields are told apart now, and words that say how, where or what sort go to Claude; in quotes or with "라고" they are written as they are.
 - **The page's own buttons by what they do**: "장바구니에 담아줘", "저장해줘". In a browser that pressed ctrl+S before, which saves the page as a file.
@@ -47,7 +54,7 @@ its accessibility switched on, and missed most of this.
 - **Faster,** on GitHub's Windows machine: the list of programs is there in 0.04-0.15 s (4.7 s before), Edge's window in 0.3-0.4 s (4.4 s), Chrome's in
   0.4 s (0.7 s), a name that is not on a long page is known in 0.7-0.8 s (3.2-3.7 s). With Claude (four tasks on test pages, on Linux): a form of eight
   parts 0.9 s (20.5 s), a product found and put in the cart 6-7 s (15 s), a mail 0.4 s (4.2 s), a question about a table 2.3-2.9 s (2.8 s).
-- New checks on a real Windows: `scripts/chrome_check.py` (Chrome and Edge, a page with every kind of field, Google, YouTube, Naver, Wikipedia,
+- New checks on a real Windows: `scripts/korean_pc_check.py` (Korean keyboard, folders in OneDrive), `scripts/chrome_check.py` (Chrome and Edge, a page with every kind of field, Google, YouTube, Naver, Wikipedia,
   drawing on a canvas and in tldraw and Excalidraw) and `scripts/more_apps_check.py` (Notepad, Calculator, Settings, Explorer, Paint, Task
   Manager, PowerShell, Firefox, 7-Zip, Control Panel). They look at what the page or the file got, not at what Triple says.
 
