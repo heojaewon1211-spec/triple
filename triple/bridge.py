@@ -129,6 +129,13 @@ class Bridge:
             if os.environ.get("TRIPLE_APP") == "1":
                 self.ahead.in_the_way, self.ahead.step_aside = self._app_in_front, self._app_aside
 
+    _acts: bool | None = None  # Triple's own window said so; no other Triple on this PC changes it. None: the pane's mode
+
+    def _may_act(self) -> bool:
+        if self._acts is not None:
+            return self._acts
+        return self.mode_path is not None and read_mode(self.mode_path) in ("drive", "background")
+
     # commands from the pane -------------------------------------------------------------
     def command(self, line: str) -> bool:
         """Handle one stdin line; False means quit."""
@@ -145,8 +152,10 @@ class Bridge:
                 self.touch()
                 self.speech.say(sentence)
         elif cmd == "acts":  # chosen by the user in the window that started this process: nothing to ask again
+            self._acts = arg.strip() == "on"
             if self.reflex is not None:
-                self.reflex.direct.chosen("drive" if arg.strip() == "on" else "dry")
+                direct = self.reflex.direct
+                direct.cfg, direct.own_mode = direct.cfg.with_overrides(live=self._acts), True
         elif cmd == "test":
             self.set_test(arg.strip() == "on")
         elif cmd == "fast":
@@ -265,7 +274,7 @@ class Bridge:
             return True
         if now - self._called_at <= self.cfg.live_window_seconds:
             return True
-        acting = self.mode_path is not None and read_mode(self.mode_path) in ("drive", "background")
+        acting = self._may_act()
         return not acting and now - self._active_at <= self.cfg.live_window_seconds
 
     def _recent(self) -> list[str]:
@@ -285,7 +294,7 @@ class Bridge:
         if request is None and self.talking:
             request = text.strip()
         if not request or self.ahead is None or self.busy or is_echo(text, self._recent()) or is_stop(request) \
-                or self.mode_path is None or read_mode(self.mode_path) not in ("drive", "background"):
+                or not self._may_act():
             return
         if self._said is None:
             self._said = self.ahead.begin()
@@ -306,7 +315,7 @@ class Bridge:
             request = text.strip()  # the user opened this talk: no name needed
         if not request or self.busy or is_echo(text, self._recent()) or is_stop(request):
             return
-        acting = self.mode_path is not None and read_mode(self.mode_path) in ("drive", "background")
+        acting = self._may_act()
         if self.ahead is not None and acting:
             if self._said is None:
                 self._said = self.ahead.begin()
@@ -497,7 +506,7 @@ class Bridge:
             # Follow-ups without the wake word only while nothing really acts: in drive or background a
             # video or a call in the room must never steer the desktop. The one exception is the answer to
             # a bare "트리플" ("네?"): the user called Triple by name a moment ago, so that one sentence counts.
-            acting = self.mode_path is not None and read_mode(self.mode_path) in ("drive", "background")
+            acting = self._may_act()
             answer = self._clock() - self._called_at <= self.cfg.live_window_seconds
             self._called_at = float("-inf")
             if not answer and (acting or self._clock() - self._active_at > self.cfg.live_window_seconds):
@@ -529,7 +538,7 @@ class Bridge:
         else:
             opened = None
         if self.reflex is not None and not self.busy and self._called_by_name(text, called_already or self.talking) and \
-                self.mode_path is not None and read_mode(self.mode_path) in ("drive", "background"):
+                self._may_act():
             done = self._do_at_once(request, opened)
             if done is not None and not done[1]:
                 self.emit({"event": "acted", "text": request.split("\n")[0], "label": done[0]})

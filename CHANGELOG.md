@@ -10,6 +10,8 @@
   nothing. A slow first start (a virus scanner) gets two minutes instead of 30 seconds, and the user is told.
 - **Your own Claude Code settings stay with your coding.** In plan mode, or with a hook that refuses tools, Triple could only talk. Its Claude
   no longer takes over hooks and the mode; the first word also comes sooner where a hook runs at the start.
+- **The Claude app is not taken for Claude Code.** Its installer puts a `claude.exe` of its own first on the PATH; Triple started that one and
+  got no answer. Everything in Triple that starts Claude Code now passes it over.
 - **미리보기 is a choice now.** A new Triple only drew what it would do, and looked broken to who did not know. The window asks once whether it may
   really act, and a task that was only drawn has the button 실제로 하기.
 - **Nobody else turns a running task into a preview.** The Claude app's Triple, a schedule and the window shared one mode: starting one changed the

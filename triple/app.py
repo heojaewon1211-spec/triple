@@ -12,7 +12,6 @@ import base64
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import threading
@@ -23,7 +22,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from . import __version__
-from .claude_session import (ClaudeSession, Retrying, StillStarting, TextDelta, ToolDone, ToolUse, TurnEnd, billing_risks, claude_command,
+from .claude_session import (ClaudeSession, Retrying, StillStarting, TextDelta, find_claude, ToolDone, ToolUse, TurnEnd, billing_risks, claude_command,
                              plan_only_env, trouble, write_mcp_config)
 from . import claims
 from .config import default_config_path, load_config, save_settings
@@ -109,17 +108,6 @@ def step_label(name: str, given: dict | None = None) -> str | None:
         what = re.split(r"[\\/]", what.rstrip("\\/"))[-1]
     what = " ".join(what.split())
     return f"{label}: {what[:60]}{'…' if len(what) > 60 else ''}"
-
-
-def find_claude() -> str | None:
-    """Claude Code, also when it was installed after Triple started (its folder is not on our PATH yet)."""
-    found = shutil.which("claude")
-    if found:
-        return found
-    places = [Path.home() / ".local" / "bin" / "claude.exe"]
-    if os.environ.get("APPDATA"):
-        places.append(Path(os.environ["APPDATA"]) / "npm" / "claude.cmd")
-    return next((str(p) for p in places if p.is_file()), None)
 
 
 def signed_in(claude: str, run=subprocess.run) -> bool | None:

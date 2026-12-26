@@ -270,6 +270,24 @@ def test_a_trembling_mouse_is_not_the_user_and_a_hand_is():
     assert h._last_user_input == 0
 
 
+@pytest.mark.parametrize("where", ["path", "home", "nowhere"])
+def test_the_claude_app_is_not_taken_for_claude_code(tmp_path, monkeypatch, where):
+    """Its installer puts a claude.exe into WindowsApps, before Claude Code on the PATH."""
+    from triple.claude_session import find_claude
+
+    name = "claude.exe" if sys.platform == "win32" else "claude"
+    app, code = tmp_path / "Microsoft" / "WindowsApps", tmp_path / "npm" if where == "path" else tmp_path / ".local" / "bin"
+    for folder in (app, *([code] if where != "nowhere" else [])):
+        folder.mkdir(parents=True)
+        for n in {name, "claude.exe"}:
+            (folder / n).touch(0o755)
+    monkeypatch.setenv("PATH", os.pathsep.join(map(str, [app, *([code] if where == "path" else [])])))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.delenv("APPDATA", raising=False)
+    found = find_claude()
+    assert found is None if where == "nowhere" else Path(found).parent == code
+
+
 # the window ----------------------------------------------------------------------------------------------------
 DRAWN = [ToolUse("mcp__triple__click", {}, "1"), ToolDone("1", True, "Dry run: shown on the user's screen but not executed"), TurnEnd(True, "그려 봤어요")]
 

@@ -139,7 +139,6 @@ def _voice_cfg(args) -> Config:
 
 def cmd_voice(args) -> int:
     import os
-    import shutil
     import tempfile
 
     cfg = _voice_cfg(args)
@@ -149,13 +148,13 @@ def cmd_voice(args) -> int:
     except ImportError:
         print('[triple] voice needs the voice extra: .\\.venv\\Scripts\\pip install -e ".[voice]"', file=sys.stderr)
         return 2
-    claude = shutil.which("claude")
+    from .claude_session import ClaudeSession, billing_risks, claude_command, find_claude, write_mcp_config
+
+    claude = find_claude()
     if not claude:
         print("[triple] Claude Code is not installed or not on PATH. Install it, run `claude` once and sign in "
               "with your Claude plan.", file=sys.stderr)
         return 2
-
-    from .claude_session import ClaudeSession, billing_risks, claude_command, write_mcp_config
 
     risks = billing_risks(Path.home())
     if risks:
@@ -609,9 +608,9 @@ def cmd_doctor(args) -> int:
         return None
 
     def claude_code():
-        import shutil
+        from .claude_session import find_claude
 
-        path = shutil.which("claude")
+        path = find_claude()
         if not path:
             raise RuntimeError("not found: install Claude Code, run `claude` once and sign in with your Claude plan")
         return path

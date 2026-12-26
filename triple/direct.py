@@ -1863,10 +1863,6 @@ class DirectTools:
         self._approved = mode
         return mode
 
-    def chosen(self, mode: str) -> None:
-        """The user chose this mode in Triple's own window; only another way up from here asks on the screen."""
-        self._approved = mode
-
     def _apply_speed(self, rt) -> None:
         """The Triple pane's ⚡ switch: the fastest preset's mouse and typing, read before each action."""
         if self._mode_file is None:

@@ -129,6 +129,23 @@ OWN_SETTINGS = Path(__file__).with_name("claude-settings.json")
 TASK_TOOLS = ("mcp__triple__triple_run_task", "mcp__triple__triple_task_status", "mcp__triple__triple_stop")
 
 
+def find_claude() -> str | None:
+    """Claude Code. The Claude app for Windows has a claude.exe too, in WindowsApps and often first on the PATH: started
+    with our words it only opens its own window. Also found when it was installed after Triple started."""
+    def of_the_app(path: str) -> bool:
+        return "windowsapps" in path.lower()
+
+    found = shutil.which("claude")
+    if found and of_the_app(found):
+        found = shutil.which("claude", path=os.pathsep.join(p for p in os.environ.get("PATH", "").split(os.pathsep) if p and not of_the_app(p)))
+    if found:
+        return found
+    places = [Path.home() / ".local" / "bin" / "claude.exe"]
+    if os.environ.get("APPDATA"):
+        places.append(Path(os.environ["APPDATA"]) / "npm" / "claude.cmd")
+    return next((str(p) for p in places if p.is_file()), None)
+
+
 def claude_command(mcp_config: str | None, resume_id: str | None, prompt_file: str, claude: str | None = None,
                    model: str | None = None, effort: str | None = None) -> list[str]:
     """Headless Claude Code. With mcp_config None it has no tools at all (the duplex talker).
@@ -136,7 +153,7 @@ def claude_command(mcp_config: str | None, resume_id: str | None, prompt_file: s
     The prompt file replaces Claude Code's long default system prompt (meant for coding): a short prompt
     gets the first word out sooner and uses less of the plan.
     """
-    exe = claude or shutil.which("claude") or "claude"
+    exe = claude or find_claude() or "claude"
     cmd = [exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
            "--include-partial-messages", "--tools", "", "--strict-mcp-config", "--permission-mode", "default",
            "--settings", str(OWN_SETTINGS)]
