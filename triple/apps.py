@@ -18,7 +18,7 @@ from pathlib import Path
 
 from .config import default_config_path
 
-DAY = 24 * 3600
+KEPT_S = 3600.0  # the list of programs is made anew after that
 # What people say -> what the Start list may call it, then a command that always works on Windows.
 ALIASES: dict[str, tuple[tuple[str, ...], str]] = {
     "메모장": (("notepad",), "notepad.exe"), "계산기": (("calculator",), "calc.exe"),
@@ -70,8 +70,37 @@ def apps_path() -> Path:
     return default_config_path().with_name("apps.json")
 
 
+_NO_PROGRAM = re.compile(r"uninstall|제거|read ?me|https?://", re.I)
+
+
+def _from_the_shell() -> dict[str, str]:
+    """What Start shows, asked of Windows' own shell: 0.05 s, where PowerShell takes 2 to 5."""
+    import comtypes
+    import comtypes.client
+
+    comtypes.CoInitialize()
+    try:
+        items = comtypes.client.CreateObject("Shell.Application", dynamic=True).NameSpace("shell:AppsFolder").Items()
+        found = {}
+        for i in range(items.Count):
+            item = items.Item(i)
+            name, app_id = str(item.Name or "").strip(), str(item.Path or "").strip()
+            if name and app_id and not _NO_PROGRAM.search(f"{name}\t{app_id}"):
+                found[name] = app_id
+        return found
+    finally:
+        items = item = None
+        comtypes.CoUninitialize()
+
+
 def _start_apps() -> dict[str, str]:
     """{"메모장": "Microsoft.WindowsNotepad_...!App"}: what Start shows, from Windows itself."""
+    try:
+        found = _from_the_shell()
+        if len(found) > 3:
+            return found
+    except Exception as exc:  # noqa: BLE001 - the slow way then
+        print(f"[triple] programs, the quick way: {type(exc).__name__}: {exc}", file=sys.stderr)
     script = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
               "Get-StartApps | ForEach-Object { $_.Name + \"`t\" + $_.AppID }")
     r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True,
@@ -79,7 +108,7 @@ def _start_apps() -> dict[str, str]:
     found = {}
     for line in r.stdout.decode("utf-8", "replace").splitlines():
         name, _, app_id = line.partition("\t")
-        if name.strip() and app_id.strip() and not re.search(r"uninstall|제거|read ?me|https?://", line, re.I):
+        if name.strip() and app_id.strip() and not _NO_PROGRAM.search(line):
             found[name.strip()] = app_id.strip()
     return found
 
@@ -116,7 +145,7 @@ class Apps:
             pass
         found = data.get("apps") if isinstance(data, dict) else None
         self._use(found if isinstance(found, dict) else {})
-        if sys.platform == "win32" and not (found and 0 <= time.time() - float(data.get("at", 0)) < DAY):
+        if sys.platform == "win32" and not (found and 0 <= time.time() - float(data.get("at", 0)) < KEPT_S):
             self._thread = threading.Thread(target=self.refresh, name="triple-apps", daemon=True)
             self._thread.start()
 
@@ -198,7 +227,7 @@ class Apps:
         """The program in "메모장 열어줘": only its name and an opening verb, nothing else."""
         plain = squash(text)
         bare = _OPEN.sub("", plain)
-        return self.find(bare) if bare and bare != plain else None
+        return (self.find(bare) or self.look_again(bare)) if bare and bare != plain else None
 
 
 def launch(target: str) -> None:

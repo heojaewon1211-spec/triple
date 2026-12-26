@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from .actions import ActionError
 from .config import Config
 from .pc import patience
-from .safety import (TYPED, SafetyGate, Verdict, answered, approved_by, enter_sends, final_press, gives_orders, is_a_bank, is_an_answer,
+from .safety import (BROWSERS, TYPED, SafetyGate, Verdict, answered, approved_by, enter_sends, final_press, gives_orders, is_a_bank, is_an_answer,
                      normalize_combo, says_final, MESSENGERS)
 from .speech import MAX_SPEAK_CHARS, make_speaker
 from .workapps import CODE, exe_of, goes_in_whole
@@ -944,6 +944,8 @@ class DirectTools:
             return "Accessibility is not available here (Windows with the windows extra only); use screenshot."
         g = self.rt.screen.geometry
         hits = self._matches(text)[:10]
+        if not hits and self._page_awaited():
+            hits = self._matches(text)[:10]
         if not hits:
             read = self._read(text)
             if read:  # no names here (a game, a picture, a remote desktop): the words as they are drawn
@@ -1249,6 +1251,40 @@ class DirectTools:
                     break
         return "\n".join(rows)
 
+    _PAGE_S = 4.0
+    _empty_page = ""  # the title of a page that stayed without anything
+
+    def _page_awaited(self, found: list | None = None) -> bool:
+        """A browser tells what is on a page only once it is asked, and a moment later: a page of which nothing is
+        known yet is waited for. True when something came."""
+        def of_the_page(seen) -> bool | None:
+            pages = [e.rect for e in seen if e.kind == "Document"]
+            if not pages:
+                return None
+            page = max(pages, key=lambda r: (r[2] - r[0]) * (r[3] - r[1]))
+            return any(e.kind not in ("Document", "Pane", "Window", "Group") and page[0] <= e.center[0] <= page[2]
+                       and page[1] <= e.center[1] <= page[3] for e in seen)
+
+        if self.uia is None or exe_of(self._front_app()) not in BROWSERS:
+            return False
+        end, title = time.monotonic() + self._PAGE_S * self._patience, self._title()
+        try:
+            if of_the_page(self.uia.elements_in_foreground() if found is None else found) is not False:
+                return False
+        except Exception:  # noqa: BLE001 - it is changing
+            pass
+        if title == self._empty_page:
+            return False
+        while time.monotonic() < end and not self._stopped():
+            time.sleep(0.05)
+            try:
+                if of_the_page(self.uia.elements_in_foreground()):
+                    return True
+            except Exception:  # noqa: BLE001 - it is changing
+                continue
+        self._empty_page = self._title()
+        return False
+
     def list_elements(self, read_text: bool = False) -> str:
         """Everything that can be pressed or filled in the window in front, numbered."""
         from .uia import inside, looks_like_password
@@ -1261,7 +1297,9 @@ class DirectTools:
         app = self._front_app()
         if self.uia is not None:
             try:
-                found = self.uia.elements_in_foreground()
+                found = self._with_states()
+                if self._page_awaited(found):
+                    found = self._with_states()
             except Exception as exc:  # noqa: BLE001
                 if getattr(self.uia, "target", 0):
                     return f"Error: {exc}; use_window chooses another"
@@ -1283,8 +1321,12 @@ class DirectTools:
                 n = len(items) + 1
                 items[n] = e
                 name = " ".join(e.name.split())[:60]
-                rows.append(f"{n} {name or '(no name)'} ({'password field' if looks_like_password(e) else e.kind}) "
-                            f"at ({x}, {y})")
+                secret = looks_like_password(e)
+                state = getattr(e, "state", "")
+                state = "" if secret or not state or state == e.name else \
+                    f" {state}" if state in ("on", "off", "partly on") else f" = {state[:40]!r}"
+                rows.append(f"{n} {name or '(no name)'} ({'password field' if secret else e.kind}{'' if getattr(e, 'enabled', True) else ', greyed out'})"
+                            f"{state} at ({x}, {y})")
         if read_text or len(items) < 4:
             for ln, xy in self._read():
                 if len(items) >= self.MAX_NUMBERED:
@@ -1297,6 +1339,12 @@ class DirectTools:
             return "Nothing with a name here; use screenshot."
         known = self.known_ways(app)
         return f"{self._numbered['window'] or 'window'}\n" + "\n".join(rows) + (f"\n{known}" if known else "")
+
+    def _with_states(self) -> list:
+        try:
+            return self.uia.elements_in_foreground(states=True)
+        except TypeError:  # a backend that does not tell
+            return self.uia.elements_in_foreground()
 
     @_recorded
     def press_number(self, number: int) -> str:
@@ -1389,7 +1437,7 @@ class DirectTools:
         if self._wait_then_stopped(rt, started):
             return STOPPED
         try:
-            title = open_and_wait(target, timeout=6.0 * self._patience,
+            title = open_and_wait(target, timeout=10.0 * self._patience,
                                   should_stop=lambda: rt.guard.stopped or rt.guard.stop_count != started)
         except OSError as exc:
             return f"Error: {shown} did not open: {exc}"
@@ -1795,10 +1843,62 @@ class DirectTools:
         if self._wait_then_stopped(rt, started):
             return STOPPED
         app = "" if self.cfg.private_app else self._front_app()
+        if not getattr(el, "enabled", True):  # a page may need a moment after the last field was filled
+            until = time.monotonic() + 1.5 * self._patience
+            while not self.uia.enabled(el):
+                if time.monotonic() > until or self._stopped():
+                    return f"Error: {el.name} is greyed out: something may have to be filled in or chosen first"
+                time.sleep(0.05)
         if not self._stay_behind(lambda: self.uia.invoke(el)):
-            return f"Error: {el.name} cannot be pressed"
+            if mode != "drive" or not hasattr(self.uia, "into_view"):
+                return f"Error: {el.name} cannot be pressed"
+            return self._point_at(el, app)
         self.appmap.pressed(app, el.name)
         return f"pressed {el.name} ({el.kind})"
+
+    def _point_at(self, el, app: str) -> str:
+        """Pages are full of cards and icons that are only a box with a click: the pointer presses those."""
+        shown = self.uia.into_view(el)
+        x, y = shown.center
+        at = self.rt.screen.geometry.to_shot(x, y)
+        if self._outside({"coordinate": at}):
+            return f"Error: {el.name} is not on the screen"
+        there = self.uia.element_at(x, y)
+        if there is not None and there.name != shown.name and not (_within(there.rect, shown.rect) or _within(shown.rect, there.rect)):
+            return f"Error: {there.name or there.kind} lies over {el.name}"
+        self._asked_already = True  # the card was before this
+        try:
+            said = self.click(*at)
+        finally:
+            self._asked_already = False
+        if said != "OK":
+            return said
+        self.appmap.pressed(app, el.name)
+        return f"pressed {el.name} ({el.kind})"
+
+    _typed_there: tuple = ()
+
+    def _type_there(self, el, text: str) -> str:
+        """Into a part of a page that is edited in place: by the keyboard, as its page expects."""
+        if self.mode() != "drive":
+            return f"Error: {el.name} takes only real typing, which needs 실행 (drive) mode: the user's keyboard is theirs in this one"
+        if el.hidden:
+            el = self.uia.into_view(el)
+        if not self.uia.focus(el):
+            said = self.click(*self.rt.screen.geometry.to_shot(*el.center))
+            if said != "OK":
+                return said
+        there = " ".join(str(self.uia.value_of(el) or "").split())
+        if there and self._typed_there == (el.name, there):  # what was typed here before: put right
+            self._act("key", {"text": "ctrl+a"})
+            there = ""
+        elif there:
+            self._act("key", {"text": "ctrl+End"})
+        said = self.type_text(text)
+        if said != "OK":
+            return said
+        self._typed_there = (el.name, " ".join(text.split())) if not there else ()
+        return f"typed into {el.name}" + (f", after what was there: {there[:60]!r}" if there else "")
 
     @_recorded
     def type_into(self, field: str, text: str, wait_s: float = 0.0) -> str:
@@ -1837,6 +1937,8 @@ class DirectTools:
             return f"Dry run: would type into {el.name}; nothing was typed."
         if self._wait_then_stopped(rt, rt.guard.stop_count):
             return STOPPED
+        if hasattr(self.uia, "only_typed") and self.uia.only_typed(el):
+            return self._type_there(el, text)
         before = self.uia.value_of(el) if hasattr(self.uia, "value_of") else None
         if before is not None:
             def put_back() -> str:

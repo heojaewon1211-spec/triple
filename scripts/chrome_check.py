@@ -47,7 +47,18 @@ FORM = HEAD % "크롬 점검" + """<h1>크롬 점검 첫 쪽</h1>
 <iframe src="http://localhost:%d/inner" width=500 height=80 title="안쪽"></iframe>
 <div id=host></div><script>host.attachShadow({mode:'open'}).innerHTML='<button>그림자 버튼</button>';
 host.shadowRoot.querySelector('button').onclick = () => did('shadow')</script>
-<div style="height:2200px">아래로 더 있음</div><button onclick="did('below')">맨 아래 버튼</button>"""
+<div contenteditable aria-label="메모장칸" oninput="did('note', this.innerText)" style="border:1px solid;min-height:40px"></div>
+<div contenteditable role=textbox aria-multiline=false aria-label="채팅 칸" oninput="did('chat', this.innerText)" onkeydown="if(event.key==='Enter'){event.preventDefault();did('chat-sent', this.innerText)}" style="border:1px solid;min-height:30px"></div>
+<textarea aria-label="긴 글" oninput="did('area', this.value)"></textarea><input type=date aria-label="날짜" onchange="did('date', this.value)">
+<input type=range aria-label="밝기" min=0 max=100 value=20 onchange="did('range', this.value)"><input type=number aria-label="수량" oninput="did('number', this.value)">
+<div role=combobox aria-label="도시" aria-expanded=false tabindex=0 style="border:1px solid;width:200px" onclick="cities.hidden=!cities.hidden">도시 고르기</div>
+<div id=cities role=listbox hidden><div role=option onclick="did('city', this.innerText)">부산</div><div role=option onclick="did('city', this.innerText)">대구</div></div>
+<div role=switch aria-checked=false tabindex=0 onclick="did('switch')" aria-label="알림 켜기" style="width:60px;height:24px;background:#ddd"></div>
+<button id=next disabled onclick="did('next')">다음 단계로</button><input aria-label="닉네임" oninput="setTimeout(()=>{next.disabled=!this.value},400)">
+<button disabled>품절된 상품</button><button onclick="did('alert', confirm('정말 할까요?'))">물어보기</button>
+<div style="position:relative" onmouseover="menu.hidden=false">메뉴 위에 올리기<div id=menu hidden><a href="#x" onclick="did('hover')">숨은 메뉴</a></div></div>
+<label><input type=radio name=r onchange="did('radio', '작게')">작게</label><label><input type=radio name=r onchange="did('radio', '크게')">크게</label>
+<div style="height:2200px">아래로 더 있음</div><div onclick="did('far-card')" style="background:#cde;padding:8px">아래 카드</div><button onclick="did('below')">맨 아래 버튼</button>"""
 TWO = HEAD % "둘째 쪽" + "<h1>둘째 쪽</h1><p>여기까지 왔어요</p><button onclick=\"did('two')\">둘째 버튼</button><script>did('two-open')</script>"
 INNER = HEAD % "안쪽" + "<button onclick=\"did('inner')\">안쪽 버튼</button>"
 MANY = HEAD % "많은 글" + "".join(f"<p><a href='/two?{i}'>소식 {i}번 이야기</a> <span>{i}분 전</span> <button>저장 {i}</button></p>" for i in range(1500)) + \
@@ -176,6 +187,7 @@ def check(which: str, look: bool, web: bool) -> None:
     try:
         said, s = timed(tools.open_app, english)
         row("it opens by its English name, the first time ever", said.startswith("opened"), f"{said[:120]!r} {s:.1f} s")
+        tools.apps.look_again(browser)
         names = tools.apps._names or {}
         print("    programs:", ", ".join(n for n, _ in names.values())[:1500], flush=True)
         if app in names or "google" + app in names:
@@ -214,6 +226,25 @@ def check(which: str, look: bool, web: bool) -> None:
         step("something that is only a box with a click", lambda: tools.press_element("카드 열기"), "div")
         step("a button inside a frame of another site", lambda: tools.press_element("안쪽 버튼"), "inner")
         step("a button in a shadow", lambda: tools.press_element("그림자 버튼"), "shadow")
+        step("text into a note without a role", lambda: tools.type_into("메모장칸", "우유 사기"), "note", "우유 사기")
+        step("the same put right", lambda: tools.type_into("메모장칸", "우유와 빵 사기"), "note", "우유와 빵 사기")
+        step("text into a chat field of one line", lambda: tools.type_into("채팅 칸", "지금 가는 중"), "chat", "지금 가는 중")
+        step("text into a long field", lambda: tools.type_into("긴 글", "첫 줄\n둘째 줄"), "area", "첫 줄\n둘째 줄")
+        step("a date", lambda: tools.type_into("날짜", "2026-12-31"), "date", "2026-12-31")
+        step("a number", lambda: tools.type_into("수량", "3"), "number", "3")
+        step("a slider", lambda: tools.type_into("밝기", "70"), "range", "70")
+        step("a choice made of boxes", lambda: tools.do_steps([{"action": "press_element", "text": "도시"}, {"action": "press_element", "text": "대구"}]), "city", "대구")
+        step("a switch", lambda: tools.press_element("알림 켜기"), "switch")
+        step("one of two", lambda: tools.press_element("크게"), "radio", "크게")
+        step("a button that wakes up after a field", lambda: tools.do_steps([{"action": "type_into", "field": "닉네임", "text": "밤"}, {"action": "press_element", "text": "다음 단계로"}]), "next")
+        said, s = timed(tools.press_element, "품절된 상품")
+        row("a grey button is told", "greyed out" in said, f"{said!r} {s:.1f} s")
+        step("a question of the page", lambda: tools.do_steps([{"action": "press_element", "text": "물어보기"}, {"action": "press_element", "text": "확인" if "확인" in tools.list_elements() else "OK"}]), "alert", "true")
+        at = tools.find_element("메뉴 위에 올리기")
+        step("a menu that comes under the pointer", lambda: (tools.move(*(float(x) for x in __import__("re").findall(r"\((\d+), (\d+)\)", at)[0])), tools.do_steps([{"action": "press_element", "text": "숨은 메뉴"}]))[1], "hover")
+        step("a box with a click far below", lambda: tools.press_element("아래 카드"), "far-card")
+        said = tools.list_elements()
+        row("the list tells what is filled in and what is on", "= '아이유 노래'" in said or "on at" in said, said.replace("\n", " | ")[:300])
         step("a button that comes later", lambda: tools.do_steps([{"action": "press_element", "text": "기다려 보기"},
                                                                   {"action": "press_element", "text": "늦게 온 버튼"}]), "late")
         step("a button far below", lambda: tools.press_element("맨 아래 버튼"), "below")

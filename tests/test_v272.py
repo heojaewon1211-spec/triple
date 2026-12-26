@@ -1,0 +1,188 @@
+"""2.7.2: Chrome as people have it: programs by any of their names, pages in the browser in use, fields that believe only the keyboard."""
+
+from __future__ import annotations
+
+import sys
+
+import pytest
+
+from triple.apps import Apps
+from triple.uia import Element
+
+START = {"Google Chrome": "Chrome", "Microsoft Edge": "MSEdge", "Visual Studio Code": "Code", "Notepad": "np", "Excel": "xl",
+         "Adobe Acrobat": "ac", "Calculator": "calc", "Discord": "dc", "Word": "wd", "WordPad": "wp", "Xbox Game Bar": "gb", "Xbox": "xb"}
+
+
+def programs(found=START):
+    apps = Apps("/nonexistent/apps.json", scan=lambda: dict(found))
+    apps._use(found)
+    return apps
+
+
+@pytest.mark.parametrize("name, app_id", [
+    ("Chrome", "Chrome"), ("chrome", "Chrome"), ("크롬", "Chrome"), ("구글 크롬", "Chrome"), ("크롬 브라우저", "Chrome"), ("Google Chrome", "Chrome"),
+    ("Edge", "MSEdge"), ("엣지", "MSEdge"), ("마이크로소프트 엣지", "MSEdge"), ("메모장", "np"), ("Notepad", "np"), ("VS Code", "Code"),
+    ("엑셀", "xl"), ("Excel", "xl"), ("Microsoft Excel", "xl"), ("Acrobat", "ac"), ("계산기", "calc"), ("디스코드", "dc"), ("디스코드 앱", "dc"),
+    ("Word", "wd"), ("워드", "wd"), ("xbox", "xb"), ("Game Bar", "gb")])
+def test_a_program_by_any_of_its_names(name, app_id):
+    assert programs().find(name)[1] == "shell:AppsFolder\\" + app_id
+
+
+def test_one_that_is_not_there_is_not_guessed():
+    apps = programs({"Photo Viewer": "a", "Photo Editor": "b"})
+    assert apps.find("Photo") is None and apps.near("Photo") == ["Photo Editor", "Photo Viewer"]
+    assert apps.find("크롬") is None and apps.find("한글") is None
+
+
+def test_what_was_installed_meanwhile_is_found():
+    apps = programs({"Notepad": "np"})
+    apps._scan = lambda: START
+    assert apps.find("크롬") is None
+    assert apps.asked("크롬 열어줘")[1].endswith("Chrome")  # looked again by itself
+    apps._scan = lambda: 1 / 0
+    assert apps.asked("없는것 열어줘") is None  # and not at every sentence
+
+
+C, E, W = r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Edge\msedge.exe", r"C:\Triple\pythonw.exe"
+
+
+@pytest.mark.parametrize("named, front, windows, default, there", [
+    ("", C, [C, E], "MSEdgeHTM", C),  # Chrome is in front, Edge is Windows' own: the mail opens in Chrome
+    ("", W, [W, C, E], "MSEdgeHTM", C),  # Triple's window is in front: the one used last
+    ("", W, [W, E, C], "ChromeHTML", ""),  # the user chose one in Windows
+    ("", E, [E, C], "ChromeHTML", E),
+    ("", W, [W], "MSEdgeHTM", ""),
+    ("크롬", E, [E, C], "MSEdgeHTM", C),
+    ("웨일", E, [E, C], "MSEdgeHTM", "")])
+def test_which_browser(named, front, windows, default, there):
+    from triple.browsers import choose
+
+    assert choose(named, front, windows, default) == there
+
+
+def test_a_named_browser_is_the_one():
+    from triple.instant import in_browser, search_in
+
+    assert search_in("크롬에서 서울 날씨 검색해줘") == ("구글", "서울 날씨", "크롬")
+    assert search_in("크롬에서 유튜브에서 아이유 검색해줘") == ("유튜브", "아이유", "크롬")
+    assert search_in("유튜브에서 아이유 검색해줘") == ("유튜브", "아이유")
+    assert in_browser("크롬 브라우저에서 유튜브 열어줘") == ("크롬", "유튜브 열어줘")
+    assert in_browser("크롬 열어줘") == ("", "크롬 열어줘")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows itself there")
+def test_a_site_in_the_named_browser(tmp_path):
+    from triple.reflex import Reflex
+    from triple.config import Config
+
+    did = []
+    hand = type("D", (), {"cfg": Config(), "apps": programs(), "open_shortcut": lambda s, *a: did.append(a) or "opened"})()
+    label, act = Reflex(hand, (0, 0), skills=lambda: type("S", (), {"all": lambda s: []})())._one("크롬에서 유튜브 열어줘")
+    act()
+    assert did == [("유튜브", "크롬")] and "크롬" in label
+
+
+# pages -----------------------------------------------------------------------------------------------------------------
+class Page:
+    """A page in Chrome: what UI Automation says, and what the page itself believed."""
+
+    def __init__(self, *elements, rich=(), box=()):
+        self.all, self.rich, self.box, self.said, self.shown = list(elements), rich, box, [], {}
+
+    def foreground_app(self): return C, (0, 0, 1000, 800)
+    def foreground_title(self): return "편지 - Google Chrome"
+    def foreground_handle(self): return 7
+    def elements_in_foreground(self, *a, **k): return self.all
+    def only_typed(self, e): return e.name in self.rich
+    def focus(self, e): self.said.append(("focus", e.name)); return True
+    def into_view(self, e): self.said.append(("view", e.name)); return Element(e.name, e.kind, (100, 100, 200, 140), handle=e.handle)
+    def element_at(self, x, y): return None
+    def value_of(self, e): return self.shown.get(e.name, "")
+    def set_value(self, e, text): self.said.append(("set", e.name, text)); return True
+    def invoke(self, e): return e.name not in self.box
+    def enabled(self, e): return self.said.append(("ask", e.name)) or len(self.said) > 2
+    def describe_focused(self): return None
+    def describe_at(self, x, y): return None
+
+
+def hands(tmp_path, page):
+    from test_core import RecordingOverlay
+
+    from triple.config import Config
+    from triple.direct import DirectTools, Runtime
+    from triple.guard import Guard
+    from triple.screen import Geometry
+
+    class Hand:
+        calls: list = []
+
+        def run(self, name, params):
+            self.calls.append((name, params))
+            return "OK"
+
+    ex = Hand()
+    ex.calls = []
+    scr = type("S", (), {"geometry": Geometry(0, 0, 1000, 800, 1.0), "screenshot": lambda s: None})()
+    return DirectTools(Config(live=True), lambda c: Runtime(scr, ex, RecordingOverlay(), Guard()), uia=page,
+                       mode_file=tmp_path / "runtime.json"), ex
+
+
+def test_a_mail_is_typed_not_put_there(tmp_path):
+    page = Page(Element("본문", "Edit", (10, 10, 300, 90)), Element("제목", "Edit", (10, 0, 300, 9)), rich=("본문",))
+    t, ex = hands(tmp_path, page)
+    assert t.type_into("제목", "안녕") == "typed into 제목" and page.said == [("set", "제목", "안녕")]
+    assert t.type_into("본문", "반가워요") == "typed into 본문"
+    assert ("set", "본문", "반가워요") not in page.said and ex.calls[-1] == ("type", {"text": "반가워요"})
+    page.shown["본문"] = "반가워요"
+    t.type_into("본문", "반갑습니다")  # Triple's own words are put right
+    assert [c[1].get("text") for c in ex.calls[-2:]] == ["ctrl+a", "반갑습니다"]
+    page.shown["본문"] = "내가 쓰던 글"
+    assert "after what was there: '내가 쓰던 글'" in t.type_into("본문", "추신")  # the user's own stay
+    assert [c[1].get("text") for c in ex.calls[-2:]] == ["ctrl+End", "추신"]
+
+
+def test_a_card_that_is_only_a_box_is_clicked(tmp_path):
+    page = Page(Element("카드 열기", "Text", (900, 3000, 990, 3030), hidden=True), box=("카드 열기",))
+    t, ex = hands(tmp_path, page)
+    assert t.press_element("카드 열기") == "pressed 카드 열기 (Text)"
+    assert ex.calls[-1][0] == "left_click"
+    page.element_at = lambda x, y: Element("쿠키를 받으시겠어요", "Group", (150, 0, 990, 130))
+    assert "lies over 카드 열기" in t.press_element("카드 열기")
+
+
+def test_a_grey_button_gets_a_moment_and_is_told(tmp_path):
+    page = Page(Element("다음", "Button", (10, 10, 60, 30), enabled=False))
+    t, _ = hands(tmp_path, page)
+    assert t.press_element("다음") == "pressed 다음 (Button)"  # it woke up
+    page.enabled = lambda e: False
+    assert "greyed out" in t.press_element("다음")
+
+
+def test_the_list_tells_what_is_filled_in(tmp_path):
+    page = Page(Element("받는 사람", "Edit", (10, 10, 300, 30), state="a@b.c"), Element("약관", "CheckBox", (10, 40, 90, 60), state="on"),
+                Element("비밀번호", "Edit", (10, 70, 90, 90), state="hunter2"), Element("보내기", "Button", (10, 100, 90, 120), enabled=False))
+    t, _ = hands(tmp_path, page)
+    said = t.list_elements()
+    assert "받는 사람 (Edit) = 'a@b.c' at" in said and "약관 (CheckBox) on at" in said and "보내기 (Button, greyed out) at" in said
+    assert "hunter2" not in said
+
+
+def test_a_page_not_told_yet_is_waited_for(tmp_path):
+    doc = Element("편지", "Document", (0, 100, 1000, 800))
+    page = Page(doc, Element("주소창", "Edit", (100, 40, 900, 60)))
+    t, _ = hands(tmp_path, page)
+    looks = []
+
+    def look(*a, **k):
+        looks.append(1)
+        return page.all + ([Element("보내기", "Button", (10, 200, 90, 230))] if len(looks) > 4 else [])
+    page.elements_in_foreground = look
+    assert "보내기" in t.list_elements()
+    page.elements_in_foreground = lambda *a, **k: page.all  # a page with nothing at all: waited for once
+    t._PAGE_S = 0.2
+    t.list_elements()
+    import time
+
+    t0 = time.perf_counter()
+    t.list_elements()
+    assert time.perf_counter() - t0 < 0.15
