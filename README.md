@@ -296,12 +296,12 @@ both cut off by Esc twice:
 "깃허브" = "https://github.com"
 ```
 
-## An Android phone (2.7.0, in the making)
+## An Android phone (2.7.0)
 
 `android/` is a small app for a phone with Android 17, an APK of its own. Claude on the PC then reads the phone's screen and works on it.
 
-1. Install the APK (the checks of this repository build `phone-app-debug`; a release has none yet), open Triple on the phone and turn it on in
-   Android's accessibility settings. If Android says "제한된 설정", open the app's info page and choose "제한된 설정 허용" from its ⋮ menu.
+1. On the phone, get **`Triple-Phone-<version>.apk`** from the [release](https://github.com/heojaewon1211-spec/triple/releases/latest), install it, open Triple
+   and turn it on in Android's accessibility settings. If Android says "제한된 설정", open the app's info page and choose "제한된 설정 허용" from its ⋮ menu.
 2. Press **PC 연결하기**. A code is shown, for three minutes and for one PC.
 3. On the PC: **설정 → 휴대폰 연결**, type the code. Both have to be in the same Wi-Fi; if the phone is not found, type the address it shows.
 

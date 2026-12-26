@@ -253,6 +253,32 @@ jobs:
         run: gradle --no-daemon testDebugUnitTest lintDebug assembleDebug assembleRelease
       - uses: actions/upload-artifact@v4
         with: { name: phone-app-debug, path: android/app/build/outputs/apk/debug/app-debug.apk }
+      - uses: actions/upload-artifact@v4
+        with: { name: phone-app-release, path: android/app/build/outputs/apk/release/app-release-unsigned.apk, if-no-files-found: error }
+
+  phone-key:
+    needs: android
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - uses: actions/download-artifact@v4
+        with: { name: phone-app-release }
+      - name: Make a key as the owner does, and sign with it (it is thrown away)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $out = Join-Path $env:RUNNER_TEMP "key.txt"
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\make-phone-key.ps1 -Out $out; if ($LASTEXITCODE) { throw "no key" }
+          $env:PHONE_KEY = Get-Content $out -Raw
+          python scripts\sign_phone_app.py app-release-unsigned.apk signed.apk; if ($LASTEXITCODE) { throw "not signed" }
+          if (Get-ChildItem Cert:\CurrentUser\My | Where-Object Subject -eq "CN=Triple phone app") { throw "the key is still in Windows" }
+          $before = (Get-FileHash $out).Hash
+          $ErrorActionPreference = "Continue"
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\make-phone-key.ps1 -Out $out 2>&1 | Out-Null
+          if ((Get-FileHash $out).Hash -ne $before) { throw "it wrote over a key" }
+          exit 0
 
   android-phone:
     needs: android
@@ -266,6 +292,13 @@ jobs:
         with: { python-version: "3.12" }
       - uses: actions/download-artifact@v4
         with: { name: phone-app-debug }
+      - uses: actions/download-artifact@v4
+        with: { name: phone-app-release }
+      - name: Sign the release as a release does, with a key for this run
+        run: |
+          openssl req -x509 -newkey rsa:3072 -nodes -keyout k.pem -out c.pem -days 9999 -subj "/CN=check" 2>/dev/null
+          openssl pkcs12 -export -inkey k.pem -in c.pem -out k.pfx -passout pass:word
+          PHONE_KEY="word $(base64 -w0 k.pfx)" python scripts/sign_phone_app.py app-release-unsigned.apk release.apk
       - name: Allow the fast emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -277,7 +310,7 @@ jobs:
           api-level: ${{ matrix.api }}
           target: google_apis
           arch: x86_64
-          script: pip install -q pillow && python scripts/phone_check.py app-debug.apk
+          script: pip install -q pillow && python scripts/phone_check.py app-debug.apk release.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "phone-pictures-${{ matrix.api }}", path: phone-*.png }

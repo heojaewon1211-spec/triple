@@ -90,7 +90,7 @@ def refused(fn) -> str:
     return ""
 
 
-def main(apk: str) -> int:
+def main(apk: str, release: str = "") -> int:
     report("installs", "Success" in (said := adb("install", "-r", apk)), said)
     adb("shell", "am", "start", "-W", "-n", "app.triple.phone/.MainActivity")
     picture("phone-1-off.png")
@@ -151,6 +151,8 @@ def main(apk: str) -> int:
     report("turned on again, it comes back by itself", bool(until(lambda: not refused(lambda: phone.ask("ping")))))
     phone.ask("forget me")
     report("forgotten, it is refused", "끊었어요" in refused(lambda: Phone(row, finder=list).ask("ping")))
+    if release:
+        released(release)
     print(f"\n{len(failed)} failed" if failed else "\nAll good.")
     return bool(failed)
 
@@ -402,6 +404,30 @@ def both_ways(phone: Phone, phones: Phones) -> None:
     line.close()
 
 
+def released(apk: str) -> None:
+    """The app as people get it: another build, so it is started and asked once as well."""
+    adb("uninstall", "app.triple.phone")
+    adb("logcat", "-c")
+    report("the release installs", "Success" in (said := adb("install", apk)), said)
+    report("and over itself, as a new version does", "Success" in (said := adb("install", "-r", apk)), said)
+    adb("shell", "pm", "grant", "app.triple.phone", "android.permission.ACCESS_LOCAL_NETWORK")
+    adb("shell", "am", "start", "-W", "-n", "app.triple.phone/.MainActivity")
+    phones, here = Phones(Path(tempfile.mkdtemp()) / "phones.json"), f"127.0.0.1:{PORT}"
+
+    def is_on():
+        turn_on()
+        return until(lambda: "no code" in str(_error(phones, here)), 5)
+
+    report("the release answers", bool(until(is_on, 60)), str(_error(phones, here)))
+    for k in ("TAB", "ENTER"):
+        adb("shell", "input", "keyevent", k)
+    time.sleep(3)
+    picture("phone-10-release.png")
+    log = adb("logcat", "-d", "-s", "Triple:V")
+    report("the release writes no code into the log", "code " not in log and "place " not in log, log)
+    report("nobody can look into its files", "not debuggable" in adb("shell", "run-as", "app.triple.phone", "ls", "2>&1"))
+
+
 def _error(phones: Phones, here: str):
     from triple.android import _Wire
 
@@ -414,4 +440,4 @@ def _error(phones: Phones, here: str):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1]))
+    sys.exit(main(*sys.argv[1:3]))

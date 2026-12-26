@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.7.0 (in the making)
+## 2.7.0
 
 - **What cannot be taken back is asked about however it is done.** Until now only the name of the button counted. Now also: Enter (and a
   line break in typed text) in a messenger or a comment field, Delete on a file or a mail, 예 / OK / 계속 in a window that asks "삭제할까요?",
@@ -16,7 +16,7 @@
   asked. "잠깐" holds the hands, "이어서" lets them go on, "그만" ends it. "아니, 파란색으로" changes what is being done, typed as well as said.
 - **Long tasks have a list on disk** (`plan`): parts, what shows that each is done, values for later parts. When the work breaks off only what
   is left is done; what was sent, paid or deleted in the part that broke off is looked at first and never just done again.
-- **A phone app** (`android/`, Android 17, an APK of its own): connected with a code on its screen, over TLS with a key made on the
+- **A phone app** (`android/`, Android 17, an APK of its own beside the Windows installer): connected with a code on its screen, over TLS with a key made on the
   phone, in the same Wi-Fi. The settings page connects, checks and forgets a phone.
 - **Triple works on the phone** (`phone_screen`, `phone_do`): opens apps, presses by name, writes, scrolls, swipes, back and home, up to 15 steps
   in one call, while the PC and its mouse stay the user's. Sending, paying, deleting, installing and what an app may use are asked about on the PC
