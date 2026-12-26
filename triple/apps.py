@@ -412,6 +412,14 @@ def front_window() -> int:
     return int(ctypes.windll.user32.GetForegroundWindow() or 0)
 
 
+def _minimized(hwnd: int) -> bool:
+    if sys.platform != "win32":
+        return False
+    import ctypes
+
+    return bool(ctypes.windll.user32.IsIconic(ctypes.c_void_p(hwnd)))
+
+
 def is_own(hwnd: int) -> bool:
     """A window of Triple itself."""
     if sys.platform != "win32" or not hwnd:
@@ -532,9 +540,10 @@ def close_window(hwnd: int) -> bool:
     return bool(ctypes.windll.user32.PostMessageW(hwnd, 0x0010, 0, 0))  # WM_CLOSE
 
 
-def open_and_wait(target: str, timeout: float = 6.0, should_stop=lambda: False, start=launch) -> str:
+def open_and_wait(target: str, timeout: float = 6.0, should_stop=lambda: False, start=launch, name: str = "") -> str:
     """Start a program and wait only until its window is there and in front. Returns its title, or ""."""
     before, first = visible_windows(), front_window()
+    below = next((h for h, title in before.items() if h != first and title != "Program Manager" and not _minimized(h)), 0)
     start(target)
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline and not should_stop():
@@ -549,7 +558,8 @@ def open_and_wait(target: str, timeout: float = 6.0, should_stop=lambda: False, 
                 time.sleep(0.1)
             return ""  # there, but behind another window: nothing may be typed as if it were in front
         front = front_window()
-        if front != first and front in now:  # it was running: its window came forward
-            return now[front]
+        if front != first and front in now and (
+                first in now and not _minimized(first) or front != below or name and front in windows_called(name)):
+            return now[front]  # it was running: its window came forward, not only what lay below one that has just closed
         time.sleep(0.03)
     return ""

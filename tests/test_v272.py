@@ -16,6 +16,14 @@ START = {"Google Chrome": "Chrome", "Microsoft Edge": "MSEdge", "Visual Studio C
          "Adobe Acrobat": "ac", "Calculator": "calc", "Discord": "dc", "Word": "wd", "WordPad": "wp", "Xbox Game Bar": "gb", "Xbox": "xb"}
 
 
+@pytest.fixture(autouse=True)
+def _only_the_programs_named_here(monkeypatch):
+    """GitHub's Windows has Chrome, which is then found although these Start menus do not name it."""
+    import triple.apps
+
+    monkeypatch.setattr(triple.apps, "registered", lambda exe: "")
+
+
 def programs(found=START):
     apps = Apps("/nonexistent/apps.json", scan=lambda: dict(found))
     apps._use(found)
