@@ -156,3 +156,25 @@ def test_a_window_that_fills_in_its_own_words_meanwhile(desk):  # noqa: F811
     holds["File name:"] = ""  # sent, and empty again: nothing of it comes back
     t.press_element("Save")
     assert again == ["C:\\a\\그림.png"]
+
+
+@pytest.mark.parametrize("closing, front, name, opened", [
+    (True, 2, "엣지", ""),  # the window in front was just closing, and what lay below it came up: nothing was opened yet
+    (True, 3, "계산기", "계산기"), (False, 2, "메모", "할 일 - 메모"), (False, 1, "Word", "보고서 - Word")])
+def test_what_comes_up_when_another_window_closes_is_not_the_program(monkeypatch, closing, front, name, opened):
+    from triple import apps
+
+    now, at = {1: "보고서 - Word", 2: "할 일 - 메모", 3: "계산기"}, [1]
+    monkeypatch.setattr(apps, "visible_windows", lambda: dict(now))
+    monkeypatch.setattr(apps, "front_window", lambda: at[0])
+    monkeypatch.setattr(apps, "_minimized", lambda h: False)
+    clock = [0.0]
+    monkeypatch.setattr(apps.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(apps.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+
+    def start(target):
+        at[0] = front
+        if closing:
+            now.pop(1)
+    assert apps.open_and_wait("x", timeout=3.0, start=start, name=name) == opened
+    assert clock[0] < 1.2 or not opened

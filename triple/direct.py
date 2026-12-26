@@ -1617,7 +1617,7 @@ class DirectTools:
             self._show_page(target)
             return f"opened {shown} on the web ({target}): the program is not on this PC"
         try:
-            title = open_and_wait(target, timeout=10.0 * self._patience,
+            title = open_and_wait(target, timeout=10.0 * self._patience, name=name,
                                   should_stop=lambda: rt.guard.stopped or rt.guard.stop_count != started)
         except OSError as exc:
             return f"Error: {shown} did not open: {exc}"
@@ -1670,7 +1670,7 @@ class DirectTools:
         rt = self.rt
         started = rt.guard.stop_count
         try:
-            title = open_and_wait(target, timeout=6.0 * self._patience, should_stop=lambda: rt.guard.stop_count != started,
+            title = open_and_wait(target, timeout=6.0 * self._patience, name=Path(target).name, should_stop=lambda: rt.guard.stop_count != started,
                                   start=lambda t: subprocess.Popen(["explorer.exe", t]))
         except OSError as exc:
             return f"Error: {name} did not open: {exc}"

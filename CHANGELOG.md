@@ -33,6 +33,8 @@ its accessibility switched on, and missed most of this.
   a letter that presses a button (Y), programs opened from a folder, access given to other apps, calls, dangerous commands in a terminal. Of 262
   such presses written down as examples 2.7.1 asked about 63; all of them are asked about now, and none of 394 harmless ones. The card says why.
 - **What a small window says is told to Claude** ("The file could not be saved"), not only its buttons.
+- **A program is only "opened" when it is.** When another window was just closing, the one below it was taken for the program, and the next words
+  were typed there. A program that is already in front no longer keeps Triple waiting for ten seconds.
 - **Save windows save under the name that was put in.** They did not hear of it and answered "You can't save to 'This PC'" or used their own name
   (Paint, and every program with the same window). Words put into a window that is still coming up are looked at once more before the next press.
 - **An address is opened as it was typed**, not with the rest the browser adds from pages visited before.

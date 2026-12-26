@@ -561,5 +561,7 @@ def open_and_wait(target: str, timeout: float = 6.0, should_stop=lambda: False, 
         if front != first and front in now and (
                 first in now and not _minimized(first) or front != below or name and front in windows_called(name)):
             return now[front]  # it was running: its window came forward, not only what lay below one that has just closed
+        if name and front == first and time.monotonic() - deadline + timeout > 1.0 and front in windows_called(name):
+            return now.get(front, "")  # there is one of it, and it was in front already
         time.sleep(0.03)
     return ""
