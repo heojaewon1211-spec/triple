@@ -377,8 +377,11 @@ virtual machine or a user account with minimal privileges.
 
 Since 1.4 Triple also reads the name of what is about to be pressed. Buttons that pay, delete, send or publish put a card on
 the screen even when Claude did not ask, and no answer within 10 seconds means no (`confirm_final_presses`,
-`confirm_final_seconds`). It goes by names: a button without a name, or one whose name does not say what it does, is
-not caught, so keep an eye on anything that matters.
+`confirm_final_seconds`). Since 2.7 it goes by more than the name of the button: Enter in a messenger, the Delete key on a
+file, and 예 / OK in a window that asks "삭제할까요?" are asked about too, as are installing, cancelling a subscription and
+writing over a file. An OK covers one press, in that program, of what the card said. Money transfers and the pages of
+banks are left to you altogether (`bank_presses = "never"`). It still goes by names and words: a button without a name is
+caught only in messengers, so keep an eye on anything that matters.
 
 ## Configuration
 

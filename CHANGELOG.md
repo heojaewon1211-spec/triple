@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.7.0 (in the making)
+
+- **What cannot be taken back is asked about however it is done.** Until now only the name of the button counted. Now also: Enter (and a
+  line break in typed text) in a messenger or a comment field, Delete on a file or a mail, 예 / OK / 계속 in a window that asks "삭제할까요?",
+  아니요 where it asks whether to save; and installing, cancelling a subscription, writing over a file, 저장 안 함 and merging. On
+  pretend windows (tests/presses.py), presses that went through unasked, 1.7.0 and now: 71 and 0 of the 103 written first; of new ones
+  the rules were not made for, 36 and 24 of 67, then, with those learned, 21 and 3 of 42. All of them are caught now.
+- **An OK is for one press, in one program, of what the card said**: one for a.txt is none for the account. "보낼까요?" is an OK for 보내기,
+  and the program's own "삭제할까요?" right after is not asked again unless it goes further.
+- **Money and banks are left to you** (`bank_presses = "never"`, or `"ask"`): Triple presses and types nothing on them.
+- **A card nobody answers** is not taken for a no: the task stops there and waits with 이어서 하기.
+- After words on the screen or in a file that tell the AI what to do, no earlier OK counts.
+- Nothing that was asked about is ever learned to be done by itself.
+
 ## 1.7.0
 
 - **Several Triples at once.** Longer work on files goes to up to two helpers, each a Claude with the file tools only; the first

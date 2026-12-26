@@ -17,7 +17,7 @@ from .sentences import button_name
 from .instant import (_squash, find_shortcut, folder_in, forbids, match_instant, music_in, search_in, volume_in,
                       window_in)
 
-_FAILED = ("Blocked", "The user declined", "Error", "No ", "More than one", "Guide mode", "Background mode", "Accessibility",
+_FAILED = ("Blocked", "The user declined", "The user did not", "Error", "No ", "More than one", "Guide mode", "Background mode", "Accessibility",
            "That is a password")
 
 
@@ -261,10 +261,10 @@ class Reflex:
             result = act() if self._stops() == stops else STOPPED
             if self._stops() != stops:  # Esc Esc or 멈춰, also between two steps
                 return " → ".join([*labels, f"{label}: 멈췄어요"])
-            if result == STOPPED or result.startswith(("Blocked", "The user declined", "Guide mode")):
+            if result == STOPPED or result.startswith(("Blocked", "The user declined", "The user did not", "Guide mode")):
                 return " → ".join([*labels, f"{label}: 하지 않았어요"])
             stopped = "\nstopped at step" in result  # a learned task that could not go on
-            if stopped and (STOPPED in result or "The user declined" in result):  # the user ended it: so it ends
+            if stopped and (STOPPED in result or "The user declined" in result or "The user did not" in result):  # the user ended it: so it ends
                 return " → ".join([*labels, f"{label}: 멈췄어요"])
             half = result.startswith("Error: the user is typing") or "took only part" in result
             slow = result.startswith("started") and i + 1 < len(steps)  # its window is not in front: nothing goes in yet

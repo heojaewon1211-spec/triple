@@ -326,7 +326,7 @@ class App:
         self._speed: dict = {}  # the request being done: when it began, its first action, its kind
         self._running: dict | None = None  # the chat being worked on
         self._waiting: deque[tuple[str | None, str, bool, Along]] = deque()
-        self._stopping = False
+        self._stopping = self._unanswered = False
         self._current: str | None = None
         self._closed = False
         state = read_json(self._state_path, {})
@@ -742,6 +742,7 @@ class App:
         begun, over = time.time(), threading.Event()
         self._speed = {"begun": time.monotonic(), "kind": "대화", "first": None, "calls": 0}
         problem = self._trouble = ""
+        self._unanswered = False
         try:
             note_request(self._mode_path)
             write_mode("drive" if self._live else "dry", self._mode_path)
@@ -762,6 +763,8 @@ class App:
                 write_busy(False, self._mode_path)
             except (OSError, RuntimeError):
                 pass
+        if not problem and not self._stopping and self._unanswered:
+            problem, self._trouble = "확인 카드에 답이 없어서 하지 않고 기다려요.", "unanswered"
         if not problem and not self._stopping:
             self._write_speed()
         if self._stopping:
@@ -845,6 +848,10 @@ class App:
                 elif isinstance(event, ToolDone):
                     if event.id in calls:
                         calls[event.id][2:] = [event.ok, event.text]
+                    if "did not answer" in event.text[:4000] and "not done" in event.text[:4000]:
+                        self._unanswered = True
+                    elif self._unanswered and tool_name(calls.get(event.id, ("",))[0]) == "confirm" and event.text == "approved":
+                        self._unanswered = False
                     failed += not event.ok or event.text.startswith(("Error", "No ", "More than one"))
                     if easy and (failed == 2 or self._speed["calls"] == 10):
                         easy = ""
@@ -986,6 +993,9 @@ class App:
                     asked = m["text"]
                     break
                 did = [p["step"] for p in m.get("parts", []) if p.get("step")] + did
+            if messages[-1]["trouble"] == "unanswered":
+                return self.send(GO_ON, note=f"\n(Nobody was there to answer the card, so you stopped before that step of: {asked!r}. The "
+                                             "user is back and wants the rest. Look at the screen first, then go on; the card comes again.)")
             note = f"\n(The connection to you broke in the middle of this request of the user: {asked!r}. "
             note += (f"Steps begun until then: {'; '.join(did[-20:])}. The last one may or may not have happened. "
                      if did else "Nothing had been done yet. ")
@@ -1525,7 +1535,7 @@ class App:
                  ("keep_repeated", "두 번 한 일은 바로 하기", "같은 말에 똑같이 두 번 한 일은 다음부터 Claude 없이 바로 해요"),
                  ("fast_ears", "더 빨리 알아듣기", "작은 모델(약 133MB, 한 번 받음)이 앱과 사이트 이름을 말하는 도중에 알아들어요"),
                  ("spoken_click", "말하는 중에 버튼 누르기", "화면에 있는 버튼 이름을 말하면 바로 눌러요. 누른 버튼은 되돌릴 수 없어요. 결제, 삭제, 보내기는 누르지 않아요"),
-                 ("confirm_final_presses", "되돌릴 수 없는 버튼 확인", "결제, 삭제, 보내기, 게시 전에 화면에서 물어봐요"),
+                 ("confirm_final_presses", "되돌릴 수 없는 버튼 확인", "결제, 보내기, 게시, 삭제, 설치, 해지, 덮어쓰기 전에 화면에서 물어봐요. 은행과 송금은 켜고 끄는 것과 상관없이 누르지 않아요"),
                  ("mask_passwords", "비밀번호 칸 가리기", "Claude가 보는 화면에서 비밀번호 칸을 가려요"),
                  ("check_updates", "새 버전 알림", "하루 한 번 새 버전을 확인해요"))
 

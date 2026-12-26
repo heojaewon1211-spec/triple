@@ -225,7 +225,7 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         raw = action()
         result = f"{raw}\n{note}" if note else raw
         if not (direct.is_live() and cfg.action_screenshots) or raw == STOPPED or raw.startswith(
-                ("Blocked", "The user declined", "Error", "Dry run", "The user pressed")):
+                ("Blocked", "The user declined", "The user did not", "Error", "Dry run", "The user pressed")):
             return with_news(lambda: raw) if raw.startswith("Error") else result
         try:
             direct.settle()  # until the screen stops changing, like a live view: a loading page is waited for

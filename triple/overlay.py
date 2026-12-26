@@ -232,6 +232,8 @@ class BaseOverlay:
     quiet = False  # under Triple's own window: the bar shows only while something is being done
     on_stop: Callable[[], None] | None = None  # what the bar's stop button does
 
+    unanswered = False  # the last card: time ran out before anyone pressed a button
+
     def set_busy(self, on: bool) -> None: ...
 
     @property
@@ -711,7 +713,7 @@ class Overlay(BaseOverlay):
     def confirm(self, message: str, seconds: float, proceed_on_timeout: bool = False) -> bool:
         """Countdown card with 취소 / 지금 실행. When time runs out it cancels, or proceeds if asked to."""
         done = threading.Event()
-        result = {"ok": False}
+        result = {"ok": False, "late": False}
 
         def build():
             tk = self._tk
@@ -747,6 +749,7 @@ class Overlay(BaseOverlay):
                     return
                 left_s = deadline - time.monotonic()
                 if left_s <= 0:
+                    result["late"] = not proceed_on_timeout
                     finish(proceed_on_timeout)
                     return
                 bar.coords(fill, 0, 0, 420 * left_s / max(seconds, 0.001), 4)
@@ -768,6 +771,7 @@ class Overlay(BaseOverlay):
         with one_card(seconds):  # not on top of the question of another Triple
             self._post(build)
             self._wait(done)
+        self.unanswered = result["late"]  # nobody was there: not the same as a no
         return result["ok"]
 
     def ask_task(self) -> str | None:

@@ -7,10 +7,11 @@ import os
 import re
 import shutil
 from dataclasses import dataclass
+
+from .safety import BROWSERS
 from glob import glob
 from pathlib import Path
 
-_BROWSERS = {"chrome.exe", "msedge.exe", "whale.exe", "firefox.exe", "brave.exe", "opera.exe"}
 _JETBRAINS = {"idea64.exe", "pycharm64.exe", "webstorm64.exe", "phpstorm64.exe", "clion64.exe", "goland64.exe",
               "rider64.exe", "rubymine64.exe", "rustrover64.exe", "studio64.exe", "datagrip64.exe"}
 _VSCODE = {"code.exe", "code - insiders.exe", "cursor.exe", "windsurf.exe", "vscodium.exe"}
@@ -64,7 +65,7 @@ def exe_of(path: str) -> str:
 def which(app: str, title: str = "") -> WorkApp | None:
     exe = exe_of(app)
     for a in APPS:
-        if exe in a.exes or (a.site and exe in _BROWSERS and re.search(a.site, title)):
+        if exe in a.exes or (a.site and exe in BROWSERS and re.search(a.site, title)):
             return a
     return None
 

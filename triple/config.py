@@ -159,6 +159,9 @@ class Config:
     # even when Claude forgot to. The card waits this long (confirm_seconds when that is longer).
     confirm_final_presses: bool = True
     confirm_final_seconds: float = 10.0
+    # 2.7: moving money and the pages and programs of banks. "never": Triple presses and types nothing there, the user
+    # does. "ask": like any other press that cannot be taken back.
+    bank_presses: str = "never"
     # Black out password fields in every screenshot Claude gets (Windows UI Automation).
     mask_passwords: bool = True
     # Private mode: when set (e.g. "notepad.exe"), Claude sees only that app's windows; the rest is black.
@@ -217,6 +220,8 @@ def validate(cfg: Config) -> None:
         raise ValueError("confirm_seconds must be between 0 and 60")
     if not 0 <= cfg.confirm_final_seconds <= 60:
         raise ValueError("confirm_final_seconds must be between 0 and 60")
+    if cfg.bank_presses not in ("never", "ask"):
+        raise ValueError('bank_presses must be "never" or "ask"')
     if cfg.confirm_timeout_action not in ("cancel", "proceed"):
         raise ValueError('confirm_timeout_action must be "cancel" or "proceed"')
     if cfg.monitor < 1:
