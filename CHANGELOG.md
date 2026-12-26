@@ -24,12 +24,13 @@
 - **Text files.** "메모.txt 요약해줘" is answered at once: `read_document` reads .txt, .md, .csv, .log and the like, in UTF-8 or the old Korean
   code page. Nothing could read them before without opening an editor, a helper not at all.
 - **A question nobody answered is no refusal.** For files, typing and keys Claude said "you declined" when the card had only run out.
-- **Slow PCs.** Triple finds out whether the PC is a slow one (settings: 느린 PC에 맞추기). There it waits two and a half times as long for
-  windows and buttons before it calls them missing, gives a screen that has not answered a click yet more time, runs one helper, and lets go
-  of the ears after five minutes and of Claude Code after ten. On every PC: watching the screen takes an eighth of the work and ends
-  when the task does (at 1920 x 1080, on Linux: 11% of a processor without end before, now 3% and then nothing); the words so far are left out where Whisper is too slow for them (measured on
-  one busy processor: the words were there 2.5 s after the voice, not 3.8 s); Whisper works on 7 s of sound, not 10 (0.57 s, not 0.74 s; 2.1% of the letters wrong, not 1.9%, over 90 requests by two natural voices); the talk does without the small wake model (240 MB); the
-  window opens all on the screen of a small laptop, and gives memory back while it is beside the clock.
+- **Slow PCs.** Triple finds out whether the PC is a slow one (settings: 느린 PC에 맞추기). There it waits two and a half times as long for windows and
+  buttons before it calls them missing, gives a screen that has not answered a click yet more time, runs one helper, and lets go of the ears after
+  five minutes and of Claude Code after ten. On every PC: watching the screen takes an eighth of the work and ends when the task does (at 1920 x
+  1080, on Linux: 11% of a processor without end before, now 3% and then nothing); the words so far are left out where Whisper is too slow for them
+  (measured on one busy processor: the words were there 2.5 s after the voice, not 3.8 s); Whisper works on 7 s of sound, not 10 (0.57 s, not 0.74
+  s; 2.1% of the letters wrong, not 1.9%, over 90 requests by two natural voices); the talk does without the small wake model (240 MB); the window
+  opens all on the screen of a small laptop, and gives memory back while it is beside the clock.
 - **Updating while Triple runs.** The window stays beside the clock and the Claude app keeps Triple's tools running: an update over them left old and
   new files side by side until Windows was started again. The installer now ends what runs from Triple's own folder first.
 - **A program that runs as administrator** takes no keys and clicks from Triple: Windows drops them without a word, and Triple said it had pressed.
