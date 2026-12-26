@@ -295,7 +295,7 @@ function put (one) { nudges.prepend(one); while (nudges.children.length > 4) nud
 function nudge (n) {
   const one = card([el('p', { textContent: n.text })], [
     ...n.acts.map((label, i) => btn(label, async () => { gone(one); const said = await call('nudge_do', n.id, i); if (said) note(said) }, !i)),
-    el('button', { type: 'button', className: 'never', textContent: '이런 건 알리지 마', onclick: safely(async () => { gone(one); await call('nudge_no', n.id, true); note('네, 이런 것은 다시 알리지 않을게요. 비서에서 되돌릴 수 있어요.') }) })
+    ...(n.asked ? [] : [el('button', { type: 'button', className: 'never', textContent: '이런 건 알리지 마', onclick: safely(async () => { gone(one); await call('nudge_no', n.id, true); note('네, 이런 것은 다시 알리지 않을게요. 비서에서 되돌릴 수 있어요.') }) })])
   ], () => call('nudge_no', n.id))
   return one
 }

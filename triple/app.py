@@ -729,7 +729,7 @@ class App:
         """The page 비서: what is set."""
         its = self._care.reminders
         return [*({"id": a.id, "text": a.about, "when": "지켜보는 중"} for a in self._care.awaited),
-                *({"id": r["id"], "text": r["name"] or r["text"], "when": its.told(r).rsplit(": ", 1)[0]} for r in its.all())]
+                *({"id": r["id"], "text": re.sub(r" 지났어요!$", " 타이머", r["text"]), "when": its.told(r).rsplit(": ", 1)[0]} for r in its.all())]
 
     def drop_reminder(self, one: str) -> list[dict]:
         self._care.awaited = [a for a in self._care.awaited if a.id != str(one)]

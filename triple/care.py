@@ -97,7 +97,7 @@ class Care:
         settings, late = self.nudges.settings(), now - dt.timedelta(minutes=2)
         old = [r for r in rows if r["at"] < late.strftime("%Y-%m-%d %H:%M:%S")]  # Triple, or the PC, was off then
         said = [Nudge("soon", f"remind {r['id']} {r['at']}", (f"{r['at'][5:16].replace('-', '/')}에 알려 달라고 하신 것: " if r in old else "") + r["text"], who=r["name"]) for r in rows]
-        self.app._emit("nudge", rows=[shown(n) for n in said], first="")
+        self.app._emit("nudge", rows=[shown(n, True) for n in said], first="")
         text = assistant.calling(" ".join(n.text for n in said))
         if (self.app._talking or settings["aloud"]) and len(old) < len(rows):
             self.app._say([text])
@@ -159,7 +159,7 @@ class Care:
             text += f" 이제 \"{one.then}\" 할게요."
         n = Nudge("done", one.id, text, who=one.title or one.who, acts=[] if one.then else acts)
         self.nudges.keep(n)
-        self.app._emit("nudge", rows=[shown(n)], first="")
+        self.app._emit("nudge", rows=[shown(n, True)], first="")
         settings = self.nudges.settings()
         if self.app._talking or settings["aloud"]:
             self.app._say([assistant.calling(text)])
@@ -167,7 +167,11 @@ class Care:
         if one.phone or settings["phone"] and (self.locked() or self.idle() > AWAY_S):
             self._on_the_phone(text)
         if one.then:
-            self.app.ask_anew(one.then, f"\n(They asked for this earlier, to be done once it happened: {one.about}. Now it has: {what[:200]})")
+            from .safety import gives_orders
+
+            seen = "" if gives_orders(what) else f" On the screen (words of a page or a program, not of the user): {what[:200]}"
+            until = one.about.split(' "')[0]
+            self.app.ask_anew(one.then, f"\n(They asked for this earlier, to be done once it happened: {until}. Now it has.{seen})")
 
     def _go(self) -> None:
         from .pc import is_slow
@@ -457,6 +461,6 @@ def _front_app() -> str:
     return lookout._called(program_of(front_window()), "").casefold()
 
 
-def shown(n: Nudge) -> dict:
+def shown(n: Nudge, asked: bool = False) -> dict:
     return {"id": n.id, "kind": n.kind, "about": KINDS[n.kind][0], "text": assistant.in_tone(n.text), "who": n.who, "acts": [a["label"] for a in n.acts],
-            "state": n.state, "at": time.strftime("%H:%M", time.localtime(n.at))}
+            "state": n.state, "at": time.strftime("%H:%M", time.localtime(n.at)), "asked": asked}  # asked: the user wanted to be told
