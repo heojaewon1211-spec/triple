@@ -272,7 +272,8 @@ class BaseOverlay:
     def clear(self) -> None: ...
 
     def confirm(self, message: str, seconds: float, proceed_on_timeout: bool = False) -> bool:
-        if not self.interactive:
+        self.unanswered = not self.interactive  # nobody saw the question: not the same as a no
+        if self.unanswered:
             print(f"[triple] declined (no overlay to ask on): {message}", file=sys.stderr, flush=True)
             return False
         try:

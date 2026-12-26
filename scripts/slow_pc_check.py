@@ -46,21 +46,28 @@ def main() -> int:
     def family(p: psutil.Process) -> list[psutil.Process]:
         return [p, *p.children(recursive=True)]
 
+    k = ctypes.WinDLL("kernel32")
+    k.OpenProcess.restype, k.OpenProcess.argtypes = ctypes.c_void_p, [ctypes.c_uint, ctypes.c_int, ctypes.c_uint]
+    k.QueryProcessCycleTime.argtypes, k.CloseHandle.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint64)], [ctypes.c_void_p]
+
+    def cycles(pid: int) -> int:
+        """The processor times Windows gives are counted in ticks: what works for 5 ms and rests is hardly in them."""
+        h, n = k.OpenProcess(0x1000, 0, pid), ctypes.c_uint64()
+        if h:
+            k.QueryProcessCycleTime(h, ctypes.byref(n))
+            k.CloseHandle(h)
+        return n.value
+
+    first, until = cycles(os.getpid()), time.perf_counter() + 1.0
+    while time.perf_counter() < until:
+        pass
+    a_second = cycles(os.getpid()) - first
+
     def busy(p: psutil.Process, seconds: float) -> float:
         """Percent of the one processor."""
-        def spent():
-            total = 0.0
-            for q in family(p):
-                try:
-                    t = q.cpu_times()
-                    total += t.user + t.system
-                except psutil.Error:
-                    pass
-            return total
-
-        before = spent()
+        before = {q.pid: cycles(q.pid) for q in family(p)}
         time.sleep(seconds)
-        return 100 * (spent() - before) / seconds
+        return 100 * sum(max(0, cycles(pid) - n) for pid, n in before.items()) / a_second / seconds
 
     def holds(p: psutil.Process) -> float:
         total = 0
@@ -76,7 +83,7 @@ def main() -> int:
     for f in (u.IsWindowVisible, u.PostMessageW):
         f.argtypes = [ctypes.c_void_p] + ([ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p] if f is u.PostMessageW else [])
 
-    print(f"Triple in {code}, on one processor", flush=True)
+    print(f"Triple in {code}, on one processor; the screen is {u.GetSystemMetrics(0)} x {u.GetSystemMetrics(1)}", flush=True)
     began = time.monotonic()
     app = psutil.Process(subprocess.Popen([sys.executable, "-m", "triple", "app"], env=env, cwd=home).pid)
     try:

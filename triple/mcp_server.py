@@ -173,7 +173,7 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         "window in front as text (quicker to read than a picture), then press_number or press_element, several in "
         "one do_steps: a step waits by itself until the button it names appears. For many files use list_files and "
         "move_files, for spreadsheets read_sheet and write_sheet, "
-        "for PowerPoint files read_slides and edit_slides, for Word and Hangul (.hwpx) files read_document and edit_document, rather than clicking. In design programs (Figma, Canva) use "
+        "for PowerPoint files read_slides and edit_slides, for Word and Hangul (.hwpx) files read_document (text files too) and edit_document, rather than clicking. In design programs (Figma, Canva) use "
         "their keys, and zoom then click with in_zoom=true for small things. open_code shows a code file at a line. "
         "Take a screenshot when names are not enough. All coordinates are pixels in the latest screenshot (origin top-left). "
         "Use zoom to read small text. In live mode click, press_key, scroll and drag return the "
@@ -712,8 +712,8 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
 
     @server.tool()
     def read_document(file: str, paragraphs: str = "") -> str:
-        """Read a Word or Hangul file (.docx, .hwpx) without opening it: every paragraph with its number and style, and the tables.
-        paragraphs: "12" or "12-40" (all when empty)."""
+        """Read a Word or Hangul file (.docx, .hwpx) without opening it: every paragraph with its number and style, and the tables;
+        or a text file (.txt, .md, .csv, .log, .json ..) as it is. paragraphs (or lines): "12" or "12-40" (all when empty)."""
         return direct.read_document(file, paragraphs)
 
     @server.tool()

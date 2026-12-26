@@ -268,7 +268,7 @@ class DirectTools:
 
     _STEP_WAIT_S = 4.0  # a step waits this long for the button it names to appear
     _STEP_SETTLES = {"click", "press_key", "press_element", "press_number", "drag", "scroll"}  # the screen answers these
-    _STOP_ANSWERS = ("Blocked", "Error", "The user declined", "No ", "More than one", "Guide mode", "Background mode",
+    _STOP_ANSWERS = ("Blocked", "Error", "The user declined", UNANSWERED, "No ", "More than one", "Guide mode", "Background mode",
                      "That is a password", "Accessibility is not", "started ")
 
     @property
@@ -1571,7 +1571,7 @@ class DirectTools:
         rt = self.rt
         started = rt.guard.stop_count
         if not self._ask_user(card, max(self.cfg.confirm_seconds, self.cfg.confirm_final_seconds), False):
-            return "The user declined. Do not do this; ask the user instead."
+            return self._not_agreed()
         return STOPPED if rt.guard.stopped or rt.guard.stop_count != started else None
 
     @_recorded
@@ -1829,7 +1829,7 @@ class DirectTools:
             if not self._ask_user(decision.reason, self.cfg.confirm_seconds,
                                       self.cfg.confirm_timeout_action == "proceed" and not decision.grave
                                       and not says_final(decision.reason)):
-                return f"The user declined: {decision.reason}. Do not do this; ask the user instead."
+                return self._not_agreed(decision.reason)
         rt.overlay.mark(*el.center, label="type" if mode != "dry" else "dry run: type")
         if mode == "dry":
             return f"Dry run: would type into {el.name}; nothing was typed."
@@ -1912,7 +1912,7 @@ class DirectTools:
         if decision.verdict is Verdict.CONFIRM:
             proceed = self.cfg.confirm_timeout_action == "proceed" and not decision.grave and not says_final(decision.reason)
             if not self._ask_user(decision.reason, self.cfg.confirm_seconds, proceed):
-                return f"The user declined: {decision.reason}. Do not do this; ask the user instead."
+                return self._not_agreed(decision.reason)
 
         coord = params.get("coordinate") or params.get("start_coordinate")
         if coord:
@@ -2188,6 +2188,12 @@ class DirectTools:
                     request_stop(self._mode_file)
                 return said == "yes"
         return overlay.confirm(card, seconds, proceed)
+
+    def _not_agreed(self, what: str = "") -> str:
+        about = f": {what}" if what else ""
+        if getattr(self.rt.overlay, "unanswered", False):
+            return f"{UNANSWERED}{about}. It was not done. Do not try again: say what is left and end your turn."
+        return f"The user declined{about}. Do not do this; ask the user instead."
 
     def confirm(self, action: str) -> str:
         # Silence never pays, deletes or sends, whatever confirm_timeout_action says.

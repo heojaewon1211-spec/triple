@@ -21,6 +21,9 @@
   lock screen is opened again. When Windows gives no picture (locked, UAC) or a black one, Claude is told and says so.
 - **Two monitors with different scales** (a laptop at 150 % beside a screen at 100 %): what the window does without Claude looked and pressed at
   the wrong place on the second one.
+- **Text files.** "메모.txt 요약해줘" is answered at once: `read_document` reads .txt, .md, .csv, .log and the like, in UTF-8 or the old Korean
+  code page. Nothing could read them before without opening an editor, a helper not at all.
+- **A question nobody answered is no refusal.** For files, typing and keys Claude said "you declined" when the card had only run out.
 - **Slow PCs.** Triple finds out whether the PC is a slow one (settings: 느린 PC에 맞추기). There it waits two and a half times as long for
   windows and buttons before it calls them missing, gives a screen that has not answered a click yet more time, runs one helper, and lets go
   of the ears after five minutes and of Claude Code after ten. On every PC: watching the screen takes an eighth of the work and ends

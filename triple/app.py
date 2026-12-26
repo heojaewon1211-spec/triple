@@ -1365,7 +1365,7 @@ class App:
 
     def _tidy(self) -> None:
         """Every half a minute: what has not been in use for a while is ended, and started again when it is wanted. The ears
-        hold about 900 MB; on a slow PC they go after five minutes, and Claude Code (400 MB) after ten."""
+        hold 600 MB and more; on a slow PC they go after five minutes, and Claude Code with its tools (200 MB) after ten."""
         now, slow = time.monotonic(), is_slow(self._cfg())
         with self._lock:
             if self._running or self._waiting or self._talking or self._listening or self._test is not None or self._crew.all():

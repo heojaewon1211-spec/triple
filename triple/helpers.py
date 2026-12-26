@@ -14,7 +14,7 @@ from . import claims
 from .claude_session import TextDelta, ToolUse, TurnEnd
 from .runtime import note_request, note_work, request_stop, write_mode
 
-MOST = 2  # one on a slow PC: each is a Claude Code and a Triple of its own, about 400 MB
+MOST = 2  # one on a slow PC: each is a Claude Code and a Triple of its own, about 200 MB
 _MOST_WAITING = 8
 TOOLS = ("list_files", "move_files", "read_sheet", "write_sheet", "read_slides", "edit_slides", "read_document", "edit_document")
 

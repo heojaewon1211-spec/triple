@@ -511,3 +511,54 @@ def test_the_window_opens_all_on_a_small_screen():
     assert page_size((0, 0, 1920, 1040), 1.0) == (1160, 780)
     assert page_size((0, 0, 1366, 728), 1.0) == (1160, 712)
     assert page_size((0, 0, 1920, 1032), 1.5) == (1160, 672)
+
+
+# text files, questions nobody answers ------------------------------------------------------------------------
+@pytest.mark.parametrize("code", ["utf-8", "utf-8-sig", "cp949", "utf-16"])
+def test_a_text_file_is_read_whatever_its_letters_are_in(tmp_path, code):
+    from triple import documents
+
+    (tmp_path / "메모.txt").write_bytes("회의는 3시\n장소는 3층\n준비물: 노트북".encode(code))
+    assert documents.read(str(tmp_path / "메모.txt"), home=tmp_path) == "메모.txt: 3 line(s)\n회의는 3시\n장소는 3층\n준비물: 노트북"
+    assert documents.read(str(tmp_path / "메모.txt"), "2", home=tmp_path) == "메모.txt: 3 line(s), from 2\n장소는 3층"
+    with pytest.raises(ValueError):
+        documents.plan(str(tmp_path / "메모.txt"), [{"replace": "3시", "with": "4시"}], home=tmp_path)
+
+
+def test_a_long_text_file_comes_in_parts(tmp_path):
+    import re
+
+    from triple import documents
+
+    lines = [f"{i} " + "가" * 90 for i in range(1, 1001)]
+    (tmp_path / "a.log").write_text("\n".join(lines), encoding="utf-8")
+    got, part = [], ""
+    for _ in range(9):
+        said = documents.read(str(tmp_path / "a.log"), part, home=tmp_path).split("\n")
+        more = re.search(r'"(\d+-)"$', said[-1])
+        got += [x for x in said[1:-1 if more else None] if x]
+        if not more:
+            break
+        part = more.group(1)
+    assert got == lines
+    (tmp_path / "one.json").write_text("x" * 50000, encoding="utf-8")
+    said = documents.read(str(tmp_path / "one.json"), home=tmp_path)
+    assert "x" * 1000 in said and len(said) < 21000 and said.endswith('"2-"')
+
+
+def test_a_question_that_ran_out_is_not_called_a_no(tmp_path):
+    from test_review_fixes import tools
+
+    t, _, overlay = tools(tmp_path, approve=False)
+    assert t._not_agreed("보내기").startswith("The user declined: 보내기")
+    overlay.unanswered = True
+    assert t._not_agreed("보내기").startswith("The user did not answer: 보내기. It was not done")
+
+
+def test_steps_end_at_a_question_nobody_answered(tmp_path):
+    from test_review_fixes import tools
+
+    t, ex, _ = tools(tmp_path, approve=True)
+    t.press_element = lambda text, wait_s=0: "The user did not answer: press 보내기 (보내기). It was not done."
+    said = t.do_steps([{"action": "press_element", "text": "보내기"}, {"action": "press_key", "keys": "Return"}])
+    assert "steps 2-2 were not done" in said and not ex.calls

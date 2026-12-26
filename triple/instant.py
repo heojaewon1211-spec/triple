@@ -234,7 +234,7 @@ def make_open_runner(direct):
         run.stopped = result == STOPPED
         if result.startswith("Dry run"):
             return f"{name} 열기 (미리보기)"
-        if result == STOPPED or result.startswith(("Blocked", "The user declined", "Error", "No ")):
+        if result == STOPPED or result.startswith(("Blocked", "The user declined", "The user did not", "Error", "No ")):
             run.opened = name if run.stopped else None
             return f"{name}: 열지 않았어요"
         return f"{name} 열었어요"
