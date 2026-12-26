@@ -415,7 +415,10 @@ def both_ways(phone: Phone, phones: Phones) -> None:
     for link in left:
         link.close()
     line.tell(who, state="working")
-    time.sleep(1.5)
+    time.sleep(5)  # its own connection was among those that made room: it is said again after 2 s
+    adb("shell", "am", "start", "-W", "-n", "app.triple.phone/.AskActivity")
+    time.sleep(1)
+    picture("phone-9-before-anew.png")
     line.close()
     # Triple on the PC ends in the middle of it, and is started anew: the phone does not wait for ever
     adb("shell", "am", "start", "-W", "-n", "app.triple.phone/.AskActivity")
