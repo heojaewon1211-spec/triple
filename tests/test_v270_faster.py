@@ -22,7 +22,7 @@ def reflex(phone):  # noqa: F811
     ("폰에서 유튜브 열어줘", {"open": "YouTube"}), ("폰에서 카톡 켜줘", {"open": "카카오톡"}), ("내 폰으로 네이버를 열어", {"open": "네이버"}), ("휴대폰에서 설정 앱 열어 줘.", {"open": "설정"}),
     ("핸드폰 홈으로 가줘", {"key": "home"}), ("폰에서 뒤로 가줘", {"key": "back"}), ("폰 홈 화면으로", {"key": "home"}),
     ("폰에서 토스 열어줘", None), ("폰에서 블루투스 켜줘", None), ("폰에서 유튜브 열고 고양이 검색해줘", None), ("폰에서 설정에서 와이파이 켜줘", None), ("폰에서 유튜브 열지 마", None),
-    ("폰에서 노래 틀어줘", None), ("폰에서 뭐 해?", None), ("폰에서 메모장 열어줘", None), ("폰에서 고양이 검색해줘", None), ("폰에서 저장 눌러줘", None), ("폰에서 스크롤 내려줘", None)])
+    ("폰에서 노래 틀어줘", None), ("폰에서 뭐 해?", None), ("폰에서 메모장 열어줘", None), ("폰에서 고양이 검색해줘", None), ("폰에서 저장 눌러줘", None), ("폰에서 스크롤 내려줘", {"scroll": "down"})])
 def test_what_is_done_on_the_phone_at_once(reflex, said, step):
     got = reflex.there.simple(said)
     assert (got and got[1]) == step
@@ -139,3 +139,21 @@ def test_a_step_that_cannot_be_read_and_an_app_that_is_new(phone):  # noqa: F811
     row = phone.hands.phones.all()[0]["phone"]
     phone.hands._apps[row] = [{"name": "시계", "app": "clock"}]  # as it was before 설정 was installed
     assert phone.hands.one({"open": "설정"}).startswith("opened")
+
+
+@pytest.mark.parametrize("said, step", [
+    ("안드로이드에서 설정 열어줘", {"open": "설정"}), ("갤럭시에서 설정 켜줘", {"open": "설정"}), ("설정을 폰에서 열어줘", {"open": "설정"}), ("폰에 있는 설정 열어줘", {"open": "설정"}),
+    ("폰에서 뒤로가기 눌러줘", {"key": "back"}), ("폰 알림 보여줘", {"key": "notifications"}), ("폰에서 아래로 스크롤해줘", {"scroll": "down"}), ("폰 위로 올려줘", {"scroll": "up"}),
+    ("메모 적고 폰에서 열어줘", None), ("폰에서 사진 올려줘", None), ("폰 켜줘", None), ("설정 폰에서 닫아줘", None)])
+def test_ways_to_say_it(phone, said, step):  # noqa: F811
+    from triple.instant import ON_THE_PHONE
+
+    got = phone.hands.simple(said)
+    assert (got and got[1]) == step and ON_THE_PHONE.search(said)
+
+
+@pytest.mark.parametrize("said", ["안드로이드 스튜디오 열어줘", "갤럭시 스토어 열어줘", "폰트 설정 열어줘"])
+def test_programs_of_the_pc_stay_here(said):
+    from triple.instant import ON_THE_PHONE
+
+    assert not ON_THE_PHONE.search(said)
