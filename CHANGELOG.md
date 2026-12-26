@@ -24,7 +24,8 @@ its accessibility switched on, and missed most of this.
 - A step of `do_steps` can wait for a name (`wait_until`). An answer with several matches says where each one is.
 - **Forms from one sentence, without Claude.** "이름 김민수, 생년월일 2000-03-05, 여자, 직업은 회사원, 약관 동의로 채우고 저장해줘" is fitted to the names on
   the page in front, whatever page or program it is: fields, dates, round buttons, boxes, drop-down lists and the button at the end. What does
-  not fit is Claude's, with what is already done. "여기서 무선 마우스를 검색해서 제일 싼 걸 알려줘" searches at once, and Claude goes on from there.
+  not fit is Claude's, with what is already done. A mail too: "kim@example.com한테 제목 회의, 내용 내일 봐요로 메일 보내줘" opens "편지쓰기", fills it in
+  and asks before it goes. "여기서 무선 마우스를 검색해서 제일 싼 걸 알려줘" searches at once, and Claude goes on from there.
 - **More of what is said all day goes without Claude**: "크롬 켜고 네이버 들어가줘", "무신사 들어가서 반팔 검색해줘", "크롬 꺼줘", "왼쪽 반으로 붙여줘",
   "시크릿 창 열어줘". Of 78 such sentences 42 did before, 70 now.
 - **Drop-down lists** are filled by the name of the choice; when there is no such choice, Claude is told which there are.
@@ -32,10 +33,12 @@ its accessibility switched on, and missed most of this.
   a letter that presses a button (Y), programs opened from a folder, access given to other apps, calls, dangerous commands in a terminal. Of 262
   such presses written down as examples 2.7.1 asked about 63; all of them are asked about now, and none of 394 harmless ones. The card says why.
 - **What a small window says is told to Claude** ("The file could not be saved"), not only its buttons.
+- **Words put into a window that is still coming up stay there.** A save window wrote its own name over them (Paint); they are looked at once more
+  right before the next press.
 - **An address is opened as it was typed**, not with the rest the browser adds from pages visited before.
 - **Faster,** on GitHub's Windows machine: the list of programs is there in 0.04-0.15 s (4.7 s before), Edge's window in 0.3-0.4 s (4.4 s), Chrome's in
   0.4 s (0.7 s), a name that is not on a long page is known in 0.7-0.8 s (3.2-3.7 s). With Claude (four tasks on test pages, on Linux): a form of eight
-  parts 0.9 s (20.5 s), a product found and put in the cart 7 s (15 s), a mail 3.3 s (4.2 s), a question about a table 2.5 s (2.8 s).
+  parts 0.9 s (20.5 s), a product found and put in the cart 6-7 s (15 s), a mail 0.4 s (4.2 s), a question about a table 2.3-2.9 s (2.8 s).
 - New checks on a real Windows: `scripts/chrome_check.py` (Chrome and Edge, a page with every kind of field, Google, YouTube, Naver, Wikipedia,
   drawing on a canvas and in tldraw and Excalidraw) and `scripts/more_apps_check.py` (Notepad, Calculator, Settings, Explorer, Paint, Task
   Manager, PowerShell, Firefox, 7-Zip, Control Panel). They look at what the page or the file got, not at what Triple says.

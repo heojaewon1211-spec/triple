@@ -742,6 +742,10 @@ class WindowsUIA:
             return ""
 
     @_com
+    def of_a_page(self, element: Element) -> bool:
+        return self._of_a_page(element.handle)
+
+    @_com
     def parts(self, element: Element) -> list[tuple[Element, int]]:
         """The year, month, day, hour ... of a date or time field, each with the largest number it takes."""
         found = []

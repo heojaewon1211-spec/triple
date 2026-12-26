@@ -39,9 +39,51 @@ _OFF = re.compile(r"\s*(?:은|는|을|를)?\s*(?:체크\s*)?(?:해제|빼|끄|�
 _MAY_FIT = re.compile(rf"{_LAST_WORDS}[.!~ ]*$|(?:{_ON_WORDS})[,\s]|검색\s*(?:해|하고|한)")
 
 
+# "kim@example.com한테 제목 회의, 내용 내일 봐요로 메일 보내줘": the same as "받는 사람 ..., 제목 ..., 내용 ...로 적어줘", and 보내기 after it.
+_LETTER = re.compile(r"^(?P<body>.+?)(?:\s+|(?<=[\"'”’]))(?:새\s*)?(?:편지|이메일|메일|e-?mail|쪽지|메시지|메세지|답장)(?:을|를|도)?\s*(?:하나\s*)?(?P<do>써|적어|작성\s?해|보내)\s?(?:줘요|줘|주세요)$", re.I | re.S)
+_TO = re.compile(r"^(?P<who>[\w.+-]+@[\w-]+(?:\.[\w-]+)+?)\s*(?:에게|한테|께|앞으로|으로|로)\s*,?\s+(?=\S)")
+_NOUNS = [set(words.split()) for words in (
+    "편지 메일 이메일 메시지 메세지 쪽지 답장 mail email message letter", "글 게시글 게시물 포스트 post", "일정 약속 이벤트 event appointment", "연락처 contact", "할일 작업 task todo",
+    "메모 노트 note", "문의 문의글 ticket", "후기 리뷰 review", "댓글 comment")]
+
+
+def _as_letter(text: str) -> tuple[str, bool]:
+    """(the sentence as fields to fill, is it to be sent)."""
+    letter, to = _LETTER.match(text), _TO.match(text)
+    if letter is None:
+        return text, False
+    body = letter["body"]
+    if to:
+        rest = body[to.end():]
+        body = f"받는 사람 {to['who']}, " + ("내용 " if rest[:1] in "\"'“‘" else "") + rest
+    return body + " 적어줘", letter["do"] == "보내"
+
+
+def opener(sentence: str, things: list):
+    """The one button that opens what the sentence fills in ("편지쓰기", "새 일정", "Compose"), when no such fields are there yet."""
+    from .uia import Element
+
+    text = _NOT_SENT.sub("", sentence.strip()).strip(" .!~")
+    nouns = next((g for g in _NOUNS if any(re.search(rf"(?:^|\s|[\"'”’]){n}(?:을|를|도|에|\s|$)", text, re.I) for n in g)), None)
+    if nouns is None or "?" in sentence:
+        return None
+    known = [Element(sorted(g, key=len)[-1], "Edit", (0, i, 1, i + 1)) for i, g in enumerate(_SAME)]
+    body = _as_letter(text)[0]
+    end = _END.match(body) or _THEN.match(body)
+    asked = end and _parts(end["body"], "", known, [], known)
+    if not asked or len(asked) < 2:
+        return None
+    noun = "|".join(sorted(nouns, key=len, reverse=True))
+    new = re.compile(rf"(?:새|새로운|new|create|add|write)({noun})|({noun})(?:쓰기|작성|작성하기|추가|추가하기|등록|등록하기|만들기)|compose|작성|작성하기|쓰기|새로만들기|만들기", re.I)
+    hits = [t for t in things if t.kind in BUTTONS and not t.hidden and t.enabled and new.fullmatch(re.sub(r"[\s+]+", "", t.name))]
+    named = [t for t in hits if any(n in t.name.casefold() for n in nouns)] or hits
+    return named[0] if len(named) == 1 else None
+
+
 def may_fit(sentence: str) -> bool:
     """Is it worth a look at the window? A tenth of a second, for every sentence that fills in, chooses or searches."""
-    return bool(_MAY_FIT.search(_NOT_SENT.sub("", sentence.strip())))
+    text = _NOT_SENT.sub("", sentence.strip()).strip(" .!~")
+    return bool(_MAY_FIT.search(text) or _LETTER.match(text))
 
 
 def _key(name: str) -> str:
@@ -79,7 +121,10 @@ def _choice(said: str, ticks: list):
     return hits[0] if len(hits) == 1 else None
 
 
-def _value(words: str, how: str) -> str | None:
+_NOT_WORDING = re.compile(r"알아서|적당|(?:을|를|좀)$")  # "내일 봐요" in a mail is what it says; "사과의 말을" is still to be written
+
+
+def _value(words: str, how: str, wording: bool = False) -> str | None:
     """What goes in, without the ending that belongs to the sentence; None when that cannot be told apart."""
     words = words.strip()
     quoted = re.fullmatch(r"[\"'“‘](.+)[\"'”’]", words, re.S)
@@ -91,7 +136,7 @@ def _value(words: str, how: str) -> str | None:
             words += how  # "종로": no ending after ㅇ
         elif how in ("이라고", "라고"):
             words = before_said(words + how[:-2]) or ""  # 고양이라고: 고양이, or 고양?
-    if not words or _VAGUE.search(words) or _MORE_IN_IT.search(words + " ") or _TO_WORK_OUT.search(words):
+    if not words or _VAGUE.search(words) or _MORE_IN_IT.search(words + " ") or (_NOT_WORDING if wording and " " in words else _TO_WORK_OUT).search(words):
         return None
     return words
 
@@ -109,7 +154,7 @@ def _part(chunk: str, how: str, fields: list, ticks: list, everything: list) -> 
         for name in dict.fromkeys((said, re.sub(rf"{_JOSA}$", "", said))):
             field = _the_one(name, fields) if name else None
             if field is not None:
-                value = _value(rest, how)
+                value = _value(rest, how, bool(_group(_key(field.name)) & {"제목", "내용"}))
                 return None if value is None else ("fill", field, value)
     off = _OFF.search(chunk)
     said = chunk[:off.start()] if off else chunk
@@ -146,7 +191,7 @@ def fit(sentence: str, things: list) -> list[tuple] | None:
     ticks = [t for t in things if t.kind in TICKS and t.name.strip()]
     buttons = [t for t in things if t.kind in BUTTONS and t.name.strip() and not t.hidden]
     here = _HERE.match(text)
-    body = text[here.end():] if here else text
+    body, send = _as_letter(text[here.end():] if here else text)
     search = _SEARCH.match(body) if here else None
     if search and not _VAGUE.search(search["words"]) and not re.search(_ON_WORDS, search["words"]):
         field, button = search_field(things)
@@ -157,7 +202,8 @@ def fit(sentence: str, things: list) -> list[tuple] | None:
     end, then = _END.match(body), _THEN.match(body)
     steps = end and _parts(end["body"], end["how"] or "", fields, ticks, things)
     if steps:
-        return steps
+        button = _the_one("보내기", buttons) or _the_one("send", buttons) if send else None
+        return steps + ([] if not send or left else [("press", button)] if button is not None else [("rest", "보내줘")])
     steps = then and _parts(then["body"] + " ", "", fields, ticks, things)
     if not steps:
         return None

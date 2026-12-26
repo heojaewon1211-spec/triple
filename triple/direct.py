@@ -46,6 +46,11 @@ def _check_params(name: str, params: dict) -> str | None:
 _BROWSER_TITLE = re.compile(r"(Chrome|Edge|Whale|웨일|Firefox|Brave|Opera|Vivaldi|Chromium)$")
 
 
+def _bare(words) -> str:
+    """Only letters and figures: "1,000 " is "1000"."""
+    return re.sub(r"[\W_]+", "", str(words or "")).casefold()
+
+
 def _within(inner, outer) -> bool:
     return (outer[0] <= inner[0] and outer[1] <= inner[1] and inner[2] <= outer[2] and inner[3] <= outer[3])
 
@@ -1366,7 +1371,7 @@ class DirectTools:
 
     def fits_here(self, sentence: str) -> list[tuple] | None:
         """What the sentence asks of the window in front, when all its words are found there (triple.onpage)."""
-        from .onpage import fit, may_fit
+        from .onpage import fit, may_fit, opener
 
         if self.uia is None or self.cfg.private_app or not may_fit(sentence) or self.mode() == "guide" or not self._may_see():
             return None
@@ -1376,7 +1381,11 @@ class DirectTools:
         if hasattr(self.uia, "fields_out_of_sight"):
             seen = {(e.kind, e.name, e.rect) for e in things}
             things = things + [e for e in self.uia.fields_out_of_sight() if (e.kind, e.name, e.rect) not in seen]
-        return fit(sentence, things)
+        steps = fit(sentence, things)
+        if steps is None:
+            button = opener(sentence, things)
+            return [("open", button)] if button is not None else None
+        return steps
 
     def search_here(self, field, words: str, button) -> str:
         """The search field of the page in front, and its button, or Enter where it has none."""
@@ -2024,6 +2033,7 @@ class DirectTools:
                 if time.monotonic() > until or self._stopped():
                     return f"Error: {el.name} is greyed out: something may have to be filled in or chosen first"
                 time.sleep(0.05)
+        self._put_again()
         if not self._stay_behind(lambda: self.uia.invoke(el)):
             if mode != "drive" or not hasattr(self.uia, "into_view"):
                 return f"Error: {el.name} cannot be pressed"
@@ -2033,6 +2043,23 @@ class DirectTools:
         self.appmap.pressed(app, el.name)
         opened = el.kind == "ListItem" and exe_of(app) == "explorer.exe"
         return f"pressed {el.name} ({el.kind})" + (": it opens, as with a double click (click its place to only select it)" if opened else "")
+
+    def _put_again(self) -> None:
+        """A window that is still coming up fills in its own words over those just put there (the name in a save window), and
+        a page that is not ready forgets them: looked at once more right before what is pressed next."""
+        put, self._put = self._put, []
+        for el, text, before, at in put:
+            if time.monotonic() - at > 5.0 or self.mode() != "drive":
+                continue
+            try:
+                now = self.uia.value_of(el)
+            except Exception:  # noqa: BLE001 - the field is gone
+                continue
+            if now is None or _bare(now) == _bare(text):
+                continue
+            theirs = hasattr(self.uia, "of_a_page") and not self.uia.of_a_page(el) and not (_bare(now) in _bare(text) or _bare(text) in _bare(now))
+            if now == (before or "") or theirs:  # what it was before, or the program's own; what only looks different ("1,000") stays
+                self._type_there(el, text, replace=True)
 
     def _point_at(self, el, app: str) -> str:
         """Pages are full of cards and icons that are only a box with a click: the pointer presses those."""
@@ -2053,6 +2080,8 @@ class DirectTools:
             return said
         self.appmap.pressed(app, el.name)
         return f"pressed {el.name} ({el.kind})"
+
+    _put: list = []  # what type_into put into fields since the last press: (field, words, what was there, when)
 
     _DATE, _TIME = re.compile(r"(\d{4})\D{1,3}(\d{1,2})\D{1,3}(\d{1,2})"), re.compile(r"(\d{1,2}):(\d{2})(?::(\d{2}))?")
 
@@ -2187,8 +2216,10 @@ class DirectTools:
             self._undo_next = (f"{el.name} as it was", put_back)
         if not self._stay_behind(lambda: self.uia.set_value(el, text)):
             return f"Error: {el.name} takes no text"
+        self._put = [*self._put, (el, text, before, time.monotonic())]
         came = self.uia.after_set(el, text, before) if hasattr(self.uia, "after_set") else ""
         if came:
+            self._put = self._put[:-1]  # typed by hand below
             self._undo_next = None
             if came == "shown" and mode != "drive":
                 self.uia.set_value(el, before or "")
@@ -2292,6 +2323,10 @@ class DirectTools:
             return refused
         if self._wait_then_stopped(rt, started):  # the user may have used the mouse for the card
             return STOPPED
+        if self._put and name == "key" and normalize_combo(str(params.get("text", ""))) == normalize_combo("Return"):
+            self._put_again()
+        if name not in ("wait", "mouse_move"):
+            self._put = []
         if mode == "background" and (name in _POINTER_ACTIONS or name in ("type", "key", "hold_key")):
             return self._background(name, params)
         self._apply_speed(rt)

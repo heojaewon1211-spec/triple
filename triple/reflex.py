@@ -237,7 +237,26 @@ class Reflex:
                 acts.append((f"“{what[1][:20]}” 검색", lambda w=what: d.search_here(*w)))
             elif kind == "rest":
                 acts.append((what[0], lambda w=what[0]: _Left(w)))
+            elif kind == "open":
+                acts += [(f"{what[0].name} 누름", lambda b=what[0]: self._press(b.name)), ("나온 칸 채움", lambda: self._opened(text))]
         return acts
+
+    def _opened(self, text: str) -> str:
+        """The fields that come up after "편지쓰기", as soon as they are there."""
+        end, stops = time.monotonic() + 3.0, self._stops()
+        while self._stops() == stops:
+            self._fitted = "", 0.0, None
+            acts = self._on_page(text)
+            if acts and not (self._fitted[2] and self._fitted[2][0][0] == "open"):
+                for _, act in acts:
+                    result = act()
+                    if isinstance(result, _Left) or result == STOPPED or result.startswith(_FAILED) or "\nsteps " in result:
+                        break
+                return result
+            if time.monotonic() > end:
+                return _Left(text)
+            time.sleep(0.05)
+        return STOPPED
 
     def _on_the_phone(self, text: str) -> list[tuple[str, Callable[[], str]]] | None:
         if self.there is None:

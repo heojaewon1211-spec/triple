@@ -103,3 +103,25 @@ def test_a_search_in_any_site(desk):  # noqa: F811
     seen = []
     t.search_here = lambda f, words, button: seen.append((f.name, words, button.name)) or "OK"
     assert t.search_on_page("반팔") == "OK" and seen == [("검색어를 입력하세요", "반팔", "검색")]
+
+
+def test_a_window_that_fills_in_its_own_words_meanwhile(desk):  # noqa: F811
+    name, save = Element("File name:", "Edit", (10, 10, 300, 40)), Element("Save", "Button", (310, 10, 360, 40))
+    t, uia, ex, _ = desk(name, save)
+    holds, again = {"File name:": ""}, []
+    uia.value_of = lambda e: holds.get(e.name)
+    uia.set_value = lambda e, words: holds.update({e.name: words}) or True
+    uia.of_a_page = lambda e: False
+    t._type_there = lambda e, words, replace=False: again.append(words) or holds.update({e.name: words})
+    t.type_into("File name", "C:\\a\\그림.png")
+    holds["File name:"] = "Untitled.png"  # the save window was still coming up
+    t.press_element("Save")
+    assert again == ["C:\\a\\그림.png"] and holds["File name:"] == "C:\\a\\그림.png"
+    t.type_into("File name", "1000")
+    holds["File name:"] = "1,000"  # the same, as the program writes it
+    t.press_element("Save")
+    t.type_into("File name", "안녕")
+    t.press_key("Return")
+    holds["File name:"] = ""  # sent, and empty again: nothing of it comes back
+    t.press_element("Save")
+    assert again == ["C:\\a\\그림.png"]

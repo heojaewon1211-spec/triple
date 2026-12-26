@@ -68,6 +68,9 @@ JOIN = HEAD % "회원 정보" + """<h1>회원 정보</h1><p><label>이름 * <inp
 <button onclick="did('저장', document.querySelector('input').value)">저장</button>"""
 SHOP = HEAD % "가게" + """<form action=/found><input name=w aria-label="상품 검색"></form><p>무선 마우스 9,900원</p>
 <button onclick="ask.showModal()">장바구니 정리</button><dialog id=ask><p>장바구니의 항목이 모두 삭제됩니다.</p><button onclick="did('emptied'); ask.close()">확인</button><button onclick="ask.close()">취소</button></dialog>"""
+MAIL = HEAD % "편지" + """<h1>받은편지함</h1><button onclick="setTimeout(() => w.hidden = false, 400)">편지쓰기</button><div id=w hidden><input aria-label="수신자" oninput="did('to', this.value)">
+<input aria-label="제목" oninput="did('subject', this.value)"><div contenteditable role=textbox aria-multiline=true aria-label="편지 본문" style="height:120px;border:1px solid" oninput="did('body', this.innerText.trim())"></div>
+<button onclick="did('sent')">보내기</button></div>"""
 INNER = HEAD % "안쪽" + "<button onclick=\"did('inner')\">안쪽 버튼</button>"
 MANY = HEAD % "많은 글" + "".join(f"<p><a href='/two?{i}'>소식 {i}번 이야기</a> <span>{i}분 전</span> <button>저장 {i}</button></p>" for i in range(1500)) + \
     "<button onclick=\"did('many')\">끝에 있는 버튼</button>"
@@ -99,7 +102,7 @@ class Site(http.server.BaseHTTPRequestHandler):
             CAME.append({k: v[0] for k, v in parse_qs(at.query, keep_blank_values=True).items()})
             body = b"ok"
         else:
-            page = {"/": FORM.replace("%d", str(self.server.server_port)), "/two": TWO, "/inner": INNER, "/many": MANY, "/join": JOIN, "/shop": SHOP, "/found": HEAD % ("찾은 것: " + parse_qs(at.query).get("w", [""])[0]) + "<h1>찾은 것</h1>", "/react": REACT, "/draw": DRAW}.get(at.path)
+            page = {"/": FORM.replace("%d", str(self.server.server_port)), "/two": TWO, "/inner": INNER, "/many": MANY, "/join": JOIN, "/shop": SHOP, "/mail": MAIL, "/found": HEAD % ("찾은 것: " + parse_qs(at.query).get("w", [""])[0]) + "<h1>찾은 것</h1>", "/react": REACT, "/draw": DRAW}.get(at.path)
             if page is None:
                 self.send_response(404)
                 self.end_headers()
@@ -291,6 +294,19 @@ def check(which: str, look: bool, web: bool) -> None:
         row("a window that only tells of a deletion is asked about", len(cards) == 1 and "삭제" in cards[0] and not any(c["what"] == "emptied" for c in CAME), f"{cards} {said!r}")
         tools.press_element("취소")
         tools.rt.overlay.confirm = yes
+        go(tools, base + "/mail")
+        until(lambda: "No element" not in tools.find_element("편지쓰기"), 6)
+        cards.clear()
+        CAME.clear()
+        tools.rt.overlay.confirm = lambda message, *a, **k: cards.append(message)
+        said, s = timed(reflex, "kim@example.com한테 제목 회의, 내용 내일 3시에 봐요로 메일 보내줘")
+        want = {("to", "kim@example.com"), ("subject", "회의"), ("body", "내일 3시에 봐요")}
+        filled = until(lambda: want <= {(c["what"], c["more"]) for c in CAME}, 4)
+        row("a mail from one sentence, without Claude, asked about before it goes", filled and len(cards) == 1 and "보내기" in cards[0] and not any(c["what"] == "sent" for c in CAME),
+            f"{s:.2f} s {said!r} {cards} {CAME[-3:]}")
+        tools.rt.overlay.confirm = yes
+        go(tools, base + "/shop")
+        until(lambda: "No element" not in tools.find_element("상품 검색"), 6)
         said, s = timed(reflex, "여기서 무선 마우스를 검색해서 제일 싼 걸 알려줘")
         row("the search of the site, the rest is Claude's", until(lambda: "찾은 것: 무선 마우스" in title(), 5) and isinstance(said, Handoff), f"{s:.2f} s {said!r} {title()!r}")
         go(tools, base + "/")  # the browser would make "/found?w=..." of it, the page it was on last

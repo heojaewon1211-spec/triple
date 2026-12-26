@@ -48,6 +48,10 @@ def said(steps):
     (SHOP, "색은 검정으로 고르고 장바구니 담기 눌러줘", [("fill", "색상", "검정"), ("press", "장바구니 담기")]),
     (MAIL, "받는 사람 kim@example.com, 제목 회의, 내용은 '내일 3시에, 회의실로 와주세요'로 써줘. 보내지는 마",
      [("fill", "받는 사람", "kim@example.com"), ("fill", "제목", "회의"), ("fill", "편지 본문", "내일 3시에, 회의실로 와주세요")]),
+    (MAIL, "받는 사람 kim@example.com, 제목 회의, 내용은 '내일 3시에 회의실로 와주세요'로 편지를 써줘. 보내지는 마",
+     [("fill", "받는 사람", "kim@example.com"), ("fill", "제목", "회의"), ("fill", "편지 본문", "내일 3시에 회의실로 와주세요")]),
+    (MAIL, "kim@example.com한테 제목 회의, 내용 내일 봐요로 메일 보내줘", [("fill", "받는 사람", "kim@example.com"), ("fill", "제목", "회의"), ("fill", "편지 본문", "내일 봐요"), ("press", "보내기")]),
+    (MAIL, "a@b.co에게 '내일 늦어요'라고 메일 써줘", [("fill", "받는 사람", "a@b.co"), ("fill", "편지 본문", "내일 늦어요")]),
     (EN, "이름 Kim Minsu, 전화번호 010-1111-2222, 여자, 국가 Korea로 채워줘",
      [("fill", "Full name", "Kim Minsu"), ("fill", "Phone number", "010-1111-2222"), ("tick", "Female", True), ("fill", "Country", "Korea")]),
     (EN, "Email은 a@b.co로 적고 Save 눌러줘", [("fill", "Email", "a@b.co"), ("press", "Save")]),
@@ -110,3 +114,16 @@ def test_what_cannot_be_taken_back_still_asks(front):
     r, uia, _, ov = front(MAIL, approve=False)
     r("제목은 회의로 적고 보내기 눌러줘")
     assert len(ov.confirms) == 1 and "보내기" not in uia.invoked
+
+
+@pytest.mark.parametrize("where, text, name", [
+    (page("<편지쓰기>", "메일 검색"), "받는 사람 kim@example.com, 제목 회의, 내용은 '내일 봐요'로 편지를 써줘. 보내지는 마", "편지쓰기"),
+    (page("<Compose>", "Search mail"), "a@b.co한테 제목 안녕, 내용 잘 지내라고 메일 써줘", "Compose"), (page("<메일 쓰기>", "<작성>"), "제목 회의, 내용 내일 봐요로 메일 써줘", "메일 쓰기"),
+    (page("<새 일정>"), "일정 제목 회의, 날짜 3월 5일로 적어줘", None),  # "일정 제목": not how a field is called
+    (page("<편지쓰기>", "<메일쓰기>"), "제목 회의, 내용 내일 봐요로 메일 써줘", None), (page("<편지쓰기>"), "재미있는 편지 써줘", None), (page("<편지쓰기>"), "엄마한테 메일 써줘", None),
+    (page("<편지쓰기>"), "이름 김민수, 나이 30으로 적어줘", None), (page("<보내기>"), "제목 회의, 내용 내일 봐요로 메일 써줘", None)])
+def test_what_opens_the_fields(where, text, name):
+    from triple.onpage import opener
+
+    hit = opener(text, where)
+    assert (hit and hit.name) == name
