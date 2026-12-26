@@ -87,6 +87,7 @@ header { display: flex; align-items: center; gap: 6px; height: 56px; padding: 0 
 #quote svg { width: 16px; height: 16px; display: block; }
 #ideas button { max-width: 280px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .triple .after { margin-top: 12px; }
+.after p { align-self: center; margin: 0; color: var(--mut); }
 .me small { display: block; color: var(--mut); font-size: 13px; }
 .triple .keep { color: var(--mut); font-size: 14px; padding: 4px 13px; }
 .btn.main { background: var(--ink); color: var(--bg); border-color: var(--ink); font-weight: 600; }

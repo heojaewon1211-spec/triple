@@ -212,6 +212,53 @@ def front_window() -> int:
     return int(ctypes.windll.user32.GetForegroundWindow() or 0)
 
 
+def above_us(hwnd: int) -> bool:
+    """Is this the window of a program that runs as administrator, while Triple does not? Windows drops every key and
+    click for it without a word. Tens of microseconds."""
+    if sys.platform != "win32" or not hwnd:
+        return False
+    import ctypes
+    from ctypes import wintypes as w
+
+    kernel32, advapi32 = ctypes.WinDLL("kernel32", use_last_error=True), ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32.GetCurrentProcess.restype = kernel32.OpenProcess.restype = w.HANDLE
+    kernel32.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]
+    kernel32.CloseHandle.argtypes = [w.HANDLE]
+    advapi32.OpenProcessToken.argtypes = [w.HANDLE, w.DWORD, ctypes.POINTER(w.HANDLE)]
+    advapi32.GetTokenInformation.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD, ctypes.POINTER(w.DWORD)]
+
+    advapi32.GetSidSubAuthorityCount.argtypes = [ctypes.c_void_p]
+    advapi32.GetSidSubAuthorityCount.restype = ctypes.POINTER(ctypes.c_ubyte)
+    advapi32.GetSidSubAuthority.argtypes = [ctypes.c_void_p, w.DWORD]
+    advapi32.GetSidSubAuthority.restype = ctypes.POINTER(w.DWORD)
+
+    def level(process) -> int | None:
+        """What Windows goes by (the integrity level): 0x2000 an ordinary program, 0x3000 one of an administrator."""
+        token, size = w.HANDLE(), w.DWORD()
+        if not advapi32.OpenProcessToken(process, 0x0008, ctypes.byref(token)):
+            return 0x3000 if ctypes.get_last_error() == 5 else None  # not even to be asked
+        try:
+            label = (ctypes.c_void_p * 16)()  # TOKEN_MANDATORY_LABEL: first of all the address of the level's SID
+            if not advapi32.GetTokenInformation(token, 25, label, ctypes.sizeof(label), ctypes.byref(size)):
+                return None
+            return advapi32.GetSidSubAuthority(label[0], advapi32.GetSidSubAuthorityCount(label[0])[0] - 1)[0]
+        finally:
+            kernel32.CloseHandle(token)
+
+    ours = level(kernel32.GetCurrentProcess())
+    if ours is None or ours >= 0x3000:
+        return False
+    pid = w.DWORD()
+    ctypes.windll.user32.GetWindowThreadProcessId(w.HWND(hwnd), ctypes.byref(pid))
+    process = kernel32.OpenProcess(0x1000, False, pid.value)
+    if not process:
+        return False
+    try:
+        return (level(process) or 0) >= 0x3000
+    finally:
+        kernel32.CloseHandle(process)
+
+
 def bring_forward(hwnd: int) -> bool:
     """Put a window in front. Windows keeps new windows of other programs back unless asked by the thread
     that has the focus, so join that thread for a moment."""

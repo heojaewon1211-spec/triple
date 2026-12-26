@@ -173,7 +173,7 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         "window in front as text (quicker to read than a picture), then press_number or press_element, several in "
         "one do_steps: a step waits by itself until the button it names appears. For many files use list_files and "
         "move_files, for spreadsheets read_sheet and write_sheet, "
-        "for PowerPoint files read_slides and edit_slides, for Word and Hangul (.hwpx) files read_document and edit_document, rather than clicking. In design programs (Figma, Canva) use "
+        "for PowerPoint files read_slides and edit_slides, for Word and Hangul (.hwpx) files read_document (text files too) and edit_document, rather than clicking. In design programs (Figma, Canva) use "
         "their keys, and zoom then click with in_zoom=true for small things. open_code shows a code file at a line. "
         "Take a screenshot when names are not enough. All coordinates are pixels in the latest screenshot (origin top-left). "
         "Use zoom to read small text. In live mode click, press_key, scroll and drag return the "
@@ -221,7 +221,11 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
     def screenshot():
         """See the screen now. Also says what changed while you were not looking."""
         note = direct.take_note()
-        img = encode_image(direct.screenshot(), cfg.screenshot_format, cfg.jpeg_quality)
+        picture = direct.screenshot()
+        if picture.getbbox() is None:
+            note = (note + "\n" if note else "") + ("The picture is completely black: the display is off, the PC is locked, or the "
+                                                    "program in front lets nobody take pictures of it. Tell the user; do not act blind.")
+        img = encode_image(picture, cfg.screenshot_format, cfg.jpeg_quality)
         direct.looked()
         return [note, img] if note else img
 
@@ -708,8 +712,8 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
 
     @server.tool()
     def read_document(file: str, paragraphs: str = "") -> str:
-        """Read a Word or Hangul file (.docx, .hwpx) without opening it: every paragraph with its number and style, and the tables.
-        paragraphs: "12" or "12-40" (all when empty)."""
+        """Read a Word or Hangul file (.docx, .hwpx) without opening it: every paragraph with its number and style, and the tables;
+        or a text file (.txt, .md, .csv, .log, .json ..) as it is. paragraphs (or lines): "12" or "12-40" (all when empty)."""
         return direct.read_document(file, paragraphs)
 
     @server.tool()
@@ -809,14 +813,18 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
     return server
 
 
-def serve(cfg: Config, task_tools: bool = True) -> None:
-    from .runtime import reset_mode
+def serve(cfg: Config, task_tools: bool = True, own_mode: bool = False) -> None:
+    import os
 
-    from .runtime import default_mode_path
+    from .runtime import default_mode_path, read_busy, reset_mode
 
-    reset_mode(cfg.live)  # yesterday's mode never carries over: this server's flag decides
+    # Yesterday's mode never carries over: this server's flag decides. But the file is one for every Triple on this PC,
+    # and one that starts beside a task at work leaves it alone.
+    if not (own_mode or read_busy() or os.environ.get("TRIPLE_TRY")):
+        reset_mode(cfg.live)
     server = create_server(cfg, task_tools=task_tools)
-    server._triple_direct._mode_file = default_mode_path()  # this server follows the Triple pane's mode
+    server._triple_direct._mode_file = default_mode_path()  # this server follows the Triple pane's mode,
+    server._triple_direct.own_mode = own_mode  # but not that of the window or of a schedule: they start it anew
     if cfg.voice:  # load Whisper meanwhile, so the first listen is quick
         def preload():
             try:

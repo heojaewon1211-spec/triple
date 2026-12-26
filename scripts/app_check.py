@@ -201,6 +201,10 @@ def drive(shots: Path, claude: Pretend, page, app, window, leave) -> None:
 
         s = Screen()
         s.screenshot().save(shots / "app-home.png")
+        aware = ctypes.c_int(-1)
+        ctypes.windll.shcore.GetProcessDpiAwareness(None, ctypes.byref(aware))
+        row("sees every monitor in its own scale", aware.value == 2, str(aware.value))
+        first_choice(js)
         js("$('#text').value = '메모장 봐줘'; $('#ask').requestSubmit(); 0")
         working = claude.at_work.wait(10)
         row("steps aside while it works", working and until(lambda: user32.IsIconic(h), 3))
@@ -237,13 +241,53 @@ def drive(shots: Path, claude: Pretend, page, app, window, leave) -> None:
         leave()
 
 
+def its_tools() -> None:
+    """2.7.1: the window worked while Claude had no tools, because an older Triple in the user's own Python folder ran
+    in their place. The trap is set here, in the pretend %APPDATA%."""
+    import shutil
+
+    from triple.claude_session import try_tools, write_mcp_config
+
+    folder = Path(os.environ["APPDATA"]) / "Python" / "Python{}{}".format(*sys.version_info) / "site-packages"
+    if sys.flags.isolated:
+        (folder / "triple").mkdir(parents=True)
+        (folder / "triple" / "__init__.py").touch()
+        (folder / "triple" / "__main__.py").write_text("raise SystemExit('an older Triple')")
+    config = Path(write_mcp_config(Path(tempfile.mkdtemp()) / "mcp.json", live=False, speak=False, python=app_module.console_python(),
+                                   extra_args=["--app", "--own-mode", "--monitor", "1"]))
+    began = time.perf_counter()
+    try:
+        many = try_tools(config, 90)
+        row("Claude's tools start, whatever else is on the PC", many > 40, f"{many} in {time.perf_counter() - began:.1f} s")
+    except RuntimeError as exc:
+        row("Claude's tools start, whatever else is on the PC", False, str(exc))
+    if sys.flags.isolated:
+        try:
+            config.write_text(config.read_text(encoding="utf-8").replace('"-I",', ""), encoding="utf-8")
+            row("(the trap is a real one)", False, f"{try_tools(config, 90)} tools")
+        except RuntimeError as exc:
+            row("(the trap is a real one)", "older Triple" in str(exc), str(exc))
+        shutil.rmtree(folder / "triple")
+
+
+def first_choice(js) -> None:
+    """2.7.1: a new Triple is in the preview; who does not know that sees nothing work."""
+    app_module.find_claude, app_module.signed_in = (lambda: "claude"), (lambda claude: True)
+    js("setup(); 0")
+    row("asks at first whether it may really act", until(lambda: "정말로 움직여도" in (js("$('#setup').innerText") or ""), 5),
+        js("$('#setup').innerText"))
+    js("[...document.querySelectorAll('#setup .btn')].pop().click(); 0")
+    row("and only once", until(lambda: js("$('#setup').hidden") is True, 5), js("$('#mode').value"))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--shots", default=".")
     ap.add_argument("--installed", action="store_true", help="the Triple this Python has, not this folder's")
     shots = Path(ap.parse_args().shots)
     sys.stdout.reconfigure(encoding="utf-8")
-    threading.Timer(120, lambda: os._exit(3)).start()  # a window that hangs does not hold up the rest
+    threading.Timer(240, lambda: os._exit(3)).start()  # a window that hangs does not hold up the rest
+    its_tools()
     claude = Pretend()
     app_module.App._claude = lambda self, resume: claude
     code = app_window.run(on_ready=lambda *a: drive(shots, claude, *a))

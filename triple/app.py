@@ -12,7 +12,6 @@ import base64
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import threading
@@ -23,13 +22,14 @@ from pathlib import Path
 from typing import NamedTuple
 
 from . import __version__
-from .claude_session import (ClaudeSession, Retrying, TextDelta, ToolDone, ToolUse, TurnEnd, billing_risks, claude_command,
+from .claude_session import (ClaudeSession, Retrying, StillStarting, TextDelta, find_claude, ToolDone, ToolUse, TurnEnd, billing_risks, claude_command,
                              plan_only_env, trouble, write_mcp_config)
 from . import claims
 from .config import default_config_path, load_config, save_settings
 from .filelock import locked, read_json, write_json
-from .helpers import Crew
+from .helpers import MOST, Crew
 from .meanwhile import how_far, kind_of
+from .pc import is_slow
 from .plan import Plan
 from .runtime import default_mode_path, hands_held, hands_paused, hold_hands, note_phone, note_request, note_work, pause_hands, request_stop, stop_requested_after, write_busy, write_mode
 
@@ -109,17 +109,6 @@ def step_label(name: str, given: dict | None = None) -> str | None:
         what = re.split(r"[\\/]", what.rstrip("\\/"))[-1]
     what = " ".join(what.split())
     return f"{label}: {what[:60]}{'…' if len(what) > 60 else ''}"
-
-
-def find_claude() -> str | None:
-    """Claude Code, also when it was installed after Triple started (its folder is not on our PATH yet)."""
-    found = shutil.which("claude")
-    if found:
-        return found
-    places = [Path.home() / ".local" / "bin" / "claude.exe"]
-    if os.environ.get("APPDATA"):
-        places.append(Path(os.environ["APPDATA"]) / "npm" / "claude.cmd")
-    return next((str(p) for p in places if p.is_file()), None)
 
 
 def signed_in(claude: str, run=subprocess.run) -> bool | None:
@@ -269,6 +258,7 @@ class Along(NamedTuple):
 
 
 GO_ON = "이어서 해 줘"
+REALLY = "실제로 해 줘"
 
 
 def _pictures(urls: list[str] | None) -> list[bytes]:
@@ -362,8 +352,12 @@ class App:
         state = read_json(self._state_path, {})
         self._model = state.get("model") if state.get("model") in MODELS else "auto"
         self._live = bool(state["live"]) if isinstance(state.get("live"), bool) else self._cfg().live
+        self._chosen = self._live or state.get("chosen") is True  # the user knows of 실제 조작 and 미리보기
+        self._only_drawn = False  # the task went through the preview: nothing of it happened
         self._listening = False
-        self._crew = Crew(self._helper_session, self._mode_path, lambda all_: self._emit("crew", all=all_), self._helper_over, step_label)
+        self._crew = Crew(self._helper_session, self._mode_path, lambda all_: self._emit("crew", all=all_), self._helper_over, step_label,
+                          most=1 if is_slow(self._cfg()) else MOST)
+        self._used = time.monotonic()  # when the user or Triple last did something here
         claims.free(path=self._mode_path.with_name("claims.json"))  # left by a window that did not end well
         self._talking = self._acting = self._cut_in = False  # the live talk; at work on the screen; talked over
 
@@ -382,7 +376,7 @@ class App:
             return Config()
 
     def _keep(self) -> None:
-        write_json(self._state_path, {"model": self._model, "live": self._live})
+        write_json(self._state_path, {"model": self._model, "live": self._live, "chosen": self._chosen})
 
     def _emit(self, kind: str, **values) -> None:
         with self._news:
@@ -419,10 +413,10 @@ class App:
             self._emit("note", text=notice)
 
     def setup(self) -> dict:
-        """Is Claude there and signed in? The page guides through what is missing."""
+        """Is Claude there and signed in, and was it chosen how Triple works? The page guides through what is missing."""
         claude = find_claude()
         return {"claude": bool(claude), "signed_in": signed_in(claude) if claude else False,
-                "billing": billing_risks(Path.home())}
+                "billing": billing_risks(Path.home()), "chosen": self._chosen}
 
     def install_claude(self) -> None:
         import webbrowser
@@ -490,7 +484,7 @@ class App:
         claude, work = self._claude_code(), self._folder / "app"
         work.mkdir(parents=True, exist_ok=True)
         mcp = write_mcp_config(work / f"helper-{slot}.json", live=self._live, speak=False, python=console_python(),
-                               extra_args=["--app", "--helper", str(slot)])
+                               extra_args=["--app", "--own-mode", "--helper", str(slot)])
         prompt = work / f"helper-{slot}.txt"
         prompt.write_text("\n\n".join(p for p in (HELPS, "" if self._live else "Mode: PREVIEW - nothing is really written. Say so.",
                                                   Memory().summary()) if p), encoding="utf-8")
@@ -554,7 +548,7 @@ class App:
         work = self._folder / "app"
         work.mkdir(parents=True, exist_ok=True)
         mcp = write_mcp_config(work / "mcp.json", live=self._live, speak=False, python=console_python(),
-                               extra_args=["--app", "--monitor", str(cfg.monitor)])
+                               extra_args=["--app", "--own-mode", "--monitor", str(cfg.monitor)])
         mode = ("Mode: LIVE - your actions really click and type." if self._live else
                 "Mode: PREVIEW - actions are only drawn on the screen, nothing really happens. Say so when you finish.")
         parts = [PROMPT, mode, cfg.extra_instructions, Memory().summary()]
@@ -565,8 +559,10 @@ class App:
                                                         effort="medium"), cwd=str(work), resume=resume, model=model,
                              mode_path=self._mode_path)
 
-    def _drop_session(self) -> None:
+    def _drop_session(self, idle: bool = False) -> None:
         with self._lock:
+            if idle and self._running:
+                return
             sessions = [self._session, self._spare]
             self._session = self._session_of = self._spare = None
         for session in sessions:
@@ -590,6 +586,7 @@ class App:
 
     def get_ready(self) -> None:
         """The user began to write or to talk: start Claude now, not when the sentence is done."""
+        self._used = time.monotonic()
         threading.Thread(target=self._start_ahead, daemon=True).start()
 
     def _start_ahead(self) -> None:
@@ -613,7 +610,7 @@ class App:
     def _own_hands(self):
         from .hands import make_hands
 
-        return make_hands(self._cfg(), self._mode_path)
+        return make_hands(load_config(), self._mode_path)  # a mistake in the settings: no hands rather than hands without limits
 
     def _write(self, marked: str, show) -> None:
         """The shortcut: Triple comes up, with the text the user had marked."""
@@ -752,12 +749,24 @@ class App:
                 self._not_while_working()
                 if self._crew.all():
                     raise ValueError("도우미가 일하고 있어요. 끝난 뒤에 바꿔 주세요.")
-                self._live = bool(live)
+                self._live, self._chosen = bool(live), True
                 self._keep()
             self._drop_session()
             if self._talking or self._listening:
                 self._ears_may_act()
         return self._live
+
+    def really(self) -> dict:
+        """실제로 하기, under a task that was only drawn in 미리보기: the user's press is the choice of 실제 조작."""
+        with self._lock:
+            self._not_while_working()
+            messages = self._chats.get(self._current)["messages"] if self._current else []
+        asked = next((m["text"] for m in reversed(messages) if m["role"] == "user" and m["text"] not in (GO_ON, REALLY)), "")
+        if not asked:
+            raise ValueError("실제로 할 일이 없어요.")
+        self.set_mode(True)
+        return self.send(REALLY, note=f"\n(Until now this was the PREVIEW: nothing of what you did has happened. The user has now switched to "
+                                      f"LIVE and wants it done for real: {asked!r}. Look at the screen first, then do all of it.)")
 
     def set_model(self, model: str) -> str:
         if model not in MODELS:
@@ -848,7 +857,7 @@ class App:
         begun, over = time.time(), threading.Event()
         self._speed = {"begun": time.monotonic(), "kind": "대화", "first": None, "calls": 0}
         problem = self._trouble = ""
-        self._unanswered = False
+        self._unanswered = self._only_drawn = False
         try:
             pause_hands(False, self._mode_path)
             if not (self._corrects or along.note and not along.phone or kind_of(text) == "go on"):
@@ -903,7 +912,8 @@ class App:
             self._running = None
             self._undo = self._undo or self._helped(chat)
             self._emit("ended", chat=chat["id"], problem=problem, trouble=self._trouble, keep=bool(self._keepable) and not problem,
-                       undo=bool(self._undo) and not problem, mend=None if problem else self._mend)
+                       undo=bool(self._undo) and not problem, mend=None if problem else self._mend,
+                       drawn=self._only_drawn and not self._live and not problem)
             while not self._closed and self._waiting and self._running is None:
                 cid, more, aloud, shown = self._waiting.popleft()
                 try:
@@ -974,6 +984,7 @@ class App:
                     elif self._unanswered and tool_name(calls.get(event.id, ("",))[0]) == "confirm" and event.text == "approved":
                         self._unanswered = False
                     failed += not event.ok or event.text.startswith(("Error", "No ", "More than one"))
+                    self._only_drawn |= "Dry run: " in event.text[:4000]
                     if easy and (failed == 2 or self._speed["calls"] == 10):
                         easy = ""
                         session.use_model("opus")  # not so easy after all
@@ -1013,6 +1024,8 @@ class App:
                 elif isinstance(event, Retrying):
                     if event.attempt > 1:  # the first time is over before anyone reads it
                         self._emit("note", text=f"Claude와 다시 잇고 있어요 ({event.attempt}/{event.most or '?'})")
+                elif isinstance(event, StillStarting):
+                    self._emit("note", text="Triple의 손과 눈을 켜고 있어요. 설치하고 처음에는 1~2분 걸릴 수 있어요.")
                 elif isinstance(event, TurnEnd):
                     if spoken:
                         self._say(sentences.flush())
@@ -1115,7 +1128,7 @@ class App:
                 raise ValueError("이어서 할 일이 없어요.")
             asked, did = "", []
             for m in reversed(messages):
-                if m["role"] == "user" and m["text"] != GO_ON:
+                if m["role"] == "user" and m["text"] not in (GO_ON, REALLY):
                     asked = m["text"]
                     break
                 did = [p["step"] for p in m.get("parts", []) if p.get("step")] + did
@@ -1348,7 +1361,26 @@ class App:
             self._ears.tell("cut")
 
     # voice -------------------------------------------------------------------------------------------------
+    _EARS_REST_S, _CLAUDE_RESTS_S = 1800.0, 600.0
+
+    def _tidy(self) -> None:
+        """Every half a minute: what has not been in use for a while is ended, and started again when it is wanted. The ears
+        hold 600 MB and more; on a slow PC they go after five minutes, and Claude Code with its tools (200 MB) after ten."""
+        now, slow = time.monotonic(), is_slow(self._cfg())
+        with self._lock:
+            if self._running or self._waiting or self._talking or self._listening or self._test is not None or self._crew.all():
+                self._used = now
+                return
+            idle, ears = now - self._used, None
+            if self._ears is not None and idle > (300 if slow else self._EARS_REST_S):
+                ears, self._ears = self._ears, None
+        if ears is not None:
+            ears.close()
+        if slow and idle > self._CLAUDE_RESTS_S:
+            self._drop_session(idle=True)
+
     def _hearing(self):
+        self._used = time.monotonic()
         with self._lock:
             if self._ears is None:
                 self._emit("voice", state="starting")
@@ -1681,6 +1713,8 @@ class App:
             cfg, problem = self._cfg(), str(exc)
         rows = [{"key": k, "label": label, "about": about, "on": bool(getattr(cfg, k))}
                 for k, label, about in self._SWITCHES]
+        rows.append({"key": "slow_pc", "label": "느린 PC에 맞추기", "on": is_slow(cfg),
+                     "about": "프로그램이 늦게 떠도 더 오래 기다리고, 안 쓰는 것은 메모리에서 내려요. 처음에는 PC를 보고 스스로 정해요"})
         rows.append({"key": "listen", "label": "\"트리플\" 하고 부르면 듣기", "about": "이 PC 안에서만 듣고, 부를 때만 Claude에게 보내요",
                      "on": self._listening})
         if sys.platform == "win32":
@@ -1697,8 +1731,8 @@ class App:
             from . import autostart
 
             autostart.set_on(bool(on), app=True)
-        elif key in [k for k, _, _ in self._SWITCHES]:
-            save_settings({key: bool(on)})
+        elif key in ("slow_pc", *(k for k, _, _ in self._SWITCHES)):
+            save_settings({key: ("yes" if on else "no") if key == "slow_pc" else bool(on)})
             if key == "phone_asks":
                 self._phone_line()
             if key in ("early_actions", "fast_ears", "spoken_click", "confirm_final_presses") and self._ears and not self._talking:

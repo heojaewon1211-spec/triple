@@ -10,6 +10,7 @@ import array
 import math
 import re
 import threading
+import time
 from typing import Callable
 
 STOP_WORDS = {"멈춰", "멈춰줘", "그만", "그만해", "중지", "정지", "스톱", "stop"}
@@ -280,6 +281,7 @@ class Transcriber:
         self._model = None
         self._lock = threading.Lock()
         self._busy = threading.Lock()  # one transcription at a time: the early guess and the final one
+        self.took = 0.0  # seconds, the last one
 
     def load(self) -> None:
         with self._lock:
@@ -293,14 +295,20 @@ class Transcriber:
             return "cpu"
         return str(getattr(getattr(self._model, "model", None), "device", "cpu"))
 
+    ROOM_S = 2.5  # quiet after the last word: with 1 s of it Whisper went on talking by itself (8.5% wrong, once for 42 s)
+
     def transcribe(self, audio: bytes, window_s: float | None = None) -> str:
         """Whisper pads whatever it hears to 30 s and works on all of it; with a shorter window it is done sooner.
         Forty requests by two natural voices on a four core Windows PC (scripts/ears_check.py): 30 s took 2.78 s with 2.8%
-        of the letters wrong, 10 s took 0.94 s with 3.3%."""
+        of the letters wrong, 10 s took 0.94 s with 3.3%. Later, with 90 requests: 10 s took 0.74 s with 1.9%, 7 s took 0.57 s with 2.1%."""
         self.load()
         with self._busy:
-            self._window = max(window_s or self.window_s, len(audio) / 32000 + 1.0)
-            return self._transcribe(audio)
+            self._window = max(window_s or self.window_s, len(audio) / 32000 + self.ROOM_S)
+            began = time.monotonic()
+            try:
+                return self._transcribe(audio)
+            finally:
+                self.took = time.monotonic() - began
 
     def quick(self, audio: bytes) -> str:
         """The words so far."""

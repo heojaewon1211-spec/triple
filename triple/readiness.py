@@ -53,9 +53,9 @@ def default_checks(cfg) -> list[Check]:
         return f"{len(inputs)} input device(s)"
 
     def claude():
-        import shutil
+        from .claude_session import find_claude
 
-        path = shutil.which("claude")
+        path = find_claude()
         if not path:
             raise RuntimeError("claude is not on PATH")
         return path
@@ -153,13 +153,12 @@ def default_bench(cfg, with_claude: bool = False) -> dict[str, Callable[[], obje
     except Exception:  # noqa: BLE001 - the voice extra is optional
         pass
     if with_claude:
-        import shutil
         import subprocess
 
-        from .claude_session import plan_only_env
+        from .claude_session import find_claude, plan_only_env
 
         def claude_first_answer():
-            exe = shutil.which("claude") or "claude"
+            exe = find_claude() or "claude"
             subprocess.run([exe, "-p", "--model", cfg.voice_claude_model, "--effort", cfg.voice_effort, "--tools", "",
                             "--strict-mcp-config", "한 단어로만 대답해: 안녕"], capture_output=True, timeout=120,
                            env=plan_only_env(dict(__import__("os").environ)), check=True)

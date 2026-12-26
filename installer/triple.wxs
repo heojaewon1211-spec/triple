@@ -30,6 +30,7 @@
     </StandardDirectory>
 
     <StandardDirectory Id="DesktopFolder" />
+    <StandardDirectory Id="System64Folder" />
 
     <ComponentGroup Id="PythonFiles" Directory="PYTHONDIR">
       <Files Include="$(StageDir)\python\**" />
@@ -66,6 +67,14 @@
       </Shortcut>
       <RegistryValue Root="HKLM" Key="Software\Triple" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
     </Component>
+
+    <!-- 2.7.1: Triple's window stays beside the clock and the Claude app keeps Triple's tools running. An update over them
+         left half of the old files until the next start of Windows. Only what runs from this folder is ended. -->
+    <CustomAction Id="CloseTriple" Directory="System64Folder" Execute="immediate" Return="ignore"
+                  ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -WindowStyle Hidden -Command &quot;Get-Process python,pythonw -ErrorAction SilentlyContinue | Where-Object Path -like '[PYTHONDIR]*' | Stop-Process -Force; Start-Sleep -Milliseconds 700&quot;" />
+    <InstallExecuteSequence>
+      <Custom Action="CloseTriple" Before="InstallValidate" />
+    </InstallExecuteSequence>
 
     <Feature Id="Main" Title="Triple" Level="1">
       <ComponentGroupRef Id="PythonFiles" />

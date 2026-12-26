@@ -1,5 +1,43 @@
 # Changelog
 
+## 2.7.1
+
+- **Claude has its hands and eyes in the window again.** The installed window ran with Triple's own Python packages only, the tools it gives
+  Claude did not: where an older Triple or another version of a library was in the user's own Python folder, that ran in their place and ended
+  at once. Claude then had no tools and answered that it cannot see the screen. They now start the same way as the window.
+- **Claude without tools is noticed.** Triple looks at the start of every answer whether its tools are there, starts them once more when they are
+  not and does the request then. When they still do not start, the chat says so with the reason instead of an answer from a Claude that sees
+  nothing. A slow first start (a virus scanner) gets two minutes instead of 30 seconds, and the user is told.
+- **Your own Claude Code settings stay with your coding.** In plan mode, or with a hook that refuses tools, Triple could only talk. Its Claude
+  no longer takes over hooks and the mode; the first word also comes sooner where a hook runs at the start.
+- **The Claude app is not taken for Claude Code.** Its installer puts a `claude.exe` of its own first on the PATH; Triple started that one and
+  got no answer. Everything in Triple that starts Claude Code now passes it over.
+- **미리보기 is a choice now.** A new Triple only drew what it would do, and looked broken to who did not know. The window asks once whether it may
+  really act, and a task that was only drawn has the button 실제로 하기.
+- **Nobody else turns a running task into a preview.** The Claude app's Triple, a schedule and the window shared one mode: starting one changed the
+  others in the middle of their work.
+- **Monitors that come and go.** A chosen monitor that is not plugged in gives way to the main one (before, every tool failed). Unplugging one or
+  changing its size while Triple runs no longer leaves pictures and clicks at the old places, and a capture that died with sleep or the
+  lock screen is opened again. When Windows gives no picture (locked, UAC) or a black one, Claude is told and says so.
+- **Two monitors with different scales** (a laptop at 150 % beside a screen at 100 %): what the window does without Claude looked and pressed at
+  the wrong place on the second one.
+- **Text files.** "메모.txt 요약해줘" is answered at once: `read_document` reads .txt, .md, .csv, .log and the like, in UTF-8 or the old Korean
+  code page. Nothing could read them before without opening an editor, a helper not at all.
+- **A question nobody answered is no refusal.** For files, typing and keys Claude said "you declined" when the card had only run out.
+- **Slow PCs.** Triple finds out whether the PC is a slow one (settings: 느린 PC에 맞추기). There it waits two and a half times as long for windows and
+  buttons before it calls them missing, gives a screen that has not answered a click yet more time, runs one helper, and lets go of the ears after
+  five minutes and of Claude Code after ten. On every PC: watching the screen takes an eighth of the work and ends when the task does (at 1920 x
+  1080, on Linux: 11% of a processor without end before, now 3% and then nothing); the words so far are left out where Whisper is too slow for them
+  (measured on one busy processor: the words were there 2.5 s after the voice, not 3.8 s); Whisper works on 7 s of sound, not 10 (0.57 s, not 0.74
+  s; 2.1% of the letters wrong, not 1.9%, over 90 requests by two natural voices); the talk does without the small wake model (240 MB); the window
+  opens all on the screen of a small laptop, and gives memory back while it is beside the clock.
+- **Updating while Triple runs.** The window stays beside the clock and the Claude app keeps Triple's tools running: an update over them left old and
+  new files side by side until Windows was started again. The installer now ends what runs from Triple's own folder first.
+- **A program that runs as administrator** takes no keys and clicks from Triple: Windows drops them without a word, and Triple said it had pressed.
+  Now it says so and what helps.
+- A mouse whose sensor trembles by a few pixels no longer counts as the user's hand, which held every click back.
+- `triple doctor` starts Claude's tools and says how many there are, or why there are none.
+
 ## 2.7.0
 
 - **What cannot be taken back is asked about however it is done.** Until now only the name of the button counted. Now also: Enter (and a

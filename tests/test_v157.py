@@ -27,14 +27,14 @@ def test_the_ears_act_at_once_then_and_do_not_ask(tmp_path):
     assert t.click(1, 1) == "OK" and ov.confirms == [] and read_mode(tmp_path / "runtime.json") == "drive"
 
 
-def test_back_in_the_preview_another_way_up_asks_again(tmp_path):
+def test_back_in_the_preview_nobody_else_can_raise_it(tmp_path):
     t, ex, ov = tools(tmp_path, approve=False)
     b = bridge()[0]
     b.reflex = type("R", (), {"direct": t})()
     b.command("acts on")
     b.command("acts off")
     write_mode("drive", tmp_path / "runtime.json")  # not by the window
-    assert "Dry run" in t.click(1, 1) and ov.confirms
+    assert "Dry run" in t.click(1, 1) and not ex.calls and not b._may_act()
 
 
 def test_what_is_noted_for_claude_is_not_shown_as_the_users_words(make):  # noqa: F811

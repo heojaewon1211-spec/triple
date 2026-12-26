@@ -122,7 +122,7 @@ def cmd_mcp(args) -> int:
         os.environ["TRIPLE_HELPER"] = str(args.helper)
     from .mcp_server import serve
 
-    serve(_cfg_from_args(args), task_tools=not args.no_task_tools)
+    serve(_cfg_from_args(args), task_tools=not args.no_task_tools, own_mode=args.own_mode)
     return 0
 
 
@@ -139,7 +139,6 @@ def _voice_cfg(args) -> Config:
 
 def cmd_voice(args) -> int:
     import os
-    import shutil
     import tempfile
 
     cfg = _voice_cfg(args)
@@ -149,13 +148,13 @@ def cmd_voice(args) -> int:
     except ImportError:
         print('[triple] voice needs the voice extra: .\\.venv\\Scripts\\pip install -e ".[voice]"', file=sys.stderr)
         return 2
-    claude = shutil.which("claude")
+    from .claude_session import ClaudeSession, billing_risks, claude_command, find_claude, write_mcp_config
+
+    claude = find_claude()
     if not claude:
         print("[triple] Claude Code is not installed or not on PATH. Install it, run `claude` once and sign in "
               "with your Claude plan.", file=sys.stderr)
         return 2
-
-    from .claude_session import ClaudeSession, billing_risks, claude_command, write_mcp_config
 
     risks = billing_risks(Path.home())
     if risks:
@@ -358,7 +357,7 @@ def cmd_voice(args) -> int:
         def run_check() -> None:
             import subprocess
 
-            subprocess.Popen(["cmd", "/k", sys.executable, "-m", "triple", "doctor"],
+            subprocess.Popen(["cmd", "/k", sys.executable, *(["-I"] if sys.flags.isolated else []), "-m", "triple", "doctor"],
                              creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
 
         from . import autostart
@@ -609,9 +608,9 @@ def cmd_doctor(args) -> int:
         return None
 
     def claude_code():
-        import shutil
+        from .claude_session import find_claude
 
-        path = shutil.which("claude")
+        path = find_claude()
         if not path:
             raise RuntimeError("not found: install Claude Code, run `claude` once and sign in with your Claude plan")
         return path
@@ -629,6 +628,30 @@ def cmd_doctor(args) -> int:
         chosen = "windows"
     if chosen == "edge":
         check("neural voice", neural_voice)
+
+    def tools():
+        import tempfile
+
+        from .app import console_python
+        from .claude_session import try_tools, write_mcp_config
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
+            extra = ["--config", str(Path(args.config).resolve())] if getattr(args, "config", None) else []
+            began = time.monotonic()
+            many = try_tools(write_mcp_config(Path(work) / "mcp.json", live=False, speak=False, python=console_python(), extra_args=extra))
+        return f"{many} tools in {time.monotonic() - began:.1f} s"
+
+    def this_pc():
+        from .pc import cores, is_slow, memory_gb
+
+        try:
+            slow = is_slow(load_config(getattr(args, "config", None)))
+        except Exception:  # noqa: BLE001 - a mistake in the settings has its own line
+            slow = is_slow()
+        return f"{cores()} processors, {memory_gb():.0f} GB" + (": taken for a slow one, Triple waits longer and keeps less ready" if slow else "")
+
+    check("This PC", this_pc)
+    check("Claude's hands and eyes (the MCP server)", tools)
     # Voice, the Claude app and the MCP server run on your Claude plan through Claude Code.
     check("Claude Code (voice, Claude app)", claude_code)
     # Only `triple run` and `triple daemon` use the Claude API: a missing key is a note, not a failure.
@@ -672,6 +695,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_mcp = sub.add_parser("mcp", help="serve Triple as an MCP server over stdio")
     common(p_mcp)
+    p_mcp.add_argument("--own-mode", action="store_true", help=argparse.SUPPRESS)  # --live or not decides, always
     p_mcp.add_argument("--voice", action="store_true",
                        help="voice inside the Claude app: the listen tool, and speak turned on")
     p_mcp.add_argument("--no-task-tools", action="store_true",

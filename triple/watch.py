@@ -50,6 +50,8 @@ class ScreenWatcher:
         self._quiet = 0
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._wanted = threading.Event()
+        self._wanted_at = clock()
 
     # the loop ---------------------------------------------------------------------------------
     def tick(self) -> None:
@@ -89,14 +91,28 @@ class ScreenWatcher:
         except Exception:  # noqa: BLE001 - the record stays useful without its picture
             return None
 
+    IDLE_S = 45.0  # nobody asked for so long: the task is over, and so is the watching until the next one
+    SHARE = 6  # it rests at least so many times as long as a look took: never more than a seventh of a processor
+
+    def wanted(self) -> "ScreenWatcher":
+        self._wanted_at = self._clock()
+        self._wanted.set()
+        return self
+
     def _run(self) -> None:
         while not self._stop.is_set():
+            if self._clock() - self._wanted_at > self.IDLE_S:
+                self._wanted.clear()
+                if self._clock() - self._wanted_at > self.IDLE_S:  # not asked in this very moment
+                    self._wanted.wait()
+                continue
             started = time.monotonic()
             try:
                 self.tick()
             except Exception:  # noqa: BLE001 - a missed look is not worth stopping the watch
                 pass
-            self._stop.wait(max(0.0, self._interval - (time.monotonic() - started)))
+            took = time.monotonic() - started
+            self._stop.wait(max(self._interval - took, took * self.SHARE))
 
     def start(self) -> "ScreenWatcher":
         if self._thread is None:
@@ -106,6 +122,7 @@ class ScreenWatcher:
 
     def stop(self) -> None:
         self._stop.set()
+        self._wanted.set()
 
     # what it saw --------------------------------------------------------------------------------
     def latest_small(self) -> Image.Image | None:

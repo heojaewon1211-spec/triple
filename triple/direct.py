@@ -18,6 +18,7 @@ from dataclasses import dataclass
 
 from .actions import ActionError
 from .config import Config
+from .pc import patience
 from .safety import (TYPED, SafetyGate, Verdict, answered, approved_by, enter_sends, final_press, gives_orders, is_a_bank, is_an_answer,
                      normalize_combo, says_final, MESSENGERS)
 from .speech import MAX_SPEAK_CHARS, make_speaker
@@ -88,6 +89,21 @@ ASKED = " (the user was asked)"
 UNANSWERED = "The user did not answer"
 
 
+ADMIN = ("No key or click reaches the window in front: its program runs as administrator and Triple does not, so Windows drops them "
+         "without a word. Do not try again. Ask the user to do this step, or to start Triple with a right click, 관리자 권한으로 실행.")
+_IN_FRONT = {"press_number", "press_element", "press_through", "type_into", "type_text", "press_key"}
+_AT_A_POINT = {"click", "drag", "scroll"}  # may be meant for another window beside it
+
+
+def _above_us() -> bool:
+    from . import apps
+
+    try:
+        return apps.above_us(apps.front_window())
+    except Exception:  # noqa: BLE001 - not known: it is tried
+        return False
+
+
 def _recorded(fn):
     """Keep the step in Triple's record (triple/steps.py): only the outermost, a press is not also a click."""
     @functools.wraps(fn)
@@ -99,7 +115,11 @@ def _recorded(fn):
         self._was_asked = False
         app = "" if self.cfg.private_app else self._front_app().replace("\\", "/").rsplit("/", 1)[-1]
         try:
+            if fn.__name__ in _IN_FRONT and self.is_live() and _above_us():
+                return ADMIN
             result = fn(self, *args, **kwargs)
+            if fn.__name__ in _AT_A_POINT and isinstance(result, str) and result.startswith("OK") and _above_us():
+                result += f" ({ADMIN})"
         finally:
             self._depth.n = 0
         if self._was_asked and isinstance(result, str) and result.startswith(("OK", "pressed", "1.")):
@@ -151,6 +171,9 @@ class DirectTools:
         self._clipboard = None
         self._palette: str | None = None  # what stands in a code editor's list of commands, while it is open
         self._background_now = False
+        self._patience = patience(cfg)
+        if self._patience > 1:
+            self._STEP_WAIT_S = self._STEP_WAIT_S * self._patience
 
     @property
     def rt(self) -> Runtime:
@@ -162,6 +185,7 @@ class DirectTools:
             self._rt.overlay.status("Claude와 연결됨")
         return self._rt
 
+    own_mode = False  # as it was started (--live or not): no other Triple on this PC changes it in the middle of a task
     claudes = False  # these are the tools of a Claude Code that Triple runs: they stop when its turn is cut
 
     def _watch_stop(self, rt) -> None:
@@ -236,13 +260,15 @@ class DirectTools:
             time.sleep(cfg.action_settle_ms / 1000)
             return
         try:
-            settle(self.rt.screen.signature, min_ms=min(60, cfg.action_settle_ms), max_ms=cfg.action_settle_max_ms)
+            more = {"quiet_ms": 350, "still_ms": 900} if self._patience > 1 else {}  # its programs take a while to answer a click
+            settle(self.rt.screen.signature, min_ms=min(60, cfg.action_settle_ms),
+                   max_ms=int(cfg.action_settle_max_ms * self._patience), **more)
         except Exception:  # noqa: BLE001 - no way to watch the screen: the fixed pause, as before
             time.sleep(cfg.action_settle_ms / 1000)
 
     _STEP_WAIT_S = 4.0  # a step waits this long for the button it names to appear
     _STEP_SETTLES = {"click", "press_key", "press_element", "press_number", "drag", "scroll"}  # the screen answers these
-    _STOP_ANSWERS = ("Blocked", "Error", "The user declined", "No ", "More than one", "Guide mode", "Background mode",
+    _STOP_ANSWERS = ("Blocked", "Error", "The user declined", UNANSWERED, "No ", "More than one", "Guide mode", "Background mode",
                      "That is a password", "Accessibility is not", "started ")
 
     @property
@@ -373,12 +399,13 @@ class DirectTools:
         from .screen import Screen
 
         rt = self.rt
+        rt.screen = Screen(long_edge=self.cfg.screenshot_long_edge, monitor_index=number)
+        number = getattr(rt.screen, "index", number)
         self.cfg = replace(self.cfg, monitor=number)
         if self._mode_file is not None:
             from .runtime import write_monitor
 
             write_monitor(number, self._mode_file)
-        rt.screen = Screen(long_edge=self.cfg.screenshot_long_edge, monitor_index=number)
         g = rt.executor.geo = rt.screen.geometry
         watcher, self._watcher = self._watcher, None
         if watcher is not None:
@@ -392,7 +419,7 @@ class DirectTools:
 
     def _expected(self, text: str, seconds: float = 6.0) -> bool:
         """Did what the step was for come up?"""
-        deadline = time.monotonic() + seconds
+        deadline = time.monotonic() + seconds * self._patience
         while self.uia is not None and not self.rt.guard.stopped:
             try:
                 if self._matches(text, deep=False):
@@ -585,7 +612,7 @@ class DirectTools:
         if missing:
             return "Error: this task has blanks; ask the user, then call again with values: " + ", ".join(
                 f"{b} (when shown: {skill['blanks'][b]!r})" for b in missing)
-        said = replay(fill(skill, values or {}), self, start=int(start))
+        said = replay(fill(skill, values or {}), self, start=int(start), wait_s=3.0 * self._patience)
         given = f" values={values!r}" if values else ""
         return said.replace("run_skill with start=", f"run_skill name={skill['name']!r}{given} start=")
 
@@ -593,8 +620,6 @@ class DirectTools:
     def watcher(self):
         """The screen watcher, started the first time it is wanted while Triple really acts."""
         if self._watcher is None and self.cfg.screen_watch_fps > 0 and self.is_live():
-            from PIL import Image
-
             from .screen import Screen
             from .watch import ScreenWatcher
 
@@ -606,17 +631,17 @@ class DirectTools:
                 return holder["s"]
 
             def small():
-                s = screen()
-                w, h = s.geometry.shot_size
-                return s._grab(s.monitor).convert("L").resize((max(1, w // 4), max(1, h // 4)), Image.BOX)
+                return screen().small(by)
 
             def full():  # masked as it was then: another app or a password field may be gone when Claude asks
                 s = screen()
                 return self._private(s.screenshot(), s.geometry)
 
-            self._watcher = ScreenWatcher(small, full, scale=4,
+            scale = self.rt.screen.geometry.scale
+            by = max(1, round(4 / scale))
+            self._watcher = ScreenWatcher(small, full, scale=by * scale,
                                           fps=cfg.screen_watch_fps).start()
-        return self._watcher
+        return self._watcher.wanted() if self._watcher is not None else None
 
     def take_note(self) -> str:
         """What changed on screen since Claude last looked (a popup, a page that finished loading)."""
@@ -712,8 +737,23 @@ class DirectTools:
         return self.rt.screen.screenshot()
 
     def screenshot(self):
+        self.fit_the_screen()
         rt = self.rt
         return self._private(rt.screen.screenshot(), rt.screen.geometry)
+
+    def fit_the_screen(self) -> None:
+        """A monitor was plugged in or out, or its size changed: pictures and clicks go by how it is now."""
+        rt = self.rt
+        if not getattr(rt.screen, "changed", False):
+            return
+        if self.follow_monitors:
+            self._use_monitor(self.cfg.monitor)
+            return
+        from .screen import Screen
+
+        old, rt.screen = rt.screen, Screen(long_edge=self.cfg.screenshot_long_edge, monitor_index=self.cfg.monitor)
+        rt.executor.geo = rt.screen.geometry
+        old.close()
 
     def zoom(self, x0: float, y0: float, x1: float, y1: float):
         rt = self.rt
@@ -1347,7 +1387,8 @@ class DirectTools:
         if self._wait_then_stopped(rt, started):
             return STOPPED
         try:
-            title = open_and_wait(target, should_stop=lambda: rt.guard.stopped or rt.guard.stop_count != started)
+            title = open_and_wait(target, timeout=6.0 * self._patience,
+                                  should_stop=lambda: rt.guard.stopped or rt.guard.stop_count != started)
         except OSError as exc:
             return f"Error: {shown} did not open: {exc}"
         if rt.guard.stopped or rt.guard.stop_count != started:
@@ -1398,7 +1439,7 @@ class DirectTools:
         rt = self.rt
         started = rt.guard.stop_count
         try:
-            title = open_and_wait(target, should_stop=lambda: rt.guard.stop_count != started,
+            title = open_and_wait(target, timeout=6.0 * self._patience, should_stop=lambda: rt.guard.stop_count != started,
                                   start=lambda t: subprocess.Popen(["explorer.exe", t]))
         except OSError as exc:
             return f"Error: {name} did not open: {exc}"
@@ -1489,7 +1530,7 @@ class DirectTools:
             subprocess.Popen(command, close_fds=True)
         except OSError as exc:
             return f"Error: {found[0]} did not open: {exc}"
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + 20 * self._patience
         while time.monotonic() < deadline:
             if rt.guard.stopped or rt.guard.stop_count != started:
                 return STOPPED
@@ -1530,7 +1571,7 @@ class DirectTools:
         rt = self.rt
         started = rt.guard.stop_count
         if not self._ask_user(card, max(self.cfg.confirm_seconds, self.cfg.confirm_final_seconds), False):
-            return "The user declined. Do not do this; ask the user instead."
+            return self._not_agreed()
         return STOPPED if rt.guard.stopped or rt.guard.stop_count != started else None
 
     @_recorded
@@ -1727,7 +1768,7 @@ class DirectTools:
         return end(f"{most} pages")
 
     def _until_changed(self, names: set, wait_s: float = 3.0) -> None:
-        end = time.monotonic() + wait_s
+        end = time.monotonic() + wait_s * self._patience
         while time.monotonic() < end and not self._stopped():
             if {(e.kind, e.name) for e in self.uia.elements_in_foreground() if e.name.strip() and not e.hidden} != names:
                 return
@@ -1788,7 +1829,7 @@ class DirectTools:
             if not self._ask_user(decision.reason, self.cfg.confirm_seconds,
                                       self.cfg.confirm_timeout_action == "proceed" and not decision.grave
                                       and not says_final(decision.reason)):
-                return f"The user declined: {decision.reason}. Do not do this; ask the user instead."
+                return self._not_agreed(decision.reason)
         rt.overlay.mark(*el.center, label="type" if mode != "dry" else "dry run: type")
         if mode == "dry":
             return f"Dry run: would type into {el.name}; nothing was typed."
@@ -1811,6 +1852,8 @@ class DirectTools:
         from .runtime import read_mode, write_mode
 
         base = "drive" if self.cfg.live else "dry"
+        if self.own_mode:
+            return base
         # Only a server that owns the shared mode file reads it (triple mcp, triple voice); else the flag decides.
         mode = (read_mode(self._mode_file) if self._mode_file is not None else None) or base
         if mode in ("drive", "background") and mode != getattr(self, "_approved", base):
@@ -1824,10 +1867,6 @@ class DirectTools:
                 return fallback
         self._approved = mode
         return mode
-
-    def chosen(self, mode: str) -> None:
-        """The user chose this mode in Triple's own window; only another way up from here asks on the screen."""
-        self._approved = mode
 
     def _apply_speed(self, rt) -> None:
         """The Triple pane's ⚡ switch: the fastest preset's mouse and typing, read before each action."""
@@ -1873,7 +1912,7 @@ class DirectTools:
         if decision.verdict is Verdict.CONFIRM:
             proceed = self.cfg.confirm_timeout_action == "proceed" and not decision.grave and not says_final(decision.reason)
             if not self._ask_user(decision.reason, self.cfg.confirm_seconds, proceed):
-                return f"The user declined: {decision.reason}. Do not do this; ask the user instead."
+                return self._not_agreed(decision.reason)
 
         coord = params.get("coordinate") or params.get("start_coordinate")
         if coord:
@@ -2149,6 +2188,12 @@ class DirectTools:
                     request_stop(self._mode_file)
                 return said == "yes"
         return overlay.confirm(card, seconds, proceed)
+
+    def _not_agreed(self, what: str = "") -> str:
+        about = f": {what}" if what else ""
+        if getattr(self.rt.overlay, "unanswered", False):
+            return f"{UNANSWERED}{about}. It was not done. Do not try again: say what is left and end your turn."
+        return f"The user declined{about}. Do not do this; ask the user instead."
 
     def confirm(self, action: str) -> str:
         # Silence never pays, deletes or sends, whatever confirm_timeout_action says.

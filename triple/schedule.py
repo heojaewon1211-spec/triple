@@ -465,7 +465,7 @@ def _claude_session(item: dict, work: Path):
     from .memory import Memory
 
     work.mkdir(parents=True, exist_ok=True)
-    mcp = write_mcp_config(work / "mcp.json", live=bool(item.get("live")), speak=False)
+    mcp = write_mcp_config(work / "mcp.json", live=bool(item.get("live")), speak=False, extra_args=["--own-mode"])
     remembered = Memory().summary()
     prompt = work / "prompt.txt"
     prompt.write_text(SCHEDULED_PROMPT + ("\nMode: LIVE." if item.get("live") else

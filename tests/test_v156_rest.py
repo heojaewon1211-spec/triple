@@ -17,6 +17,9 @@ class Watcher:
     def __init__(self, *events, moving=False):
         self.events, self.moving = list(events), moving
 
+    def wanted(self):
+        return self
+
     def busy(self):
         return self.moving
 

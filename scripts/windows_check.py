@@ -148,8 +148,13 @@ def check_fast_paths(shots: Path) -> None:
 
         import uiautomation as auto
 
+        from triple.apps import visible_windows
+
         subprocess.Popen(["mspaint.exe"])
-        time.sleep(4)
+        until = time.time() + 40  # this PC is busy: once Paint was not there after 4 s, and Notepad had nothing to be behind of
+        while time.time() < until and not any("Paint" in t for t in visible_windows().values()):
+            time.sleep(0.2)
+        time.sleep(2)
         behind = tools.use_window("Notepad")
         report("use_window brings a window to the front", "is in front" in behind
                and auto.GetForegroundControl().ClassName == "Notepad", behind[:100])
@@ -1139,12 +1144,57 @@ def check_schedule() -> None:
 def check_app(shots: Path) -> None:
     """The real window with a pretend Claude (scripts/app_check.py), in a process of its own as the user has it."""
     r = subprocess.run([sys.executable, str(ROOT / "scripts" / "app_check.py"), "--shots", str(shots)],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=150)
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=260)
     rows = [json.loads(line[4:]) for line in r.stdout.splitlines() if line.startswith("ROW ")]
     for name, ok, detail in rows:
         report(name, ok, detail)
     report("app: the window opened, worked and closed", r.returncode == 0 and len(rows) >= 9,
            f"exit {r.returncode}, {len(rows)} checks; " + r.stderr[-700:].replace("\n", " | "))
+
+
+_ASK_FROM_BELOW = """import ctypes, sys
+from ctypes import wintypes as w
+sys.path.insert(0, {root!r})
+from triple import apps
+
+class Label(ctypes.Structure):
+    _fields_ = [("sid", ctypes.c_void_p), ("attributes", w.DWORD)]
+
+a, k = ctypes.WinDLL("advapi32", use_last_error=True), ctypes.WinDLL("kernel32")
+k.GetCurrentProcess.restype = w.HANDLE
+a.OpenProcessToken.argtypes = [w.HANDLE, w.DWORD, ctypes.POINTER(w.HANDLE)]
+a.SetTokenInformation.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD]
+token, sid = w.HANDLE(), ctypes.c_void_p()
+a.OpenProcessToken(k.GetCurrentProcess(), 0x0088, ctypes.byref(token))
+a.ConvertStringSidToSidW("S-1-16-8192", ctypes.byref(sid))  # the level of an ordinary program
+label = Label(sid, 0x20)
+if not a.SetTokenInformation(token, 25, ctypes.byref(label), ctypes.sizeof(label) + 12):
+    sys.exit("not lowered: " + str(ctypes.get_last_error()))
+print(apps.above_us({hwnd}))
+"""
+
+
+@guarded("a program that runs as administrator")
+def check_above_us() -> None:
+    """Seen from an ordinary program, a window of this one's rights takes no keys."""
+    import tempfile
+
+    from triple import apps
+
+    root = subprocess.Popen(["notepad.exe"])
+    try:
+        end = time.time() + 15
+        while time.time() < end and not (pads := [h for h, t in apps.visible_windows().items() if "otepad" in t]):
+            time.sleep(0.2)
+        hwnd = pads[0] if pads else 0
+        report("admin: a window of equal rights takes them", hwnd and not apps.above_us(hwnd))
+        work = Path(tempfile.mkdtemp())
+        (work / "ask.py").write_text(_ASK_FROM_BELOW.format(root=str(ROOT), hwnd=hwnd), encoding="utf-8")
+        r = subprocess.run([sys.executable, str(work / "ask.py")], capture_output=True, text=True, timeout=60)
+        said = r.stdout.strip() or r.stderr[-300:]
+        report("admin: a window above us is known", said == "True", said)
+    finally:
+        root.kill()
 
 
 @guarded("Triple's own window: its tools")
@@ -1284,6 +1334,7 @@ def main() -> int:
     print("\n[Triple's own window]")
     check_app(shots)
     check_app_tools()
+    check_above_us()
     check_stop_button()
     check_first_look()
     print("\n[voice, keys, pane, CLI]")

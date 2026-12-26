@@ -33,7 +33,7 @@ def _docx():
 def _file(file: str, home: Path | None) -> Path:
     path = resolve(file, home)
     if path.suffix.lower() not in (".docx", ".hwpx"):
-        raise ValueError(f"{path.name}: only .docx and .hwpx files (save a .doc or .docm as .docx, a .hwp as .hwpx first)")
+        raise ValueError(f"{path.name}: only .docx, .hwpx and plain text files (save a .doc or .docm as .docx, a .hwp as .hwpx first)")
     return path
 
 
@@ -54,17 +54,48 @@ def _blocks(doc) -> tuple[list, list]:
     return paragraphs, tables
 
 
+TEXT = (".txt", ".md", ".csv", ".tsv", ".log", ".json", ".xml", ".yaml", ".yml", ".ini", ".srt", ".html")
+
+
+def _text(path: Path) -> str:
+    """What an editor would show: Korean files are as often in the old code page as in UTF-8."""
+    with path.open("rb") as f:
+        data = f.read(4_000_000)
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return data.decode("utf-16", "replace")
+    for code in ("utf-8-sig", "cp949"):
+        try:
+            return data.decode(code)
+        except UnicodeDecodeError as exc:
+            if exc.start >= len(data) - 4:  # cut in the middle of a letter
+                return data[:exc.start].decode(code)
+    if b"\0" in data[:4000]:
+        raise ValueError(f"{path.name} is not a text file")
+    return data.decode("utf-8", "replace")
+
+
 def read(file: str, paragraphs: str = "", home: Path | None = None) -> str:
-    path = _file(file, home)
+    plain = resolve(file, home)
+    is_text = plain.suffix.lower() in TEXT
+    path = plain if is_text else _file(file, home)
     if not path.is_file():
         raise ValueError(f"no such file: {path}")
-    hangul = path.suffix.lower() == ".hwpx"
-    doc = _hangul(path) if hangul else _open(path)
     m = re.fullmatch(r"\s*(\d+)\s*(?:-\s*(\d*)\s*)?", str(paragraphs)) if str(paragraphs).strip() else None
     if str(paragraphs).strip() and m is None:
         raise ValueError(f'paragraphs are like "12" or "12-40", not {paragraphs!r}')
     first = int(m.group(1)) if m else 1
     last = (int(m.group(2)) if m.group(2) else 10 ** 9 if m and "-" in str(paragraphs) else first) if m else 10 ** 9
+    if is_text:
+        lines, out, size = _text(path).splitlines(), [], 0
+        for n, line in enumerate(lines[first - 1:last], first):
+            size += len(line) + 1
+            if size > MAX_READ:
+                out.append(line[:MAX_READ] if not out else "")
+                return "\n".join([f"{path.name}: {len(lines)} line(s), from {first}", *out, f'... more; go on with paragraphs "{n + (len(out) == 1)}-"'])
+            out.append(line)
+        return "\n".join([f"{path.name}: {len(lines)} line(s)" + (f", from {first}" if first > 1 else ""), *out])
+    hangul = path.suffix.lower() == ".hwpx"
+    doc = _hangul(path) if hangul else _open(path)
     texts, tables = (doc.paragraphs, doc.tables) if hangul else _blocks(doc)
     out, size, p, t = [f"{path.name}: {len(texts)} paragraph(s), {len(tables)} table(s)"], 0, 0, 0
     for block in _hangul_lines(doc) if hangul else doc.iter_inner_content():
