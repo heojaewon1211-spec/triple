@@ -198,7 +198,6 @@ NAMES = {"chrome": ("Chrome", "크롬", "chrome.exe", "chrome"), "edge": ("Edge"
 
 def check(which: str, look: bool, web: bool) -> None:
     english, browser, exe, app = NAMES[which]
-    from triple.reflex import Reflex
     from triple.config import Config
     from triple.direct import DirectTools, build_default_runtime
 

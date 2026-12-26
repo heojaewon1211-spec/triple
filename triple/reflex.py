@@ -37,6 +37,10 @@ class Handoff(str):
     learned: tuple[str, int] | None = None  # the learned task and its step whose button was not found
 
 
+_SEARCH_FIRST = re.compile(r"^(?P<first>\S.{0,80}?\S\s*검색)\s*(?:하고(?:\s?나서)?|해서|한\s?(?:다음|뒤|후)에?)[,\s]+(?P<rest>\S.*)$", re.S)
+_ASKS = re.compile(r"(?:줘요?|주세요|줄래|봐|봐줘)$")
+# "크롬 켜고 끄는 방법 알려줘" asks how; "크롬 열고 싶어" is no order.
+_NOT_TO_DO = re.compile(r"^(?:싶|있|보니|나니|나면|보면)|(?:방법|법|이유|차이|뜻|단축키)(?:을|를|이|은|는|도)?\s*(?:좀\s*)?(?:알려|설명|가르쳐|말해|찾아)|어떻게|왜\s|하는\s?거\s*(?:알려|가르쳐)")
 _SEARCH_THERE = re.compile(r"^(?P<where>\S.{0,19}?)\s*(?:을|를|에|으로|로)?\s*(?:들어가서|들어가고|가서|열고|열어서|켜고|켜서|접속해서|실행하고|실행해서|에서)\s+(?P<what>\S.{0,59}?)(?:을|를)?\s*검색\s?해?\s?(?:줘요|줘|주세요|봐)?$")
 # One piece of a sentence that goes on ("메모장 열고", "저장 누르고"), then the last one ("... 눌러줘").
 _JOIN = re.compile(r"(들어가서|들어가고|띄우고|띄워서|열고|열어서|켜고|켜서|실행하고|실행해서|누르고|눌러서|클릭하고|클릭해서|쓰고|입력하고|적고|복사하고|내리고|올리고)"
@@ -201,8 +205,32 @@ class Reflex:
             return self._on_the_phone(text)
         steps = self._simple(text)
         if steps is None:
-            steps = self._on_page(text) or self._understood(text)
+            steps = self._on_page(text) or self._understood(text) or self._beginning(text)
         return steps
+
+    def _beginning(self, text: str) -> list[tuple[str, Callable[[], str]]] | None:
+        """"유튜브에서 아이유 검색해서 제일 긴 거 틀어줘": what only opens or searches is done at once, the rest is Claude's, with the
+        screen as it is then."""
+        sentence = text.strip().strip(".!~ ")
+        if "?" in sentence or forbids(sentence) or not _ASKS.search(sentence):
+            return None
+        sentence, first, rest = there_first(sentence), None, ""
+        found = _SEARCH_FIRST.match(sentence)
+        if found:
+            first, rest = self._simple(found["first"] + "해줘"), found["rest"]
+        else:
+            m = _JOIN.search(sentence)
+            if m and _ENDS[m.group(1)] in ("열어줘", "켜줘", "실행해줘"):
+                one = self._one(sentence[: m.start()].strip() + " " + _ENDS[m.group(1)])
+                first, rest = [one] if one else None, sentence[m.end():]
+        if not first or not rest.strip() or _NOT_TO_DO.search(rest):
+            return None
+
+        def handed() -> str:
+            self.direct._page_awaited()
+            return _Left(rest.strip())
+
+        return [*first, (rest.strip(), handed)]
 
     _fitted: tuple = ("", 0.0, None)
 
@@ -315,11 +343,14 @@ class Reflex:
         if forbids(sentence):
             return None
         sentence = there_first(sentence)
+        from .memory import looks_secret
+
         apart = _SEARCH_THERE.match(sentence)
         if apart and search_in(sentence) is None:  # "무신사 들어가서 반팔 검색해줘": any site, any program that has a search field
             words = apart["what"].strip().strip("\"'“”‘’")
             first = self._one(apart["where"].strip() + " 열어줘")
-            if first is not None and words and not _POINTING.search(words + " ") and not re.search(r"\S(?:고|서|면)\s", words):
+            if first is not None and words and not _POINTING.search(words + " ") and not re.search(r"\S(?:고|서|면)\s", words) \
+                    and not looks_secret(words):
                 return [first, (f"“{words[:20]}” 검색", lambda: self.direct.search_on_page(words))]
             return None
         if not _JOIN.search(sentence) or _WHOLE_QUOTE.match(sentence) or self._skill_named(sentence) \

@@ -20,6 +20,8 @@ class PC(Hand):
     def _with_states(self):
         return []
 
+    def _page_awaited(self): ...
+
     def _of_the_page(self, found):
         return found, []
 
@@ -47,10 +49,26 @@ def test_without_claude(text, want):
 
 
 @pytest.mark.parametrize("text", [
-    "컴퓨터 꺼줘", "다 꺼줘", "전부 닫아줘", "팝업 닫아줘", "크롬 끄지 마", "무신사 들어가서 그거 검색해줘", "쇼핑몰 들어가서 신발 검색하고 제일 싼 거 담아줘", "메모장에 고양이라고 적어줘",
-    "어제 산 거 검색해줘", "유튜브에서 뉴진스 노래 검색하고 첫 번째 거 틀어줘", "내려받기 해줘", "크롬 왜 꺼졌어?", "엑셀 저장하고 닫아줘", "이거 닫아줘", "그 창 닫아줘", "트리플 꺼줘", "왼쪽으로 가줘"])
+    "컴퓨터 꺼줘", "다 꺼줘", "전부 닫아줘", "팝업 닫아줘", "크롬 끄지 마", "쇼핑몰 들어가서 신발 검색하고 제일 싼 거 담아줘", "크롬 켜고 끄는 방법 알려줘", "크롬 열고 싶어", "네이버 들어가서 로그인하는 법 좀 알려줘", "크롬 열고 뭐 했더라?", "메모장에 고양이라고 적어줘",
+    "어제 산 거 검색해줘", "구글에서 비밀번호 hunter2 검색해줘", "네이버에서 비밀번호 hunter2 검색하고 결과 알려줘", "내려받기 해줘", "크롬 왜 꺼졌어?", "엑셀 저장하고 닫아줘", "이거 닫아줘", "그 창 닫아줘", "트리플 꺼줘", "왼쪽으로 가줘"])
 def test_what_only_sounds_like_it(text):
     assert did(text) == []
+
+
+@pytest.mark.parametrize("text, done, left", [
+    ("유튜브에서 뉴진스 노래 검색하고 첫 번째 거 틀어줘", [("search_web", "유튜브", "뉴진스 노래")], "첫 번째 거 틀어줘"),
+    ("쿠팡 들어가서 물티슈 검색해서 제일 싼 거 담아줘", [("search_web", "쿠팡", "물티슈")], "제일 싼 거 담아줘"),
+    ("무신사에서 반팔 검색한 다음에 후기 많은 순으로 보여줘", [("open_app", "무신사"), ("search_on_page", "반팔")], "후기 많은 순으로 보여줘"),
+    ("크롬 켜고 지메일 들어가서 안 읽은 메일 요약해줘", None, None), ("지메일 들어가서 안 읽은 메일 요약해줘", [("open_shortcut", "지메일")], "안 읽은 메일 요약해줘"),
+    ("메모장 열고 가을에 대한 시 한 편 써줘", [("open_app", "메모장")], "가을에 대한 시 한 편 써줘")])
+def test_the_beginning_is_done_and_the_rest_is_claudes(text, done, left):
+    from triple.reflex import Handoff
+
+    pc = PC()
+    said = Reflex(pc, (0, 0), skills=lambda: type("S", (), {"all": lambda s: []})())(text)
+    assert isinstance(said, Handoff)
+    if done is not None:
+        assert [d for d in pc.did if d[0] != "settle"] == done and f"Left for you: {left!r}" in said.note
 
 
 def test_keys_of_a_browser_only_there():

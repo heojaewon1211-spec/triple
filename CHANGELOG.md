@@ -27,7 +27,7 @@ its accessibility switched on, and missed most of this.
   not fit is Claude's, with what is already done. A mail too: "kim@example.com한테 제목 회의, 내용 내일 봐요로 메일 보내줘" opens "편지쓰기", fills it in
   and asks before it goes. "여기서 무선 마우스를 검색해서 제일 싼 걸 알려줘" searches at once, and Claude goes on from there.
 - **More of what is said all day goes without Claude**: "크롬 켜고 네이버 들어가줘", "무신사 들어가서 반팔 검색해줘", "크롬 꺼줘", "왼쪽 반으로 붙여줘",
-  "시크릿 창 열어줘". Of 78 such sentences 42 did before, 70 now.
+  "시크릿 창 열어줘". Of "쿠팡 들어가서 물티슈 검색해서 제일 싼 거 담아줘" the page is opened and searched at once, and Claude goes on from there. Of 78 such sentences 42 did before, 70 now.
 - **Drop-down lists** are filled by the name of the choice; when there is no such choice, Claude is told which there are.
 - **What cannot be taken back is asked about in more places.** Windows that only tell ("항목이 삭제됩니다." 확인), "동의하고 계속", "Leave group",
   a letter that presses a button (Y), programs opened from a folder, access given to other apps, calls, dangerous commands in a terminal. Of 262

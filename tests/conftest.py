@@ -10,6 +10,14 @@ def _private_memory(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _nobody_elses_windows(monkeypatch):
+    """No test closes a real window of the machine it runs on ("창 닫아줘" ended GitHub's own runner)."""
+    import triple.apps
+
+    monkeypatch.setattr(triple.apps, "close_window", lambda hwnd: False)
+
+
+@pytest.fixture(autouse=True)
 def _no_slow_pc(monkeypatch):
     """The waits are the same on every PC the tests run on."""
     monkeypatch.setenv("TRIPLE_SLOW_PC", "no")

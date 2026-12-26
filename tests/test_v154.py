@@ -135,7 +135,7 @@ def test_what_is_forbidden_starts_nothing(text):
 @pytest.mark.parametrize("text", [
     "소리 30 줄여줘",  # by 30 or to 30
     "소리 300으로 해줘", "소리 3.5로 해줘", "아이유 검색해줘", "검색창에 아이유 검색해줘", "다음에 여행지 검색해줘",
-    "유튜브에서 아이유 검색하고 첫 번째 틀어줘", "구글에서 비밀번호 hunter2 검색해줘", "노래 틀어줘", "사진 열어줘",
+    "구글에서 비밀번호 hunter2 검색해줘", "노래 틀어줘", "사진 열어줘",
     "다크 모드로 바꿔줘", "영어로 바꿔줘", "두 번째 탭으로 가줘", "프로젝트 폴더 열어줘"])
 def test_what_is_not_certain_is_claudes(text):
     assert said(text) == (None, [])
