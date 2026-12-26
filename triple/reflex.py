@@ -11,6 +11,7 @@ import re
 import time
 from typing import Callable
 
+from . import everyday
 from .direct import STOPPED, exe_of
 from .hands import _TO_SAVE
 from .plain import KEY, for_the_page, named_key, plain, without_call
@@ -40,6 +41,7 @@ class Handoff(str):
 
 _SEARCH_FIRST = re.compile(r"^(?P<first>\S.{0,80}?\S\s*검색)\s*(?:하고(?:\s?나서)?|해서|한\s?(?:다음|뒤|후)에?)[,\s]+(?P<rest>\S.*)$", re.S)
 _PLAYED = re.compile(r"^(?P<where>유튜브|네이버)\s*에서\s+(?P<what>\S.{0,60}?)(?:을|를)?\s*(?:틀어|재생해|들려)\s?(?:줘요?|주세요|봐)$")
+_A_SEARCH = re.compile(r"^(?P<what>\S.{0,59}?)(?:을|를)?\s*(?:좀\s*)?검색\s?해\s?(?:줘요|줘|주세요|봐)?$")
 _ASKS = re.compile(r"(?:줘요?|주세요|줄래|봐|봐줘)$")
 # "크롬 켜고 끄는 방법 알려줘" asks how; "크롬 열고 싶어" is no order.
 _NOT_TO_DO = re.compile(r"^(?:싶|있|보니|나니|나면|보면)|(?:방법|법|이유|차이|뜻|단축키)(?:을|를|이|은|는|도)?\s*(?:좀\s*)?(?:알려|설명|가르쳐|말해|찾아)|어떻게|왜\s|하는\s?거\s*(?:알려|가르쳐)")
@@ -147,11 +149,17 @@ class Reflex:
                 if there:
                     return there[0]
             return label, lambda: self._key(params["keys"], params.get("repeat", 1))
+        now = self._everyday(piece)
+        if now is not None:
+            return now
         close = close_in(piece)
         if close is not None:
             return f"{close or '창'} 닫기", lambda: d.close_program(close)
         app = d.apps.asked(re.sub(r"\s*(?:에|으로|로)?\s*(?:들어가|접속해|이동해|띄워|틀어)\s?(?:줘요|줘|주세요|봐)?$", " 열어줘", piece))
         if app is not None:
+            there = self._on_page(f"{app[0]} 눌러줘") if app[1].startswith("ms-settings:") and "윈도우" not in piece else None  # "알림 설정" of the page in front
+            if there:
+                return there[0]
             return f"{app[0]} 열기", lambda: d.open_app(app[0])
         found = search_in(piece)
         if found is not None:
@@ -178,6 +186,29 @@ class Reflex:
             return (f"{name} 누름", lambda: self._press(name)) if name else None
         return None
 
+    def _everyday(self, piece: str) -> tuple[str, Callable[[], str]] | None:
+        d, said = self.direct, " ".join(piece.split()).strip(".!?~ ")
+        in_tabs = exe_of(getattr(d, "_front_app", str)()) in BROWSERS
+        key, shut, far, page = everyday.tab(said), everyday.tabs_closed(said), everyday.how_far(said), everyday.page_key(said)
+        if in_tabs and key:
+            return "맨 뒤 탭" if key == "ctrl+9" else f"{key[-1]}번째 탭", lambda: self._key(key, 1)
+        if in_tabs and shut:
+            return f"탭 {shut}개 닫기", lambda: self._key("ctrl+w", shut)
+        if far:
+            return "스크롤 " + ("올림" if far[0] == "up" else "내림"), lambda: self._scroll(*far)
+        if page:
+            return "한 화면 " + ("아래로" if page == "Page_Down" else "위로"), lambda: self._key(page, 1)
+        told = everyday.clock(said)
+        if told:
+            return told, lambda: "OK"
+        light = everyday.bright(said)
+        if light is not None:
+            return "화면 밝기", lambda: d.set_brightness(light)
+        wanted = everyday.file_named(said)
+        if wanted is not None:
+            return f"{wanted[1] or '방금 받은 파일'} 열기", lambda: d.open_file(wanted[1], wanted[0])
+        return None
+
     def _key(self, keys: str, repeat: int) -> str:
         if keys != "ctrl+w":
             return self.direct.press_key(keys, repeat)
@@ -197,9 +228,9 @@ class Reflex:
             return "No press here: the window asks whether to save; ask the user which"
         return self.direct.press_element(name, wait_s=self._wait)
 
-    def _scroll(self, direction: str) -> str:
+    def _scroll(self, direction: str, much: int = 5) -> str:
         front = getattr(self.direct, "scroll_front", None)
-        return front(direction, 5, self.center) if front else self.direct.scroll(*self.center, direction, 5)
+        return front(direction, much, self.center) if front else self.direct.scroll(*self.center, direction, much)
 
     def _stops(self) -> int:
         try:
@@ -222,7 +253,18 @@ class Reflex:
             steps = self._on_page(text) or self._understood(text) or self._beginning(bare)
         if steps is None and said != text:
             steps = for_the_page(said) and (self._on_page(said) or self._understood(said)) or self._beginning(said)
-        return steps or None
+        return steps or self._a_search(said)
+
+    def _a_search(self, said: str) -> list[tuple[str, Callable[[], str]]] | None:
+        """"오늘 날씨 검색해줘": in the search field of what is in front, else on the web."""
+        from .memory import looks_secret
+
+        hit = _A_SEARCH.match(" ".join(said.split()).strip(".!?~ "))
+        words = hit["what"].strip().strip("\"'“”‘’") if hit else ""
+        if not words or forbids(said) or not out_there(words) or _POINTING.search(words + " ") or _TO_SOMEONE.search(words + " ") or re.search(r"\S(?:고|서|면)\s", words) \
+                or looks_secret(words):
+            return None
+        return [(f"“{words[:20]}” 검색", lambda: self.direct.search_somewhere(words))]
 
     def _beginning(self, text: str) -> list[tuple[str, Callable[[], str]]] | None:
         """"유튜브에서 아이유 검색해서 제일 긴 거 틀어줘": what only opens or searches is done at once, the rest is Claude's, with the

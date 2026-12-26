@@ -1396,16 +1396,25 @@ class DirectTools:
         if self.uia is None or self.cfg.private_app or not may_fit(sentence) or self.mode() == "guide" or not self._may_see():
             return None
         self._page_awaited()
-        page, own = self._of_the_page(self._with_states())
-        things = page or own
-        if hasattr(self.uia, "fields_out_of_sight"):
-            seen = {(e.kind, e.name, e.rect) for e in things}
-            things = things + [e for e in self.uia.fields_out_of_sight() if (e.kind, e.name, e.rect) not in seen]
-        steps = fit(sentence, things)
-        if steps is None:
+        before: set = set()
+        for again in range(3):
+            page, own = self._of_the_page(self._with_states())
+            things = page or own
+            if hasattr(self.uia, "fields_out_of_sight"):
+                seen = {(e.kind, e.name, e.rect) for e in things}
+                things = things + [e for e in self.uia.fields_out_of_sight() if (e.kind, e.name, e.rect) not in seen]
+            steps = fit(sentence, things)
+            if steps is not None:
+                return steps
             button = opener(sentence, things)
-            return [("open", button)] if button is not None else None
-        return steps
+            if button is not None:
+                return [("open", button)]
+            there = {(e.kind, e.name) for e in things}
+            if again and there == before or again == 2 or exe_of(self._front_app()) not in BROWSERS:
+                return None
+            before = there
+            time.sleep(0.12)  # a page that has just come tells its parts one after the other
+        return None
 
     def search_here(self, field, words: str, button) -> str:
         """The search field of the page in front, and its button, or Enter where it has none."""
@@ -1669,7 +1678,7 @@ class DirectTools:
 
     @_recorded
     def open_folder(self, name: str) -> str:
-        """One of the user's own folders in File Explorer."""
+        """One of the user's own folders in File Explorer, or a file in them in its own program."""
         from . import files
         from .apps import open_and_wait
 
@@ -1680,6 +1689,8 @@ class DirectTools:
                 path = files.resolve("문서" if name == "내문서" else name)
             except ValueError as exc:
                 return f"Error: {exc}"
+            if path.is_file():
+                return self._open_a_file(path)
             if not path.is_dir():
                 return f"No folder {path}"
             target = str(path)
@@ -1700,6 +1711,58 @@ class DirectTools:
             time.sleep(0.05)
             title = self._title() or title
         return f"opened {name}: {title!r} is in front" if title else f"started {name}; its window has not come yet"
+
+    def _open_a_file(self, path) -> str:
+        """As a double click does. What starts a program is not opened this way."""
+        from .apps import open_and_wait
+
+        if runs(path.name) or path.suffix.lower() in (".lnk", ".url", ".iso", ".chm", ".settingcontent-ms"):
+            return f"Error: {path.name} is a program or leads to one: open_app, or open its folder and press it there"
+        no = self._may_open(f"열기: {path.name}")
+        if no:
+            return no
+        rt = self.rt
+        started = rt.guard.stop_count
+        try:
+            title = open_and_wait(str(path), timeout=15.0 * self._patience, name=path.name, should_stop=lambda: rt.guard.stop_count != started)
+        except OSError as exc:
+            return f"Error: {path.name} did not open: {exc}"
+        if rt.guard.stop_count != started:
+            return STOPPED
+        return f"opened {path.name}: {title!r} is in front" if title else f"started {path.name}; its window has not come yet"
+
+    @_recorded
+    def open_file(self, name: str, place: str = "") -> str:
+        """The one file of that name, wherever it is in the user's usual folders; the newest there for ""."""
+        from . import files
+
+        try:
+            return self._open_a_file(files.find(name, place))
+        except (ValueError, OSError) as exc:
+            return f"Error: {exc}"
+
+    @_recorded
+    def set_brightness(self, to) -> str:
+        from .everyday import set_brightness
+
+        no = self._may_open("화면 밝기")
+        if no:
+            return no
+        try:
+            return f"the brightness is {set_brightness(to)}"
+        except OSError as exc:
+            return f"Error: {exc}"
+
+    def search_somewhere(self, words: str) -> str:
+        """The search field of the window in front, else Google."""
+        from .onpage import search_field
+
+        try:
+            page, own = self._of_the_page(self._with_states())
+            field, button = search_field(page or own)
+        except Exception:  # noqa: BLE001 - the window is changing, or tells nothing
+            field = None
+        return self.search_here(field, words, button) if field is not None else self.search_web("구글", words)
 
     @_recorded
     def search_web(self, site: str, words: str, browser: str = "") -> str:

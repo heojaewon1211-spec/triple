@@ -97,9 +97,11 @@ def folders(tools) -> None:
     import winreg
 
     from triple import files
+    from triple.reflex import Reflex
 
+    reflex = Reflex(tools, (5, 5))
     home = Path(os.environ["USERPROFILE"], "OneDrive")
-    where = {"Desktop": home / "바탕 화면", "Personal": home / "문서"}
+    where = {"Desktop": home / "바탕 화면", "Personal": home / "문서", "{374DE290-123F-4565-9164-39C4925E467B}": home / "받은 것"}
     path = r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"
     was = {}
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as key:
@@ -109,10 +111,15 @@ def folders(tools) -> None:
             winreg.SetValueEx(key, name, 0, winreg.REG_EXPAND_SZ, str(folder))
     try:
         (where["Desktop"] / "회의록.txt").write_text("내일 3시 회의", encoding="utf-8")
+        (home / "받은 것").mkdir(exist_ok=True)
+        (home / "받은 것" / "계약서.txt").write_text("계약", encoding="utf-8")
         said, s = timed(tools.list_files, "바탕화면", "회의록*")
         row("a file on that desktop is found", "회의록" in said, f"{s:.2f} s {said[:150]!r}")
         said = tools.read_document("바탕화면/회의록.txt")
         row("and read", "내일 3시 회의" in said, repr(said[:100]))
+        for words, there in (("바탕화면에 있는 회의록 열어줘", "회의록"), ("방금 받은 파일 열어줘", "계약서"), ("블루투스 설정 열어줘", ""), ("화면 밝기 올려줘", None), ("지금 몇 시야?", None)):
+            said, s = timed(reflex, words)
+            row(f"without Claude: {words}", bool(said) and (there is None or there in tools._title()), f"{s:.2f} s {said!r} {tools._title()!r}", required=there is not None)
         said = tools.move_files([{"from": "바탕화면/회의록.txt", "to": "문서/회의/회의록.txt"}])
         row("and moved", (where["Personal"] / "회의" / "회의록.txt").exists(), repr(said[:150]))
         said, s = timed(tools.open_folder, "바탕화면")

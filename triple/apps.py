@@ -104,6 +104,15 @@ def apps_path() -> Path:
     return default_config_path().with_name("apps.json")
 
 
+# The pages of Windows' own settings, by what people call them ("블루투스 설정").
+_PAGES = {name: page for page, called in {
+    "bluetooth": "블루투스 bluetooth", "display": "디스플레이 화면 모니터 해상도 display", "sound": "소리 사운드 볼륨 스피커 마이크 sound", "network-wifi": "와이파이 무선랜 wifi",
+    "network-status": "네트워크 인터넷 network", "windowsupdate": "업데이트 update", "powersleep": "전원 절전 power", "batterysaver": "배터리 battery", "personalization": "개인설정 테마 personalization",
+    "personalization-background": "배경 배경화면 바탕화면", "notifications": "알림 notifications", "printers": "프린터 printer", "mousetouchpad": "마우스 mouse", "devices-touchpad": "터치패드 touchpad",
+    "typing": "키보드 입력 keyboard", "storagesense": "저장소 저장공간 용량 storage", "defaultapps": "기본앱 기본프로그램", "appsfeatures": "설치된앱 앱및기능", "startupapps": "시작프로그램 시작앱",
+    "dateandtime": "날짜및시간 날짜와시간", "regionlanguage": "언어 language", "privacy-microphone": "마이크권한", "privacy-webcam": "카메라권한", "nightlight": "야간모드 블루라이트",
+    "easeofaccess": "접근성", "about": "컴퓨터정보 시스템정보 pc정보", "taskbar": "작업표시줄", "lockscreen": "잠금화면", "multitasking": "멀티태스킹", "clipboard": "클립보드", "network-vpn": "vpn", "signinoptions": "로그인옵션"}.items() for name in called.split()}
+_PAGES_ALONE = {"윈도우업데이트"}
 _MAKERS = ("adobe", "microsoft", "jetbrains", "google", "autodesk")
 _VERSION = re.compile(r"[\d.]*(\(?(x64|x86|64-?bit|32-?bit|64비트)\)?)?")
 _ABOUT = re.compile(r"\bhelp$|도움말$|manuals?\b|설명서|documentation|release notes|website|웹 ?사이트", re.I)  # beside the program
@@ -243,6 +252,9 @@ class Apps:
 
             path = choose() or registered({"ChromeHTML": "chrome.exe", "FirefoxURL": "firefox.exe", "WhaleHTML": "whale.exe"}.get(usual().split("-")[0], "msedge.exe"))
             return (name.strip(), path) if path else None
+        page = _PAGES.get(re.sub(r"(?:설정(?:화면|창)?|settings?)$", "", want.removeprefix("윈도우"))) if want.endswith(("설정", "설정화면", "설정창", "settings")) or want in _PAGES_ALONE else None
+        if page and want not in ("설정", "윈도우설정", "settings"):
+            return name.strip(), "ms-settings:" + page
         if want in names:
             shown, app_id = names[want]
             return shown, f"shell:AppsFolder\\{app_id}"

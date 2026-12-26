@@ -11,6 +11,7 @@ import errno
 import hashlib
 import json
 import os
+import re
 import shutil
 import time
 from pathlib import Path
@@ -83,6 +84,43 @@ def listing(folder: str, pattern: str = "*", home: Path | None = None) -> str:
             rows.append(f"{e.name}\t{size}\t{time.strftime('%Y-%m-%d %H:%M', time.localtime(st.st_mtime))}")
     more = f"\n... and {len(rows) - MAX_LISTED} more" if len(rows) > MAX_LISTED else ""
     return f"{path}: {len(rows)} item(s)\n" + "\n".join(rows[:MAX_LISTED]) + more
+
+
+_COMING = {".crdownload", ".part", ".partial", ".tmp", ".download"}  # still on its way down
+_PLACES = ("바탕화면", "다운로드", "문서")
+
+
+def find(name: str, place: str = "", home: Path | None = None) -> Path:
+    """The one file called `name` ("계약서", "보고서.pdf") in `place`, else on the desktop, in the downloads or the documents;
+    the newest there for "". Raises ValueError when there is none, or several that it may be."""
+    want, found, seen, end = re.sub(r"[\s_\-]", "", name).casefold(), [], set(), time.monotonic() + 1.5
+    for where in [place] if place else _PLACES:
+        root = resolve(where, home)
+        for folder, inner, files in os.walk(root):
+            depth = len(Path(folder).relative_to(root).parts)
+            inner[:] = [] if depth >= 3 or not name else [d for d in inner if not d.startswith((".", "node_modules", "$"))]
+            for f in files:
+                path = Path(folder, f)
+                if f.startswith((".", "~$")) or path.suffix.lower() in _COMING or f.lower() == "desktop.ini" or path in seen:
+                    continue
+                seen.add(path)
+                bare, stem = (re.sub(r"[\s_\-]", "", part).casefold() for part in (f, path.stem))
+                if not want:
+                    found.append((0, path))
+                elif want in (bare, stem):
+                    found.append((0, path))
+                elif want in bare:
+                    found.append((1, path))
+            if time.monotonic() > end:
+                break
+    if not found:
+        raise ValueError(f"no file {name!r} in {place or ', '.join(_PLACES)}")
+    if not want:
+        return max((p for _, p in found), key=lambda p: p.stat().st_ctime if os.name == "nt" else p.stat().st_mtime)
+    best = [p for rank, p in found if rank == min(r for r, _ in found)]
+    if len(best) > 1:
+        raise ValueError("more than one file it may be: " + "; ".join(map(str, best[:8])))
+    return best[0]
 
 
 def plan(moves: list, home: Path | None = None) -> list[tuple[Path, Path]]:

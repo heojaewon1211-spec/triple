@@ -442,7 +442,8 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
 
     @server.tool()
     def open_folder(name: str):
-        """Open one of the user's folders: 다운로드, 문서, 바탕화면, 사진, 음악, 동영상, 내 PC, 휴지통, or a path in them."""
+        """Open one of the user's folders: 다운로드, 문서, 바탕화면, 사진, 음악, 동영상, 내 PC, 휴지통, or a path in them.
+        The path of a file opens it in its own program: no clicking through File Explorer."""
         return with_screen(lambda: direct.open_folder(name))
 
     @server.tool()

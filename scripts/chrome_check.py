@@ -326,6 +326,14 @@ def check(which: str, look: bool, web: bool) -> None:
         row("the internet is the browser", isinstance(said, str) and not isinstance(said, Handoff), f"{s:.2f} s {said!r} {title()!r}")
         go(tools, base + "/shop")
         until(lambda: "No element" not in tools.find_element("상품 검색"), 6)
+        address = title()
+        for words, there in (("새 탭 열어줘", lambda: title() != address), ("맨 앞 탭으로 가줘", lambda: True), ("마지막 탭으로 가줘", lambda: title() != address), ("탭 닫아줘", lambda: title() == address)):
+            said, s = timed(reflex, words)
+            row(f"tabs: {words}", isinstance(said, str) and not isinstance(said, Handoff) and until(there, 4), f"{s:.2f} s {said!r} {title()!r}")
+        said, s = timed(reflex, "노트북 검색해줘")
+        row("a search with no place named: the field of the page", until(lambda: "찾은 것: 노트북" in title(), 5) and not isinstance(said, Handoff), f"{s:.2f} s {said!r} {title()!r}")
+        go(tools, base + "/shop")
+        until(lambda: "No element" not in tools.find_element("상품 검색") and "찾은" not in title(), 6)
         said, s = timed(reflex, "여기서 무선 마우스를 검색해서 제일 싼 걸 알려줘")
         row("the search of the site, the rest is Claude's", until(lambda: "찾은 것: 무선 마우스" in title(), 5) and isinstance(said, Handoff), f"{s:.2f} s {said!r} {title()!r}")
         go(tools, base + "/")  # the browser would make "/found?w=..." of it, the page it was on last
