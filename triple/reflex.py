@@ -262,7 +262,7 @@ class Reflex:
         hit = _A_SEARCH.match(" ".join(said.split()).strip(".!?~ "))
         words = hit["what"].strip().strip("\"'“”‘’") if hit else ""
         if not words or forbids(said) or not out_there(words) or _POINTING.search(words + " ") or _TO_SOMEONE.search(words + " ") or re.search(r"\S(?:고|서|면)\s", words) \
-                or looks_secret(words):
+                or looks_secret(words) or re.search(r"\d{3,4}-\d{4}|@|^(?:오늘|내일|모레|이번\s?주|다음\s?주)\s.*(?:일정|약속|할\s?일|회의)$", words):  # their own
             return None
         return [(f"“{words[:20]}” 검색", lambda: self.direct.search_somewhere(words))]
 

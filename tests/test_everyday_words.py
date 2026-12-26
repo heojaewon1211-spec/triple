@@ -15,7 +15,7 @@ NOON = time.struct_time((2026, 12, 26, 15, 5, 0, 5, 360, 0))
     ("세 번째 탭으로 가줘", ("press_key", "ctrl+3", 1)), ("2번 탭 열어줘", ("press_key", "ctrl+2", 1)), ("마지막 탭으로 가줘", ("press_key", "ctrl+9", 1)), ("맨 앞 탭으로 가줘", ("press_key", "ctrl+1", 1)),
     ("탭 두 개 닫아줘", ("press_key", "ctrl+w", 2)), ("쭉 내려줘", ("scroll_front", "down", 15, (0, 0))), ("살짝만 올려줘", None), ("한 칸만 내려줘", ("scroll_front", "down", 2, (0, 0))),
     ("페이지 다운", ("press_key", "Page_Down", 1)), ("한 화면 올려줘", ("press_key", "Page_Up", 1)), ("화면 밝기 올려줘", ("set_brightness", "+")), ("밝기 70으로 해줘", ("set_brightness", 70)),
-    ("화면 좀 어둡게 해줘", ("set_brightness", "-")), ("밝기 최대로 해줘", ("set_brightness", 100)), ("방금 받은 파일 열어줘", ("open_file", "", "다운로드")),
+    ("화면 좀 어둡게 해줘", ("set_brightness", "-")), ("밝기 최대로 해줘", ("set_brightness", 100)), ("노트북 화면 밝기 좀 낮춰줘", ("set_brightness", "-")), ("방금 받은 파일 열어줘", ("open_file", "", "다운로드")),
     ("다운로드 폴더에서 계약서 열어줘", ("open_file", "계약서", "다운로드")), ("바탕화면에 있는 회의록 좀 열어 줄래?", ("open_file", "회의록", "바탕화면")), ("보고서.pdf 열어줘", ("open_file", "보고서.pdf", "")),
     ("예산안 파일 열어줘", ("open_file", "예산안", "")), ("오늘 날씨 검색해줘", ("search_somewhere", "오늘 날씨")), ("비행기 표 좀 검색해 줄래?", ("search_somewhere", "비행기 표")),
     ("아이유 검색해줘", ("search_somewhere", "아이유")), ("창 다 내려줘", ("press_key", "super+d", 1))])
@@ -24,7 +24,8 @@ def test_done_at_once(text, want):
 
 
 @pytest.mark.parametrize("text", ["이 파일 열어줘", "그 파일 열어줘", "어제 만든 파일 열어줘", "naver.com 열어줘", "내 메일 검색해줘", "이거 검색해줘", "김민수한테 온 메일 검색해줘", "아까 그 파일 열어줘",
-                                  "파일 열어줘", "밝기 300으로 해줘", "탭 다 닫아줘", "세 번째 거 눌러줘", "검색해줘", "열심히 검색하고 정리해줘"])
+                                  "파일 열어줘", "밝기 300으로 해줘", "탭 다 닫아줘", "세 번째 거 눌러줘", "검색해줘", "열심히 검색하고 정리해줘", "첨부 파일 열어줘", "첨부된 파일 열어줘",
+                                  "다운로드 폴더에 있는 사진 다 열어줘", "오늘 일정 검색해줘", "010-1234-5678 검색해줘", "사진 밝기 올려줘", "노트북 검색하는 법 알려줘"])
 def test_what_has_to_be_looked_at_is_claudes(text):
     assert not [d for d in did(text) if d[0] in ("open_file", "search_somewhere", "set_brightness", "press_key")]
 
@@ -33,7 +34,7 @@ def test_no_tab_is_changed_where_there_are_none():
     assert did("세 번째 탭으로 가줘", front="hwp.exe") == [] and did("탭 두 개 닫아줘", front="excel.exe") == []
 
 
-@pytest.mark.parametrize("text, told", [("지금 몇 시야?", "오후 3시 5분이에요"), ("몇 시지", "오후 3시 5분이에요"), ("지금 시간 알려줘", "오후 3시 5분이에요"), ("오늘 며칠이야?", "2026년 12월 26일 토요일이에요"),
+@pytest.mark.parametrize("text, told", [("지금 몇 시야?", "오후 3시 5분이에요"), ("몇 시지", "오후 3시 5분이에요"), ("지금 몇 시인지 알려줘", "오후 3시 5분이에요"), ("지금 뉴욕 몇 시야", None), ("오늘 날짜로 써줘", None), ("오늘 요일 좀 알려줘", "2026년 12월 26일 토요일이에요"), ("지금 시간 알려줘", "오후 3시 5분이에요"), ("오늘 며칠이야?", "2026년 12월 26일 토요일이에요"),
                                         ("오늘 무슨 요일이야", "2026년 12월 26일 토요일이에요"), ("오늘 날짜 알려줘", "2026년 12월 26일 토요일이에요"), ("회의 몇 시야", None), ("영화 시간 알려줘", None),
                                         ("오늘 회의 며칠이야", None), ("시간", None), ("오늘", None)])
 def test_the_clock(text, told):
