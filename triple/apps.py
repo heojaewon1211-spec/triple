@@ -227,17 +227,26 @@ def above_us(hwnd: int) -> bool:
     advapi32.OpenProcessToken.argtypes = [w.HANDLE, w.DWORD, ctypes.POINTER(w.HANDLE)]
     advapi32.GetTokenInformation.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD, ctypes.POINTER(w.DWORD)]
 
-    def raised(process) -> bool | None:
-        token, on, size = w.HANDLE(), w.DWORD(), w.DWORD()
+    advapi32.GetSidSubAuthorityCount.argtypes = [ctypes.c_void_p]
+    advapi32.GetSidSubAuthorityCount.restype = ctypes.POINTER(ctypes.c_ubyte)
+    advapi32.GetSidSubAuthority.argtypes = [ctypes.c_void_p, w.DWORD]
+    advapi32.GetSidSubAuthority.restype = ctypes.POINTER(w.DWORD)
+
+    def level(process) -> int | None:
+        """What Windows goes by (the integrity level): 0x2000 an ordinary program, 0x3000 one of an administrator."""
+        token, size = w.HANDLE(), w.DWORD()
         if not advapi32.OpenProcessToken(process, 0x0008, ctypes.byref(token)):
-            return True if ctypes.get_last_error() == 5 else None  # not even to be asked
+            return 0x3000 if ctypes.get_last_error() == 5 else None  # not even to be asked
         try:
-            known = advapi32.GetTokenInformation(token, 20, ctypes.byref(on), ctypes.sizeof(on), ctypes.byref(size))
-            return bool(on.value) if known else None
+            label = (ctypes.c_void_p * 16)()  # TOKEN_MANDATORY_LABEL: first of all the address of the level's SID
+            if not advapi32.GetTokenInformation(token, 25, label, ctypes.sizeof(label), ctypes.byref(size)):
+                return None
+            return advapi32.GetSidSubAuthority(label[0], advapi32.GetSidSubAuthorityCount(label[0])[0] - 1)[0]
         finally:
             kernel32.CloseHandle(token)
 
-    if raised(kernel32.GetCurrentProcess()) is not False:
+    ours = level(kernel32.GetCurrentProcess())
+    if ours is None or ours >= 0x3000:
         return False
     pid = w.DWORD()
     ctypes.windll.user32.GetWindowThreadProcessId(w.HWND(hwnd), ctypes.byref(pid))
@@ -245,7 +254,7 @@ def above_us(hwnd: int) -> bool:
     if not process:
         return False
     try:
-        return raised(process) is True
+        return (level(process) or 0) >= 0x3000
     finally:
         kernel32.CloseHandle(process)
 
