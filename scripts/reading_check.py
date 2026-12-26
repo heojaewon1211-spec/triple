@@ -86,13 +86,6 @@ def main() -> int:
         begun = time.perf_counter()
         ahead = direct.text_ahead()
         check(f"{browser}: ahead of the request", len(ahead) > 5000, f"{len(ahead)} letters, {(time.perf_counter() - begun) * 1000:.0f} ms")
-        shots, begun = 0, time.perf_counter()
-        while shots < 60:  # the same by pictures: how many screens is it?
-            direct.press_key("page_down")
-            shots += 1
-            if "마지막 줄입니다." in direct.names_in_front(400) or any("마지막 줄입니다" in ln.text.replace("  ", " ") for ln, _ in direct._read()):
-                break
-        print(f"     by scrolling it is {shots + 1} screens")
         direct.press_key("alt+f4")
         time.sleep(1.5)
     with tempfile.TemporaryDirectory() as folder:
@@ -104,7 +97,8 @@ def main() -> int:
             time.sleep(0.3)
         time.sleep(1)
         text, calls, took = all_of(direct)
-        check("notepad: every line", all(f"{i}번째 줄" in text for i in range(1, 501)), f"{calls} calls, {took * 1000:.0f} ms")
+        check("notepad: every line", all(f"{i}번째 줄" in text for i in range(1, 501)), f"{calls} calls, {took * 1000:.0f} ms, {direct.window_in_front()!r} {text[:200]!r} "
+              f"{[(e.kind, e.rect, len(str(direct.uia.value_of(e)))) for e in direct.uia.elements_in_foreground() if e.kind in ('Edit', 'Document')]}")
         note.kill()
         subprocess.Popen(["explorer.exe", folder])
         time.sleep(4)

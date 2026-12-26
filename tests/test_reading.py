@@ -20,7 +20,14 @@ def test_a_sentence_in_pieces_and_a_table():
 
 def test_a_list_is_not_said_twice():
     found = [T("보고서.docx 어제", 0, 0, 300, 20, "ListItem"), T("보고서.docx", 5, 2, 90, 18), T("어제", 200, 2, 240, 18), T("App.Models.Row", 0, 30, 300, 50, "DataItem"), T("이름 없는 줄", 5, 32, 90, 48)]
-    assert lines_of(found) == ["보고서.docx 어제", "이름 없는 줄"]
+    assert lines_of(found) == ["보고서.docx | 어제", "이름 없는 줄"]
+    assert lines_of([T("보고서.docx, 어제 오후 3시에 고침, 24KB", 0, 0, 300, 20, "ListItem"), T("보고서.docx", 5, 2, 90, 18)]) == ["보고서.docx, 어제 오후 3시에 고침, 24KB"]
+
+
+def test_links_and_cells_that_have_no_words_of_their_own():
+    found = [T("가격은 ", 10, 10, 60, 30), T("배송비", 60, 10, 110, 30, "Hyperlink"), T("는 따로", 110, 10, 170, 30), T("더 보기", 200, 40, 260, 60, "Hyperlink"), T("더 보기", 200, 40, 260, 60),
+             T("직원1", 10, 80, 90, 100, "DataItem"), T("10", 100, 80, 190, 100, "DataItem"), T("10", 104, 82, 120, 98)]
+    assert lines_of(found) == ["가격은 배송비는 따로", "더 보기", "직원1 | 10"]
 
 
 def test_part_by_part_and_by_words():

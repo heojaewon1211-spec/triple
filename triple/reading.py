@@ -10,22 +10,39 @@ import re
 
 MAX_READ = 16000
 AHEAD = 9000  # what goes along with a request, unasked
-_HOLDS = {"ListItem", "DataItem", "TreeItem", "HeaderItem"}  # their name says what stands in them
+_HOLDS = {"ListItem", "DataItem", "TreeItem", "HeaderItem", "Header", "Hyperlink"}  # their name says what stands in them
 _A_CLASS = re.compile(r"[A-Za-z_]\w*(?:\.\w+){1,}")  # "App.Models.Row": a program that gave its rows no name
+
+
+def _once(found: list) -> list:
+    """A cell and the words in it say the same: the words when they are all there, else the cell."""
+    out, drop = [], set()
+    for i, (name, kind, (left, top, right, bottom)) in enumerate(found):
+        text = _bare(name)
+        if i in drop or not text or right - left < 3 or bottom - top < 3 or kind in _HOLDS and _A_CLASS.fullmatch(name.strip()):
+            continue
+        if kind in _HOLDS:
+            parts, size = [], 0
+            for j in range(i + 1, len(found)):
+                one, _, (x0, y0, x1, y1) = found[j]
+                if not (left - 2 <= x0 and x1 <= right + 2 and top - 2 <= y0 and y1 <= bottom + 2):
+                    break
+                if _bare(one) and _bare(one) in text:
+                    parts.append(j)
+                    size += len(_bare(one))
+            if size >= 0.6 * len(text):
+                continue
+            drop.update(parts)
+        out.append(found[i])
+    return out
 
 
 def lines_of(found: list) -> list[str]:
     """`found`: (name, kind, (left, top, right, bottom)) in the order of the window."""
     out: list[str] = []
-    line, last, holder, ends = "", None, None, False
-    for name, kind, (left, top, right, bottom) in found:
+    line, last, ends = "", None, False
+    for name, _, (left, top, right, bottom) in _once(found):
         text = " ".join(name.split())
-        if not text or right - left < 3 or bottom - top < 3 or kind in _HOLDS and _A_CLASS.fullmatch(text):
-            continue
-        if kind in _HOLDS:
-            holder = (text, (left, top, right, bottom))
-        elif holder and text in holder[0] and holder[1][0] <= left and right <= holder[1][2] and holder[1][1] <= top and bottom <= holder[1][3]:
-            continue
         gap = None
         if last is not None:
             low = min(bottom - top, last[3] - last[1])

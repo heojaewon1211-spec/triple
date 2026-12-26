@@ -664,7 +664,7 @@ class WindowsUIA:
         papers = [e for e in self._all_at_once(root, 60, kinds=("Document",)) or [] if not e.hidden and not e.is_password]
         paper = max(papers, key=lambda e: (e.rect[2] - e.rect[0]) * (e.rect[3] - e.rect[1]), default=None)
         if paper is not None and self._of_a_page(paper.handle):
-            found = self._all_at_once(paper.handle, most, kinds=("Text",)) or []
+            found = self._all_at_once(paper.handle, most, kinds=("Text", "Hyperlink", "ListItem", "DataItem", "HeaderItem")) or []
         else:
             fields = [paper] if paper is not None else []
             if not fields:  # the large field of an editor
