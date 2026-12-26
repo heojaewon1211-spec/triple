@@ -90,6 +90,16 @@ def note_request(path: str | Path | None = None) -> None:
     _change(path, asked_at=time.time())
 
 
+def note_work(work: str, path: str | Path | None = None) -> None:
+    """Which request of the user is being worked on ("": none): files written for it are taken back together."""
+    _change(path, work=work)
+
+
+def work_now(path: str | Path | None = None) -> str:
+    work = _load(path).get("work")
+    return work if isinstance(work, str) else ""
+
+
 def asked_after(t: float, path: str | Path | None = None) -> bool:
     at = _load(path).get("asked_at")
     return isinstance(at, (int, float)) and at > t

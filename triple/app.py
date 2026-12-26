@@ -31,7 +31,7 @@ from .filelock import locked, read_json, write_json
 from .helpers import Crew
 from .meanwhile import how_far, kind_of
 from .plan import Plan
-from .runtime import default_mode_path, hands_held, hands_paused, hold_hands, note_request, pause_hands, request_stop, stop_requested_after, write_busy, write_mode
+from .runtime import default_mode_path, hands_held, hands_paused, hold_hands, note_request, note_work, pause_hands, request_stop, stop_requested_after, write_busy, write_mode
 
 MODELS = ("auto", "opus", "sonnet", "haiku")  # auto: Haiku for one easy thing, Sonnet for a short task on the screen, else Opus
 INSTALL_PAGE = "https://code.claude.com/docs/en/setup"
@@ -261,6 +261,7 @@ class Along(NamedTuple):
     pictures: list[bytes]
     quote: str = ""
     note: str = ""  # what the ears did already (triple.ahead, triple.reflex): for Claude, the user never sees it
+    work: str = ""  # the task it goes on with (its files are taken back together)
 
 
 GO_ON = "이어서 해 줘"
@@ -488,17 +489,23 @@ class App:
             if h.then:
                 chat["then"] = [*chat.get("then", []), h.then]
             then = list(dict.fromkeys(chat.pop("then", []))) if last else []
+            undo = False
+            if last and not then and not self._running and self._current == h.chat:
+                from .files import wrote_for
+
+                if wrote_for(h.work):  # no answer of Claude follows that could offer it
+                    self._undo, self._undo_work, undo = "files", h.work, True
             if not running:
                 self._chats.save(chat)
-        self._emit("helper", chat=h.chat, text=text)
+        self._emit("helper", chat=h.chat, text=text, undo=undo)
         if self._talking:
             self._say([f"{h.name} {how}", *([said[:200]] if ok and said else [])])
         if then and ok:
             self._go_on_in(h.chat, "도우미가 한 일로 이어서 하기", "\n(All your helpers of this talk are done. Now do what you "
-                           "wanted to do with their results: " + "; ".join(then) + ")")
+                           "wanted to do with their results: " + "; ".join(then) + ")", h.work)
 
-    def _go_on_in(self, cid: str, text: str, note: str) -> None:
-        along = Along([], "", note)
+    def _go_on_in(self, cid: str, text: str, note: str, work: str = "") -> None:
+        along = Along([], "", note, work)
         with self._lock:
             if self._closed:
                 return
@@ -631,6 +638,8 @@ class App:
         """되돌리기: the last step of the task just done. "" when Claude was asked to do it."""
         with self._lock:
             self._not_while_working()
+            if self._undo == "files" and self._crew.works_on(self._undo_work):
+                raise ValueError("도우미가 아직 그 일을 하고 있어요. 끝난 뒤에 눌러 주세요.")
             kind, self._undo = self._undo, ""
         if not kind:
             raise ValueError("되돌릴 수 있는 것이 없어요.")
@@ -638,9 +647,7 @@ class App:
             self.send("방금 적은 글을 undo_last로 되돌려줘")
             return ""
         if kind == "files":
-            from . import files
-
-            said = files.undo(self._undo_batch)
+            return self._undo_files()
         else:
             self._window.begin()
             self._window.step_aside()
@@ -655,6 +662,27 @@ class App:
             chat["untold"] = [*chat.get("untold", []), "the user had the last step taken back"][-10:]
             self._chats.save(chat)
         return "일부만 되돌렸어요. 나머지는 그 사이에 바뀌었어요." if "could not" in said else "되돌렸어요."
+
+    def _undo_files(self) -> str:
+        """All the files of the last task, its helpers' as well."""
+        from .files import undo_work
+
+        back, changed, opened = undo_work(self._undo_work)
+        if opened:
+            self._undo = "files"  # once they are closed
+        if not back and not opened:
+            raise ValueError("되돌리지 못했어요. 그 사이에 바뀐 것이 있어요.")
+        chat = self._chats.get(self._current) if self._current else None
+        if chat and back:
+            chat["untold"] = [*chat.get("untold", []), f"the user had the files of the last task put back ({back})"
+                              + (f"; not these: {', '.join([*changed, *opened])}" if changed or opened else "")][-10:]
+            self._chats.save(chat)
+        said = f"파일 {back}개를 되돌렸어요." if back else ""
+        if changed:
+            said += f" 그 사이에 바뀐 것은 그대로 두었어요: {', '.join(changed[:5])}."
+        if opened:
+            said += f" 열려 있는 것은 닫고 다시 눌러 주세요: {', '.join(opened[:5])}."
+        return said.strip()
 
     def keep_task(self) -> dict:
         """다음부터 바로 하기: the task just done is done again from the same words, without Claude."""
@@ -783,6 +811,9 @@ class App:
             pause_hands(False, self._mode_path)
             if not (self._corrects or along.note or kind_of(text) == "go on"):
                 Plan(self._mode_path).clear()  # it was of another task
+            if along.work or not (self._corrects or along.note or kind_of(text) == "go on") or not chat.get("work"):
+                chat["work"] = along.work or uuid.uuid4().hex  # what is taken back together
+            note_work(chat["work"], self._mode_path)
             note_request(self._mode_path)
             write_mode("drive" if self._live else "dry", self._mode_path)
             write_busy(True, self._mode_path)
@@ -800,6 +831,7 @@ class App:
                 self._head.end()
             try:
                 pause_hands(False, self._mode_path)
+                note_work("", self._mode_path)  # what another program of Triple writes now is not of it
                 write_busy(False, self._mode_path)
             except (OSError, RuntimeError):
                 pass
@@ -902,7 +934,7 @@ class App:
                     say = str(did.pop("say_after", "") or "")  # not a part of the step when the task is kept
                     if event.ok and tool_name(name) == "give_to_helper" and str(did.get("task") or "").strip():
                         self._crew.live = self._live
-                        if not self._crew.give(chat["id"], str(did.get("name") or ""), str(did["task"]), str(did.get("then") or "")):
+                        if not self._crew.give(chat["id"], str(did.get("name") or ""), str(did["task"]), str(did.get("then") or ""), chat["work"]):
                             self._emit("note", text="도우미에게 맡긴 일이 너무 많아요.")
                     last = last_words(event.text, say) if event.ok and tool_name(name) in ("do_steps", "press_element") else ""
                     if last:
@@ -986,7 +1018,8 @@ class App:
         self._head = HeadStart(self._mode_path, hands, go_on, done)
         return self._head.line
 
-    _head = _undo_batch = _glance = None
+    _head = _glance = None
+    _undo_work = ""  # the task whose files are taken back
     _last_seen = b""  # the picture Claude had last, small and grey
 
     def _look_up(self) -> None:
@@ -1097,10 +1130,12 @@ class App:
                       "type_into": "claude"}.get(did[-1], "") if did else ""
         if did and did[-1] == "write_sheet" and any("into the open" in c[3] for c in calls if c[2]):
             self._undo = ""  # it stands in the user's own Excel, not saved yet
-        if self._undo == "files":
-            from .files import last_batch
+        elif not did or self._undo == "files":
+            from .files import wrote_for
 
-            self._undo_batch = last_batch()  # a helper may write another file after it
+            work = self._running["work"] if self._running else ""
+            self._undo = "files" if wrote_for(work) else ""  # by its helpers too
+            self._undo_work = work
         if self._handed:
             self._learn_the_way(calls)
         if whole and len(asked) <= 80:

@@ -290,7 +290,7 @@ const on = {
     mark(); buttons()
   },
   crew (e) { crew(e.all) },
-  helper (e) { if (e.chat === open) follow(() => talk.append(el('div', { className: 'triple' }, ...markdown(e.text)))) },
+  helper (e) { if (e.chat === open) follow(() => { if (e.undo) document.querySelectorAll('.after').forEach((b) => b.remove()); talk.append(el('div', { className: 'triple' }, ...markdown(e.text), ...(e.undo ? [el('div', { className: 'btns after' }, undoButton())] : []))) }) },
   live (e) { live.on = e.on; paintLive() },
   words (e) { $('#live-said').textContent = e.text },
   early (e) { $('#live-answer').textContent = e.text },
