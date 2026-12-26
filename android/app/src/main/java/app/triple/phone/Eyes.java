@@ -103,7 +103,7 @@ final class Eyes {
     /** Is something of that name there? As triple.phonehands compares them. */
     boolean has(String name) {
         String want = plain(name);
-        return things.stream().anyMatch(t -> plain(t.name()).contains(want));
+        return !want.isEmpty() && things.stream().anyMatch(t -> plain(t.name()).contains(want));
     }
 
     private static String plain(String s) {

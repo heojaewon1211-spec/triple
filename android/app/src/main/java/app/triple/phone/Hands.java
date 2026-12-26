@@ -23,7 +23,7 @@ import org.json.JSONObject;
 
 /** Triple's hands on this phone. The user turns it on in the settings of Android; while it is on, connected PCs are answered. */
 public class Hands extends AccessibilityService {
-    private static final int STILL = 150;
+    private static final int STILL = 100;
 
     static volatile Hands here; // null while it is off
     static volatile Runnable watching; // the app's own window
@@ -119,6 +119,7 @@ public class Hands extends AccessibilityService {
         if (!what.equals("look")) { // as it is right now, without touching the numbers the PC has
             glance.look(false);
             before = glance.seen;
+            if (glance.has(asked.optString("until"))) asked.remove("until"); // it was there before: it would prove nothing
         }
         long began = SystemClock.uptimeMillis();
         switch (what) {
@@ -165,12 +166,12 @@ public class Hands extends AccessibilityService {
                 looked = now;
                 glance.look(false);
                 differs = !glance.seen.equals(before);
-                if (!until.isEmpty() && glance.has(until)) return;
+                if (glance.has(until) && (app.isEmpty() || glance.app.equals(app))) return;
             }
             long still = now - Math.max(changed, began);
             if (changed >= looked) continue;
             if (differs || !app.isEmpty() && glance.app.equals(app) && !glance.things.isEmpty() ? still > quiet // (it was open already)
-                : now - began > (changed > began ? most : Math.min(most, 800)) || changed > began && still > 220 && most == 400) return;
+                : now - began > most || still > (most == 400 && changed > began ? 220 : 900)) return;
         }
     }
 

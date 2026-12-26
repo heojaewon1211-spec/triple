@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import re
+import threading
 import time
 
 from .android import Phone, PhoneError, Phones, ask_both
@@ -26,6 +27,9 @@ _ALSO = [("카톡", "카카오톡", "kakaotalk"), ("유튜브", "youtube"), ("�
          ("시계", "clock"), ("알람", "시계", "clock"), ("계산기", "calculator"), ("달력", "캘린더", "calendar"), ("플레이스토어", "play 스토어", "play store"), ("연락처", "contacts"), ("네이버", "naver"), ("넷플릭스", "netflix"), ("페이스북", "facebook")]
 
 
+_PHONE = r"(?:내\s*)?(?:폰|휴대폰|핸드폰|스마트폰|휴대전화)(?:에서|에|의|으로)?\s+"
+_OPEN = re.compile(_PHONE + r"(?!.*(?:에서|고|서)\s)(\S.{0,24}?)(?:\s*앱(?:을)?)?\s+(?:좀\s*)?(?:열어|켜|실행해|띄워)\s*(?:줘요|줘|주세요|줄래|봐|요)?")
+_GO = re.compile(_PHONE + r"(홈|뒤)(?:\s*화면)?(?:으로|로)?\s*(?:가|돌아가|이동해)?\s*(?:줘요|줘|주세요|줄래|요)?")
 _MAYBE = "보내기일 수 있음"
 STOPPED_THERE = "The user pressed 멈춤 on the phone. Stop now: do not take further actions, and ask the user what to do next."
 
@@ -34,13 +38,14 @@ def _plain(s: str) -> str:
     return re.sub(r"[\s_\-·.]+", "", s).casefold()
 
 
-def find_app(name: str, apps: list[dict]) -> dict:
+def find_app(name: str, apps: list[dict], exactly: bool = False) -> dict:
     """The app the user means; PhoneError when there is none or more than one."""
     want = [_plain(name)]
     for group in _ALSO:
         if want[0] in map(_plain, group[:1] if group[0] == "알람" else group):
             want += [_plain(g) for g in group]
-    for fits in (lambda a, w: a == w, lambda a, w: a.startswith(w), lambda a, w: len(w) > 1 and w in a):
+    ways = (lambda a, w: a == w, lambda a, w: a.startswith(w), lambda a, w: len(w) > 1 and w in a)
+    for fits in ways[:1] if exactly else ways:
         for w in want:
             found = {a["app"]: a for a in apps if fits(_plain(a["name"]), w)}
             if len(found) == 1:
@@ -59,6 +64,9 @@ class PhoneHands:
         self._seen_at = 0.0
         self._shown: list[dict] = []  # what Claude was told last: its numbers are of that
         self._asked = self._stopped_there = False
+        self._next = ""  # what the step after this one names: the phone answers as soon as it has come
+        self._no_apps_until = 0.0
+        self._one = threading.RLock()
 
     # reading ---------------------------------------------------------------------------------------------
     def _phone(self, name: str = "") -> Phone:
@@ -76,6 +84,8 @@ class PhoneHands:
         return link
 
     def _ask(self, link: Phone, do: str, **given) -> dict:
+        if self._next and do not in ("look", "type"):
+            given["until"] = self._next
         try:
             got = link.ask(do, 20, task=self._task(), **given)
         except PhoneError as exc:
@@ -148,6 +158,9 @@ class PhoneHands:
         said, self._asked = [], False
         started, self._seen_at = self.direct._stop_count(), 0.0
         for i, step in enumerate(steps, 1):
+            after = steps[i] if i < len(steps) else {}
+            named = after.get("press", after.get("into", after.get("wait", "")))
+            self._next = named if isinstance(named, str) and not named.isdigit() and "tap" not in step else ""
             if self._held(started):
                 said.append(f"{i}. {STOPPED}")
                 break
@@ -163,6 +176,7 @@ class PhoneHands:
             said.append(f"{i}. {done}")
             if done.startswith(("Error", "Blocked", "The user", "No ", "More than one")):
                 break
+        self._next = ""
         left = len(steps) - len(said)
         text = "\n".join(said) + (f"\n{left} step(s) after it were not done." if left else "") + (ASKED if self._asked else "")
         if STOPPED in text or STOPPED_THERE in text:
@@ -175,6 +189,40 @@ class PhoneHands:
             except PhoneError as exc:
                 text += f"\n(No picture: {exc})"
         return f"{text}\n{self._said()}" if self._now else text, seen
+
+    # at once, without Claude ------------------------------------------------------------------------------
+    def simple(self, text: str) -> tuple[str, dict] | None:
+        """(what the user sees, the step) for "폰에서 유튜브 열어줘", "폰 홈으로 가줘"; None: Claude's."""
+        if len(self.phones.all()) != 1:
+            return None
+        plain = text.strip().strip(".!?~ ")
+        key = _GO.fullmatch(plain)
+        if key:
+            return ("폰: 뒤로", {"key": "back"}) if key[1].startswith("뒤") else ("폰: 홈 화면", {"key": "home"})
+        name = _OPEN.fullmatch(plain)
+        app = self._app_named(name[1]) if name else None
+        return (f"폰에서 {app['name']} 열기", {"open": app["name"]}) if app else None
+
+    def _app_named(self, name: str) -> dict | None:
+        """An app of exactly that name. A phone that is away is not asked again for a while."""
+        with self._one:
+            try:
+                row = self.phones.all()[0]["phone"]
+                if row not in self._apps:
+                    if time.monotonic() < self._no_apps_until:
+                        return None
+                    self._apps[row] = self._phone().ask("apps", 5)["apps"]
+                app = find_app(re.sub(r"(?<=\S)[을를]$", "", name.strip()), self._apps[row], exactly=True)
+            except (PhoneError, IndexError):
+                self._no_apps_until = time.monotonic() + (30 if not self._apps else 0)
+                return None
+        return None if _BANKS.search(app["app"]) else app
+
+    def one(self, step: dict) -> str:
+        """That step: "opened ...", "OK", or what went wrong."""
+        with self._one:
+            said = self.do([step])[0].splitlines()[0].removeprefix("1. ")
+        return f"Error: {said}" if ", but " in said else said
 
     def _held(self, started: int) -> bool:
         """The user's "잠깐" and "멈춰" count here as well; their mouse on the PC does not."""
@@ -196,10 +244,10 @@ class PhoneHands:
             if _BANKS.search(app["app"]):
                 return "Blocked by Triple: apps for money and passwords are the user's own to use. Say what is left for them to do."
             self._ask(link, "open", app=app["app"])
-            for _ in range(12):  # its first picture may take a while
+            for _ in range(30):  # its first picture may take a while
                 if self._now.get("app") == app["app"] and self._now["things"]:
                     return f"opened {app['name']}"
-                time.sleep(0.25)
+                time.sleep(0.1)
                 self._ask(link, "look")
             return f"opened {app['name']}, but {self._now.get('app') or 'nothing'} is in front"
         if what == "key":
@@ -250,7 +298,7 @@ class PhoneHands:
                 return f"{text!r} is there"
             if time.monotonic() > end or self.direct._stopped():
                 return f"No {text!r} within {seconds:.0f}s"
-            time.sleep(0.3)
+            time.sleep(0.15)
 
     def _write(self, link: Phone, s: dict) -> str:
         text = str(s.get("type") or "")
@@ -311,7 +359,7 @@ class PhoneHands:
                 return "More than one: " + ", ".join(f"{t['n']}. {t['name'][:60]}" for t in found[:8]) + ". Say its number."
             if time.monotonic() > end or self.direct._stopped():
                 return f"No {what!r} on the phone's screen"
-            time.sleep(0.3)
+            time.sleep(0.1)
             self._ask(link, "look")
             if self._bank():
                 return "Blocked by Triple: an app for money is in front."

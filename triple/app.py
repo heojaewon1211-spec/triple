@@ -1054,7 +1054,11 @@ class App:
             if self._speed["kind"] == "대화":
                 self._speed.update(kind="Claude", first=time.monotonic())
 
-        self._head = HeadStart(self._mode_path, hands, go_on, done)
+        def open_there(name: str) -> None:
+            if not self._stopping and hands.open_there(name).startswith("opened"):
+                done({})
+
+        self._head = HeadStart(self._mode_path, hands, go_on, done, open_there)
         return self._head.line
 
     _head = _glance = None

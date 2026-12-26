@@ -285,6 +285,7 @@ def work(phone: Phone) -> None:
         start = time.perf_counter()
         said, seen = hands.do(list(steps), picture)
         took.append((time.perf_counter() - start) / len(steps))
+        print(f"       {took[-1] * 1000:5.0f} ms a step: {steps}")
         return said, seen
 
     apps = phone.ask("apps")["apps"]
@@ -407,28 +408,31 @@ def both_ways(phone: Phone, phones: Phones) -> None:
 
 def speeds(phone: Phone) -> None:
     """How long steps take, the ways by turns, and whether the answer had all that is there 1.2 s later."""
-    ways = {"old": {"old": True}, "150": {"still": 150}, "80": {"still": 80}}
-    names = lambda seen: [(t["name"], t.get("text")) for t in seen["things"]]  # noqa: E731
+    ways = {"old": {"old": True}, "new": {}, "60": {"still": 60}}
     took, whole = {}, {}
 
     def one(kind, way, do, **given):
         start = time.perf_counter()
         got = phone.ask(do, **ways[way], **given)
         ms = (time.perf_counter() - start) * 1000
-        time.sleep(1.2)
+        time.sleep(0.8)
         after = phone.ask("look")
         took.setdefault((kind, way), []).append(ms)
-        whole.setdefault((kind, way), []).append(names(got) == names(after))
+        whole.setdefault((kind, way), []).append(names(got, kind) == names(after, kind))
         return after
+
+    def names(seen, kind):  # what is found for the words comes later, from elsewhere
+        return [t.get("text") if kind == "type" else (t["name"], t.get("text")) for t in seen["things"] if kind != "type" or t["kind"] == "Edit"]
 
     def named(seen, name):
         t = next(t for t in seen["things"] if t["name"].startswith(name))
         return {"n": t["n"], "stamp": seen["stamp"]}
 
     settings = "com.android.settings"
-    for i in range(12):
+    for i in range(15):
         way = list(ways)[i % 3]
         try:
+            adb("shell", "am", "force-stop", "com.google.android.settings.intelligence")
             adb("shell", "am", "force-stop", settings)
             phone.ask("key", key="home")
             seen = one("open, not running", way, "open", app=settings)
@@ -441,6 +445,7 @@ def speeds(phone: Phone) -> None:
             seen = one("press the search", way, "press", **named(seen, "Search"))
             field = next(t for t in seen["things"] if t["kind"] == "Edit")
             one("type", way, "type", text=f"blue{i}", n=field["n"], stamp=seen["stamp"])
+            adb("shell", "am", "force-stop", "com.google.android.settings.intelligence")
             adb("shell", "am", "force-stop", settings)
             seen = one("open, not running", way, "open", app=settings)
             one("scroll", way, "scroll", to="down")

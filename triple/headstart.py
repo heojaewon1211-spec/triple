@@ -43,7 +43,7 @@ class Reader:
             block = ev.get("content_block") or {}
             name = str(block.get("name", "")).rsplit("__", 1)[-1]
             self._tools.pop(at, None)
-            if block.get("type") == "tool_use" and name in ("do_steps", "press_element"):
+            if block.get("type") == "tool_use" and name in ("do_steps", "press_element", "phone_do"):
                 self._tools[at] = {"id": (str(block.get("id") or ""), time.time()), "name": name, "text": "", "at": None, "n": 0}
             return []
         tool = self._tools.get(at)
@@ -51,7 +51,18 @@ class Reader:
         if tool is None or not piece:
             return []
         tool["text"] += piece
+        if tool["name"] == "phone_do":
+            return self._app_there(tool)
         return self._one(tool) if tool["name"] == "press_element" else self._several(tool)
+
+    @staticmethod
+    def _app_there(tool: dict) -> list:
+        """Opening an app on the phone, when that comes first: no harm in doing it twice, so nothing has to be noted down."""
+        m = re.match(r'\s*\{\s*"steps"\s*:\s*\[\s*\{\s*"open"\s*:\s*("(?:[^"\\]|\\.)*")\s*\}', tool["text"])
+        if m is None or tool["n"]:
+            return []
+        tool["n"] = 1
+        return [(tool["id"], 0, {"open": json.loads(m[1])})]
 
     @staticmethod
     def _one(tool: dict) -> list:
@@ -89,8 +100,10 @@ def _note(mode_path: Path | str) -> Path:
 class HeadStart:
     """The window's side: one for each request."""
 
-    def __init__(self, mode_path, hands, go_on=lambda: True, on_done=lambda step: None) -> None:
-        """`hands`: triple.hands.Hands. `go_on`: asked before each step. `on_done`: told of each step that is done."""
+    def __init__(self, mode_path, hands, go_on=lambda: True, on_done=lambda step: None, open_there=None) -> None:
+        """`hands`: triple.hands.Hands. `go_on`: asked before each step. `on_done`: told of each step that is done.
+        `open_there`: opens the app of that name on the phone."""
+        self._open_there = open_there
         self._path, self._hands, self._go_on, self._on_done = _note(mode_path), hands, go_on, on_done
         self._tool, self._steps, self._over = ("", 0.0), [], True
         self._lock, self._worker, self._reader = threading.Lock(), None, Reader()
@@ -98,6 +111,10 @@ class HeadStart:
     def line(self, line: str) -> None:
         """One line of Claude Code's stream, at the moment it comes."""
         for tool, number, step in self._reader.feed(line):
+            if "open" in step:
+                if self._open_there is not None:
+                    threading.Thread(target=self._open_there, args=(step["open"],), name="triple-phone-ahead", daemon=True).start()
+                continue
             self.step(tool, number, step)
 
     def end(self) -> None:

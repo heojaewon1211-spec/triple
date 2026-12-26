@@ -302,6 +302,12 @@ class Hands:
         self._overlay.asked = False
         return re.sub(r"^1\. \w+: ", "", self._reflex.direct.do_steps([step]))
 
+    def open_there(self, name: str) -> str:
+        """An app on the phone, before Claude has written what comes after it. Only when there is no question which phone."""
+        self._reflex._on_the_phone("")
+        there = self._reflex.there
+        return there.one({"open": name}) if len(there.phones.all()) == 1 else ""
+
     def undo(self) -> str:
         """The last step done here, taken back when that can be done."""
         self._reflex.direct.rt.guard.reset()
