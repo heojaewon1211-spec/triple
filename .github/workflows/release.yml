@@ -102,7 +102,7 @@ jobs:
         with: { gradle-version: 9.6.0 }
       - name: Build the phone app
         working-directory: android
-        run: gradle --no-daemon testReleaseUnitTest lintRelease assembleRelease
+        run: gradle --no-daemon testDebugUnitTest lintRelease assembleRelease
       - name: Sign it
         env:
           PHONE_KEY: ${{ secrets.PHONE_KEY }}
