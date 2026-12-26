@@ -1,0 +1,267 @@
+"""Chrome and Edge the way people have them: started by their name, in the user's own profile, without a switch that
+helps. Pages of our own say what really arrived.
+
+    python scripts/chrome_check.py [--browser 크롬] [--look] [--web]
+
+--look prints what Triple sees, --web visits real sites too (they may be different every day: nothing fails there).
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import http.server
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+ROWS: list[tuple[bool, bool, str]] = []
+CAME: list[dict] = []  # what the pages told: the truth about each step
+
+
+def row(name: str, ok: bool, detail: str = "", required: bool = True) -> bool:
+    ROWS.append((bool(ok), required, name))
+    print(f"  {'PASS' if ok else 'FAIL' if required else 'note'}  {name}{'  - ' + str(detail)[:330] if detail else ''}", flush=True)
+    return bool(ok)
+
+
+HEAD = """<!doctype html><html lang=ko><meta charset=utf-8><title>%s</title><style>body{font:18px sans-serif;margin:24px}
+button,input,select,a{font-size:18px;margin:6px}</style><script>
+const did = (what, more='') => fetch('/did?' + new URLSearchParams({what, more, page: document.title}));</script>"""
+
+FORM = HEAD % "크롬 점검" + """<h1>크롬 점검 첫 쪽</h1>
+<input id=q aria-label="검색어" oninput="did('input', this.value)"><button onclick="did('press', q.value); document.title='눌림: ' + q.value">찾아보기</button>
+<input id=pw type=password aria-label="비밀번호">
+<label><input type=checkbox onchange="did('check', this.checked)">약관 읽음</label>
+<label>과일 <select onchange="did('select', this.value)"><option>사과<option>배<option>포도</select></label>
+<div contenteditable role=textbox aria-label="본문" oninput="did('edit', this.innerText)" style="border:1px solid;min-height:60px;margin:6px"></div>
+<div onclick="did('div', 1)" style="cursor:pointer;display:inline-block;background:#cde;padding:8px">카드 열기</div>
+<a href="/two">둘째 쪽</a> <a href="/two?new" target=_blank>새 탭으로 가기</a>
+<button onclick="setTimeout(() => late.innerHTML='<button onclick=did(\\'late\\')>늦게 온 버튼</button>', 1500)">기다려 보기</button><span id=late></span>
+<iframe src="http://localhost:%d/inner" width=500 height=80 title="안쪽"></iframe>
+<div id=host></div><script>host.attachShadow({mode:'open'}).innerHTML='<button>그림자 버튼</button>';
+host.shadowRoot.querySelector('button').onclick = () => did('shadow')</script>
+<div style="height:2200px">아래로 더 있음</div><button onclick="did('below')">맨 아래 버튼</button>"""
+TWO = HEAD % "둘째 쪽" + "<h1>둘째 쪽</h1><p>여기까지 왔어요</p><button onclick=\"did('two')\">둘째 버튼</button><script>did('two-open')</script>"
+INNER = HEAD % "안쪽" + "<button onclick=\"did('inner')\">안쪽 버튼</button>"
+MANY = HEAD % "많은 글" + "".join(f"<p><a href='/two?{i}'>소식 {i}번 이야기</a> <span>{i}분 전</span> <button>저장 {i}</button></p>" for i in range(1500)) + \
+    "<button onclick=\"did('many')\">끝에 있는 버튼</button>"
+REACT = HEAD % "틀" + """<div id=root></div><script>
+// as React does it: the page only believes a value whose setter it did not see itself
+const i = document.createElement('input'); i.setAttribute('aria-label', '이름'); root.append(i);
+let last = ''; const d = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+Object.defineProperty(i, 'value', {get() { return d.get.call(this) }, set(v) { last = v; d.set.call(this, v) }});
+i.addEventListener('input', () => { const v = d.get.call(i); if (v !== last) { last = v; did('react', v) } });</script>"""
+
+
+class Site(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):  # noqa: N802
+        at = urlparse(self.path)
+        if at.path == "/did":
+            CAME.append({k: v[0] for k, v in parse_qs(at.query, keep_blank_values=True).items()})
+            body = b"ok"
+        else:
+            page = {"/": FORM.replace("%d", str(self.server.server_port)), "/two": TWO, "/inner": INNER, "/many": MANY, "/react": REACT}.get(at.path)
+            if page is None:
+                self.send_response(404)
+                self.end_headers()
+                return
+            body = page.encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+def until(ask, seconds: float):
+    end = time.perf_counter() + seconds
+    while time.perf_counter() < end:
+        try:
+            got = ask()
+        except Exception:  # noqa: BLE001 - the page is changing
+            got = None
+        if got:
+            return got
+        time.sleep(0.03)
+    return None
+
+
+def came(what: str, seconds: float = 3.0):
+    return until(lambda: next((c for c in CAME if c["what"] == what), None), seconds)
+
+
+def timed(fn, *a, **k):
+    t = time.perf_counter()
+    out = fn(*a, **k)
+    return out, time.perf_counter() - t
+
+
+def title() -> str:
+    u = ctypes.windll.user32
+    buf = ctypes.create_unicode_buffer(300)
+    u.GetWindowTextW(u.GetForegroundWindow(), buf, 300)
+    return buf.value
+
+
+def go(tools, url: str) -> str:
+    return tools.do_steps([{"action": "press_key", "keys": "ctrl+l"}, {"action": "type_text", "text": url}, {"action": "press_key", "keys": "Return"}])
+
+
+def check(browser: str, look: bool, web: bool) -> None:
+    from triple.config import Config
+    from triple.direct import DirectTools, build_default_runtime
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    tools = DirectTools(Config(live=True, overlay=False), build_default_runtime)
+    tools.rt.overlay.confirm = lambda *a, **k: True
+    exe = {"크롬": "chrome.exe", "엣지": "msedge.exe"}.get(browser, "")
+    print(f"\n== {browser}", flush=True)
+    try:
+        said, s = timed(tools.open_app, browser)
+        row("it opens by its name", said.startswith("opened"), f"{said[:120]!r} {s:.1f} s")
+        if look:
+            for after in (0, 0.5, 1.5, 3):
+                time.sleep(after)
+                said, s = timed(tools.list_elements)
+                print(f"    after {after} more s: {said.count(chr(10))} lines in {s * 1000:.0f} ms: {' | '.join(said.split(chr(10))[:60])[:1500]}", flush=True)
+        said, s = timed(go, tools, base + "/")
+        row("an address typed and gone to", until(lambda: "크롬 점검" in title(), 8), f"{title()!r} {s:.1f} s; {said[-120:]!r}")
+        t = time.perf_counter()
+        seen = until(lambda: "찾아보기" in tools.find_element("찾아보기") and "No element" not in tools.find_element("찾아보기"), 15)
+        row("the page's buttons are seen", seen, f"{time.perf_counter() - t:.2f} s after the title; {tools.find_element('찾아보기')!r}")
+        said, s = timed(tools.list_elements)
+        row("list_elements shows the page", "검색어" in said and "찾아보기" in said, f"{said.count(chr(10))} lines, {s * 1000:.0f} ms")
+        if look:
+            print("    " + said.replace("\n", "\n    ")[:3500], flush=True)
+
+        def step(name, do, what, more=None, required=True):
+            CAME.clear()
+            said, s = timed(do)
+            got = came(what)
+            if more is not None and got:
+                got = until(lambda: any(c["what"] == what and c["more"] == more for c in CAME), 2)
+            row(name, got, f"{s * 1000:.0f} ms; {str(said)[:140]!r}; came: {CAME[-2:]}", required)
+
+        step("text into a field", lambda: tools.type_into("검색어", "아이유 노래"), "input", "아이유 노래")
+        step("a button", lambda: tools.press_element("찾아보기"), "press", "아이유 노래")
+        step("a check box", lambda: tools.press_element("약관 읽음"), "check", "true")
+        step("text into a rich text field (mail, chat)", lambda: tools.type_into("본문", "안녕하세요 반가워요"), "edit", "안녕하세요 반가워요")
+        row("a password field is the user's", "password" in tools.type_into("비밀번호", "x"), "")
+        step("something that is only a box with a click", lambda: tools.press_element("카드 열기"), "div")
+        step("a button inside a frame of another site", lambda: tools.press_element("안쪽 버튼"), "inner")
+        step("a button in a shadow", lambda: tools.press_element("그림자 버튼"), "shadow")
+        step("a button that comes later", lambda: tools.do_steps([{"action": "press_element", "text": "기다려 보기"},
+                                                                  {"action": "press_element", "text": "늦게 온 버튼"}]), "late")
+        step("a button far below", lambda: tools.press_element("맨 아래 버튼"), "below")
+        step("a choice", lambda: tools.do_steps([{"action": "press_element", "text": "과일"}, {"action": "press_element", "text": "포도"}]), "select", "포도")
+        step("a link", lambda: tools.press_element("둘째 쪽"), "two-open")
+        step("a button on the next page, at once", lambda: tools.do_steps([{"action": "press_element", "text": "둘째 버튼"}]), "two")
+        tools.press_key("alt+Left")
+        row("back", until(lambda: "점검" in title() or "눌림" in title(), 5), title())
+        step("a link that opens a tab", lambda: tools.do_steps([{"action": "press_element", "text": "새 탭으로 가기"}]), "two-open")
+        row("the new tab is in front", until(lambda: "둘째" in title(), 5), title())
+        step("a button in the new tab, at once", lambda: tools.do_steps([{"action": "press_element", "text": "둘째 버튼"}]), "two")
+        tools.press_key("ctrl+w")
+        row("the tab closed again", until(lambda: "점검" in title() or "눌림" in title(), 5), title())
+        go(tools, base + "/react")
+        until(lambda: "No element" not in tools.find_element("이름"), 6)
+        step("text into a React field", lambda: tools.type_into("이름", "김민수"), "react", "김민수")
+        go(tools, base + "/many")
+        until(lambda: "많은 글" in title(), 8)
+        for name, do in (("a long page listed", tools.list_elements), ("again", tools.list_elements),
+                         ("one name found on it", lambda: tools.find_element("소식 1200번 이야기")), ("again", lambda: tools.find_element("소식 1200번 이야기")),
+                         ("a name that is not there", lambda: tools.find_element("없는 이름표"))):
+            said, s = timed(do)
+            row(f"long page: {name}", s < 1.5, f"{s * 1000:.0f} ms, {said.count(chr(10)) + 1} lines, {said[:80]!r}", required=False)
+        step("long page: the button at its end", lambda: tools.press_element("끝에 있는 버튼"), "many")
+
+        # it runs already
+        subprocess.Popen(["notepad.exe"])
+        until(lambda: "메모장" in title() or "otepad" in title(), 8)
+        before = len(windows(exe))
+        said, s = timed(tools.switch_window, browser)
+        row("back to it by its name", exe in front_exe(), f"{said[:100]!r} {s * 1000:.0f} ms; {title()!r}")
+        tools.switch_window("메모장")
+        said, s = timed(tools.open_app, browser)
+        row("opened again while it runs", exe in front_exe(), f"{said[:100]!r} {s:.1f} s; {title()!r}; windows {before} -> {len(windows(exe))}")
+        if web:
+            real(tools, look)
+    finally:
+        server.shutdown()
+        tools.close()
+
+
+def real(tools, look: bool) -> None:
+    for site, words, mark in (("구글", "서울 날씨", "날씨"), ("유튜브", "아이유", "아이유"), ("네이버", "맛집", "맛집"), ("위키백과", "세종대왕", "세종")):
+        said, s = timed(tools.search_web, site, words)
+        t = time.perf_counter()
+        found = until(lambda: mark in tools.list_elements(), 12)
+        listed, ms = timed(tools.list_elements)
+        row(f"web: {site}", found, f"{s:.1f} s, page {time.perf_counter() - t:.1f} s, list {ms * 1000:.0f} ms {listed.count(chr(10))} lines; {title()!r} {said[:80]!r}", required=False)
+        if look:
+            print("    " + " | ".join(listed.split("\n")[:70])[:2500], flush=True)
+    for name, url in (("mail", "https://mail.google.com/"), ("naver", "https://www.naver.com/"), ("youtube", "https://www.youtube.com/")):
+        go(tools, url)
+        time.sleep(4)
+        listed, ms = timed(tools.list_elements)
+        row(f"web: {name}", listed.count("\n") > 12, f"list {ms * 1000:.0f} ms {listed.count(chr(10))} lines; {title()!r}", required=False)
+        if look:
+            print("    " + " | ".join(listed.split("\n")[:70])[:2500], flush=True)
+
+
+def exe_of_window(hwnd: int) -> str:
+    k, pid, buf, n = ctypes.windll.kernel32, ctypes.c_ulong(), ctypes.create_unicode_buffer(400), ctypes.c_ulong(400)
+    ctypes.windll.user32.GetWindowThreadProcessId(ctypes.c_void_p(hwnd), ctypes.byref(pid))
+    k.OpenProcess.restype = ctypes.c_void_p
+    h = k.OpenProcess(0x1000, False, pid.value)
+    if not h:
+        return ""
+    k.QueryFullProcessImageNameW(ctypes.c_void_p(h), 0, buf, ctypes.byref(n))
+    k.CloseHandle(ctypes.c_void_p(h))
+    return buf.value.rsplit("\\", 1)[-1].lower()
+
+
+def front_exe() -> str:
+    return exe_of_window(ctypes.windll.user32.GetForegroundWindow() or 0)
+
+
+def windows(exe: str) -> list[int]:
+    from triple.apps import visible_windows
+
+    return [h for h in visible_windows() if exe_of_window(h) == exe]
+
+
+def main() -> int:
+    p = argparse.ArgumentParser()
+    p.add_argument("--browser", action="append")
+    p.add_argument("--look", action="store_true")
+    p.add_argument("--web", action="store_true")
+    a = p.parse_args()
+    ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    for browser in a.browser or ["크롬", "엣지"]:
+        try:
+            check(browser, a.look, a.web)
+        except Exception as exc:  # noqa: BLE001 - said, and the next one
+            import traceback
+
+            traceback.print_exc()
+            row(f"{browser}: the check went through", False, f"{type(exc).__name__}: {exc}")
+    bad = [n for ok, required, n in ROWS if required and not ok]
+    print(f"\n{sum(ok for ok, *_ in ROWS)}/{len(ROWS)}; failed: {bad or 'nothing'}")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
