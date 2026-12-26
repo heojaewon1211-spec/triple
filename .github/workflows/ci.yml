@@ -172,6 +172,8 @@ jobs:
         with:
           python-version: "3.11"
       - run: python -m pip install -e ".[mcp,windows]"
+      - run: python scripts/web_dump.py
+        continue-on-error: true
       - run: python scripts/chrome_check.py --test-machine --browser ${{ matrix.browser }} --look --web
 
   slow-pc:
