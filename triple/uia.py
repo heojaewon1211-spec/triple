@@ -675,12 +675,15 @@ class WindowsUIA:
         """What a text field holds now (None when it cannot be read)."""
         c = element.handle
         try:
-            return c.GetValuePattern().Value
+            value = c.GetValuePattern().Value
+            if value or not self._of_a_page(c):
+                return value
         except Exception:  # noqa: BLE001 - a document: its text instead
-            try:
-                return c.GetTextPattern().DocumentRange.GetText(-1)
-            except Exception:  # noqa: BLE001
-                return None
+            pass
+        try:
+            return c.GetTextPattern().DocumentRange.GetText(-1)
+        except Exception:  # noqa: BLE001
+            return None
 
     @_com
     def element_at(self, x: int, y: int) -> Element | None:
@@ -711,6 +714,37 @@ class WindowsUIA:
             return self._of_a_page(element.handle) and "multiline=true" in str(
                 element.handle.GetPropertyValue(self.auto.PropertyId.AriaPropertiesProperty))
         except Exception:  # noqa: BLE001 - not known
+            return False
+
+    @_com
+    def only_shown(self, element: Element, text: str) -> bool:
+        """After words were put into a field of a page: do they stand in the page itself, as in a part that is edited
+        in place? (A real field keeps them inside.) Then the page has not heard of them."""
+        try:
+            if not self._of_a_page(element.handle):
+                return False
+            first = element.handle.GetFirstChildControl()
+            return first is not None and first.ControlTypeName == "TextControl" and bool(first.Name) \
+                and " ".join(text.split()).startswith(" ".join(first.Name.split())[:30])
+        except Exception:  # noqa: BLE001 - not known
+            return False
+
+    @_com
+    def press_of_the_browser(self, element: Element) -> bool:
+        """A button of a question of the browser's own ("사이트에서 알림을 보내려고 해요", 확인): it takes no press in its
+        first half second, so that nobody presses it by accident, and says nothing. Pressed again when it is still there."""
+        c = element.handle
+        try:
+            if c.ClassName != "MdTextButton":
+                return False
+            for _ in range(14):
+                threading.Event().wait(0.05)
+                r = c.BoundingRectangle
+                if c.IsOffscreen or r.right <= r.left:
+                    return False
+            _at_once(c.GetInvokePattern().Invoke)
+            return True
+        except Exception:  # noqa: BLE001 - it is gone: it was pressed
             return False
 
     @_com

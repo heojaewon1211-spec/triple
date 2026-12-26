@@ -165,16 +165,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        browser: [chrome, edge]
+        part: [chrome, edge, draw, apps]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
       - run: python -m pip install -e ".[mcp,windows]"
-      - run: python scripts/web_dump.py
-        continue-on-error: true
-      - run: python scripts/chrome_check.py --test-machine --browser ${{ matrix.browser }} --look --web
+      - if: matrix.part == 'chrome' || matrix.part == 'edge'
+        run: python scripts/chrome_check.py --test-machine --browser ${{ matrix.part }} --web
+      - if: matrix.part == 'draw'
+        run: python scripts/chrome_check.py --test-machine --browser chrome --draw
+      - if: matrix.part == 'apps'
+        run: python scripts/more_apps_check.py
 
   slow-pc:
     if: ${{ !inputs.only || inputs.only == 'slow-pc' }}

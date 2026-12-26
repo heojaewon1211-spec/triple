@@ -954,8 +954,10 @@ class DirectTools:
         (w, h), rows = g.shot_size, []
         for e in hits:
             x, y = g.to_shot(*e.center)
-            rows.append(f"{e.name} ({e.kind}) " + (f"at {(x, y)}" if -4 <= x <= w + 4 and -4 <= y <= h + 4 else
-                                                    "outside the picture (another monitor? use_window goes there)"))
+            rows.append(f"{e.name} ({e.kind}) " + (
+                "further up or down, not in sight (press_element and type_into go there by themselves)" if e.hidden else
+                f"at {(x, y)}" if -4 <= x <= w + 4 and -4 <= y <= h + 4 else
+                "outside the picture (another monitor? use_window goes there)"))
         return "\n".join(rows)
 
     # the last look before a press that cannot be taken back ------------------------------------------
@@ -1853,6 +1855,8 @@ class DirectTools:
             if mode != "drive" or not hasattr(self.uia, "into_view"):
                 return f"Error: {el.name} cannot be pressed"
             return self._point_at(el, app)
+        if exe_of(self._front_app()) in BROWSERS and hasattr(self.uia, "press_of_the_browser"):
+            self.uia.press_of_the_browser(el)
         self.appmap.pressed(app, el.name)
         return f"pressed {el.name} ({el.kind})"
 
@@ -1947,7 +1951,16 @@ class DirectTools:
                     return "Error: the field was changed since; the user's own words stay"
                 return "OK" if self.uia.set_value(el, before) else "Error: it could not be put back"
             self._undo_next = (f"{el.name} as it was", put_back)
-        return f"typed into {el.name}" if self._stay_behind(lambda: self.uia.set_value(el, text)) else f"Error: {el.name} takes no text"
+        if not self._stay_behind(lambda: self.uia.set_value(el, text)):
+            return f"Error: {el.name} takes no text"
+        if hasattr(self.uia, "only_shown") and self.uia.only_shown(el, text):
+            self._undo_next = None
+            if mode == "drive":
+                self._typed_there = (el.name, " ".join(str(self.uia.value_of(el) or "").split()))  # replaced, as a field is
+            else:
+                self.uia.set_value(el, before or "")
+            return self._type_there(el, text)
+        return f"typed into {el.name}"
 
     def mode(self) -> str:
         """dry, drive, guide or background: the Triple pane's choice, else the server's --live flag.

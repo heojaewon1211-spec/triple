@@ -49,7 +49,7 @@ FORM = HEAD % "크롬 점검" + """<h1>크롬 점검 첫 쪽</h1>
 host.shadowRoot.querySelector('button').onclick = () => did('shadow')</script>
 <div contenteditable aria-label="메모장칸" oninput="did('note', this.innerText)" style="border:1px solid;min-height:40px"></div>
 <div contenteditable role=textbox aria-multiline=false aria-label="채팅 칸" oninput="did('chat', this.innerText)" onkeydown="if(event.key==='Enter'){event.preventDefault();did('chat-sent', this.innerText)}" style="border:1px solid;min-height:30px"></div>
-<textarea aria-label="긴 글" oninput="did('area', this.value)"></textarea><input type=date aria-label="날짜" onchange="did('date', this.value)">
+<textarea aria-label="긴 글" oninput="did('area', this.value)"></textarea><input type=date aria-label="날짜" oninput="did('date', this.value)" onchange="did('date', this.value)">
 <input type=range aria-label="밝기" min=0 max=100 value=20 onchange="did('range', this.value)"><input type=number aria-label="수량" oninput="did('number', this.value)">
 <div role=combobox aria-label="도시" aria-expanded=false tabindex=0 style="border:1px solid;width:200px" onclick="cities.hidden=!cities.hidden">도시 고르기</div>
 <div id=cities role=listbox hidden><div role=option onclick="did('city', this.innerText)">부산</div><div role=option onclick="did('city', this.innerText)">대구</div></div>
@@ -63,6 +63,19 @@ TWO = HEAD % "둘째 쪽" + "<h1>둘째 쪽</h1><p>여기까지 왔어요</p><bu
 INNER = HEAD % "안쪽" + "<button onclick=\"did('inner')\">안쪽 버튼</button>"
 MANY = HEAD % "많은 글" + "".join(f"<p><a href='/two?{i}'>소식 {i}번 이야기</a> <span>{i}분 전</span> <button>저장 {i}</button></p>" for i in range(1500)) + \
     "<button onclick=\"did('many')\">끝에 있는 버튼</button>"
+# Like Figma, Canva and Miro: everything on one canvas, nothing has a name, keys choose the tool.
+DRAW = HEAD % "무제 – Figma" + """<style>body{margin:0;overflow:hidden}</style><canvas id=c style="display:block;cursor:crosshair"></canvas><script>
+const x = c.getContext('2d'); c.width = innerWidth; c.height = innerHeight; let tool = 'v', from = null, at = null, shapes = [], zoom = 1;
+const paint = () => { x.fillStyle = '#f4f4f4'; x.fillRect(0, 0, c.width, c.height); x.font = '20px sans-serif';
+  for (const s of shapes) { x.fillStyle = s.t === 'text' ? '#111' : '#58f'; s.t === 'text' ? x.fillText(s.s, s.x, s.y) : x.fillRect(s.x, s.y, s.w, s.h) } };
+const px = devicePixelRatio, place = e => [Math.round(e.screenX * px), Math.round(e.screenY * px)].join();
+addEventListener('keydown', e => { if (at) { if (e.key === 'Escape') { did('text', at.s); at = null; tool = 'v' } else if (e.key.length === 1) { at.s += e.key; paint() } return }
+  if ('rtvo'.includes(e.key) && !e.ctrlKey) { tool = e.key; did('tool', tool) } if (e.ctrlKey && e.key === 'd') { e.preventDefault(); did('duplicate') } });
+addEventListener('pointerdown', e => { from = [e.clientX, e.clientY, place(e)]; if (tool === 't') { at = {t: 'text', s: '', x: e.clientX, y: e.clientY}; shapes.push(at); from = null } else if (tool === 'v') did('click', place(e)) });
+let moves = 0; addEventListener('pointermove', () => { if (from) moves++ });
+addEventListener('pointerup', e => { if (from && tool === 'r') { shapes.push({t: 'r', x: from[0], y: from[1], w: e.clientX - from[0], h: e.clientY - from[1]}); did('rect', from[2] + ' ' + place(e) + ' ' + moves); tool = 'v' } from = null; moves = 0; paint() });
+addEventListener('wheel', e => { e.preventDefault(); if (e.ctrlKey) did('zoom', e.deltaY < 0 ? 'in' : 'out'); else did('pan', 1) }, {passive: false});
+addEventListener('compositionend', e => { if (at) { at.s += e.data; paint() } }); paint()</script>"""
 REACT = HEAD % "틀" + """<div id=root></div><script>
 // as React does it: the page only believes a value whose setter it did not see itself
 const i = document.createElement('input'); i.setAttribute('aria-label', '이름'); root.append(i);
@@ -78,7 +91,7 @@ class Site(http.server.BaseHTTPRequestHandler):
             CAME.append({k: v[0] for k, v in parse_qs(at.query, keep_blank_values=True).items()})
             body = b"ok"
         else:
-            page = {"/": FORM.replace("%d", str(self.server.server_port)), "/two": TWO, "/inner": INNER, "/many": MANY, "/react": REACT}.get(at.path)
+            page = {"/": FORM.replace("%d", str(self.server.server_port)), "/two": TWO, "/inner": INNER, "/many": MANY, "/react": REACT, "/draw": DRAW}.get(at.path)
             if page is None:
                 self.send_response(404)
                 self.end_headers()
@@ -240,8 +253,8 @@ def check(which: str, look: bool, web: bool) -> None:
         said, s = timed(tools.press_element, "품절된 상품")
         row("a grey button is told", "greyed out" in said, f"{said!r} {s:.1f} s")
         step("a question of the page", lambda: tools.do_steps([{"action": "press_element", "text": "물어보기"}, {"action": "press_element", "text": "확인" if "확인" in tools.list_elements() else "OK"}]), "alert", "true")
-        at = tools.find_element("메뉴 위에 올리기")
-        step("a menu that comes under the pointer", lambda: (tools.move(*(float(x) for x in __import__("re").findall(r"\((\d+), (\d+)\)", at)[0])), tools.do_steps([{"action": "press_element", "text": "숨은 메뉴"}]))[1], "hover")
+        over = tools.uia.into_view(tools._matches("메뉴 위에 올리기")[0])
+        step("a menu that comes under the pointer", lambda: (tools.move(*tools.rt.screen.geometry.to_shot(*over.center)), tools.do_steps([{"action": "press_element", "text": "숨은 메뉴"}]))[1], "hover")
         step("a box with a click far below", lambda: tools.press_element("아래 카드"), "far-card")
         said = tools.list_elements()
         row("the list tells what is filled in and what is on", "= '아이유 노래'" in said or "on at" in said, said.replace("\n", " | ")[:300])
@@ -268,6 +281,9 @@ def check(which: str, look: bool, web: bool) -> None:
                          ("a name that is not there", lambda: tools.find_element("없는 이름표"))):
             said, s = timed(do)
             row(f"long page: {name}", s < 1.5, f"{s * 1000:.0f} ms, {said.count(chr(10)) + 1} lines, {said[:80]!r}", required=False)
+        for name, do in (("by name", lambda: tools.uia.elements_named("없는 이름표")), ("in lists", lambda: tools.uia.find_in_lists("없는 이름표")),
+                         ("the page there?", tools._page_awaited), ("read from the picture", lambda: tools._read("없는 이름표")), ("the picture", tools.screenshot)):
+            print(f"      {name}: {timed(do)[1] * 1000:.0f} ms", flush=True)
         step("long page: the button at its end", lambda: tools.press_element("끝에 있는 버튼"), "many")
 
         # it runs already
@@ -290,6 +306,78 @@ def check(which: str, look: bool, web: bool) -> None:
     finally:
         server.shutdown()
         tools.close()
+
+
+def draw(which: str) -> None:
+    """Design on a canvas: shapes, words, duplicates and zoom, to the pixel; then editors on the web that need no login."""
+    from triple.config import Config
+    from triple.direct import DirectTools, build_default_runtime
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    tools = DirectTools(Config(live=True, overlay=False), build_default_runtime)
+    tools.rt.overlay.confirm = lambda *a, **k: True
+    g = tools.rt.screen.geometry
+    try:
+        tools.open_app(NAMES[which][1])
+        go(tools, f"http://127.0.0.1:{server.server_port}/draw")
+        until(lambda: "Figma" in title(), 10)
+        time.sleep(0.5)
+        said = tools.list_elements()
+        row("draw: Claude is told the keys of the program", "r rectangle" in said, said[-300:])
+
+        def off(asked, got) -> int:
+            return max(abs(a - b) for a, b in zip(asked, got))
+
+        for (x0, y0), (x1, y1) in (((200, 260), (420, 400)), ((500, 300), (507, 306)), ((800, 600), (560, 480))):
+            CAME.clear()
+            said, s = timed(tools.do_steps, [{"action": "press_key", "keys": "r"}, {"action": "drag", "x0": x0, "y0": y0, "x1": x1, "y1": y1}])
+            got = came("rect")
+            nums = [int(n) for n in got["more"].replace(",", " ").split()] if got else []
+            far = off([*g.to_screen(x0, y0), *g.to_screen(x1, y1)], nums) if nums else 99
+            row(f"draw: a rectangle {x1 - x0} x {y1 - y0} to the pixel", far <= 1, f"{far} px off, {nums[4] if nums else 0} moves, {s * 1000:.0f} ms, {said!r}")
+        CAME.clear()
+        said, s = timed(tools.do_steps, [{"action": "press_key", "keys": "t"}, {"action": "click", "x": 240, "y": 520}, {"action": "type_text", "text": "Hello 트리플 여름 세일"}, {"action": "press_key", "keys": "Escape"}])
+        got = came("text")
+        row("draw: words on the canvas", got and got["more"] == "Hello 트리플 여름 세일", f"{got} {s * 1000:.0f} ms")
+        CAME.clear()
+        tools.press_key("ctrl+d")
+        row("draw: a key of the page, not of the browser", came("duplicate"), str(CAME))
+        CAME.clear()
+        tools.zoom(180, 240, 440, 420)
+        said = tools.click(100, 100, in_zoom=True)
+        got = came("click")
+        row("draw: a click in the zoomed picture", got, f"{said!r} {got}")
+        read = tools._read("여름")
+        row("draw: words on the canvas are read from the picture", read, str(read)[:200], required=False)
+        for name, url, keys in (("tldraw", "https://www.tldraw.com/", "r"), ("Excalidraw", "https://excalidraw.com/", "r"), ("Photopea", "https://www.photopea.com/", ""),
+                                ("Figma", "https://www.figma.com/", ""), ("Canva", "https://www.canva.com/ko_kr/", ""), ("Miro", "https://miro.com/", "")):
+            go(tools, url)
+            time.sleep(9)
+            listed, ms = timed(tools.list_elements)
+            before = tools.raw_screenshot() if hasattr(tools, "raw_screenshot") else None
+            if keys:
+                tools.press_key("Escape")
+                tools.do_steps([{"action": "press_key", "keys": keys}, {"action": "drag", "x0": 380, "y0": 330, "x1": 620, "y1": 470}])
+                time.sleep(0.6)
+            after = tools.raw_screenshot() if keys else None
+            changed = changed_in(before, after, (380, 330, 620, 470)) if keys and before is not None else None
+            row(f"draw: {name}", listed.count("\n") > 8 and changed is not False, f"{ms * 1000:.0f} ms, {listed.count(chr(10))} lines, drawn: {changed}; {title()!r}", required=False)
+            print("    " + " | ".join(listed.split("\n")[:60])[:1800], flush=True)
+    finally:
+        server.shutdown()
+        tools.close()
+
+
+def changed_in(a, b, box) -> bool:
+    from PIL import ImageChops
+
+    try:
+        a, b = (i if hasattr(i, "crop") else i[0] for i in (a, b))
+        return ImageChops.difference(a.convert("RGB").crop(box), b.convert("RGB").crop(box)).getbbox() is not None
+    except Exception as exc:  # noqa: BLE001
+        print("   ", type(exc).__name__, exc)
+        return False
 
 
 def real(tools, look: bool) -> None:
@@ -338,13 +426,14 @@ def main() -> int:
     p.add_argument("--look", action="store_true")
     p.add_argument("--test-machine", action="store_true", help="answer the browsers' first questions beforehand (changes this PC)")
     p.add_argument("--web", action="store_true")
+    p.add_argument("--draw", action="store_true", help="only the canvas and the editors on the web")
     a = p.parse_args()
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
     if a.test_machine:
         as_used_before()
     for browser in a.browser or list(NAMES):
         try:
-            check(browser, a.look, a.web)
+            draw(browser) if a.draw else check(browser, a.look, a.web)
         except Exception as exc:  # noqa: BLE001 - said, and the next one
             import traceback
 
