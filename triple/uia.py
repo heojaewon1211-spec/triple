@@ -172,6 +172,23 @@ def _at_once(act, *args):
         return act(*args)
 
 
+def _window_text(control) -> str:
+    """All that stands in an older field (Notepad's), asked of its window."""
+    try:
+        import ctypes
+
+        hwnd, ask = control.NativeWindowHandle, ctypes.windll.user32.SendMessageTimeoutW
+        ask.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p]
+        got = ctypes.c_size_t()
+        if not hwnd or not ask(hwnd, 0x000E, 0, None, 2, 1000, ctypes.byref(got)):  # WM_GETTEXTLENGTH, SMTO_ABORTIFHUNG
+            return ""
+        text = ctypes.create_unicode_buffer(min(got.value, 2_000_000) + 1)
+        ask(hwnd, 0x000D, len(text), ctypes.cast(text, ctypes.c_void_p), 2, 2000, ctypes.byref(got))  # WM_GETTEXT
+        return text.value
+    except Exception:  # noqa: BLE001 - it has no window of its own
+        return ""
+
+
 class _Later:
     """A control made only when it is used: most of a window's elements are only looked at."""
 
@@ -725,7 +742,7 @@ class WindowsUIA:
         try:
             value = c.GetPattern(self.auto.PatternId.ValuePattern).Value
             if len(value or "") >= 4095:  # Windows gives no more of the older fields this way
-                value = max(value, c.GetPattern(self.auto.PatternId.TextPattern).DocumentRange.GetText(-1) or "", key=len)
+                value = max(value, _window_text(c), key=len)
             if value or not self._of_a_page(c):
                 return value
         except Exception:  # noqa: BLE001 - a document: its text instead
