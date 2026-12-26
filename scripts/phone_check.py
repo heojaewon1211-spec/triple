@@ -102,7 +102,9 @@ def main(apk: str) -> int:
     if not code:
         return 1
     adb("emu", "redir", "add", f"udp:{ASK_PORT}:{ASK_PORT}")
-    found = find(4, ["127.0.0.1"])
+    start = time.time()
+    found = until(lambda: find(1, ["127.0.0.1"]), 30) or []  # the way in through the emulator opens with a delay
+    print(f"       found after {time.time() - start:.1f} s")
     report("is found, with its name while the code is shown", len(found) == 1 and bool(found[0]["name"]), str(found))
     report("a wrong code is refused", "코드가 달라요" in refused(lambda: phones.pair("22222222", here)))
     row = phones.pair(code, here)

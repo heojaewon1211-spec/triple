@@ -31,6 +31,7 @@ public class MainActivity extends Activity {
         ScrollView all = new ScrollView(this);
         all.addView(page);
         all.setFillViewport(true);
+        all.setDefaultFocusHighlightEnabled(false);
         setContentView(all);
     }
 

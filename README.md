@@ -296,6 +296,18 @@ both cut off by Esc twice:
 "깃허브" = "https://github.com"
 ```
 
+## An Android phone (2.7.0, in the making)
+
+`android/` is a small app for a phone with Android 11 or later, an APK of its own. So far it only connects; working on the phone comes next.
+
+1. Install the APK (the checks of this repository build `phone-app-debug`; a release has none yet), open Triple on the phone and turn it on in
+   Android's accessibility settings. If Android says "제한된 설정", open the app's info page and choose "제한된 설정 허용" from its ⋮ menu.
+2. Press **PC 연결하기**. A code is shown, for three minutes and for one PC.
+3. On the PC: **설정 → 휴대폰 연결**, type the code. Both have to be in the same Wi-Fi; if the phone is not found, type the address it shows.
+
+The code itself is never sent, and the PC remembers the phone's key: another device at its address is refused. **연결 끊기** on either side ends it.
+Nothing goes through a server of ours, and the phone app asks for no Claude login: the PC does the thinking.
+
 ## Design and code programs (1.4.3)
 
 **PowerPoint files, without clicking.** *"다운로드의 발표.pptx에서 2025를 2026으로 바꿔줘"*, *"트리플 소개 5장짜리 발표자료 만들어줘"*.
