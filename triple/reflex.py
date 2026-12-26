@@ -11,7 +11,7 @@ import re
 import time
 from typing import Callable
 
-from . import everyday
+from . import everyday, switches
 from .direct import STOPPED, exe_of
 from .hands import _TO_SAVE
 from .plain import KEY, for_the_page, named_key, plain, without_call
@@ -204,6 +204,23 @@ class Reflex:
         light = everyday.bright(said)
         if light is not None:
             return "화면 밝기", lambda: d.set_brightness(light)
+        switch = switches.radio(said)
+        if switch is not None:
+            what = "와이파이" if switch[0] == "wifi" else "블루투스"
+            if switch[1] is None:
+                told = d.switch_radio(*switch)
+                return (f"{what}가 {'켜져' if told.endswith('on') else '꺼져'} 있어요", lambda: "OK") if " is " in told else None
+            return f"{what} {'켜기' if switch[1] else '끄기'}", lambda: d.switch_radio(*switch)
+        dark = switches.dark(said)
+        if dark is not None:
+            there = self._on_page(piece) if "윈도우" not in said and "컴퓨터" not in said else None  # a program's own switch comes first
+            return there[0] if there else ("다크 모드" if dark else "밝은 모드", lambda: d.dark_mode(dark))
+        pair = switches.beside(said)
+        if pair is not None:
+            return "창 나란히 놓기", lambda: d.side_by_side(*pair)
+        new = switches.folder(said)
+        if new is not None and (new[0] or exe_of(getattr(d, "_front_app", str)()) == "explorer.exe"):
+            return (f"{new[1]} 폴더 만들기", lambda: d.make_folder(new[1], new[0])) if new[0] else ("새 폴더", lambda: self._key("ctrl+shift+n", 1))
         wanted = everyday.file_named(said)
         if wanted is not None:
             return f"{wanted[1] or '방금 받은 파일'} 열기", lambda: d.open_file(wanted[1], wanted[0])

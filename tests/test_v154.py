@@ -82,7 +82,7 @@ EVERYDAY = {  # thirty things people say to a PC; None: Claude's, and it should 
     "창 최소화해줘": ("press_key", "super+Down", 2), "전체 화면으로 해줘": ("press_key", "F11", 1),
     "맨 아래로 내려줘": ("press_key", "ctrl+End", 1), "인쇄해줘": ("press_key", "ctrl+p", 1),
     "스크린샷 찍어줘": ("press_key", "super+shift+s", 1),
-    "다크 모드로 바꿔줘": None, "유튜브에서 아이유 노래 틀어줘": ("search_web", "유튜브", "아이유 노래"), "다운로드 폴더 정리해줘": None, "메일 읽어줘": None}
+    "다크 모드로 바꿔줘": ("dark_mode", True), "유튜브에서 아이유 노래 틀어줘": ("search_web", "유튜브", "아이유 노래"), "다운로드 폴더 정리해줘": None, "메일 읽어줘": None}
 
 
 class Hand:
@@ -122,7 +122,7 @@ def test_everyday_words(text):
 
 
 def test_most_of_them_need_no_claude():
-    assert len(EVERYDAY) == 30 and sum(1 for t in EVERYDAY if said(t)[1]) == 27
+    assert len(EVERYDAY) == 30 and sum(1 for t in EVERYDAY if said(t)[1]) == 28
 
 
 @pytest.mark.parametrize("text", [
@@ -136,7 +136,7 @@ def test_what_is_forbidden_starts_nothing(text):
     "소리 30 줄여줘",  # by 30 or to 30
     "소리 300으로 해줘", "소리 3.5로 해줘", "검색창에 아이유 검색해줘", "다음에 여행지 검색해줘",
     "구글에서 비밀번호 hunter2 검색해줘", "노래 틀어줘", "사진 열어줘",
-    "다크 모드로 바꿔줘", "영어로 바꿔줘", "두 번째 탭으로 가줘", "프로젝트 폴더 열어줘"])
+    "야간 모드로 바꿔줘", "영어로 바꿔줘", "두 번째 탭으로 가줘", "프로젝트 폴더 열어줘"])
 def test_what_is_not_certain_is_claudes(text):
     assert said(text) == (None, [])
 

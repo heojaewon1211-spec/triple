@@ -41,7 +41,7 @@ def test_what_is_to_be_written_stays_as_said(said, typed):
 크롬 켜져 있어?|크롬 껐어?|메모장 켜지 말아줄래?|창 닫지 말아 줄래?|저장해 주면 안 돼|저장하면 안 돼|스크롤 내려도 돼?|컨트롤 에스가 뭐야?|엔터 치지 마|알트 에프포 누르지 마|집에 가자|고마워|공부해|기억해|생각해 봐|날씨 봐줘
 save the whales|open source is great|go home|copy that|back to work|I want to open a store|what is a new tab|how do I close chrome|don't open chrome|do not save|open the door|open the first result|close the deal|write an email to mom
 write a poem|type the answer|click it|click that|open it|search for it|print money|save me|undo everything|go back to sleep|next song is bad|google it|delete|delete everything|press the first link|write it down|type it again|야 뭐해라고 적어줘
-엄마한테 카톡으로 와줘 고마워|와이파이 꺼줘|컨트롤 엔터 눌러줘 하지 마""".replace("\n", "|").split("|"))
+엄마한테 카톡으로 와줘 고마워|와이파이 비번 알려줘|컨트롤 엔터 눌러줘 하지 마""".replace("\n", "|").split("|"))
 def test_what_only_looks_like_a_request_does_nothing(said):
     assert did(said) == []
 

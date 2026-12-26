@@ -39,7 +39,8 @@ def _short(text: str, most: int = 60) -> str:
 def _sees(word: str) -> str:
     """이 after a consonant, 가 after a vowel."""
     last = word.rstrip(" .)\"'”’")[-1:] or "가"
-    return "이" if "가" <= last <= "힣" and (ord(last) - 0xAC00) % 28 or last in "013678LMNR" else "가"
+    latin = bool(re.search(r"(?:[lmnrLMNR]|[bckptBCKPT]|ng|[013678])$", word.rstrip(" .)\"'”’")))
+    return "이" if "가" <= last <= "힣" and (ord(last) - 0xAC00) % 28 or latin else "가"
 
 
 # words ------------------------------------------------------------------------------------------------------

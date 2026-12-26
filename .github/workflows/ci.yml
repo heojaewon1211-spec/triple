@@ -319,7 +319,7 @@ jobs:
           retention-days: 7
 
   android:
-    if: ${{ !inputs.only || inputs.only == 'android' }}
+    if: ${{ !inputs.only || inputs.only == 'android' || inputs.only == 'android-phone' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5

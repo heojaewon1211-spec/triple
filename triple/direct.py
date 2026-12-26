@@ -1774,6 +1774,77 @@ class DirectTools:
         except OSError as exc:
             return f"Error: {exc}"
 
+    @_recorded
+    def switch_radio(self, kind: str, on=None) -> str:
+        from .switches import turn_radio
+
+        name = "와이파이" if kind == "wifi" else "블루투스"
+        no = self._may_open(name) if on is not None else None
+        if no:
+            return no
+        try:
+            now = turn_radio(kind, on)
+        except (OSError, RuntimeError) as exc:
+            return f"Error: {exc}"
+        return f"{name} is {now}"
+
+    @_recorded
+    def dark_mode(self, on: bool) -> str:
+        from .switches import turn_dark
+
+        no = self._may_open("다크 모드" if on else "밝은 모드")
+        if no:
+            return no
+        try:
+            turn_dark(bool(on))
+        except OSError as exc:
+            return f"Error: {exc}"
+        return f"Windows is {'dark' if on else 'light'} now"
+
+    @_recorded
+    def side_by_side(self, left: str = "", right: str = "") -> str:
+        """Two open windows on the two halves of the screen; without names the two that were used last."""
+        from . import apps
+        from .switches import put_beside
+
+        if self.cfg.private_app:
+            return "No: a private window may be among them."
+        if left:
+            two = [apps.window_called(left), apps.window_called(right)]
+            if two[0] == two[1] and two[0]:
+                both = apps.windows_called(left)
+                two = both[:2] if len(both) > 1 else [two[0], 0]
+            missing = [n for n, h in zip((left, right), two) if not h]
+            if missing:
+                return f"No window of {' and '.join(map(repr, missing))} is open."
+        else:
+            two = [h for h, t in apps.visible_windows().items() if t != "Program Manager" and not apps.is_own(h)][:2]
+            if len(two) < 2:
+                return "No two windows are open."
+        no = self._may_open("창 나란히 놓기")
+        if no:
+            return no
+        try:
+            put_beside(*two)
+            apps.bring_forward(two[1])
+            apps.bring_forward(two[0])
+        except OSError as exc:
+            return f"Error: {exc}"
+        return "side by side: " + " | ".join(apps.visible_windows().get(h, "?") for h in two)
+
+    @_recorded
+    def make_folder(self, name: str, place: str) -> str:
+        from .switches import make_folder
+
+        no = self._may_open(f"{name} 폴더 만들기")
+        if no:
+            return no
+        try:
+            path, new = make_folder(name, place)
+        except (OSError, ValueError) as exc:
+            return f"Error: {exc}"
+        return f"made the folder {path}" if new else f"it is there already: {path}"
+
     def search_somewhere(self, words: str) -> str:
         """The search field of the window in front, else Google."""
         from .onpage import search_field

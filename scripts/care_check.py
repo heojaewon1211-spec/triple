@@ -127,7 +127,9 @@ def windows() -> None:
             return [w for w in lookout.all_windows() if w.hangs]
         hangs = until(hung, 25, 1.0)
         check("a program that does not answer", bool(hangs), hangs[:1])
-        look = lookout.Windows()
+        from dataclasses import replace
+
+        look = lookout.Windows(lambda: [replace(w, front=False) for w in lookout.all_windows()])  # as when the user went on to another window
         look.look(0.0)
         said = look.look(200.0)
         check("both are told", len(said) >= 2 and all(n.kind == "stuck" for n in said), [n.text for n in said])
@@ -155,6 +157,7 @@ def moment() -> None:
 
 class App:
     _running = None
+    _chats = type("C", (), {"all": staticmethod(list)})()
     _talking = _closed = False
     _window = type("W", (), {"in_front": staticmethod(lambda: False)})()
 
@@ -168,6 +171,47 @@ class App:
         from triple.config import load_config
 
         return load_config()
+
+
+def switches() -> None:
+    from triple import apps, switches as s
+
+    here = [window("full"), window("hang")]
+    here[0].kill()
+    here.append(subprocess.Popen(["notepad.exe"]))
+    try:
+        two = until(lambda: (lambda w: w[:2] if len(w) > 1 else None)([h for h, t in apps.visible_windows().items() if "Busy" in t or "Notepad" in t]), 20)
+        note = [h for h in two or [] if "Notepad" in apps.visible_windows().get(h, "")]
+        busy = [h for h in two or [] if h not in note]
+        if note and busy:
+            from ctypes import wintypes
+
+            s.put_beside(note[0], note[0])
+            seen = wintypes.RECT()
+            ctypes.windll.dwmapi.DwmGetWindowAttribute(ctypes.c_void_p(note[0]), 9, ctypes.byref(seen), ctypes.sizeof(seen))
+            wide = ctypes.windll.user32.GetSystemMetrics(0)
+            check("a window fills its half exactly", abs(seen.left) <= 1 and abs(seen.right - wide // 2) <= 2 and seen.top <= 1, (seen.left, seen.top, seen.right, seen.bottom, wide))
+        else:
+            check("two windows to put beside each other", False, apps.visible_windows())
+    finally:
+        for p in here:
+            p.kill()
+    for kind in ("wifi", "bluetooth"):
+        try:
+            print("  ", kind, s.turn_radio(kind, None), flush=True)
+        except OSError as exc:
+            check(f"{kind}: told that there is none", "has no" in str(exc), exc)
+    import winreg
+
+    def light() -> int:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as key:
+            return winreg.QueryValueEx(key, "AppsUseLightTheme")[0]
+
+    start = time.perf_counter()
+    s.turn_dark(True)
+    took, dark = time.perf_counter() - start, light()
+    s.turn_dark(False)
+    check("dark mode and back", dark == 0 and light() == 1, f"{took * 1000:.0f} ms")
 
 
 def cost(folder: Path) -> None:
@@ -198,7 +242,7 @@ def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     import tempfile
 
-    for part in (notifications, own_notification, windows, moment):
+    for part in (notifications, own_notification, windows, moment, switches):
         try:
             part()
         except Exception as exc:  # noqa: BLE001 - the other parts are checked all the same

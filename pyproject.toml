@@ -51,6 +51,7 @@ windows = ["uiautomation>=2.0; sys_platform == 'win32'", "pystray>=0.19; sys_pla
            # what every program tells the user, and Triple's own notifications (triple/lookout.py, triple/toast.py)
            "winrt-Windows.UI.Notifications>=2.3; sys_platform == 'win32'",
            "winrt-Windows.UI.Notifications.Management>=2.3; sys_platform == 'win32'",
+           "winrt-Windows.Devices.Radios>=2.3; sys_platform == 'win32'",
            "winrt-Windows.Data.Xml.Dom>=2.3; sys_platform == 'win32'",
            "winrt-Windows.ApplicationModel>=2.3; sys_platform == 'win32'",
            "winrt-Windows.Globalization>=2.3; sys_platform == 'win32'",
