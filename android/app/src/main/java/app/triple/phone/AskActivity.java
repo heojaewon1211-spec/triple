@@ -44,7 +44,6 @@ public class AskActivity extends Activity {
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         page.setPadding(dp(16), dp(12), dp(16), dp(12));
-        page.setFitsSystemWindows(true);
 
         LinearLayout head = row(page);
         who = text(head, "", 17, R.color.ink);
@@ -81,7 +80,11 @@ public class AskActivity extends Activity {
         LinearLayout.LayoutParams rest = new LinearLayout.LayoutParams(0, dp(50), 1);
         rest.setMarginStart(dp(8));
         send.setLayoutParams(rest);
-        setContentView(page);
+        send.addOnLayoutChangeListener((v, a, b, c, d, e, f, g, h) -> v.post(() -> Shown.tell("send", v)));
+        LinearLayout whole = new LinearLayout(this); // it takes the place of the bars and the keyboard; the page keeps its own margins
+        whole.setFitsSystemWindows(true);
+        whole.addView(page, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT));
+        setContentView(whole);
         if (state == null) shared(getIntent());
     }
 

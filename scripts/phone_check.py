@@ -322,7 +322,7 @@ def work(phone: Phone) -> None:
     time.sleep(3)
     said, _ = hands.screen()
     card.yes, card.said = False, []
-    said2, _ = do({"press": "OK"})
+    said2, _ = do({"press": "Uninstall"})
     report("Android's question whether to delete is the user's", len(card.said) == 1 and "The user declined" in said2, f"{card.said} {said2} {said}"[:900])
     do({"key": "back"}, {"key": "home"})
     said, _ = do({"swipe": [150, 500, 150, 150]})
@@ -362,6 +362,7 @@ def both_ways(phone: Phone, phones: Phones) -> None:
     put(phone, note)
     report("a file lands in Download/Triple", adb("shell", "cat", "/sdcard/Download/Triple/note.txt").strip() == "hello", adb("shell", "ls", "-lR", "/sdcard/Download"))
 
+    adb("logcat", "-c")
     # shared from another app: nothing goes before 보내기
     found = re.search(r"_id=(\d+)", adb("shell", "content", "query", "--uri", "content://media/external/images/media", "--projection", "_id"))
     adb("shell", "am", "start", "-W", "-a", "android.intent.action.SEND", "-t", "image/png", "--eu", "android.intent.extra.STREAM",
@@ -370,16 +371,12 @@ def both_ways(phone: Phone, phones: Phones) -> None:
     time.sleep(3)
     picture("phone-8-share.png")
     report("sharing alone sends nothing", asked == [], str(asked))
-    for _ in range(12):  # to 보내기 with the keys
-        adb("shell", "input", "keyevent", "TAB")
-        if asked:
-            break
-        if "text=\"보내기\"" in focused():
-            adb("shell", "input", "keyevent", "ENTER")
-            break
+    at = placed("send")
+    if at:
+        adb("shell", "input", "tap", *at)
     until(lambda: asked, 20)
     ok = bool(asked) and asked[0][1] == "open notepad"
-    report("asked on the phone, heard on the PC", ok, f"{asked} {focused()}")
+    report("asked on the phone, heard on the PC", ok, f"{asked} {at}")
     files = asked[0][2] if asked else []
     report("with the picture, whole", found is not None and [f.read_bytes() for f in files] == [pic.read_bytes()], str(files))
     who = phones.all()[0]["phone"]
@@ -403,18 +400,6 @@ def both_ways(phone: Phone, phones: Phones) -> None:
     report("its own files cannot be shared into it", not re.search(r"^f\d+", left, re.M), left)
     adb("shell", "input", "keyevent", "HOME")
     line.close()
-
-
-def focused() -> str:
-    """What has the focus, as Android's own view dump of our window says (uiautomator would turn the service off)."""
-    dump = adb("shell", "dumpsys", "activity", "app.triple.phone/.AskActivity")
-    row = next((r for r in dump.splitlines() if re.search(r"\{\w+ .{8} .F", r)), "")
-    return row + (' text="보내기"' if "Button" in row and _last_button(dump, row) else "")
-
-
-def _last_button(dump: str, row: str) -> bool:
-    buttons = [r for r in dump.splitlines() if "android.widget.Button{" in r]
-    return bool(buttons) and buttons[-1].strip() == row.strip()
 
 
 def _error(phones: Phones, here: str):

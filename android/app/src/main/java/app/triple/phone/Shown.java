@@ -237,7 +237,7 @@ final class Shown {
         }
     }
 
-    private static void tell(String what, View v) { // for scripts/phone_check.py, never in a release
+    static void tell(String what, View v) { // for scripts/phone_check.py, never in a release
         if (!BuildConfig.DEBUG) return;
         int[] xy = new int[2];
         v.getLocationOnScreen(xy);
