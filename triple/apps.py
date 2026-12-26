@@ -412,6 +412,17 @@ def front_window() -> int:
     return int(ctypes.windll.user32.GetForegroundWindow() or 0)
 
 
+def is_own(hwnd: int) -> bool:
+    """A window of Triple itself."""
+    if sys.platform != "win32" or not hwnd:
+        return False
+    import ctypes
+
+    pid = ctypes.c_ulong()
+    ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    return pid.value == os.getpid()
+
+
 def above_us(hwnd: int) -> bool:
     """Is this the window of a program that runs as administrator, while Triple does not? Windows drops every key and
     click for it without a word. Tens of microseconds."""

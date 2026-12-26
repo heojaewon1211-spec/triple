@@ -48,7 +48,7 @@ def test_without_claude(text, want):
 
 @pytest.mark.parametrize("text", [
     "컴퓨터 꺼줘", "다 꺼줘", "전부 닫아줘", "팝업 닫아줘", "크롬 끄지 마", "무신사 들어가서 그거 검색해줘", "쇼핑몰 들어가서 신발 검색하고 제일 싼 거 담아줘", "메모장에 고양이라고 적어줘",
-    "어제 산 거 검색해줘", "유튜브에서 뉴진스 노래 검색하고 첫 번째 거 틀어줘", "내려받기 해줘", "크롬 왜 꺼졌어?"])
+    "어제 산 거 검색해줘", "유튜브에서 뉴진스 노래 검색하고 첫 번째 거 틀어줘", "내려받기 해줘", "크롬 왜 꺼졌어?", "엑셀 저장하고 닫아줘", "이거 닫아줘", "그 창 닫아줘", "트리플 꺼줘", "왼쪽으로 가줘"])
 def test_what_only_sounds_like_it(text):
     assert did(text) == []
 
@@ -95,6 +95,19 @@ def test_the_only_window_of_a_program_is_closed(desk, monkeypatch):  # noqa: F81
     assert t.close_program("") == "closed '매출.xlsx - Excel'" and closed == [1]
     open_.pop(2)
     assert "still open" in t.close_program("메모장") and closed == [1, 3]  # it asks whether to save: the user's
+
+
+def test_the_desktop_and_triple_itself_are_not_closed(desk, monkeypatch):  # noqa: F811
+    from triple import apps
+
+    closed = []
+    monkeypatch.setattr(apps, "visible_windows", lambda: {1: "Program Manager", 2: "Triple"})
+    monkeypatch.setattr(apps, "is_own", lambda h: h == 2)
+    monkeypatch.setattr(apps, "close_window", closed.append)
+    t, _, _, _ = desk()
+    for front in (1, 2):
+        monkeypatch.setattr(apps, "front_window", lambda f=front: f)
+        assert t.close_program("").startswith("No one window") and closed == []
 
 
 def test_a_search_in_any_site(desk):  # noqa: F811

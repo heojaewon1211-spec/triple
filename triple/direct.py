@@ -327,12 +327,13 @@ class DirectTools:
         the program itself. The user said so in these very words (triple.reflex)."""
         from . import apps
 
-        windows = [w for w in (apps.windows_called(name) if name else [apps.front_window()]) if w and w in apps.visible_windows()]
+        there = {h: t for h, t in apps.visible_windows().items() if t != "Program Manager" and not apps.is_own(h)}  # the desktop: that would shut Windows down
+        windows = [w for w in (apps.windows_called(name) if name else [apps.front_window()]) if w in there]
         if len(windows) != 1 or self.cfg.private_app:
             return f"No one window to close: {len(windows)} of {name or 'the program in front'}."
         if self._stopped():
             return STOPPED
-        title = apps.visible_windows()[windows[0]]
+        title = there[windows[0]]
         if not self.is_live():
             return f"Dry run: would close {title!r}."
         self.log.append("close_program")

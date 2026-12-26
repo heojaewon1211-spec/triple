@@ -133,7 +133,7 @@ def folder_in(text: str) -> str | None:
 
 
 _WINDOW = re.compile(r"^(.{1,20}?)\s*(?:창)?(?:으로|로)\s*(?:좀\s*)?(?:창\s*)?(?:바꿔|가|전환해|넘어가|돌아가|이동해)" + _PLEASE)
-_NOT_WINDOWS = re.compile(r"(?:모드|화면|페이지|위|아래|옆|앞|뒤|탭|글자|영어|한글|한국어|폰트|색|배경|말투|반말|존댓말|폴더|사이트)$|\d$")
+_NOT_WINDOWS = re.compile(r"(?:왼쪽|오른쪽|모드|화면|페이지|위|아래|옆|앞|뒤|탭|글자|영어|한글|한국어|폰트|색|배경|말투|반말|존댓말|폴더|사이트)$|\d$")
 
 
 def window_in(text: str) -> str | None:
@@ -192,7 +192,8 @@ def there_first(text: str) -> str:
 
 
 _CLOSE = re.compile(r"^(?P<name>\S.{0,19}?)\s*(?:을|를)?\s*(?:닫아|꺼|종료해|끝내)" + _PLEASE)
-_NO_PROGRAM_NAME = re.compile(r"탭$|팝업|컴퓨터|피씨|^pc|윈도우|화면|모니터|전부|모두|다$|소리|볼륨|노래|음악|영상", re.I)
+_NO_PROGRAM_NAME = re.compile(r"탭$|팝업|컴퓨터|피씨|^pc|윈도우|화면|모니터|전부|모두|다$|소리|볼륨|노래|음악|영상|트리플|triple"
+                              r"|\S(?:고|서|면)(?:\s|$)|^(?:그|저|이거|그거|저거|이것|그것|저것|아까|방금|왼쪽|오른쪽|뒤|앞)(?:에|의|\s|$)", re.I)
 
 
 def close_in(text: str) -> str | None:

@@ -140,6 +140,30 @@ class MaskedScreen:
 _COM = threading.local()
 
 
+def _tell_its_list(control) -> None:
+    """The field of a classic list with a field (the name in a save window) changes without a word when it is not typed
+    in: its window then saves under the name it had. So that window is told, as when keys are pressed."""
+    import sys
+
+    hwnd = getattr(control, "NativeWindowHandle", 0)
+    if sys.platform != "win32" or not hwnd or control.ClassName not in ("Edit", "ComboBox"):
+        return
+    import ctypes
+    from ctypes import wintypes as w
+
+    user32 = ctypes.WinDLL("user32")
+    user32.GetParent.restype, user32.GetParent.argtypes = w.HWND, [w.HWND]
+    user32.GetDlgCtrlID.argtypes = [w.HWND]
+    user32.SendMessageTimeoutW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM, w.UINT, w.UINT, ctypes.c_void_p]
+    combo = hwnd if control.ClassName == "ComboBox" else user32.GetParent(hwnd)
+    name = ctypes.create_unicode_buffer(40)
+    user32.GetClassNameW(w.HWND(combo), name, 40)
+    if name.value != "ComboBox":
+        return
+    for what in (6, 5):  # CBN_EDITUPDATE, CBN_EDITCHANGE
+        user32.SendMessageTimeoutW(user32.GetParent(combo), 0x0111, (what << 16) | (user32.GetDlgCtrlID(combo) & 0xFFFF), combo, 2, 500, None)
+
+
 def _at_once(act, *args):
     """The uiautomation package sleeps half a second after every press; Triple watches the screen instead."""
     try:
@@ -580,6 +604,7 @@ class WindowsUIA:
     def set_value(self, element: Element, text: str) -> bool:
         try:
             _at_once(element.handle.GetValuePattern().SetValue, text)
+            _tell_its_list(element.handle)
             return True
         except Exception:  # noqa: BLE001
             return False
