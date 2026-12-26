@@ -1,5 +1,32 @@
 # Changelog
 
+## 2.7.2
+
+Chrome and Edge as people have them: started normally, with their own profile. Earlier checks used an Edge that was started for the test with
+its accessibility switched on, and missed most of this.
+
+- **Browsers and programs open by any of their names.** "Chrome", "크롬", "구글 크롬", "크롬 브라우저", "Edge", "Notepad": before, only the name in
+  the Start menu or its one Korean nickname worked, and nothing did in the first seconds after the start. Versions and makers do not matter
+  ("Photoshop" finds "Adobe Photoshop 2026"), help files beside a program are not taken for it, and when several fit, they are named.
+- **Pages open in the browser you use.** The one named ("크롬에서 유튜브 열어줘"), else the one in front, else the one chosen in Windows. They went to
+  Windows' own default before, often Edge while Chrome was open, and stayed behind other windows.
+- **Mail, chats and notes in a page get the words.** Such parts showed what Triple put there, but the page never heard of it, and a mail went out
+  empty. They are typed now, as by hand; what the user wrote there already stays, and what Triple typed itself is put right. Dates and times too,
+  in whatever order the page shows them.
+- **Cards and icons that are only a box with a click** are pressed with the pointer, after they are scrolled into view; not when something lies
+  over them. Choices far down a page open now.
+- **A page is waited for.** A browser says what is on a page only a moment after it was first asked (up to 3 s in Edge); until then Triple found
+  nothing.
+- **Grey buttons** get a moment to wake up and are told as "greyed out". The numbered list tells what is filled in and what is on or off, so that
+  fewer pictures are needed.
+- **The browser's own questions** (확인 in "정말 할까요?") take no press in their first half second; it is pressed again.
+- **피그마, 캔바, 노션, 디스코드, 슬랙, 스포티파이, 인스타그램 and others** open on the web where the program is not on the PC.
+- A step of `do_steps` can wait for a name (`wait_until`). An answer with several matches says where each one is.
+- **Faster:** @@SPEED@@
+- New checks on a real Windows: `scripts/chrome_check.py` (Chrome and Edge, a page with every kind of field, Google, YouTube, Naver, Wikipedia,
+  drawing on a canvas and in tldraw and Excalidraw) and `scripts/more_apps_check.py` (Notepad, Calculator, Settings, Explorer, Paint, Task
+  Manager, PowerShell, Firefox, 7-Zip, Control Panel). They look at what the page or the file got, not at what Triple says.
+
 ## 2.7.1
 
 - **Claude has its hands and eyes in the window again.** The installed window ran with Triple's own Python packages only, the tools it gives

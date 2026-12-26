@@ -237,3 +237,37 @@ def test_figma_and_canva_open_on_the_web_where_the_program_is_not(tmp_path):
     assert went == ["https://www.figma.com/files", "https://www.canva.com"]
     assert programs({"Figma": "fg"}).find("피그마")[1].endswith("fg")
     assert t.apps.asked("피그마 열어줘")[1].startswith("https:") and t.apps.asked("피그마로 배너 만들어줘") is None
+
+
+@pytest.mark.parametrize("title, name", [
+    ("배너 – Figma - Google Chrome", "Figma"), ("Excalidraw Whiteboard - Google Chrome", "Excalidraw"), ("회의 - Miro - Google Chrome", "Miro"),
+    ("tldraw • very good free whiteboard - Google Chrome", "tldraw"), ("제목 없는 문서 - Google 문서 - Google Chrome", "Google Docs"),
+    ("예산 - Google Sheets - Google Chrome", "Google Sheets"), ("발표 - Google Slides - Google Chrome", "Google Slides"),
+    ("Miro 회의 후기 - 네이버 블로그 - Google Chrome", None)])
+def test_editors_on_the_web_and_their_keys(title, name):
+    from triple.workapps import which
+
+    work = which(C, title)
+    assert (work and work.name) == name and which(r"C:\\Windows\\notepad.exe", title) is None
+
+
+def test_on_a_canvas_no_step_waits_for_something_to_come_up(tmp_path):
+    page = Page()
+    t, _ = hands(tmp_path, page)
+    waits = []
+    t.settle = lambda quick=False: waits.append(quick)
+    draw = [{"action": "press_key", "keys": "r"}, {"action": "drag", "x0": 10, "y0": 10, "x1": 90, "y1": 90}, {"action": "press_key", "keys": "t"}]
+    t.do_steps(draw)
+    page.foreground_title = lambda: "배너 – Figma - Google Chrome"
+    t.do_steps(draw)
+    assert waits == [False, False, True, True]
+
+
+def test_an_empty_note_says_its_own_name(tmp_path):
+    page = Page(Element("메모", "Edit", (10, 10, 300, 90)), rich=("메모",))
+    page.shown["메모"] = "메모"
+    t, ex = hands(tmp_path, page)
+    assert t.type_into("메모", "우유") == "typed into 메모" and [c[1]["text"] for c in ex.calls] == ["우유"]
+    page.shown["메모"] = "우유"
+    t.type_into("메모", "빵")
+    assert [c[1]["text"] for c in ex.calls] == ["우유", "ctrl+a", "빵"]

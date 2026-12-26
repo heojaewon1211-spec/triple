@@ -141,7 +141,7 @@ class Executor:
     def _mark(self) -> None:
         self.on_inject()
 
-    def _move(self, coord, glide: bool = True) -> None:
+    def _move(self, coord, glide: bool = True, rest: float = 0.03) -> None:
         if coord is None:
             return
         if not (isinstance(coord, (list, tuple)) and len(coord) == 2):
@@ -163,7 +163,7 @@ class Executor:
                 time.sleep(self.move_seconds / steps)
         self._mark()
         self.mouse.position = target
-        time.sleep(0.03)
+        time.sleep(rest)
 
     def _with_modifiers(self, text: str | None, fn: Callable[[], None]) -> None:
         mods = parse_combo(text) if text else []
@@ -244,7 +244,7 @@ class Executor:
                 steps = 12
                 for i in range(1, steps + 1):
                     self._check_stop()
-                    self._move([sx + (ex - sx) * i / steps, sy + (ey - sy) * i / steps], glide=False)
+                    self._move([sx + (ex - sx) * i / steps, sy + (ey - sy) * i / steps], glide=False, rest=0.03 if i == 1 else 0.012)
                 time.sleep(0.12)  # a busy program takes the last place only now; let go sooner and it falls short
             finally:
                 self._mark()

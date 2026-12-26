@@ -277,13 +277,14 @@ def check(which: str, look: bool, web: bool) -> None:
         go(tools, base + "/many")
         until(lambda: "많은 글" in title(), 8)
         for name, do in (("a long page listed", tools.list_elements), ("again", tools.list_elements),
-                         ("one name found on it", lambda: tools.find_element("소식 1200번 이야기")), ("again", lambda: tools.find_element("소식 1200번 이야기")),
-                         ("a name that is not there", lambda: tools.find_element("없는 이름표"))):
+                         ("one name found on it", lambda: tools.find_element("소식 1200번 이야기")), ("again", lambda: tools.find_element("소식 1200번 이야기"))):
             said, s = timed(do)
             row(f"long page: {name}", s < 1.5, f"{s * 1000:.0f} ms, {said.count(chr(10)) + 1} lines, {said[:80]!r}", required=False)
         for name, do in (("by name", lambda: tools.uia.elements_named("없는 이름표")), ("in lists", lambda: tools.uia.find_in_lists("없는 이름표")),
                          ("the page there?", tools._page_awaited), ("read from the picture", lambda: tools._read("없는 이름표")), ("the picture", tools.screenshot)):
             print(f"      {name}: {timed(do)[1] * 1000:.0f} ms", flush=True)
+        said, s = timed(tools.find_element, "없는 이름표")
+        row("long page: a name that is not there", s < 1.5, f"{s * 1000:.0f} ms {said!r}", required=False)
         step("long page: the button at its end", lambda: tools.press_element("끝에 있는 버튼"), "many")
 
         # it runs already
@@ -346,7 +347,7 @@ def draw(which: str) -> None:
         tools.press_key("ctrl+d")
         row("draw: a key of the page, not of the browser", came("duplicate"), str(CAME))
         CAME.clear()
-        tools.zoom(180, 240, 440, 420)
+        tools.show_zoom(180, 240, 440, 420)
         said = tools.click(100, 100, in_zoom=True)
         got = came("click")
         row("draw: a click in the zoomed picture", got, f"{said!r} {got}")

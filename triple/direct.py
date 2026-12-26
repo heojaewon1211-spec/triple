@@ -257,8 +257,15 @@ class DirectTools:
     def _stop_count(self) -> int:
         return getattr(getattr(getattr(self, "_rt", None), "guard", None), "stop_count", 0)
 
-    def settle(self) -> None:
-        """After an action: watch until the screen stops changing (at most action_settle_max_ms)."""
+    def _on_a_canvas(self) -> bool:
+        from .workapps import CANVAS, which
+
+        work = which(self._front_app(), self._title())
+        return work is not None and work.name in CANVAS
+
+    def settle(self, quick: bool = False) -> None:
+        """After an action: watch until the screen stops changing (at most action_settle_max_ms). `quick`: nothing has
+        to come up (a tool was taken, a shape drawn)."""
         from .screen import settle
 
         cfg = self.cfg
@@ -266,7 +273,7 @@ class DirectTools:
             time.sleep(cfg.action_settle_ms / 1000)
             return
         try:
-            more = {"quiet_ms": 350, "still_ms": 900} if self._patience > 1 else {}  # its programs take a while to answer a click
+            more = {"quiet_ms": 350, "still_ms": 900} if self._patience > 1 else {"quiet_ms": 60, "step_ms": 20} if quick else {}  # its programs take a while to answer a click
             settle(self.rt.screen.signature, min_ms=min(60, cfg.action_settle_ms),
                    max_ms=int(cfg.action_settle_max_ms * self._patience), **more)
         except Exception:  # noqa: BLE001 - no way to watch the screen: the fixed pause, as before
@@ -516,7 +523,7 @@ class DirectTools:
                     lines.append(f"steps {i + 1}-{len(steps)} were not done")
                 break
             if i < len(steps) and name in self._STEP_SETTLES and not appears and self.is_live():
-                self.settle()
+                self.settle(**({"quick": True} if name in ("press_key", "drag") and self._on_a_canvas() else {}))
         return "\n".join(lines)
 
     def wait_for_change(self, timeout: float) -> str:
@@ -1226,6 +1233,7 @@ class DirectTools:
         return [(ln, (round(ln.center[0] * w / img.width), round(ln.center[1] * h / img.height))) for ln in lines]
 
     MAX_NUMBERED = 120
+    _opened_at = float("-inf")  # when a program's window last came up
 
     def _window_id(self):
         """The window itself, whatever its title says by now."""
@@ -1300,6 +1308,11 @@ class DirectTools:
             try:
                 self._page_awaited()
                 found = self._with_states()
+                end = self._opened_at + 2.0 * self._patience  # a program that has just come up (Settings) fills its window a moment later
+                while time.monotonic() < end and not self._stopped() and \
+                        sum(e.kind in self._PRESSABLE | self._TYPABLE and bool(e.name.strip()) for e in found) < 6:
+                    time.sleep(0.05)
+                    found = self._with_states()
             except Exception as exc:  # noqa: BLE001
                 if getattr(self.uia, "target", 0):
                     return f"Error: {exc}; use_window chooses another"
@@ -1448,6 +1461,7 @@ class DirectTools:
             return STOPPED
         if not title:
             return f"started {shown}; its window has not come yet (wait_until or screenshot)"
+        self._opened_at = time.monotonic()
         known = self.known_ways()
         if not self._may_see():
             return f"opened {shown}"
@@ -1926,6 +1940,8 @@ class DirectTools:
             if said != "OK":
                 return said
         there = " ".join(str(self.uia.value_of(el) or "").split())
+        if there == " ".join(el.name.split()):  # an empty one says its own name
+            there = ""
         if replace or there and self._typed_there == (el.name, there):  # what was typed here before: put right
             self._act("key", {"text": "ctrl+a"})
             there = ""

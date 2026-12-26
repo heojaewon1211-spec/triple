@@ -71,7 +71,7 @@ def main() -> int:
                                          {"action": "press_element", "text": "Save"}])
         file = until(lambda: next(there.glob("할 일*"), None), 8)
         row("saved under a name in the save window", file and "우유" in file.read_text("utf-8-sig"), f"{s:.1f} s {said!r} {file}")
-        said = tools.do_steps([{"action": "press_key", "keys": "ctrl+f"}, {"action": "type_text", "text": "우유"}, {"action": "press_key", "keys": "Return"}, {"action": "press_key", "keys": "Escape"}])
+        said = tools.do_steps([{"action": "press_key", "keys": "ctrl+Home"}, {"action": "press_key", "keys": "ctrl+f"}, {"action": "type_text", "text": "우유"}, {"action": "press_key", "keys": "Return"}, {"action": "press_key", "keys": "Escape"}])
         row("found words in it", "우유" in (tools.uia.selected_text() or ""), f"{said!r} {tools.uia.selected_text()!r}", required=False)
 
     @part("계산기")
@@ -110,7 +110,7 @@ def main() -> int:
         opened("그림판", "")
         said, s = timed(tools.do_steps, [{"action": "press_element", "text": "Rectangle", "or": {"action": "press_element", "text": "Shapes"}}, {"action": "press_element", "text": "Rectangle", "or": {"action": "wait", "seconds": 0.1}}, {"action": "drag", "x0": 300, "y0": 330, "x1": 520, "y1": 470}])
         row("a shape by its name, drawn", "OK" in said and "No element" not in said, f"{s:.2f} s {said!r}", required=False)
-        tools.do_steps([{"action": "press_key", "keys": "ctrl+s"}, {"action": "wait_until", "text": "File name"}, {"action": "type_into", "field": "File name", "text": str(there / "그림.png")}, {"action": "press_element", "text": "Save"}])
+        said = tools.do_steps([{"action": "press_key", "keys": "ctrl+s"}, {"action": "wait_until", "text": "File name"}, {"action": "type_into", "field": "File name", "text": str(there / "그림.png")}, {"action": "press_element", "text": "Save"}])
         file = until(lambda: next(there.glob("그림*"), None), 8)
         colours = 0
         if file:
@@ -118,7 +118,7 @@ def main() -> int:
 
             time.sleep(0.5)
             colours = len(Image.open(file).convert("RGB").getcolors(1 << 20) or [])
-        row("the picture saved, with the shape on it", file and colours > 1, f"{file} {colours} colours")
+        row("the picture saved, with the shape on it", file and colours > 1, f"{file} {colours} colours, {said!r}")
 
     @part("작업 관리자")
     def _():
