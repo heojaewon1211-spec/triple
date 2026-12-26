@@ -310,7 +310,7 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         """Several actions in one call, for speed: e.g. [{"action": "click", "x": 410, "y": 120},
         {"action": "type_text", "text": "날씨"}, {"action": "press_key", "keys": "Return"}]. Actions: click,
         move, drag, scroll, type_text, press_key, wait, wait_for_change, press_element, press_number, type_into,
-        open_app, open_folder, search_web, set_volume, with the
+        open_app, open_folder, search_web, set_volume, wait_until (text), with the
         same arguments as those tools. Up to 20; the first blocked, failed or stopped step ends the run.
         Between steps the screen is let settle. Returns each step's result and, in live mode, the screen
         after. A step may have "expect": "text that should come up"; when it does not, the run stops there.

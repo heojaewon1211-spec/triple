@@ -168,21 +168,72 @@ def test_the_list_tells_what_is_filled_in(tmp_path):
 
 
 def test_a_page_not_told_yet_is_waited_for(tmp_path):
-    doc = Element("편지", "Document", (0, 100, 1000, 800))
-    page = Page(doc, Element("주소창", "Edit", (100, 40, 900, 60)))
-    t, _ = hands(tmp_path, page)
-    looks = []
-
-    def look(*a, **k):
-        looks.append(1)
-        return page.all + ([Element("보내기", "Button", (10, 200, 90, 230))] if len(looks) > 4 else [])
-    page.elements_in_foreground = look
-    assert "보내기" in t.list_elements()
-    page.elements_in_foreground = lambda *a, **k: page.all  # a page with nothing at all: waited for once
-    t._PAGE_S = 0.2
-    t.list_elements()
     import time
 
+    page = Page(Element("주소창", "Edit", (100, 40, 900, 60)))
+    t, _ = hands(tmp_path, page)
+    asked = []
+
+    def told():
+        asked.append(1)
+        if len(asked) > 4 and len(page.all) == 1:
+            page.all.append(Element("보내기", "Button", (10, 200, 90, 230)))
+        return len(asked) > 4
+    page.page_told = told
+    assert "보내기" in t.list_elements()
+    asked.clear()
+    page.all.pop()
+    assert "보내기" in t.find_element("보내기")
+    page.page_told = lambda: False  # a page with nothing at all: waited for once
+    t._PAGE_S = 0.2
+    t.list_elements()
     t0 = time.perf_counter()
     t.list_elements()
     assert time.perf_counter() - t0 < 0.15
+    page.page_told, page.foreground_title = lambda: None, lambda: "다른 이름으로 저장"  # Chrome's save window has no page
+    t._PAGE_S = 5
+    t0 = time.perf_counter()
+    t.list_elements()
+    assert time.perf_counter() - t0 < 1
+
+
+def test_a_chat_of_one_line_and_a_date(tmp_path):
+    chat, day = Element("채팅", "Edit", (10, 10, 300, 90)), Element("날짜", "Edit", (10, 100, 300, 120))
+    page = Page(chat, day)
+    page.after_set = lambda e, text, before: "shown" if e is chat else "not"
+    # the order an American Chrome shows; the largest number tells which is which
+    page.parts = lambda e: [(Element(n, "Spinner", (0, 0, 9, 9)), m) for n, m in (("월", 12), ("일", 31), ("년", 275760), ("시", 12), ("분", 59), ("오전", 1))]
+    t, ex = hands(tmp_path, page)
+    assert t.type_into("채팅", "가는 중") == "typed into 채팅"
+    assert [c[1]["text"] for c in ex.calls] == ["ctrl+a", "가는 중"]
+    ex.calls.clear()
+    assert t.type_into("날짜", "2026-12-31T21:05") == "typed into 날짜"
+    assert [c[1]["text"] for c in ex.calls] == ["12", "31", "2026", "09", "05", "p"]
+    assert "2026-12-31" in t.type_into("날짜", "내일")
+
+
+def test_steps_wait_for_a_name(tmp_path):
+    page = Page(Element("저장", "Button", (10, 10, 60, 30)))
+    t, _ = hands(tmp_path, page)
+    said = t.do_steps([{"action": "wait_until", "text": "저장"}, {"action": "press_element", "text": "저장"}])
+    assert "appeared at" in said and "pressed 저장" in said
+    said = t.do_steps([{"action": "wait_until", "text": "없음", "timeout": 0.5}, {"action": "press_element", "text": "저장"}])
+    assert "were not done" in said
+
+
+@pytest.mark.parametrize("name, app_id", [("Windows PowerShell", "ps"), ("7-Zip", "7z"), ("포토샵", "ph"), ("Photoshop", "ph"), ("Python 3.13", None)])
+def test_versions_and_what_lies_beside_a_program(name, app_id):
+    apps = programs({"Windows PowerShell 5.1": "ps", "Windows PowerShell ISE": "ise", "7-Zip File Manager": "7z", "7-Zip Help": "7h",
+                     "Photoshop 2026": "ph", "Photoshop Express": "pe", "Python 3.13 (64-bit)": "a", "Python 3.13 (32-bit)": "b"})
+    hit = apps.find(name)
+    assert (hit and hit[1].rsplit("\\")[-1]) == app_id
+
+
+def test_figma_and_canva_open_on_the_web_where_the_program_is_not(tmp_path):
+    t, _ = hands(tmp_path, Page())
+    went = []
+    t._opener, t._apps = lambda url: went.append(url) or True, programs({"Notepad": "np"})
+    assert "on the web" in t.open_app("피그마") and t.open_app("Canva").startswith("opened Canva")
+    assert went == ["https://www.figma.com/files", "https://www.canva.com"]
+    assert programs({"Figma": "fg"}).find("피그마")[1].endswith("fg")
+    assert t.apps.asked("피그마 열어줘")[1].startswith("https:") and t.apps.asked("피그마로 배너 만들어줘") is None

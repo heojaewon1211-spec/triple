@@ -177,7 +177,7 @@ jobs:
       - if: matrix.part == 'draw'
         run: python scripts/chrome_check.py --test-machine --browser chrome --draw
       - if: matrix.part == 'apps'
-        run: python scripts/more_apps_check.py
+        run: python scripts/more_apps_check.py --test-machine
 
   slow-pc:
     if: ${{ !inputs.only || inputs.only == 'slow-pc' }}

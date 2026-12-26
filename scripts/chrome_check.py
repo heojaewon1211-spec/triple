@@ -320,8 +320,10 @@ def draw(which: str) -> None:
     g = tools.rt.screen.geometry
     try:
         tools.open_app(NAMES[which][1])
-        go(tools, f"http://127.0.0.1:{server.server_port}/draw")
-        until(lambda: "Figma" in title(), 10)
+        for _ in range(4):  # Chrome's own news may come in front in its first seconds
+            go(tools, f"http://127.0.0.1:{server.server_port}/draw")
+            if until(lambda: "Figma" in title(), 4):
+                break
         time.sleep(0.5)
         said = tools.list_elements()
         row("draw: Claude is told the keys of the program", "r rectangle" in said, said[-300:])
@@ -351,7 +353,7 @@ def draw(which: str) -> None:
         read = tools._read("여름")
         row("draw: words on the canvas are read from the picture", read, str(read)[:200], required=False)
         for name, url, keys in (("tldraw", "https://www.tldraw.com/", "r"), ("Excalidraw", "https://excalidraw.com/", "r"), ("Photopea", "https://www.photopea.com/", ""),
-                                ("Figma", "https://www.figma.com/", ""), ("Canva", "https://www.canva.com/ko_kr/", ""), ("Miro", "https://miro.com/", "")):
+                                ("Figma", "https://www.figma.com/", ""), ("Canva", "https://www.canva.com/ko_kr/", ""), ("Penpot", "https://penpot.app/", ""), ("draw.io", "https://app.diagrams.net/?splash=0&ui=min", ""), ("Miro", "https://miro.com/", "")):
             go(tools, url)
             time.sleep(9)
             listed, ms = timed(tools.list_elements)

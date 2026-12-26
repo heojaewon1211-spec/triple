@@ -12,6 +12,7 @@ import queue
 import re
 import sys
 import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -273,7 +274,7 @@ class WindowsUIA:
         return self._all_at_once(root, limit, texts) if root is not None else None
 
     def _all_at_once(self, root, limit: int, named: tuple[str, ...] = (), states: bool = False,
-                     kinds: tuple[str, ...] = ()) -> list[Element] | None:
+                     kinds: tuple[str, ...] = (), in_sight: bool = False) -> list[Element] | None:
         """Every element under `root` with its name, kind and place in ONE call to the app (a walk asks the app
         five times per element). None when this Windows or this app cannot."""
         try:
@@ -296,6 +297,8 @@ class WindowsUIA:
             for kind in kinds:
                 one = core.CreatePropertyCondition(ids.ControlTypeProperty, getattr(auto.ControlType, kind + "Control"))
                 which = one if which is None else core.CreateOrCondition(which, one)
+            if in_sight:  # a page of a thousand links has twenty on the screen: only they come over
+                which = core.CreatePropertyCondition(ids.IsOffscreenProperty, False)
             which = which or core.CreateTrueCondition()
             found = root.Element.FindAllBuildCache(7, which, want)  # TreeScope_Subtree
             names = auto.ControlTypeNames
@@ -339,14 +342,12 @@ class WindowsUIA:
     @_com
     def elements_in_foreground(self, max_elements: int | None = None, budget_s: float | None = None,
                                states: bool = False) -> list[Element]:
-        """Elements of the window in front. A search by name looks further (File Explorer's folder tree and
-        ribbon alone pass 800 before its file list), within a time budget."""
-        import time
-
+        """Elements of the window in front (with `states` only those in sight, and what each holds). A search by name
+        looks further (File Explorer's folder tree and ribbon alone pass 800 before its file list), within a time budget."""
         limit = max_elements or self.max_elements
         deadline = time.monotonic() + budget_s if budget_s else None
         root = self._front()
-        quick = self._all_at_once(root, limit, states=states) if root is not None else None
+        quick = self._all_at_once(root, limit, states=states, in_sight=states) if root is not None else None
         if quick:
             return quick
         found: list[Element] = []
@@ -675,13 +676,13 @@ class WindowsUIA:
         """What a text field holds now (None when it cannot be read)."""
         c = element.handle
         try:
-            value = c.GetValuePattern().Value
+            value = c.GetPattern(self.auto.PatternId.ValuePattern).Value
             if value or not self._of_a_page(c):
                 return value
         except Exception:  # noqa: BLE001 - a document: its text instead
             pass
         try:
-            return c.GetTextPattern().DocumentRange.GetText(-1)
+            return c.GetPattern(self.auto.PatternId.TextPattern).DocumentRange.GetText(-1)
         except Exception:  # noqa: BLE001
             return None
 
@@ -717,17 +718,67 @@ class WindowsUIA:
             return False
 
     @_com
-    def only_shown(self, element: Element, text: str) -> bool:
-        """After words were put into a field of a page: do they stand in the page itself, as in a part that is edited
-        in place? (A real field keeps them inside.) Then the page has not heard of them."""
+    def after_set(self, element: Element, text: str, before: str | None) -> str:
+        """What became of words that were put into a field of a page: "" (it has them); "shown" (they stand in the page
+        itself, as in a part that is edited in place, and the page has not heard of them); "not" (a date, or a field
+        that believes only keys)."""
+        def plain(words) -> str:
+            return " ".join(str(words or "").split())
+
+        c = element.handle
+        want, was = plain(text), plain(before)
+        if want == was or not self._of_a_page(c):
+            return ""
+        end = time.monotonic() + 0.4
+        while plain(self.value_of(element)) == was:  # the page says it a moment later
+            if time.monotonic() > end:
+                return "not"
+            threading.Event().wait(0.01)
         try:
-            if not self._of_a_page(element.handle):
-                return False
-            first = element.handle.GetFirstChildControl()
-            return first is not None and first.ControlTypeName == "TextControl" and bool(first.Name) \
-                and " ".join(text.split()).startswith(" ".join(first.Name.split())[:30])
+            first = c.GetFirstChildControl()
+            return "shown" if first is not None and first.ControlTypeName == "TextControl" and plain(first.Name) \
+                and want.startswith(plain(first.Name)[:30]) else ""
         except Exception:  # noqa: BLE001 - not known
-            return False
+            return ""
+
+    @_com
+    def parts(self, element: Element) -> list[tuple[Element, int]]:
+        """The year, month, day, hour ... of a date or time field, each with the largest number it takes."""
+        found = []
+        try:
+            for control, _depth in self.auto.WalkControl(element.handle, maxDepth=4):
+                if control.ControlTypeName == "SpinnerControl":
+                    e, most = self._element(control), control.GetPattern(self.auto.PatternId.RangeValuePattern).Maximum
+                    if e is not None:
+                        found.append((e, int(most)))
+        except Exception:  # noqa: BLE001 - not such a field
+            return []
+        return found
+
+    @_com
+    def page_told(self) -> bool | None:
+        """Does the page in the window in front say what is on it? (A browser begins to only when it is asked.) None
+        when there is no page."""
+        root = self._front()
+        if root is None:
+            return None
+        core, ids, kinds = self._core(), self.auto.PropertyId, self.auto.ControlType
+        page = core.CreatePropertyCondition(ids.ControlTypeProperty, kinds.DocumentControl)
+        said = None
+        for kind in ("Text", "Hyperlink", "Button", "Edit", "Image", "ListItem"):
+            one = core.CreatePropertyCondition(ids.ControlTypeProperty, getattr(kinds, kind + "Control"))
+            said = one if said is None else core.CreateOrCondition(said, one)
+        first = root.Element.FindFirst(4, page)  # TreeScope_Descendants
+        if not first:
+            return None
+        if first.FindFirst(4, said):
+            return True
+        pages = root.Element.FindAll(4, page)  # a side bar may be a page too: the largest one is meant
+        areas = []
+        for i in range(pages.Length):
+            r = pages.GetElement(i).CurrentBoundingRectangle
+            areas.append(((r.right - r.left) * (r.bottom - r.top), i))
+        return bool(pages.GetElement(max(areas)[1]).FindFirst(4, said)) if areas else False
 
     @_com
     def press_of_the_browser(self, element: Element) -> bool:

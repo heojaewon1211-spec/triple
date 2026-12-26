@@ -8,6 +8,7 @@ stop/takeover guard and overlay, and runs as a dry run unless the server was sta
 from __future__ import annotations
 
 import functools
+import os
 import re
 import subprocess
 import sys
@@ -16,6 +17,7 @@ import time
 import unicodedata
 import webbrowser
 from dataclasses import dataclass
+from pathlib import Path
 
 from .actions import ActionError
 from .config import Config
@@ -39,6 +41,9 @@ def _check_params(name: str, params: dict) -> str | None:
     except ActionError as exc:
         return str(exc)
     return None
+
+
+_BROWSER_TITLE = re.compile(r"(Chrome|Edge|Whale|웨일|Firefox|Brave|Opera|Vivaldi|Chromium)$")
 
 
 def _within(inner, outer) -> bool:
@@ -270,7 +275,7 @@ class DirectTools:
     _STEP_WAIT_S = 4.0  # a step waits this long for the button it names to appear
     _STEP_SETTLES = {"click", "press_key", "press_element", "press_number", "drag", "scroll"}  # the screen answers these
     _STOP_ANSWERS = ("Blocked", "Error", "The user declined", UNANSWERED, "No ", "More than one", "Guide mode", "Background mode",
-                     "That is a password", "Accessibility is not", "started ")
+                     "That is a password", "Accessibility is not", "started ", "Nothing named")
 
     @property
     def steplog(self):
@@ -447,7 +452,8 @@ class DirectTools:
                    "press_element": lambda text: self.press_element(text, wait_s=wait_s),
                    "type_into": lambda field, text: self.type_into(field, text, wait_s=wait_s),
                    "press_number": self.press_number, "open_app": self.open_app,
-                   "open_folder": self.open_folder, "search_web": self.search_web, "set_volume": self.set_volume}
+                   "open_folder": self.open_folder, "search_web": self.search_web, "set_volume": self.set_volume,
+                   "wait_until": lambda text, timeout=10: self.wait_until(text, min(float(timeout), 30))}
         lines = []
         stops = self._stop_count()
         for i, step in enumerate(steps, 1):
@@ -895,6 +901,7 @@ class DirectTools:
     def _pick(self, text: str, kinds: set[str], wait_s: float = 0.0):
         """_pick_now, again and again for `wait_s` while nothing of that name is there yet."""
         if wait_s <= 0:
+            self._page_awaited()
             return self._pick_now(text, kinds)
         deadline = time.monotonic() + wait_s
         started = self.rt.guard.stop_count
@@ -924,7 +931,10 @@ class DirectTools:
         pool = self._really_one(pool)
         if len(pool) == 1:
             return pool[0], []
-        return None, [f"{e.name} ({e.kind})" for e in pool[:8]]
+        if not pool:
+            return None, []
+        to_shot = self.rt.screen.geometry.to_shot
+        return None, [f"{e.name} ({e.kind}) at {to_shot(*e.center)}" for e in pool[:8]]
 
     def _really_one(self, pool: list) -> list:
         """Several of one name that come to the same: all but one out of sight, or links to the same page (Wikipedia
@@ -943,9 +953,8 @@ class DirectTools:
         if self.uia is None:
             return "Accessibility is not available here (Windows with the windows extra only); use screenshot."
         g = self.rt.screen.geometry
+        self._page_awaited()
         hits = self._matches(text)[:10]
-        if not hits and self._page_awaited():
-            hits = self._matches(text)[:10]
         if not hits:
             read = self._read(text)
             if read:  # no names here (a game, a picture, a remote desktop): the words as they are drawn
@@ -1256,36 +1265,26 @@ class DirectTools:
     _PAGE_S = 4.0
     _empty_page = ""  # the title of a page that stayed without anything
 
-    def _page_awaited(self, found: list | None = None) -> bool:
-        """A browser tells what is on a page only once it is asked, and a moment later: a page of which nothing is
-        known yet is waited for. True when something came."""
-        def of_the_page(seen) -> bool | None:
-            pages = [e.rect for e in seen if e.kind == "Document"]
-            if not pages:
-                return None
-            page = max(pages, key=lambda r: (r[2] - r[0]) * (r[3] - r[1]))
-            return any(e.kind not in ("Document", "Pane", "Window", "Group") and page[0] <= e.center[0] <= page[2]
-                       and page[1] <= e.center[1] <= page[3] for e in seen)
-
-        if self.uia is None or exe_of(self._front_app()) not in BROWSERS:
-            return False
-        end, title = time.monotonic() + self._PAGE_S * self._patience, self._title()
-        try:
-            if of_the_page(self.uia.elements_in_foreground() if found is None else found) is not False:
+    def _page_awaited(self) -> None:
+        """A browser says what is on a page only once it is asked, and a moment later: waited for, once for a page
+        that says nothing at all."""
+        def told() -> bool | None:
+            try:
+                return self.uia.page_told()
+            except Exception:  # noqa: BLE001 - it is changing
                 return False
-        except Exception:  # noqa: BLE001 - it is changing
-            pass
-        if title == self._empty_page:
-            return False
+
+        if not hasattr(self.uia, "page_told") or exe_of(self._front_app()) not in BROWSERS:
+            return
+        title, now = self._title(), told()
+        if now or title == self._empty_page or (now is None and not _BROWSER_TITLE.search(title)):  # a save window
+            return
+        end = time.monotonic() + self._PAGE_S * self._patience
         while time.monotonic() < end and not self._stopped():
             time.sleep(0.05)
-            try:
-                if of_the_page(self.uia.elements_in_foreground()):
-                    return True
-            except Exception:  # noqa: BLE001 - it is changing
-                continue
+            if told():
+                return
         self._empty_page = self._title()
-        return False
 
     def list_elements(self, read_text: bool = False) -> str:
         """Everything that can be pressed or filled in the window in front, numbered."""
@@ -1299,9 +1298,8 @@ class DirectTools:
         app = self._front_app()
         if self.uia is not None:
             try:
+                self._page_awaited()
                 found = self._with_states()
-                if self._page_awaited(found):
-                    found = self._with_states()
             except Exception as exc:  # noqa: BLE001
                 if getattr(self.uia, "target", 0):
                     return f"Error: {exc}; use_window chooses another"
@@ -1438,6 +1436,9 @@ class DirectTools:
         started = rt.guard.stop_count
         if self._wait_then_stopped(rt, started):
             return STOPPED
+        if target.startswith("https:"):
+            self._show_page(target)
+            return f"opened {shown} on the web ({target}): the program is not on this PC"
         try:
             title = open_and_wait(target, timeout=10.0 * self._patience,
                                   should_stop=lambda: rt.guard.stopped or rt.guard.stop_count != started)
@@ -1497,6 +1498,10 @@ class DirectTools:
             return f"Error: {name} did not open: {exc}"
         if rt.guard.stop_count != started:
             return STOPPED
+        end = time.monotonic() + 1.0  # Explorer comes as "File Explorer" and takes the folder's name a moment later
+        while title and os.path.isabs(target) and Path(target).name not in title and time.monotonic() < end:
+            time.sleep(0.05)
+            title = self._title() or title
         return f"opened {name}: {title!r} is in front" if title else f"started {name}; its window has not come yet"
 
     @_recorded
@@ -1763,7 +1768,7 @@ class DirectTools:
             return STOPPED
         if el is None:
             if others:
-                return "More than one matches; use the exact name: " + "; ".join(others)
+                return "More than one matches; use the exact name, or click the place: " + "; ".join(others)
             read = self._read(text) if mode == "drive" else []
             if len(read) == 1:  # a drawn button: press it with the pointer, by the words on it
                 (line, xy), = read
@@ -1858,7 +1863,8 @@ class DirectTools:
         if exe_of(self._front_app()) in BROWSERS and hasattr(self.uia, "press_of_the_browser"):
             self.uia.press_of_the_browser(el)
         self.appmap.pressed(app, el.name)
-        return f"pressed {el.name} ({el.kind})"
+        opened = el.kind == "ListItem" and exe_of(app) == "explorer.exe"
+        return f"pressed {el.name} ({el.kind})" + (": it opens, as with a double click (click its place to only select it)" if opened else "")
 
     def _point_at(self, el, app: str) -> str:
         """Pages are full of cards and icons that are only a box with a click: the pointer presses those."""
@@ -1880,9 +1886,36 @@ class DirectTools:
         self.appmap.pressed(app, el.name)
         return f"pressed {el.name} ({el.kind})"
 
+    _DATE, _TIME = re.compile(r"(\d{4})\D{1,3}(\d{1,2})\D{1,3}(\d{1,2})"), re.compile(r"(\d{1,2}):(\d{2})(?::(\d{2}))?")
+
+    def _type_parts(self, el, text: str, parts: list) -> str:
+        """A date or a time, in the order the page shows it in (the year first in Korea, last in America)."""
+        date = self._DATE.search(text)
+        clock = self._TIME.search(text[date.end():] if date else text)
+        left = dict(zip(("year", "month", "day"), (int(n) for n in date.groups()))) if date else {}
+        left.update(zip(("hour", "minute", "second"), (int(n or 0) for n in clock.groups())) if clock else ())
+        if not left:
+            return f"Error: {el.name} takes a date or a time like 2026-12-31 or 09:30"
+        for part, most in parts:
+            what = "year" if most > 9000 else "day" if most == 31 else "month" if most == 12 and "month" in left else \
+                "hour" if most in (11, 12, 23, 24) else "minute" if most == 59 and "minute" in left else "second" if most == 59 else ""
+            if what not in left:
+                if most > 2 or not clock:
+                    continue
+                keys = "p" if int(clock[1]) >= 12 else "a"  # AM or PM
+            else:
+                n = left.pop(what)
+                keys = str((n - 1) % 12 + 1 if what == "hour" and most in (11, 12) else n).zfill(4 if what == "year" else 2)
+            if not self.uia.focus(part):
+                return f"Error: {part.name or el.name} did not take the keyboard; click it and use type_text"
+            said = self._act("type", {"text": keys})
+            if said != "OK":
+                return said
+        return f"typed into {el.name}"
+
     _typed_there: tuple = ()
 
-    def _type_there(self, el, text: str) -> str:
+    def _type_there(self, el, text: str, replace: bool = False) -> str:
         """Into a part of a page that is edited in place: by the keyboard, as its page expects."""
         if self.mode() != "drive":
             return f"Error: {el.name} takes only real typing, which needs 실행 (drive) mode: the user's keyboard is theirs in this one"
@@ -1893,7 +1926,7 @@ class DirectTools:
             if said != "OK":
                 return said
         there = " ".join(str(self.uia.value_of(el) or "").split())
-        if there and self._typed_there == (el.name, there):  # what was typed here before: put right
+        if replace or there and self._typed_there == (el.name, there):  # what was typed here before: put right
             self._act("key", {"text": "ctrl+a"})
             there = ""
         elif there:
@@ -1953,13 +1986,13 @@ class DirectTools:
             self._undo_next = (f"{el.name} as it was", put_back)
         if not self._stay_behind(lambda: self.uia.set_value(el, text)):
             return f"Error: {el.name} takes no text"
-        if hasattr(self.uia, "only_shown") and self.uia.only_shown(el, text):
+        came = self.uia.after_set(el, text, before) if hasattr(self.uia, "after_set") else ""
+        if came:
             self._undo_next = None
-            if mode == "drive":
-                self._typed_there = (el.name, " ".join(str(self.uia.value_of(el) or "").split()))  # replaced, as a field is
-            else:
+            if came == "shown" and mode != "drive":
                 self.uia.set_value(el, before or "")
-            return self._type_there(el, text)
+            parts = self.uia.parts(el) if came == "not" and mode == "drive" else []
+            return self._type_parts(el, text, parts) if parts else self._type_there(el, text, replace=True)
         return f"typed into {el.name}"
 
     def mode(self) -> str:

@@ -35,7 +35,14 @@ ALIASES: dict[str, tuple[tuple[str, ...], str]] = {
     "디스코드": (("discord",), ""), "슬랙": (("slack",), ""), "노션": (("notion",), ""),
     "줌": (("zoom", "zoom workplace"), ""), "스팀": (("steam",), ""), "스포티파이": (("spotify",), ""),
     "브이에스코드": (("visual studio code", "vs code"), ""), "비주얼스튜디오코드": (("visual studio code",), ""),
-    "클로드": (("claude",), ""), "캡처도구": (("snipping tool",), ""), "포토샵": (("adobe photoshop",), ""),
+    "클로드": (("claude",), ""), "캡처도구": (("snipping tool",), ""), "포토샵": (("adobe photoshop", "photoshop"), ""),
+    "피그마": (("figma",), ""), "캔바": (("canva",), ""), "일러스트레이터": (("adobe illustrator", "illustrator"), ""),
+    "일러스트": (("adobe illustrator", "illustrator"), ""), "프리미어": (("adobe premiere pro", "premiere pro"), ""),
+    "애프터이펙트": (("adobe after effects", "after effects"), ""), "인텔리제이": (("intellij idea", "intellij idea community edition"), ""),
+    "파이참": (("pycharm", "pycharm community edition"), ""), "안드로이드스튜디오": (("android studio",), ""), "커서": (("cursor",), ""),
+    "팀즈": (("microsoft teams", "teams"), ""), "원노트": (("onenote",), ""), "텔레그램": (("telegram", "telegram desktop"), ""),
+    "제어판": (("control panel",), "control.exe"), "명령프롬프트": (("command prompt", "cmd"), "cmd.exe"),
+    "파워셸": (("windows powershell", "powershell", "파워쉘"), "powershell.exe"), "터미널": (("terminal", "windows terminal"), "wt.exe"),
 }
 _KIND = re.compile(r"(?:브라우저|browser|프로그램|어플|앱)$")
 _OPEN = re.compile(r"(?:을|를|좀)?(?:열어줘요|열어줘|열어요|열어|켜줘요|켜줘|켜요|켜|실행해줘요|실행해줘|실행해|실행|틀어줘)$")
@@ -63,13 +70,23 @@ def registered(exe: str) -> str:
 
 
 # These are on every Windows; the other commands count only where the program is installed.
-_ALWAYS = {"notepad.exe", "calc.exe", "mspaint.exe", "explorer.exe", "taskmgr.exe", "ms-settings:"}
+_ALWAYS = {"notepad.exe", "calc.exe", "mspaint.exe", "explorer.exe", "taskmgr.exe", "ms-settings:", "control.exe", "cmd.exe",
+           "powershell.exe"}
+# Programs that are as good on the web: that page, where the program itself is not on this PC.
+SITES = {
+    "https://www.figma.com/files": ("피그마", "figma"), "https://www.canva.com": ("캔바", "canva"), "https://www.notion.so": ("노션", "notion"),
+    "https://discord.com/app": ("디스코드", "discord"), "https://app.slack.com": ("슬랙", "slack"), "https://open.spotify.com": ("스포티파이", "spotify"),
+    "https://miro.com/app": ("미로", "miro"), "https://claude.ai": ("클로드", "claude"), "https://www.instagram.com": ("인스타그램", "인스타", "instagram"),
+    "https://www.netflix.com": ("넷플릭스", "netflix"), "https://chatgpt.com": ("챗지피티", "챗gpt", "chatgpt"),
+}
 
 
 def apps_path() -> Path:
     return default_config_path().with_name("apps.json")
 
 
+_VERSION = re.compile(r"[\d.]*(\(?(x64|x86|64-?bit|32-?bit|64비트)\)?)?")
+_ABOUT = re.compile(r"\bhelp$|도움말$|manuals?\b|설명서|documentation|release notes|website|웹 ?사이트", re.I)  # beside the program
 _NO_PROGRAM = re.compile(r"uninstall|제거|read ?me|https?://", re.I)
 
 
@@ -184,20 +201,37 @@ class Apps:
                 for other in (key, *others):
                     if squash(other) in names:
                         return name.strip(), f"shell:AppsFolder\\{names[squash(other)][1]}"
+                for other in (key, *others):
+                    same = self._versions(squash(other))
+                    if len(same) == 1:
+                        return name.strip(), f"shell:AppsFolder\\{same[0][1]}"
                 if command and (command in _ALWAYS or registered(command)):
                     return name.strip(), command
         likes = self._like(want)
         if len(want) >= 3 and len(likes) == 1:
             shown, app_id = likes[0]
             return shown, f"shell:AppsFolder\\{app_id}"
-        return None
+        return next(((name.strip(), url) for url, said in SITES.items() if want in said), None)
+
+    def _versions(self, want: str) -> list[tuple[str, str]]:
+        """Of that name but for its version ("Windows PowerShell 5.1") and its maker ("Adobe Photoshop 2026")."""
+        found = set()
+        for shown, app_id in (self._names or {}).values():
+            whole = squash(shown)
+            at = whole.find(want)
+            if at >= 0 and whole[:at] in ("", "adobe", "microsoft", "jetbrains") and _VERSION.fullmatch(whole[at + len(want):]):
+                found.add((shown, app_id))
+        return sorted(found)
 
     def _like(self, want: str) -> list[tuple[str, str]]:
         """Those whose name begins with it, else those that have it as a whole word ("Acrobat": Adobe Acrobat)."""
         names = self._names or {}
+        same = self._versions(want)
+        if len(same) == 1:
+            return same
         begins = {v for k, v in names.items() if k.startswith(want)}
         if begins:
-            return sorted(begins)
+            return sorted({v for v in begins if not _ABOUT.search(v[0])} or begins)
 
         def has(shown: str) -> bool:
             words = [squash(w) for w in shown.split()]

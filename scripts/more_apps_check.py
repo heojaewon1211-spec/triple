@@ -7,8 +7,7 @@ What came of it is looked up elsewhere (files, titles), never taken from Triple'
 from __future__ import annotations
 
 import ctypes
-import os
-import subprocess
+import json
 import sys
 import tempfile
 import time
@@ -31,6 +30,11 @@ def main() -> int:
     from triple.config import Config
     from triple.direct import DirectTools, build_default_runtime
 
+    if "--test-machine" in sys.argv:  # Firefox as on a PC where its first questions were answered
+        policies = Path(r"C:\Program Files\Mozilla Firefox\distribution")
+        policies.mkdir(parents=True, exist_ok=True)
+        (policies / "policies.json").write_text(json.dumps({"policies": {"OverrideFirstRunPage": "", "OverridePostUpdatePage": "", "SkipTermsOfUse": True,
+                                                                         "DisableTelemetry": True, "DontCheckDefaultBrowser": True}}))
     tools = DirectTools(Config(live=True, overlay=False), build_default_runtime)
     tools.rt.overlay.confirm = lambda *a, **k: True
     there = Path(tempfile.mkdtemp(prefix="triple-apps-", dir=Path.home() / "Documents" if (Path.home() / "Documents").is_dir() else None))
@@ -73,9 +77,9 @@ def main() -> int:
     @part("계산기")
     def _():
         opened("계산기", "")
-        said, s = timed(tools.do_steps, [{"action": "press_element", "text": t} for t in ("Seven", "Multiply by", "Eight", "Equals")])
-        got = until(lambda: "56" in tools.find_element("Display is"), 3)
-        row("7 x 8", got, f"{s * 1000:.0f} ms {tools.find_element('Display is')!r} {said!r}")
+        said, s = timed(tools.do_steps, [{"action": "press_element", "text": t} for t in ("7", "Multiply", "8", "Equals")])
+        got = until(lambda: any(e.name.strip().rstrip(".") in ("56", "Display is 56") for e in tools.uia.elements_in_foreground()), 3)
+        row("7 x 8", got, f"{s * 1000:.0f} ms {[e.name for e in tools.uia.elements_in_foreground() if e.kind == 'Text'][:6]} {said!r}")
 
     @part("설정")
     def _():
@@ -93,16 +97,18 @@ def main() -> int:
         row("a folder opens", there.name in title(), f"{s:.2f} s {said!r} {title()!r}")
         said, s = timed(tools.do_steps, [{"action": "press_key", "keys": "ctrl+shift+n"}, {"action": "wait", "seconds": 0.8}, {"action": "type_text", "text": "새 자료\n"}])
         row("a new folder with a name", until(lambda: (there / "새 자료").is_dir(), 4), f"{s:.2f} s {said!r} {[p.name for p in there.iterdir()]}")
-        said = tools.do_steps([{"action": "press_element", "text": "보고서 초안"}, {"action": "press_key", "keys": "F2"}, {"action": "wait", "seconds": 0.5}, {"action": "type_text", "text": "보고서 완성\n"}])
+        place = tools.find_element("보고서 초안").rsplit("at (", 1)[-1].rstrip(")").split(",")
+        said = tools.do_steps([{"action": "click", "x": float(place[0]), "y": float(place[1])}, {"action": "press_key", "keys": "F2"}, {"action": "wait", "seconds": 0.5}, {"action": "type_text", "text": "보고서 완성\n"}])
         row("a file gets another name", until(lambda: any("완성" in p.name for p in there.iterdir()), 4), f"{said!r} {[p.name for p in there.iterdir()]}")
         listed, ms = timed(tools.list_elements)
         row("the files are listed", "새 자료" in listed, f"{ms * 1000:.0f} ms, {lines(listed)} lines")
-        tools.press_key("alt+F4")
+        said = tools.press_element("보고서 완성", 3)
+        row("a file opens by its name", until(lambda: "보고서 완성" in title() and front_exe() == "notepad.exe", 5), f"{said!r} {title()!r}")
 
     @part("그림판")
     def _():
         opened("그림판", "")
-        said, s = timed(tools.do_steps, [{"action": "press_element", "text": "Rectangle"}, {"action": "drag", "x0": 300, "y0": 330, "x1": 520, "y1": 470}])
+        said, s = timed(tools.do_steps, [{"action": "press_element", "text": "Rectangle", "or": {"action": "press_element", "text": "Shapes"}}, {"action": "press_element", "text": "Rectangle", "or": {"action": "wait", "seconds": 0.1}}, {"action": "drag", "x0": 300, "y0": 330, "x1": 520, "y1": 470}])
         row("a shape by its name, drawn", "OK" in said and "No element" not in said, f"{s:.2f} s {said!r}", required=False)
         tools.do_steps([{"action": "press_key", "keys": "ctrl+s"}, {"action": "wait_until", "text": "File name"}, {"action": "type_into", "field": "File name", "text": str(there / "그림.png")}, {"action": "press_element", "text": "Save"}])
         file = until(lambda: next(there.glob("그림*"), None), 8)
