@@ -23,6 +23,8 @@ An assistant of your own, that also speaks first.
 - **Prepared, and by itself, only where you allow it**: a reply to who waits is written and shown (never sent), the file for an appointment is opened, what you always do at
   that time is started. Each is a switch of its own and off at first.
 
+In the live talk a button is pressed while you speak only once the words after it were heard twice: "이전 누르고, 아니다 취소해 줘" was pressed at times.
+
 Sooner, and with less of Claude's limit.
 
 - **Everything written on a page, in a mail or in a document is read in one go**, also what is further down, tables with their columns: no scrolling through pictures. "이 페이지 요약해줘" and

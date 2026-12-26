@@ -123,6 +123,8 @@ class Sentence:
     done: list[Done] = field(default_factory=list)
     shown: set = field(default_factory=set)
     begun: float = 0.0
+    heard: int = 0  # how many times the words so far were written down
+    followed: dict = field(default_factory=dict)  # a button: when the user was first heard to go on after it
 
 
 @dataclass
@@ -206,6 +208,7 @@ class Ahead:
                 now.quick = text
             else:
                 now.text, now.called = text, called or now.called
+                now.heard += 1
             if now.running:
                 return  # it looks at the newest words by itself
             now.running = True
@@ -216,7 +219,7 @@ class Ahead:
         try:
             while True:
                 with self._lock:
-                    text, quick = now.text, now.quick
+                    text, quick, heard = now.text, now.quick, now.heard
                     if now.over or now.stopped:
                         return
                 if self._open_quickly(quick, now):
@@ -233,8 +236,9 @@ class Ahead:
                     continue
                 step = said[len(verbs)] if len(verbs) < len(said) else None
                 todo = self._what(step, now) if step is not None else self._only_named(text, now)
-                if todo is not None and todo["press"] and not self._followed(step, text):
-                    todo = None  # shown, not pressed: "아니 취소" may still come, and the end of the sentence is near
+                if todo is not None and todo["press"] and (not self._followed(step, text) or now.followed.setdefault((step.kind, step.what), heard) == heard):
+                    todo = None  # shown, not pressed: "아니 취소" may still come, and the end of the sentence is near. The word after "누르고" is
+                    # written down wrongly at times while it is being said, so it is heard twice: on a busy PC the clock alone was too short.
                 if todo is not None and self._must_wait(step, todo) and waited != (step.kind, step.what):
                     self._sleep(max(self._cfg().spoken_click_confirm_ms / 1000 - (self._clock() - seen), 0))
                     waited = (step.kind, step.what)

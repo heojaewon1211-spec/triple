@@ -208,4 +208,4 @@ def test_it_is_pressed_when_the_user_goes_on(tmp_path, reflex):  # noqa: F811
     from test_v156 import Talk
 
     t = Talk(tmp_path, reflex(E("로그인"))[0])
-    assert t.say("로그인 누르고 기다려줘")[0] == ["누름 로그인"]
+    assert t.say("로그인 누르고 조금 기다려줘")[0] == ["누름 로그인"]
