@@ -21,6 +21,8 @@ final class Shown {
     private static final int[] CORNERS = {Gravity.TOP | Gravity.END, Gravity.BOTTOM | Gravity.END, Gravity.TOP | Gravity.START, Gravity.BOTTOM | Gravity.START};
     private static final long LINGERS = 10_000, NOT_YET = 600; // a press that was meant for the app below is no answer
 
+    private static final String WORKS = "■ 멈춤";
+
     private final AccessibilityService service;
     private final WindowManager windows;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -44,8 +46,11 @@ final class Shown {
         ui.post(() -> {
             ui.removeCallbacks(gone);
             ui.postDelayed(gone, LINGERS);
-            if (chip != null) return;
-            chip = button("■ 멈춤", R.color.stop, R.color.on_stop, () -> {
+            if (chip != null) {
+                if (!WORKS.contentEquals(chip.getText())) chip.setText(WORKS); // it was stopped, and this is the next request
+                return;
+            }
+            chip = button(WORKS, R.color.stop, R.color.on_stop, () -> {
                 chip.setText("멈췄어요");
                 ui.removeCallbacks(gone);
                 ui.postDelayed(gone, 2500);
