@@ -407,18 +407,17 @@ def both_ways(phone: Phone, phones: Phones) -> None:
 
 
 def speeds(phone: Phone) -> None:
-    """How long steps take, the ways by turns, and whether the answer had all that is there 1.2 s later."""
-    ways = {"old": {"old": True}, "new": {}}
+    """How long steps take, and whether the answer had all that is there 1.2 s later."""
     took, whole = {}, {}
 
-    def one(kind, way, do, **given):
+    def one(kind, do, **given):
         start = time.perf_counter()
-        got = phone.ask(do, **ways[way], **given)
+        got = phone.ask(do, **given)
         ms = (time.perf_counter() - start) * 1000
         time.sleep(0.8)
         after = phone.ask("look")
-        took.setdefault((kind, way), []).append(ms)
-        whole.setdefault((kind, way), []).append(names(got, kind) == names(after, kind))
+        took.setdefault(kind, []).append(ms)
+        whole.setdefault(kind, []).append(names(got, kind) == names(after, kind))
         return after
 
     def names(seen, kind):  # what is found for the words comes later, from elsewhere
@@ -429,32 +428,32 @@ def speeds(phone: Phone) -> None:
         return {"n": t["n"], "stamp": seen["stamp"]}
 
     settings = "com.android.settings"
-    for i in range(8):
-        way = list(ways)[i % 2]
+    for i in range(4):
         try:
             adb("shell", "am", "force-stop", "com.google.android.settings.intelligence")
             adb("shell", "am", "force-stop", settings)
             phone.ask("key", key="home")
-            seen = one("open, not running", way, "open", app=settings)
-            one("home", way, "key", key="home")
-            one("home, at home", way, "key", key="home")
-            one("open, running", way, "open", app=settings)
-            seen = one("open, in front", way, "open", app=settings)
-            one("press a row", way, "press", **named(seen, "Network"))
-            seen = one("back", way, "key", key="back")
-            seen = one("press the search", way, "press", **named(seen, "Search"))
+            seen = one("open, not running", "open", app=settings)
+            one("home", "key", key="home")
+            one("home, at home", "key", key="home")
+            one("open, running", "open", app=settings)
+            seen = one("open, in front", "open", app=settings)
+            one("press a row", "press", **named(seen, "Network"))
+            seen = one("back", "key", key="back")
+            seen = one("press the search", "press", **named(seen, "Search"))
             field = next(t for t in seen["things"] if t["kind"] == "Edit")
-            one("type", way, "type", text=f"blue{i}", n=field["n"], stamp=seen["stamp"])
+            one("type", "type", text=f"blue{i}", n=field["n"], stamp=seen["stamp"])
             adb("shell", "am", "force-stop", "com.google.android.settings.intelligence")
             adb("shell", "am", "force-stop", settings)
-            seen = one("open, not running", way, "open", app=settings)
-            one("scroll", way, "scroll", to="down")
+            seen = one("open, not running", "open", app=settings)
+            one("scroll", "scroll", to="down")
         except (PhoneError, StopIteration) as exc:
             print(f"       speeds, round {i}: {type(exc).__name__} {exc} {phone.ask('look')}"[:900])
-    for kind in dict.fromkeys(k for k, _ in took):
-        for way in ways:
-            t, w = sorted(took.get((kind, way), [0])), whole.get((kind, way), [])
-            print(f"SPEED {kind:20} {way:4} median {t[len(t) // 2]:5.0f} ms, slowest {t[-1]:5.0f}, whole {sum(w)}/{len(w)}")
+    for kind, t in took.items():
+        t.sort()
+        print(f"SPEED {kind:20} median {t[len(t) // 2]:5.0f} ms, slowest {t[-1]:5.0f}, whole {sum(whole[kind])}/{len(t)}")
+    good = [w for all_ in whole.values() for w in all_]
+    report("the answers have the whole screen", len(good) >= 30 and sum(good) >= 0.85 * len(good), f"{sum(good)}/{len(good)}")
     adb("shell", "input", "keyevent", "HOME")
 
 

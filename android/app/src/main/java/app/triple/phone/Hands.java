@@ -23,7 +23,7 @@ import org.json.JSONObject;
 
 /** Triple's hands on this phone. The user turns it on in the settings of Android; while it is on, connected PCs are answered. */
 public class Hands extends AccessibilityService {
-    private static final int STILL = 100;
+    private static final int STILL = 100; // ms; at 60 a list was read while it still scrolled
 
     static volatile Hands here; // null while it is off
     static volatile Runnable watching; // the app's own window
@@ -132,17 +132,7 @@ public class Hands extends AccessibilityService {
             case "open": open(asked.optString("app")); break;
             default: throw new Not("unknown: " + what);
         }
-        boolean old = BuildConfig.DEBUG && asked.optBoolean("old");
-        if (!what.equals("look") && !old) settle(began, before, asked, what);
-        if (!what.equals("look") && old) settle(began, what.equals("open") ? 1200 : 400);
-        if (old && (what.equals("press") || what.equals("key"))) { // a new screen can take its time after the button has moved
-            before = eyes.seen;
-            for (eyes.look(false); eyes.seen.equals(before) && SystemClock.uptimeMillis() - began < 2000; eyes.look(false)) {
-                long looked = SystemClock.uptimeMillis();
-                while (changed < looked && SystemClock.uptimeMillis() - began < 2000) SystemClock.sleep(20);
-                if (changed >= looked) settle(looked, 0);
-            }
-        }
+        if (!what.equals("look")) settle(began, before, asked, what);
         if (!what.equals("look")) clearCache(); // what is told is what is there, not what Android remembers of it
         JSONObject seen = eyes.look(asked.optBoolean("picture"));
         while (!seen.has("app") && !seen.optBoolean("own") && SystemClock.uptimeMillis() - began < 2500) { // between two screens there is none
@@ -158,7 +148,6 @@ public class Hands extends AccessibilityService {
      */
     private void settle(long began, String before, JSONObject asked, String what) throws JSONException {
         String until = asked.optString("until"), app = what.equals("open") ? asked.optString("app") : "";
-        int quiet = BuildConfig.DEBUG ? asked.optInt("still", STILL) : STILL;
         long looked = 0, most = what.equals("press") || what.equals("key") ? 2000 : what.equals("open") ? 1200 : 400;
         boolean differs = false;
         for (long now; (now = SystemClock.uptimeMillis()) < began + 3000; SystemClock.sleep(15)) {
@@ -170,18 +159,8 @@ public class Hands extends AccessibilityService {
             }
             long still = now - Math.max(changed, began);
             if (changed >= looked) continue;
-            if (differs || !app.isEmpty() && glance.app.equals(app) && !glance.things.isEmpty() ? still > quiet // (it was open already)
+            if (differs || !app.isEmpty() && glance.app.equals(app) && !glance.things.isEmpty() ? still > STILL // (it was open already)
                 : now - began > most || still > (most == 400 && changed > began ? 220 : 900)) return;
-        }
-    }
-
-    /** Until nothing changes any more; what has not begun to change after `begins` ms does not. */
-    private void settle(long began, long begins) {
-        long end = began + 3000;
-        while (SystemClock.uptimeMillis() < end) {
-            long now = SystemClock.uptimeMillis();
-            if (changed > began ? now - changed > 220 : now - began > begins) return;
-            SystemClock.sleep(20);
         }
     }
 

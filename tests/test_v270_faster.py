@@ -118,3 +118,15 @@ def test_a_card_answered_at_once_does_not_stay_on_the_phone(monkeypatch):
                 gone.set()
     said = ask_both(NS(interactive=True, unanswered=False, confirm=lambda *a: True, answer_card=lambda ok: None), Work(), Aside(), "", "c", "t", "b", 60)
     assert said == "yes" and gone.is_set() and told.count("answered") > 1 and told[-1] == "hung up"
+
+
+@pytest.mark.parametrize("steps, over", [
+    ([{"open": "설정"}], True), ([{"open": "설정"}, {"press": "디스플레이"}], True), ([{"open": "설정"}, {"press": "그대로"}], False),
+    ([{"open": "설정"}, {"press": "오류 나는 것"}], False), ([{"open": "설정"}, {"type": "우유", "into": "검색"}], True), ([{"open": "설정"}, {"press": "없는 것"}], False),
+    ([{"open": "설정"}, {"key": "back"}], False), ([{"open": "설정"}, {"tap": [50, 25]}], False), ([{"open": "설정"}, {"press": "삭제"}], False)])
+def test_the_turn_ends_with_the_steps_only_when_it_shows(phone, steps, over):  # noqa: F811
+    s = phone.screens
+    s["com.android.settings"] = [T(n, at=(0, 60 * i, 100, 60 * i + 50)) for i, n in enumerate(("디스플레이", "그대로", "오류 나는 것", "삭제"))] + [T("검색", "Edit", at=(0, 300, 100, 350))]
+    phone.goes = {"디스플레이": lambda p: s.update({p.app: [T("밝기")]}), "오류 나는 것": lambda p: s[p.app].append(T("오류가 났어요", at=(0, 400, 100, 450)))}
+    said, _ = phone.hands.do(steps)
+    assert phone.hands.surely_done(said, steps) is over, said

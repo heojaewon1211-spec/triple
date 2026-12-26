@@ -66,6 +66,7 @@ class PhoneHands:
         self._asked = self._stopped_there = False
         self._next = ""  # what the step after this one names: the phone answers as soon as it has come
         self._no_apps_until = 0.0
+        self._before: set[tuple] = set()  # the screen before the last step
         self._one = threading.RLock()
 
     # reading ---------------------------------------------------------------------------------------------
@@ -164,6 +165,7 @@ class PhoneHands:
             if self._held(started):
                 said.append(f"{i}. {STOPPED}")
                 break
+            self._before = self._state()
             try:
                 link = self._phone(phone)
                 done = self._step(link, step)
@@ -189,6 +191,25 @@ class PhoneHands:
             except PhoneError as exc:
                 text += f"\n(No picture: {exc})"
         return f"{text}\n{self._said()}" if self._now else text, seen
+
+    def _state(self) -> set[tuple]:
+        return {(self._now.get("app"), t["name"], t.get("text"), t.get("on"), t.get("chosen")) for t in self._now.get("things", [])}
+
+    def surely_done(self, said: str, steps: list) -> bool:
+        """May the turn end here, without Claude reading the screen? Every step went well, what the last one did shows,
+        and nothing that came up asks or complains (as triple.hands.surely_done for the PC)."""
+        from .hands import _TROUBLE
+
+        lines = re.findall(r"^(\d+)\. (.*)$", said.split("\nOn the phone: ")[0], re.M)
+        if self._asked or len(lines) != len(steps) or time.monotonic() < self.direct._wary_until or self._bank() \
+                or not all(d.startswith(("opened ", "pressed ", "wrote into ", "OK", "'", '"')) and ", but " not in d for _, d in lines):
+            return False
+        last, new = steps[-1], self._state() - self._before
+        if "open" in last:
+            return True
+        if "type" in last and not last.get("enter"):
+            return any(_plain(str(last["type"])) in _plain(t.get("text") or "") for t in self._now["things"])
+        return "press" in last and bool(new) and not any(_TROUBLE.search(f"{n[1]} {n[2] or ''}") for n in new)
 
     # at once, without Claude ------------------------------------------------------------------------------
     def simple(self, text: str) -> tuple[str, dict] | None:

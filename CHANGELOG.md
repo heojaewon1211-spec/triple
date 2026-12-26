@@ -29,6 +29,21 @@
   what the PC could not take within ten minutes is not done at all. The switch 폰에서 시키기 turns it off.
 - **Files both ways.** Share pictures and files to Triple from any app of the phone: they land in 다운로드/Triple on the PC, with words along if wanted.
   "이 파일 폰으로 보내줘" sends the other way (`phone_send_file`): pictures into the gallery, the rest into Download/Triple.
+- **Sooner on the phone.** "폰에서 유튜브 열어줘", "폰 홈으로 가줘" need no Claude: 0.3 s instead of 3.9. When Claude is needed the app is opened while it
+  still writes the rest, and the turn ends with the last step when what it did shows: a task of two steps 1.8 s instead of 4.7 to 6.7 (the
+  real Claude, a pretend phone). The phone answers as soon as its screen is still or what comes next has come; Android 17 emulator, medians:
+
+  | | before | now |
+  |---|---|---|
+  | home | 0.32 | 0.20 |
+  | back | 0.50 | 0.36 |
+  | press a row | 0.57 | 0.45 |
+  | write | 0.80 | 0.61 |
+  | scroll | 0.72 | 0.46 |
+  | open an app that is in front | 1.22 | 0.12 |
+  | open an app that is not running | 1.02 | 1.03 |
+
+- **Fixed: "폰에서 유튜브 ..." opened YouTube on the PC** while it was still being said. Fixed: a card answered on the PC before it had come up on the phone stayed there.
 - **되돌리기 takes back all of a task**: every file it wrote or moved, its helpers' as well, not only the last one. What was changed since stays
   and is named; what is open in a program waits until it is closed.
 - **What came to the front is told in words**: its title and, for a small window, what it says, with the note about changes.

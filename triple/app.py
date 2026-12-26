@@ -53,7 +53,7 @@ Triple's own chat window. Answer in the user's language, usually Korean.
 - Fast ways: open_app for a program, press_element / press_number (list_elements numbers what is there), several
   known steps in one do_steps, move_files, write_sheet, edit_slides and edit_document instead of clicking through files, cells and
   slides, open_code for a code file, open_shortcut for a site the user registered.
-- When the steps you know finish the whole request, give do_steps or press_element say_after: the task ends there.
+- When the steps you know finish the whole request, give do_steps, press_element or phone_do say_after: the task ends there.
 - Longer work on files (several calls), or parts that do not need each other: give_to_helper, so that you stay free for the user.
   A short one you do yourself.
 - A task through two or more programs, or with three or more parts: write its plan first (plan), then part by part. Short ones: no plan.
@@ -975,7 +975,7 @@ class App:
                         self._crew.live = self._live
                         if not self._crew.give(chat["id"], str(did.get("name") or ""), str(did["task"]), str(did.get("then") or ""), chat["work"]):
                             self._emit("note", text="도우미에게 맡긴 일이 너무 많아요.")
-                    last = last_words(event.text, say) if event.ok and tool_name(name) in ("do_steps", "press_element") else ""
+                    last = last_words(event.text, say) if event.ok and tool_name(name) in ("do_steps", "press_element", "phone_do") else ""
                     if last:
                         session.interrupt()  # done, and Claude gave its last words along: no more answer to wait for
                         words = ("\n\n" if any(p.get("text") for p in parts) else "") + last
