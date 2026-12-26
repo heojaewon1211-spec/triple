@@ -119,7 +119,7 @@ def test_the_words_so_far_use_a_short_window_and_the_sentence_its_own():
     t.quick(b"\0" * 32000)
     t.transcribe(b"\0" * 32000)
     t.quick(b"\0" * 32000 * 15)  # longer speech is never cut
-    assert seen == [1000, 3000, 1600]
+    assert seen == [1000, 3000, 1750]
 
 
 def test_a_request_misheard_as_a_statement_is_put_right():

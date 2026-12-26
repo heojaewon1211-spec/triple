@@ -295,13 +295,15 @@ class Transcriber:
             return "cpu"
         return str(getattr(getattr(self._model, "model", None), "device", "cpu"))
 
+    ROOM_S = 2.5  # quiet after the last word: with 1 s of it Whisper went on talking by itself (8.5% wrong, once for 42 s)
+
     def transcribe(self, audio: bytes, window_s: float | None = None) -> str:
         """Whisper pads whatever it hears to 30 s and works on all of it; with a shorter window it is done sooner.
         Forty requests by two natural voices on a four core Windows PC (scripts/ears_check.py): 30 s took 2.78 s with 2.8%
-        of the letters wrong, 10 s took 0.94 s with 3.3%."""
+        of the letters wrong, 10 s took 0.94 s with 3.3%. On another day 10 s took 0.74 s with 1.9% and 7 s 0.57 s with 1.7%."""
         self.load()
         with self._busy:
-            self._window = max(window_s or self.window_s, len(audio) / 32000 + 1.0)
+            self._window = max(window_s or self.window_s, len(audio) / 32000 + self.ROOM_S)
             began = time.monotonic()
             try:
                 return self._transcribe(audio)

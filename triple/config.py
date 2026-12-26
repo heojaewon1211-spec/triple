@@ -99,7 +99,7 @@ class Config:
     # already read as a finished sentence (0 turns it off).
     live_early_ms: int = 260
     # How much sound Whisper works on at least, in seconds (30 is its own way: three times as slow on a CPU).
-    voice_window_s: float = 10.0
+    voice_window_s: float = 7.0
     # While speaking: the words so far are transcribed about this often, so a registered site named
     # after "트리플" opens the moment it is heard (`triple voice` only; 0 turns it off).
     live_partial_ms: int = 400

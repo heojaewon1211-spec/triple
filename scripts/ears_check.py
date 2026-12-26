@@ -3,7 +3,7 @@
 Speaks Korean requests with Microsoft's natural voices (so: online, `pip install -e ".[voice,edge]"`), adds a little room
 noise, and transcribes each with every window. No microphone, nothing is done with the words.
 
-    python scripts/ears_check.py [--windows 30,10] [--voices ko-KR-SunHiNeural,ko-KR-InJoonNeural]
+    python scripts/ears_check.py [--windows 10,7] [--voices ko-KR-SunHiNeural,ko-KR-InJoonNeural]
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ def main() -> int:
     from triple.speech import _edge_synth, decode_mp3
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--windows", default="30,10")
+    ap.add_argument("--windows", default="10,7")
     ap.add_argument("--voices", default="ko-KR-SunHiNeural,ko-KR-InJoonNeural")
     args = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
@@ -35,6 +35,8 @@ def main() -> int:
             x = np.interp(np.arange(0, len(x), rate / 16000), np.arange(len(x)), x)
             x = 0.5 * x + rng.normal(0, 90, len(x))
             clips.append((text, x.clip(-32768, 32767).astype(np.int16).tobytes()))
+    # Longer ones: two requests in one breath.
+    clips += [(f"{a[0]} {b[0]}", a[1] + b[1]) for a, b in zip(clips[:20:2], clips[1:20:2])]
     ears = make_transcriber(Config())
     ears.load()
     ears.transcribe(clips[0][1])
@@ -53,6 +55,9 @@ def main() -> int:
                 odd.append(f"{text} -> {got}")
         print(f"{window:g} s: median {statistics.median(took):.2f} s, slowest {max(took):.2f} s; wrong letters "
               f"{100 * wrong / letters:.1f}%; exactly right {whole}/{len(clips)}; called {called}/{calls}", flush=True)
+        n = len(clips) - 10
+        print(f"    of these the ten long ones ({min(len(c[1]) for c in clips[n:]) / 32000:.1f} to {max(len(c[1]) for c in clips[n:]) / 32000:.1f} s): "
+              f"median {statistics.median(took[n:]):.2f} s, slowest {max(took[n:]):.2f} s", flush=True)
         for line in odd:
             print("    " + line)
     return 0
