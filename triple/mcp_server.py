@@ -221,7 +221,11 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
     def screenshot():
         """See the screen now. Also says what changed while you were not looking."""
         note = direct.take_note()
-        img = encode_image(direct.screenshot(), cfg.screenshot_format, cfg.jpeg_quality)
+        picture = direct.screenshot()
+        if picture.getbbox() is None:
+            note = (note + "\n" if note else "") + ("The picture is completely black: the display is off, the PC is locked, or the "
+                                                    "program in front lets nobody take pictures of it. Tell the user; do not act blind.")
+        img = encode_image(picture, cfg.screenshot_format, cfg.jpeg_quality)
         direct.looked()
         return [note, img] if note else img
 
@@ -809,14 +813,18 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
     return server
 
 
-def serve(cfg: Config, task_tools: bool = True) -> None:
-    from .runtime import reset_mode
+def serve(cfg: Config, task_tools: bool = True, own_mode: bool = False) -> None:
+    import os
 
-    from .runtime import default_mode_path
+    from .runtime import default_mode_path, read_busy, reset_mode
 
-    reset_mode(cfg.live)  # yesterday's mode never carries over: this server's flag decides
+    # Yesterday's mode never carries over: this server's flag decides. But the file is one for every Triple on this PC,
+    # and one that starts beside a task at work leaves it alone.
+    if not (own_mode or read_busy() or os.environ.get("TRIPLE_TRY")):
+        reset_mode(cfg.live)
     server = create_server(cfg, task_tools=task_tools)
-    server._triple_direct._mode_file = default_mode_path()  # this server follows the Triple pane's mode
+    server._triple_direct._mode_file = default_mode_path()  # this server follows the Triple pane's mode,
+    server._triple_direct.own_mode = own_mode  # but not that of the window or of a schedule: they start it anew
     if cfg.voice:  # load Whisper meanwhile, so the first listen is quick
         def preload():
             try:

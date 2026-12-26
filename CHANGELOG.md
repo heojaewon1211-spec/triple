@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.7.1
+
+- **Claude has its hands and eyes in the window again.** The installed window ran with Triple's own Python packages only, the tools it gives
+  Claude did not: where an older Triple or another version of a library was in the user's own Python folder, that ran in their place and ended
+  at once. Claude then had no tools and answered that it cannot see the screen. They now start the same way as the window.
+- **Claude without tools is noticed.** Triple looks at the start of every answer whether its tools are there, starts them once more when they are
+  not and does the request then. When they still do not start, the chat says so with the reason instead of an answer from a Claude that sees
+  nothing. A slow first start (a virus scanner) gets two minutes instead of 30 seconds, and the user is told.
+- **Your own Claude Code settings stay with your coding.** In plan mode, or with a hook that refuses tools, Triple could only talk. Its Claude
+  no longer takes over hooks and the mode; the first word also comes sooner where a hook runs at the start.
+- **미리보기 is a choice now.** A new Triple only drew what it would do, and looked broken to who did not know. The window asks once whether it may
+  really act, and a task that was only drawn has the button 실제로 하기.
+- **Nobody else turns a running task into a preview.** The Claude app's Triple, a schedule and the window shared one mode: starting one changed the
+  others in the middle of their work.
+- **Monitors that come and go.** A chosen monitor that is not plugged in gives way to the main one (before, every tool failed). Unplugging one or
+  changing its size while Triple runs no longer leaves pictures and clicks at the old places, and a capture that died with sleep or the
+  lock screen is opened again. When Windows gives no picture (locked, UAC) or a black one, Claude is told and says so.
+- `triple doctor` starts Claude's tools and says how many there are, or why there are none.
+
 ## 2.7.0
 
 - **What cannot be taken back is asked about however it is done.** Until now only the name of the button counted. Now also: Enter (and a

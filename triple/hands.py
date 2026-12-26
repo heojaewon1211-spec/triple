@@ -333,6 +333,7 @@ class Hands:
         from .screen import Screen
 
         direct, out = self._reflex.direct, io.BytesIO()
+        direct.fit_the_screen()  # what is pressed next goes by this picture
         screen = Screen(long_edge=direct.cfg.screenshot_long_edge, monitor_index=direct.cfg.monitor)
         try:  # a capture belongs to the thread that made it
             img = direct._private(screen.screenshot(), screen.geometry)
@@ -368,6 +369,7 @@ def make_hands(cfg, mode_file) -> Hands | None:
 
     direct = DirectTools(fastest(cfg).with_overrides(live=True), runtime, mode_file=mode_file)
     direct.follow_monitors = False
+    direct.own_mode = True  # asked for nothing in the preview
     w, h = direct.rt.screen.geometry.shot_size
     direct.apps.load()
     return Hands(Reflex(direct, (w / 2, h / 2)), overlay)

@@ -1,0 +1,287 @@
+"""2.7.1: Claude has its hands and eyes in Triple's window, or the user is told why not."""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+from tests.test_app import Session, make, until_ended  # noqa: F401 - the fixture
+from tests.test_claude_session import FakeProc, delta, result
+from triple import screen as screen_module
+from triple.claude_session import (NO_TOOLS, OWN_SETTINGS, ClaudeSession, StillStarting, TextDelta, ToolDone, ToolUse, TurnEnd,
+                                   claude_command, trouble, try_tools, write_mcp_config)
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def init(*servers):
+    return json.dumps({"type": "system", "subtype": "init", "session_id": "new",
+                       "mcp_servers": [{"name": n, "status": s} for n, s in servers]})
+
+
+def session(*scripts, mcp="no-such-file.json", resume=None):
+    procs, scripts = [], list(scripts)
+
+    def popen(args, **kw):
+        procs.append(FakeProc(args, scripts.pop(0), None))
+        return procs[-1]
+
+    s = ClaudeSession(lambda rid: ["claude", *(["--mcp-config", mcp] if mcp else []), *(["--resume", rid] if rid else [])],
+                      env={}, popen=popen, kill_tree=lambda p: p.kill(), resume=resume)
+    return s, procs
+
+
+# Claude without its tools --------------------------------------------------------------------------------------
+def test_claude_without_tools_is_started_again_and_the_request_is_not_lost():
+    s, procs = session([init(("triple", "failed")), delta("화면을 볼 수 없어요."), result()],
+                       [init(("triple", "connected")), delta("메모장이 보여요."), result()], resume="old")
+    said = list(s.send("화면에 뭐가 보여?"))
+    assert said == [TextDelta("메모장이 보여요."), TurnEnd(True, "끝")]
+    assert procs[0].killed and [p.args[-2:] for p in procs] == [["--resume", "old"]] * 2
+    assert procs[0].stdin.closed and json.loads(procs[1].stdin.getvalue())["message"]["content"] == "화면에 뭐가 보여?"
+
+
+def test_when_the_tools_never_start_the_user_hears_why(tmp_path):
+    bad = tmp_path / "mcp.json"
+    bad.write_text(json.dumps({"mcpServers": {"triple": {"command": sys.executable, "args": ["-c", "raise SystemExit('old triple: --app?')"]}}}))
+    s, procs = session([init(("triple", "failed")), delta("못 봐요")], [init(("triple", "failed")), delta("못 봐요")], mcp=str(bad))
+    end = list(s.send("눌러 줘"))
+    assert len(procs) == 2 and len(end) == 1 and end[0].text == f"{NO_TOOLS}: old triple: --app?"
+    kind, said = trouble(end[0])
+    assert kind == "tools" and "old triple: --app?" in said and "화면" in said
+
+
+def test_tools_that_a_policy_took_away_are_noticed_too():
+    s, _ = session([init(("other", "connected"))], [init()])
+    assert "정책" in trouble(list(s.send("x"))[-1])[1]
+
+
+def test_a_claude_that_should_have_no_tools_is_left_alone():
+    s, procs = session([init(), delta("네"), result()], mcp=None)
+    assert list(s.send("안녕"))[0] == TextDelta("네") and len(procs) == 1
+
+
+def test_a_long_start_is_said(monkeypatch):
+    import io
+    import threading
+
+    class Slow(io.StringIO):
+        def __iter__(self):
+            threading.Event().wait(0.3)
+            yield init(("triple", "connected")) + "\n"
+            yield result() + "\n"
+
+    monkeypatch.setattr(ClaudeSession, "LONG_START_S", 0.1)
+    s, procs = session([])
+    popen = s._popen
+    s._popen = lambda args, **kw: (popen(args, **kw), setattr(procs[-1], "stdout", Slow()))[0]
+    assert list(s.send("x")) == [StillStarting(), TurnEnd(True, "끝")]
+
+
+def test_the_users_own_hooks_and_plan_mode_do_not_reach_triple():
+    cmd = claude_command("m", None, "p", claude="claude")
+    assert cmd[cmd.index("--permission-mode") + 1] == "default"
+    assert json.loads(Path(cmd[cmd.index("--settings") + 1]).read_text())["disableAllHooks"] is True
+    assert OWN_SETTINGS.name in (ROOT / "pyproject.toml").read_text(encoding="utf-8")  # it is installed as well
+
+
+OLD = "raise SystemExit('an older Triple: unrecognized arguments: --app')"
+
+
+@pytest.mark.parametrize("isolated", [True, False])
+def test_an_older_triple_on_the_pc_does_not_take_the_place_of_the_tools(tmp_path, isolated):
+    """The window ran isolated and its tools did not: they came from the user's own Python folders."""
+    (tmp_path / "old" / "triple").mkdir(parents=True)
+    (tmp_path / "old" / "triple" / "__init__.py").touch()
+    (tmp_path / "old" / "triple" / "__main__.py").write_text(OLD)
+    code = (f"import sys; sys.path.insert(0, {str(ROOT)!r})\n"
+            "from triple.claude_session import write_mcp_config\n"
+            f"print(write_mcp_config({str(tmp_path / 'mcp.json')!r}, live=False, speak=False, extra_args=['--app', '--monitor', '1']))")
+    env = {**os.environ, "PYTHONPATH": str(tmp_path / "old"), "APPDATA": str(tmp_path), "HOME": str(tmp_path)}
+    path = subprocess.run([sys.executable, *(["-I"] if isolated else []), "-c", code], env=env, text=True, capture_output=True, check=True).stdout.strip()
+    server = json.loads(Path(path).read_text(encoding="utf-8"))["mcpServers"]["triple"]
+    assert (server["args"][0] == "-I") is isolated
+    if isolated:  # this checkout need not be installed: only that the older one is not what runs
+        r = subprocess.run([server["command"], "-I", "-c", "import sys; print(sys.path)"], env=env, text=True, capture_output=True)
+        assert str(tmp_path / "old") not in r.stdout
+
+
+def test_the_tools_can_be_tried_and_the_mode_of_the_others_stays(tmp_path, monkeypatch):
+    pytest.importorskip("mcp")
+    from triple.runtime import read_mode, write_mode
+
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PYTHONPATH", str(ROOT))
+    write_mode("drive")
+    assert try_tools(write_mcp_config(tmp_path / "mcp.json", live=False, speak=False)) > 40
+    assert read_mode() == "drive"
+
+
+@pytest.mark.parametrize("busy, own, mode", [(True, False, "drive"), (False, False, "dry"), (False, True, "drive")])
+def test_another_triple_that_starts_does_not_turn_a_running_task_into_a_preview(tmp_path, monkeypatch, busy, own, mode):
+    pytest.importorskip("mcp")
+    from triple import mcp_server
+    from triple.config import Config
+    from triple.runtime import read_mode, write_busy, write_mode
+
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+    class Server:
+        class _triple_direct:
+            close = staticmethod(lambda: None)
+
+        run = staticmethod(lambda how: None)
+
+    monkeypatch.setattr(mcp_server, "create_server", lambda *a, **k: Server)
+    write_mode("drive")
+    write_busy(busy)
+    mcp_server.serve(Config(live=False), own_mode=own)
+    assert read_mode() == mode and Server._triple_direct.own_mode is own
+
+
+def test_the_windows_tools_keep_the_mode_they_were_started_with(tmp_path):
+    from tests.test_core import FakeExecutor, FakeScreen, RecordingOverlay
+    from triple.config import Config
+    from triple.direct import DirectTools, Runtime
+    from triple.guard import Guard
+    from triple.runtime import write_mode
+
+    ex = FakeExecutor()
+    t = DirectTools(Config(live=True, confirm_seconds=0), lambda c: Runtime(FakeScreen(), ex, RecordingOverlay(), Guard()),
+                    mode_file=tmp_path / "runtime.json")
+    write_mode("dry", tmp_path / "runtime.json")  # by another Triple, a moment ago
+    assert "Dry run" in t.click(5, 5)
+    t.own_mode = True
+    assert "Dry run" not in t.click(5, 5) and ex.calls
+
+
+# the screen ----------------------------------------------------------------------------------------------------
+class Mss:
+    made = 0
+
+    def __init__(self, monitors, broken=0):
+        self.monitors, self.broken = monitors, broken
+
+    def grab(self, box):
+        if self.broken:
+            raise OSError("BitBlt failed")
+        w, h = box["width"], box["height"]
+        return type("Raw", (), {"size": (w, h), "bgra": bytes(w * h * 4)})
+
+    def close(self): ...
+
+
+ALL = {"left": 0, "top": 0, "width": 64, "height": 36}
+
+
+def test_a_monitor_that_is_gone_gives_way_to_the_main_one(monkeypatch, capsys):
+    monkeypatch.setattr(screen_module, "open_mss", lambda: Mss([ALL, ALL]))
+    s = screen_module.Screen(monitor_index=2)
+    assert s.index == 1 and s.screenshot().size == (64, 36) and "monitor 2 is not there" in capsys.readouterr().err
+
+
+def test_a_screen_whose_handles_died_is_opened_again(monkeypatch):
+    made = [Mss([ALL, ALL], broken=1), Mss([ALL, ALL])]
+    monkeypatch.setattr(screen_module, "open_mss", lambda: made.pop(0))
+    assert screen_module.Screen().screenshot().size == (64, 36) and not made
+
+
+@pytest.mark.parametrize("locked, words", [(True, "UAC"), (False, "BitBlt failed")])
+def test_no_picture_says_why(monkeypatch, locked, words):
+    monkeypatch.setattr(screen_module, "open_mss", lambda: Mss([ALL, ALL], broken=1))
+    monkeypatch.setattr(screen_module, "_is_locked", lambda: locked)
+    with pytest.raises(screen_module.NoPicture, match=words):
+        screen_module.Screen().screenshot()
+
+
+@pytest.mark.parametrize("follows", [True, False])
+def test_pictures_and_clicks_follow_a_change_of_the_monitors(monkeypatch, follows):
+    from tests.test_core import FakeExecutor, RecordingOverlay
+    from triple import overlay
+    from triple.config import Config
+    from triple.direct import DirectTools, Runtime
+    from triple.guard import Guard
+
+    layout = [1]
+    monkeypatch.setattr(screen_module, "_layout", lambda: tuple(layout))
+    monkeypatch.setattr(screen_module, "open_mss", lambda: Mss([ALL, ALL, {**ALL, "left": 64}]) if layout == [1] else Mss([ALL, {**ALL, "width": 32}]))
+    monkeypatch.setattr(overlay, "make_overlay", lambda *a, **k: RecordingOverlay())
+    ex = FakeExecutor()
+    t = DirectTools(Config(monitor=2, mask_passwords=False), lambda c: Runtime(screen_module.Screen(monitor_index=2), ex, RecordingOverlay(), Guard()))
+    t.follow_monitors = follows
+    assert t.screenshot().size == (64, 36) and not hasattr(ex, "geo")
+    layout[0] = 2  # the second monitor is unplugged, the first one is smaller now
+    assert t.screenshot().size == (32, 36) and (ex.geo.left, ex.geo.width) == (0, 32)
+
+
+@pytest.mark.parametrize("colour, said", [((0, 0, 0), True), ((0, 0, 9), False)])
+def test_a_black_picture_is_not_taken_for_a_screen(monkeypatch, colour, said):
+    import asyncio
+
+    pytest.importorskip("mcp")
+    from triple.config import Config
+    from triple.direct import DirectTools
+    from triple.mcp_server import create_server
+
+    monkeypatch.setattr(DirectTools, "screenshot", lambda self: Image.new("RGB", (32, 18), colour))
+    monkeypatch.setattr(DirectTools, "take_note", lambda self: "")
+    monkeypatch.setattr(DirectTools, "looked", lambda self: None)
+    got = asyncio.run(create_server(Config()).call_tool("screenshot", {}))
+    assert ("completely black" in str(got)) is said
+
+
+# the window ----------------------------------------------------------------------------------------------------
+DRAWN = [ToolUse("mcp__triple__click", {}, "1"), ToolDone("1", True, "Dry run: shown on the user's screen but not executed"), TurnEnd(True, "그려 봤어요")]
+
+
+def ended(a):
+    return next(e for e in until_ended(a) if e["type"] == "ended")
+
+
+def test_the_preview_says_that_nothing_happened_and_can_be_done_for_real(make):  # noqa: F811
+    a = make(sessions=[Session([list(DRAWN)]), Session([[TurnEnd(True, "했어요")]])])
+    a._live = False
+    a.send("저장 눌러 줘")
+    assert ended(a)["drawn"] is True
+    a.really()
+    assert ended(a)["drawn"] is False and a._live
+    assert "저장 눌러 줘" in a._session.sent[0] and "PREVIEW" in a._session.sent[0]
+
+
+def test_talk_alone_offers_nothing(make):  # noqa: F811
+    a = make([TextDelta("안녕하세요"), TurnEnd(True)])
+    a._live = False
+    a.send("안녕")
+    assert ended(a)["drawn"] is False
+
+
+def test_how_it_works_is_asked_once(make, monkeypatch):  # noqa: F811
+    import triple.app as app_module
+
+    monkeypatch.setattr(app_module, "find_claude", lambda: "claude")
+    monkeypatch.setattr(app_module, "signed_in", lambda c: True)
+    a = make()
+    a._live = a._chosen = False
+    a.set_model("sonnet")
+    assert a.setup()["chosen"] is False
+    a.set_mode(False)
+    assert a.setup()["chosen"] is True
+    assert json.loads((a._folder / "app.json").read_text(encoding="utf-8"))["chosen"] is True
+
+
+def test_no_hands_without_the_limits_in_the_settings(make, monkeypatch):  # noqa: F811
+    import triple.app as app_module
+
+    def broken():
+        raise ValueError("config.toml: line 3")
+
+    a = make()
+    monkeypatch.setattr(app_module, "load_config", broken)
+    with pytest.raises(ValueError):
+        a._own_hands()

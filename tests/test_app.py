@@ -216,7 +216,7 @@ def test_chat_files_only_by_their_own_names(tmp_path):
 
 def test_the_page_can_call_only_what_it_should(make):
     names = {n for n in dir(App) if not n.startswith("_")}
-    assert names == {"next_events", "start", "setup", "install_claude", "sign_in", "chats", "open_chat", "new_chat",
+    assert names == {"next_events", "start", "setup", "really", "install_claude", "sign_in", "chats", "open_chat", "new_chat",
                      "delete_chat", "set_mode", "set_model", "send", "stop", "talk", "talk_off", "listen", "schedules",
                      "add_schedule", "remove_schedule", "skills", "forget_skill", "facts", "forget_fact", "settings",
                      "set_setting", "more_settings", "check", "expand", "live_talk", "live_pause", "get_ready", "keep_task",

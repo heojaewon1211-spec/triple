@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "triple"
-version = "2.7.0"
+version = "2.7.1"
 description = "Triple: a Windows desktop computer-use agent powered by Claude, with a live on-screen overlay and safety gates."
 readme = "README.md"
 license = "MIT"
@@ -65,7 +65,7 @@ triple = "triple.cli:main"
 include = ["triple*"]
 
 [tool.setuptools.package-data]
-triple = ["config.example.toml", "appui/*"]
+triple = ["config.example.toml", "claude-settings.json", "appui/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

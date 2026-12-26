@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from . import __version__
-from .claude_session import (ClaudeSession, Retrying, TextDelta, ToolDone, ToolUse, TurnEnd, billing_risks, claude_command,
+from .claude_session import (ClaudeSession, Retrying, StillStarting, TextDelta, ToolDone, ToolUse, TurnEnd, billing_risks, claude_command,
                              plan_only_env, trouble, write_mcp_config)
 from . import claims
 from .config import default_config_path, load_config, save_settings
@@ -269,6 +269,7 @@ class Along(NamedTuple):
 
 
 GO_ON = "이어서 해 줘"
+REALLY = "실제로 해 줘"
 
 
 def _pictures(urls: list[str] | None) -> list[bytes]:
@@ -362,6 +363,8 @@ class App:
         state = read_json(self._state_path, {})
         self._model = state.get("model") if state.get("model") in MODELS else "auto"
         self._live = bool(state["live"]) if isinstance(state.get("live"), bool) else self._cfg().live
+        self._chosen = self._live or state.get("chosen") is True  # the user knows of 실제 조작 and 미리보기
+        self._only_drawn = False  # the task went through the preview: nothing of it happened
         self._listening = False
         self._crew = Crew(self._helper_session, self._mode_path, lambda all_: self._emit("crew", all=all_), self._helper_over, step_label)
         claims.free(path=self._mode_path.with_name("claims.json"))  # left by a window that did not end well
@@ -382,7 +385,7 @@ class App:
             return Config()
 
     def _keep(self) -> None:
-        write_json(self._state_path, {"model": self._model, "live": self._live})
+        write_json(self._state_path, {"model": self._model, "live": self._live, "chosen": self._chosen})
 
     def _emit(self, kind: str, **values) -> None:
         with self._news:
@@ -419,10 +422,10 @@ class App:
             self._emit("note", text=notice)
 
     def setup(self) -> dict:
-        """Is Claude there and signed in? The page guides through what is missing."""
+        """Is Claude there and signed in, and was it chosen how Triple works? The page guides through what is missing."""
         claude = find_claude()
         return {"claude": bool(claude), "signed_in": signed_in(claude) if claude else False,
-                "billing": billing_risks(Path.home())}
+                "billing": billing_risks(Path.home()), "chosen": self._chosen}
 
     def install_claude(self) -> None:
         import webbrowser
@@ -490,7 +493,7 @@ class App:
         claude, work = self._claude_code(), self._folder / "app"
         work.mkdir(parents=True, exist_ok=True)
         mcp = write_mcp_config(work / f"helper-{slot}.json", live=self._live, speak=False, python=console_python(),
-                               extra_args=["--app", "--helper", str(slot)])
+                               extra_args=["--app", "--own-mode", "--helper", str(slot)])
         prompt = work / f"helper-{slot}.txt"
         prompt.write_text("\n\n".join(p for p in (HELPS, "" if self._live else "Mode: PREVIEW - nothing is really written. Say so.",
                                                   Memory().summary()) if p), encoding="utf-8")
@@ -554,7 +557,7 @@ class App:
         work = self._folder / "app"
         work.mkdir(parents=True, exist_ok=True)
         mcp = write_mcp_config(work / "mcp.json", live=self._live, speak=False, python=console_python(),
-                               extra_args=["--app", "--monitor", str(cfg.monitor)])
+                               extra_args=["--app", "--own-mode", "--monitor", str(cfg.monitor)])
         mode = ("Mode: LIVE - your actions really click and type." if self._live else
                 "Mode: PREVIEW - actions are only drawn on the screen, nothing really happens. Say so when you finish.")
         parts = [PROMPT, mode, cfg.extra_instructions, Memory().summary()]
@@ -613,7 +616,7 @@ class App:
     def _own_hands(self):
         from .hands import make_hands
 
-        return make_hands(self._cfg(), self._mode_path)
+        return make_hands(load_config(), self._mode_path)  # a mistake in the settings: no hands rather than hands without limits
 
     def _write(self, marked: str, show) -> None:
         """The shortcut: Triple comes up, with the text the user had marked."""
@@ -752,12 +755,24 @@ class App:
                 self._not_while_working()
                 if self._crew.all():
                     raise ValueError("도우미가 일하고 있어요. 끝난 뒤에 바꿔 주세요.")
-                self._live = bool(live)
+                self._live, self._chosen = bool(live), True
                 self._keep()
             self._drop_session()
             if self._talking or self._listening:
                 self._ears_may_act()
         return self._live
+
+    def really(self) -> dict:
+        """실제로 하기, under a task that was only drawn in 미리보기: the user's press is the choice of 실제 조작."""
+        with self._lock:
+            self._not_while_working()
+            messages = self._chats.get(self._current)["messages"] if self._current else []
+        asked = next((m["text"] for m in reversed(messages) if m["role"] == "user" and m["text"] not in (GO_ON, REALLY)), "")
+        if not asked:
+            raise ValueError("실제로 할 일이 없어요.")
+        self.set_mode(True)
+        return self.send(REALLY, note=f"\n(Until now this was the PREVIEW: nothing of what you did has happened. The user has now switched to "
+                                      f"LIVE and wants it done for real: {asked!r}. Look at the screen first, then do all of it.)")
 
     def set_model(self, model: str) -> str:
         if model not in MODELS:
@@ -848,7 +863,7 @@ class App:
         begun, over = time.time(), threading.Event()
         self._speed = {"begun": time.monotonic(), "kind": "대화", "first": None, "calls": 0}
         problem = self._trouble = ""
-        self._unanswered = False
+        self._unanswered = self._only_drawn = False
         try:
             pause_hands(False, self._mode_path)
             if not (self._corrects or along.note and not along.phone or kind_of(text) == "go on"):
@@ -903,7 +918,8 @@ class App:
             self._running = None
             self._undo = self._undo or self._helped(chat)
             self._emit("ended", chat=chat["id"], problem=problem, trouble=self._trouble, keep=bool(self._keepable) and not problem,
-                       undo=bool(self._undo) and not problem, mend=None if problem else self._mend)
+                       undo=bool(self._undo) and not problem, mend=None if problem else self._mend,
+                       drawn=self._only_drawn and not self._live and not problem)
             while not self._closed and self._waiting and self._running is None:
                 cid, more, aloud, shown = self._waiting.popleft()
                 try:
@@ -974,6 +990,7 @@ class App:
                     elif self._unanswered and tool_name(calls.get(event.id, ("",))[0]) == "confirm" and event.text == "approved":
                         self._unanswered = False
                     failed += not event.ok or event.text.startswith(("Error", "No ", "More than one"))
+                    self._only_drawn |= "Dry run: " in event.text[:4000]
                     if easy and (failed == 2 or self._speed["calls"] == 10):
                         easy = ""
                         session.use_model("opus")  # not so easy after all
@@ -1013,6 +1030,8 @@ class App:
                 elif isinstance(event, Retrying):
                     if event.attempt > 1:  # the first time is over before anyone reads it
                         self._emit("note", text=f"Claude와 다시 잇고 있어요 ({event.attempt}/{event.most or '?'})")
+                elif isinstance(event, StillStarting):
+                    self._emit("note", text="Triple의 손과 눈을 켜고 있어요. 설치하고 처음에는 1~2분 걸릴 수 있어요.")
                 elif isinstance(event, TurnEnd):
                     if spoken:
                         self._say(sentences.flush())
@@ -1115,7 +1134,7 @@ class App:
                 raise ValueError("이어서 할 일이 없어요.")
             asked, did = "", []
             for m in reversed(messages):
-                if m["role"] == "user" and m["text"] != GO_ON:
+                if m["role"] == "user" and m["text"] not in (GO_ON, REALLY):
                     asked = m["text"]
                     break
                 did = [p["step"] for p in m.get("parts", []) if p.get("step")] + did

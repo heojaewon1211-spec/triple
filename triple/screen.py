@@ -75,13 +75,43 @@ def compute_scale(width: int, height: int, long_edge: int) -> float:
     return scale
 
 
+class NoPicture(RuntimeError):
+    """Windows gives no picture of the screen now."""
+
+
+def _layout() -> tuple | None:
+    """Changes when a monitor is plugged in or out or its size changes. A few microseconds."""
+    if sys.platform != "win32":
+        return None
+    metric = ctypes.windll.user32.GetSystemMetrics
+    return tuple(metric(n) for n in (0, 1, 76, 77, 78, 79, 80))
+
+
+def _is_locked() -> bool:
+    """The lock screen or an administrator's question (UAC) is up: no program sees or touches the screen then."""
+    if sys.platform != "win32":
+        return False
+    user32 = ctypes.WinDLL("user32")
+    user32.OpenInputDesktop.restype = ctypes.c_void_p
+    user32.CloseDesktop.argtypes = [ctypes.c_void_p]
+    desktop = user32.OpenInputDesktop(0, False, 0x0001)
+    if desktop:
+        user32.CloseDesktop(desktop)
+    return not desktop
+
+
 class Screen:
     def __init__(self, long_edge: int = 1920, monitor_index: int = 1) -> None:
         enable_dpi_awareness()
+        self._seen_layout = _layout()
         self._mss = open_mss()
         count = len(self._mss.monitors) - 1  # index 0 is the union of all displays
-        if not 1 <= monitor_index <= count:
-            raise ValueError(f"monitor {monitor_index} does not exist; this machine has {count} display(s)")
+        if count < 1:
+            raise NoPicture("this PC has no display now")
+        if not 1 <= monitor_index <= count:  # unplugged since it was chosen: better the main one than nothing at all
+            print(f"[triple] monitor {monitor_index} is not there (this PC has {count}): using 1", file=sys.stderr, flush=True)
+            monitor_index = 1
+        self.index = monitor_index
         mon = self._mss.monitors[monitor_index]
         self.monitor = mon
         self.geometry = Geometry(
@@ -98,8 +128,23 @@ class Screen:
         if m is not None:
             m.close()
 
+    @property
+    def changed(self) -> bool:
+        """The monitors are not as they were when this was made."""
+        return _layout() != self._seen_layout
+
     def _grab(self, box: dict) -> Image.Image:
-        raw = self._mss.grab(box)
+        try:
+            raw = self._mss.grab(box)
+        except Exception:  # noqa: BLE001 - after sleep, the lock screen or another display its handles are worth nothing
+            self.close()
+            self._mss = open_mss()
+            try:
+                raw = self._mss.grab(box)
+            except Exception as exc:
+                raise NoPicture("Windows is locked, or it asks for an administrator's OK (UAC): no program can see the screen "
+                                "until the user is done with that. Tell the user." if _is_locked() else
+                                f"Windows gives no picture of the screen ({exc}). Tell the user.") from exc
         return Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
 
     def signature(self) -> bytes:

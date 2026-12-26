@@ -61,10 +61,18 @@ class Retrying:
     most: int
 
 
-Event = TextDelta | ToolUse | ToolDone | TurnEnd | Retrying
+@dataclass(frozen=True)
+class StillStarting:
+    """Triple's tools take long to start (a virus scanner reads them the first time): nothing is wrong yet."""
+
+
+Event = TextDelta | ToolUse | ToolDone | TurnEnd | Retrying | StillStarting
+
+NO_TOOLS = "Triple's tools did not start"
 
 # What Claude Code says when a turn fails, in its own words -> what kind of trouble it is.
 _TROUBLES = [
+    ("tools", re.compile(rf"^{re.escape(NO_TOOLS)}")),
     ("login", re.compile(r"\blog ?in\b|logged (?:in|out)|authenticat|\b401\b|oauth|invalid api key", re.I)),
     ("limit", re.compile(r"(?:usage|session|weekly|daily|opus|sonnet|5-hour) limit|hit your .{0,30}limit|limit reached|out of (?:extra )?usage", re.I)),
     ("busy", re.compile(r"overloaded|\b(?:429|50[0234]|529)\b|rate.?limit|internal server error", re.I)),
@@ -72,6 +80,7 @@ _TROUBLES = [
                            r"ENETUNREACH|EHOSTUNREACH|ETIMEDOUT|EAI_AGAIN|socket hang up|timed out", re.I)),
 ]
 _SAID = {
+    "tools": "Triple의 손과 눈이 켜지지 않아서 화면을 보거나 움직일 수 없어요. Triple을 껐다 켜고, 그래도 안 되면 다시 설치해 주세요.",
     "login": "Claude 로그인이 풀렸어요. 다시 로그인해 주세요.",
     "limit": "Claude 사용 한도를 다 썼어요.",
     "busy": "Claude가 지금 붐벼요. 잠시 뒤에 다시 해 주세요.",
@@ -95,12 +104,23 @@ def trouble(end: TurnEnd) -> tuple[str, str]:
     kind = next((k for k, pattern in _TROUBLES if pattern.search(end.text)), "gone" if end.died else "")
     if not kind:
         return "", end.text or "Claude가 답하지 못했어요."
-    return kind, _SAID[kind] + (_when_again(end.text) if kind == "limit" else "")
+    why = end.text.partition(": ")[2].strip() if kind == "tools" else ""
+    return kind, _SAID[kind] + (_when_again(end.text) if kind == "limit" else f"\n이유: {why}" if why else "")
 
 
 def plan_only_env(env: dict[str, str]) -> dict[str, str]:
     """The environment minus anything that would make Claude Code bill an API key or another provider."""
     return {k: v for k, v in env.items() if k not in BILLING_OVERRIDES}
+
+
+def _patient(env: dict[str, str]) -> dict[str, str]:
+    """Claude Code gives up on tools after 30 s; the first start after an installation can take longer than that."""
+    return {"MCP_TIMEOUT": str(TOOLS_WAIT_S * 1000), **env}
+
+
+TOOLS_WAIT_S = 120
+# The user's own hooks and modes are for their coding: in plan mode, or behind a hook that refuses, Triple could only talk.
+OWN_SETTINGS = Path(__file__).with_name("claude-settings.json")
 
 
 # The voice session acts only through Triple's direct tools. The task tools would start Triple's own
@@ -118,7 +138,8 @@ def claude_command(mcp_config: str | None, resume_id: str | None, prompt_file: s
     """
     exe = claude or shutil.which("claude") or "claude"
     cmd = [exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-           "--include-partial-messages", "--tools", "", "--strict-mcp-config"]
+           "--include-partial-messages", "--tools", "", "--strict-mcp-config", "--permission-mode", "default",
+           "--settings", str(OWN_SETTINGS)]
     if mcp_config is not None:
         cmd += ["--mcp-config", mcp_config, "--allowedTools", "mcp__triple",
                 "--disallowedTools", ",".join(TASK_TOOLS)]
@@ -133,11 +154,78 @@ def claude_command(mcp_config: str | None, resume_id: str | None, prompt_file: s
 
 def write_mcp_config(path: str | Path, live: bool, speak: bool, python: str | None = None,
                      extra_args: list[str] | tuple[str, ...] = ()) -> str:
-    args = (["-m", "triple", "mcp", "--no-task-tools"] + (["--live"] if live else [])
+    # As this process: an installed Triple never takes modules from the user's own Python folders, where an older
+    # Triple or another version of a library may be. Without this the window works and Claude has no tools.
+    args = ((["-I"] if sys.flags.isolated else []) + ["-m", "triple", "mcp", "--no-task-tools"] + (["--live"] if live else [])
             + (["--speak"] if speak else []) + list(extra_args))
     data = {"mcpServers": {"triple": {"command": python or sys.executable, "args": args}}}
     Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     return str(path)
+
+
+def try_tools(mcp_config: str | Path, seconds: float = 60.0) -> int:
+    """Start Triple's tools as Claude Code does and ask for their names: how many there are, or why there are none."""
+    server = json.loads(Path(mcp_config).read_text(encoding="utf-8"))["mcpServers"]["triple"]
+    proc = subprocess.Popen([server["command"], *server["args"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
+                            env={**os.environ, **server.get("env", {}), "TRIPLE_TRY": "1"}, cwd=str(Path(mcp_config).parent),
+                            creationflags=0x08000000 if sys.platform == "win32" else 0)
+    said, errors = queue.Queue(), deque(maxlen=20)
+
+    def read(stream, sink, end=None):
+        try:
+            for line in stream:
+                sink(line)
+        except (OSError, ValueError):
+            pass
+        if end is not None:
+            end(None)
+
+    reader = threading.Thread(target=read, args=(proc.stderr, errors.append), daemon=True)
+    reader.start()
+    threading.Thread(target=read, args=(proc.stdout, said.put, said.put), daemon=True).start()
+    until = time.monotonic() + seconds
+
+    def ask(number: int, method: str, params: dict) -> dict:
+        proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": number, "method": method, "params": params}) + "\n")
+        proc.stdin.flush()
+        while True:
+            line = said.get(timeout=max(0.01, until - time.monotonic()))
+            if line is None:
+                raise OSError("ended")
+            try:
+                answer = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(answer, dict) and answer.get("id") == number:
+                return answer.get("result") or {}
+
+    try:
+        ask(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "triple", "version": "1"}})
+        proc.stdin.write('{"jsonrpc": "2.0", "method": "notifications/initialized"}\n')
+        return len(ask(2, "tools/list", {}).get("tools") or [])
+    except queue.Empty:
+        raise RuntimeError(f"no answer within {seconds:.0f} seconds") from None
+    except (OSError, ValueError):
+        reader.join(2)
+        last = next((line.strip() for line in reversed(errors) if line.strip()), "")
+        raise RuntimeError(last[:300] or f"it ended at once (exit {proc.poll()})") from None
+    finally:
+        _kill_tree(proc)
+
+
+def _tools_state(line: str) -> str | None:
+    """At the start of a turn Claude Code says which tools it has: "connected", "failed", ... , "" when Triple's are
+    not among them. None: this line does not say."""
+    if '"init"' not in line:
+        return None
+    try:
+        msg = json.loads(line)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(msg, dict) or msg.get("subtype") != "init" or not isinstance(msg.get("mcp_servers"), list):
+        return None
+    return next((str(s.get("status") or "") for s in msg["mcp_servers"] if isinstance(s, dict) and s.get("name") == "triple"), "")
 
 
 def billing_risks(home: str | Path) -> list[str]:
@@ -236,8 +324,9 @@ class ClaudeSession:
         self._starts_with = self._model = self._wanted = model  # what the command names, what runs, what is wanted
         self._kill_tree = kill_tree
         self._session: str | None = resume  # an earlier talk to go on with
-        self._env = plan_only_env(dict(os.environ) if env is None else env)
+        self._env = _patient(plan_only_env(dict(os.environ))) if env is None else plan_only_env(env)
         self._popen = popen
+        self._mcp: str | None = None  # the file that says how Triple's tools are started; None: this Claude has none
         self._proc = None
         self._lines: queue.Queue = queue.Queue()
         self._stderr: deque[str] = deque(maxlen=20)
@@ -257,7 +346,9 @@ class ClaudeSession:
 
     def _start(self) -> None:
         extra = {"creationflags": 0x08000000} if sys.platform == "win32" else {}  # CREATE_NO_WINDOW
-        proc = self._popen(self._command(self._session if self._started_once else None), stdin=subprocess.PIPE,
+        command = self._command(self._session if self._started_once else None)
+        self._mcp = command[command.index("--mcp-config") + 1] if "--mcp-config" in command else None
+        proc = self._popen(command, stdin=subprocess.PIPE,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
                            errors="replace", env=self._env, cwd=self._cwd, **extra)
         self._started_once = True
@@ -332,6 +423,8 @@ class ClaudeSession:
             self._end()
         if self._mode_path is not None:
             note_request(self._mode_path)  # the stop before it is over
+        message = json.dumps({"type": "user", "message": {"role": "user", "content": content}}, ensure_ascii=False) + "\n"
+        talk, once_more = (self._session, self._started_once), False
         with self._lock:
             self._interrupted.clear()
             if not still_wanted():
@@ -339,20 +432,9 @@ class ClaudeSession:
                     cut_claude(self._mode_path)
                 yield TurnEnd(False, "stopped")
                 return
-            if self._proc is None or self._proc.poll() is not None:
-                self._start()
-            self._switch()
-            with self._flow:
-                if self._lines is None:  # the turn before was stopped: nothing of it is in the new one
-                    self._lines = queue.Queue()
-                self._over.clear()
-            proc, lines = self._proc, self._lines
-            try:
-                proc.stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": content}},
-                                            ensure_ascii=False) + "\n")
-                proc.stdin.flush()
-            except (OSError, ValueError):
-                pass  # the process died; the reader reports it below
+            proc, lines = self._put(message)
+        asked = time.monotonic()
+        begun: float | None = asked  # None: Claude Code said that it is ready, or the user knows it takes long
         while True:
             if self._interrupted.is_set():
                 yield TurnEnd(False, "stopped")
@@ -360,6 +442,9 @@ class ClaudeSession:
             try:
                 line = lines.get(timeout=0.05)
             except queue.Empty:
+                if begun is not None and self._mcp is not None and time.monotonic() - begun > self.LONG_START_S:
+                    begun = None
+                    yield StillStarting()
                 continue
             if line is None:
                 stopped = self._interrupted.is_set()
@@ -369,11 +454,59 @@ class ClaudeSession:
                         self._proc = None
                 yield end
                 return
+            state = _tools_state(line) if self._mcp is not None else None
+            if state is not None:
+                begun = None
+                if state not in ("connected", "pending"):  # it would only answer that it cannot see the screen
+                    self._end(proc)
+                    self._session, self._started_once = talk
+                    waited = time.monotonic() - asked
+                    if once_more or waited > TOOLS_WAIT_S / 2:  # not for minutes once more
+                        why = f"{waited:.0f}초를 기다려도 켜지지 않았어요." if waited > TOOLS_WAIT_S / 2 else self._why(state)
+                        yield TurnEnd(False, f"{NO_TOOLS}: {why}")
+                        return
+                    once_more, begun = True, time.monotonic()
+                    print(f"[triple] the tools: {state or 'missing'}; starting Claude Code again", file=sys.stderr, flush=True)
+                    with self._lock:
+                        if not self._interrupted.is_set():
+                            proc, lines = self._put(message)
+                    continue
             self._session = _session_id(line) or self._session
             for event in parse_events(line):
                 yield event
                 if isinstance(event, TurnEnd):
                     return
+
+    LONG_START_S = 8.0
+
+    def _put(self, message: str) -> tuple:
+        """The message goes to Claude Code, started when it does not run (with the lock held)."""
+        if self._proc is None or self._proc.poll() is not None:
+            self._start()
+        self._switch()
+        with self._flow:
+            if self._lines is None:  # the turn before was stopped: nothing of it is in the new one
+                self._lines = queue.Queue()
+            self._over.clear()
+        proc, lines = self._proc, self._lines
+        try:
+            proc.stdin.write(message)
+            proc.stdin.flush()
+        except (OSError, ValueError):
+            pass  # the process died; the reader reports it
+        return proc, lines
+
+    def _why(self, state: str) -> str:
+        if not state:
+            return "Claude Code의 설정이나 회사 정책이 Triple의 도구를 막고 있어요."
+        try:
+            try_tools(self._mcp)
+        except (OSError, ValueError, KeyError, RuntimeError) as exc:
+            why = str(exc) or type(exc).__name__
+        else:
+            why = "Claude Code와 이어지지 않았어요."  # alone they start
+        print(f"[triple] the tools: {why}", file=sys.stderr, flush=True)
+        return why
 
     def _exit_message(self, proc) -> str:
         if self._stderr_thread:

@@ -122,7 +122,7 @@ def cmd_mcp(args) -> int:
         os.environ["TRIPLE_HELPER"] = str(args.helper)
     from .mcp_server import serve
 
-    serve(_cfg_from_args(args), task_tools=not args.no_task_tools)
+    serve(_cfg_from_args(args), task_tools=not args.no_task_tools, own_mode=args.own_mode)
     return 0
 
 
@@ -358,7 +358,7 @@ def cmd_voice(args) -> int:
         def run_check() -> None:
             import subprocess
 
-            subprocess.Popen(["cmd", "/k", sys.executable, "-m", "triple", "doctor"],
+            subprocess.Popen(["cmd", "/k", sys.executable, *(["-I"] if sys.flags.isolated else []), "-m", "triple", "doctor"],
                              creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
 
         from . import autostart
@@ -629,6 +629,20 @@ def cmd_doctor(args) -> int:
         chosen = "windows"
     if chosen == "edge":
         check("neural voice", neural_voice)
+
+    def tools():
+        import tempfile
+
+        from .app import console_python
+        from .claude_session import try_tools, write_mcp_config
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
+            extra = ["--config", str(Path(args.config).resolve())] if getattr(args, "config", None) else []
+            began = time.monotonic()
+            many = try_tools(write_mcp_config(Path(work) / "mcp.json", live=False, speak=False, python=console_python(), extra_args=extra))
+        return f"{many} tools in {time.monotonic() - began:.1f} s"
+
+    check("Claude's hands and eyes (the MCP server)", tools)
     # Voice, the Claude app and the MCP server run on your Claude plan through Claude Code.
     check("Claude Code (voice, Claude app)", claude_code)
     # Only `triple run` and `triple daemon` use the Claude API: a missing key is a note, not a failure.
@@ -672,6 +686,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_mcp = sub.add_parser("mcp", help="serve Triple as an MCP server over stdio")
     common(p_mcp)
+    p_mcp.add_argument("--own-mode", action="store_true", help=argparse.SUPPRESS)  # --live or not decides, always
     p_mcp.add_argument("--voice", action="store_true",
                        help="voice inside the Claude app: the listen tool, and speak turned on")
     p_mcp.add_argument("--no-task-tools", action="store_true",

@@ -162,6 +162,7 @@ class DirectTools:
             self._rt.overlay.status("Claude와 연결됨")
         return self._rt
 
+    own_mode = False  # as it was started (--live or not): no other Triple on this PC changes it in the middle of a task
     claudes = False  # these are the tools of a Claude Code that Triple runs: they stop when its turn is cut
 
     def _watch_stop(self, rt) -> None:
@@ -373,12 +374,13 @@ class DirectTools:
         from .screen import Screen
 
         rt = self.rt
+        rt.screen = Screen(long_edge=self.cfg.screenshot_long_edge, monitor_index=number)
+        number = getattr(rt.screen, "index", number)
         self.cfg = replace(self.cfg, monitor=number)
         if self._mode_file is not None:
             from .runtime import write_monitor
 
             write_monitor(number, self._mode_file)
-        rt.screen = Screen(long_edge=self.cfg.screenshot_long_edge, monitor_index=number)
         g = rt.executor.geo = rt.screen.geometry
         watcher, self._watcher = self._watcher, None
         if watcher is not None:
@@ -712,8 +714,23 @@ class DirectTools:
         return self.rt.screen.screenshot()
 
     def screenshot(self):
+        self.fit_the_screen()
         rt = self.rt
         return self._private(rt.screen.screenshot(), rt.screen.geometry)
+
+    def fit_the_screen(self) -> None:
+        """A monitor was plugged in or out, or its size changed: pictures and clicks go by how it is now."""
+        rt = self.rt
+        if not getattr(rt.screen, "changed", False):
+            return
+        if self.follow_monitors:
+            self._use_monitor(self.cfg.monitor)
+            return
+        from .screen import Screen
+
+        old, rt.screen = rt.screen, Screen(long_edge=self.cfg.screenshot_long_edge, monitor_index=self.cfg.monitor)
+        rt.executor.geo = rt.screen.geometry
+        old.close()
 
     def zoom(self, x0: float, y0: float, x1: float, y1: float):
         rt = self.rt
@@ -1811,6 +1828,8 @@ class DirectTools:
         from .runtime import read_mode, write_mode
 
         base = "drive" if self.cfg.live else "dry"
+        if self.own_mode:
+            return base
         # Only a server that owns the shared mode file reads it (triple mcp, triple voice); else the flag decides.
         mode = (read_mode(self._mode_file) if self._mode_file is not None else None) or base
         if mode in ("drive", "background") and mode != getattr(self, "_approved", base):

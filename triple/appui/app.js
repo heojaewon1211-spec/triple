@@ -91,6 +91,11 @@ function goOnButton () { // what was done stays; Claude looks at the screen firs
   b.onclick = safely(async () => { b.disabled = true; try { await call('go_on') } finally { b.disabled = false } })
   return el('div', { className: 'btns after' }, b)
 }
+function reallyButton () { // it was only the preview: the press switches to 실제 조작 and does the task
+  const b = el('button', { className: 'btn main', textContent: '실제로 하기', title: '실제 조작으로 바꾸고, 방금 한 말을 정말로 해요' })
+  b.onclick = safely(async () => { b.disabled = true; try { await call('really'); mode(true) } finally { b.disabled = false } })
+  return el('div', { className: 'btns after' }, el('p', { textContent: '미리보기라서 실제로는 아무것도 하지 않았어요.' }), b)
+}
 function undoButton () {
   const b = el('button', { className: 'btn keep', textContent: '되돌리기' })
   b.onclick = safely(async () => { b.disabled = true; try { const said = await call('undo_task'); if (said) note(said) } finally { b.remove() } })
@@ -308,6 +313,7 @@ const on = {
       follow(() => {
         finishStep(); if (e.problem) answer.append(el('div', { className: 'problem', textContent: e.problem }))
         if (e.trouble) answer.append(goOnButton())
+        if (e.drawn) answer.append(reallyButton())
         if (e.keep || e.undo || e.mend) answer.append(el('div', { className: 'btns after' }, ...(e.mend ? [mendButton(e.mend)] : []), ...(e.keep ? [keepButton()] : []), ...(e.undo ? [undoButton()] : [])))
       })
     }
@@ -469,7 +475,7 @@ const pages = {
 // the first time ----------------------------------------------------------------------------------------------------
 async function setup () {
   const box = $('#setup'), s = await call('setup')
-  box.hidden = s.claude && s.signed_in !== false && !s.billing.length
+  box.hidden = s.claude && s.signed_in !== false && !s.billing.length && s.chosen
   if (box.hidden) return
   const again = btn('다 했어요', setup)
   if (!s.claude) {
@@ -480,6 +486,11 @@ async function setup () {
     box.replaceChildren(el('b', { textContent: 'Claude에 로그인해 주세요' }),
       el('p', { textContent: '새 창에서 로그인해요. 쓰던 Claude 요금제를 그대로 쓰고 API 키는 필요 없어요.' }),
       el('div', { className: 'btns' }, btn('로그인', () => call('sign_in'), true), again))
+  } else if (!s.billing.length) { // the first time: else Triple only draws, and seems to do nothing at all
+    const choose = (live) => async () => { mode(await call('set_mode', live)); await setup() }
+    box.replaceChildren(el('b', { textContent: 'Triple이 정말로 움직여도 될까요?' }),
+      el('p', { textContent: '실제 조작은 정말로 클릭하고 입력해요. 보내기, 결제, 삭제는 먼저 물어보고, Esc를 두 번 누르면 바로 멈춰요. 미리보기는 어디를 누를지 그려서 보여 주기만 해요.' }),
+      el('div', { className: 'btns' }, btn('실제 조작으로 시작', choose(true), true), btn('미리보기로 둘러보기', choose(false))))
   } else {
     box.replaceChildren(el('b', { textContent: 'API 키 설정을 지워 주세요' }),
       el('p', { textContent: '이대로면 요금이 따로 나올 수 있어서 Triple이 시작하지 않아요: ' + s.billing.join(', ') }),

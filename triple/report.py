@@ -18,7 +18,7 @@ from .logs import log_path, tail
 
 def _run_triple(args: list[str]) -> str:
     try:
-        r = subprocess.run([sys.executable, "-m", "triple", *args], capture_output=True, text=True,
+        r = subprocess.run([sys.executable, *(["-I"] if sys.flags.isolated else []), "-m", "triple", *args], capture_output=True, text=True,
                            encoding="utf-8", errors="replace", timeout=600)
         return (r.stdout + r.stderr).strip()
     except Exception as exc:  # noqa: BLE001 - say what happened instead
