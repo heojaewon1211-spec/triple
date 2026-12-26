@@ -33,6 +33,10 @@ _ASKED = r"\s*(?:줘요|줘|주세요|줄래요|줄래|봐|요)?"
 _OPENS = r"\s+(?:좀\s*)?(?:열어|켜|실행해|띄워|틀어)" + _ASKED
 _NAME = r"(?=\S)((?:(?!(?:에서|고|서)\s).){1,25}?)"  # not "메모 적고 ...": more than one thing
 _OPEN = [re.compile(_PHONE + _NAME + r"(?:\s*앱(?:을)?)?" + _OPENS), re.compile(_NAME + r"(?:\s*앱(?:을)?)?\s+" + THE_PHONE + _OPENS)]
+_THEN = re.compile(_PHONE + r"(?=\S)(?P<app>(?:(?!(?:에서|고|서)\s).){1,25}?)(?:\s*앱)?(?:\s*(?:을|를))?\s*(?:열고|열어서|켜고|켜서|실행하고|실행해서|띄우고|띄워서|(?:에\s?)?들어가서|(?:에\s?)?가서|에서)\s+(?P<rest>\S.*)")
+_ONLY = re.compile(_PHONE + r"(?P<rest>\S.*)")
+_SEARCHES = re.compile(r"(?P<what>\S.{0,59}?)(?:을|를)?\s*(?:좀\s*)?검색(?:을)?\s*(?:해|하)" + _ASKED)
+_SEARCH = re.compile(r"검색|찾기|search|find", re.I)  # what every app calls its own search, whichever app it is
 _KEYS = [  # (what is said after "폰에서", what is shown, the step)
     (r"홈(?:\s*화면)?(?:으로)?\s*(?:가|돌아가|이동해)?" + _ASKED, "홈 화면", {"key": "home"}),
     (r"뒤(?:로)?\s*(?:가|돌아가|가기(?:\s*(?:눌러|해))?)?" + _ASKED, "뒤로", {"key": "back"}),
@@ -237,6 +241,42 @@ class PhoneHands:
         app = self._app_named(name[1]) if name else None
         return (f"폰에서 {app['name']} 열기", {"open": app["name"]}) if app else None
 
+    def several(self, text: str) -> list[tuple[str, dict]] | None:
+        """"폰에서 유튜브 열고 고양이 검색해줘", "폰에서 메모 열고 새 메모 누르고 저장 눌러줘": every step with what the user sees, or None when a
+        part of it is not certain. What sends, pays or deletes asks as ever."""
+        from .instant import out_there
+        from .memory import looks_secret
+        from .sentences import understand
+
+        one = self.simple(text)
+        if one:
+            return [one]
+        plain = " ".join(text.split()).strip(".!?~ ")
+        if "?" in text or len(self.phones.all()) != 1:
+            return None
+        steps, into = [], _THEN.fullmatch(plain)
+        app = self._app_named(into["app"]) if into else None
+        if into and app is None:
+            return None
+        if app:
+            steps.append((f"폰에서 {app['name']} 열기", {"open": app["name"]}))
+        found = into or _ONLY.fullmatch(plain)
+        rest = found["rest"] if found else ""
+        search = _SEARCHES.fullmatch(rest)
+        if search:
+            words = search["what"].strip("\"'“”‘’ ")
+            if not app or not words or not out_there(words) or looks_secret(words) or re.search(r"\S(?:고|서|면)\s|^(?:이거|그거|저거|이|그|저)(?:\s|$)", words):
+                return None
+            return [*steps, (f"폰에서 “{words[:20]}” 검색", {"search": words})]
+        for s in understand(rest) or [("?",)]:
+            if s[0] == "press":
+                steps.append((f"폰: {s[1]} 누름", {"press": s[1]}))
+            elif s[0] == "fill":
+                steps.append((f"폰: {s[1]}: “{s[2][:20]}”", {"type": s[2], "into": s[1]}))
+            else:
+                return None
+        return steps
+
     def _app_named(self, name: str) -> dict | None:
         """An app of exactly that name. A phone that is away is not asked again for a while."""
         with self._one:
@@ -268,9 +308,9 @@ class PhoneHands:
         return d._stopped() or d._stop_count() != started
 
     def _step(self, link: Phone, s: dict) -> str:
-        what = next((k for k in ("press", "tap", "type", "enter", "scroll", "swipe", "key", "open", "wait") if k in s), None)
+        what = next((k for k in ("press", "tap", "type", "enter", "scroll", "swipe", "key", "open", "wait", "search") if k in s), None)
         if what is None:
-            return "Error: a step is one of press, tap, type, enter, scroll, swipe, key, open, wait"
+            return "Error: a step is one of press, tap, type, enter, search, scroll, swipe, key, open, wait"
         if what == "open":
             row = link.row["phone"]
             known = self._apps.get(row)
@@ -300,6 +340,8 @@ class PhoneHands:
             return "Blocked by Triple: an app for money is in front. The user does that part themselves; do not try another way."
         if what == "wait":
             return self._wait(link, str(s["wait"]), min(60.0, float(s.get("seconds") or 15)))
+        if what == "search":
+            return self._search(link, str(s["search"]).strip())
         if what == "scroll":
             before = [t["name"] for t in self._now.get("things", [])]
             self._ask(link, "scroll", to=str(s["scroll"]).casefold())
@@ -330,6 +372,39 @@ class PhoneHands:
             return refused
         self._ask(link, "press", n=t["n"], stamp=self._now["stamp"], long=bool(s.get("long")))
         return f"pressed {t['name'] or t['n']}"
+
+    def _search(self, link: Phone, words: str) -> str:
+        """In the search of the app in front: its field, behind its button when it is not there yet."""
+        if not words:
+            return "Error: search for what?"
+        end, pressed = time.monotonic() + 2 * _WAITS, False
+        while True:
+            if self._bank():
+                return "Blocked by Triple: an app for money is in front."
+            things = self._now.get("things", [])
+            edits = [t for t in things if t["kind"] == "Edit" and not t.get("password")]
+            field = next((t for t in edits if _SEARCH.search(t["name"])), None) or (edits[0] if pressed and len(edits) == 1 else None)
+            if field is not None:
+                break
+            buttons = sorted((t for t in things if t.get("acts") and t["kind"] != "Edit" and _SEARCH.search(t["name"]) and len(t["name"]) <= 30), key=lambda t: len(t["name"]))
+            if buttons and not pressed:
+                self._ask(link, "press", n=buttons[0]["n"], stamp=self._now["stamp"])
+                pressed = True
+                continue
+            if time.monotonic() > end or self.direct._stopped():
+                return "No search field on the phone's screen"
+            time.sleep(0.1)
+            self._ask(link, "look")
+        given = {"n": field["n"], "stamp": self._now["stamp"]}
+        checked = self.direct.gate.check("type", {"text": words})
+        if checked is not None and checked.verdict is Verdict.BLOCK:
+            return f"Error: {checked.reason}"
+        self._ask(link, "type", text=words, add=False, clear=False, **given)
+        field = next((t for t in self._now["things"] if t["kind"] == "Edit" and t.get("focus")), None) or self._same(field)
+        if field is None:
+            return "Error: the field is gone: look again"
+        self._ask(link, "type", text="", enter=True, n=field["n"], stamp=self._now["stamp"])
+        return f"pressed Enter after {words!r} in the search"
 
     def _wait(self, link: Phone, text: str, seconds: float) -> str:
         end = time.monotonic() + seconds

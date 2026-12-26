@@ -294,6 +294,8 @@ def describe_steps(steps: list[dict]) -> str:
 
 def _describe(s: dict) -> str:
     action = s["action"]
+    if action == "tool" and s["tool"] == "phone_do":
+        return "on the phone: " + ", ".join(f"{k} {v!r}" for k, v in s["given"]["steps"][0].items())
     if action == "tool":
         return f"{s['tool']} " + ", ".join(repr(v) for v in s["given"].values())
     where = f" in {s['window']}" if s.get("window") else ""
@@ -360,6 +362,12 @@ def _tool(s: dict, direct, wait_s: float) -> str:
     name, given = str(s.get("tool")), s.get("given")
     if name not in SAME_AGAIN or not isinstance(given, dict):
         return f"Error: {name} cannot be done again"
+    if name == "phone_do":
+        from .phonehands import PhoneHands
+
+        there = direct.__dict__.setdefault("_there", None) or PhoneHands(direct)
+        direct._there = there
+        return there.one(given["steps"][0])
     if name in ("press_element", "type_into"):
         given = {**given, "wait_s": wait_s}
     try:

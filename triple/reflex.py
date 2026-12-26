@@ -368,8 +368,8 @@ class Reflex:
             from .phonehands import PhoneHands
 
             self.there = PhoneHands(self.direct)
-        simple = None if forbids(text) else self.there.simple(text)
-        return [(simple[0], lambda: self.there.one(simple[1]))] if simple else None
+        steps = None if forbids(text) else self.there.several(text)
+        return [(shown, lambda step=step: self.there.one(step)) for shown, step in steps] if steps else None
 
     def _understood(self, text: str) -> list[tuple[str, Callable[[], str]]] | None:
         """Several presses, fields to fill, a wizard to its end (triple.sentences)."""

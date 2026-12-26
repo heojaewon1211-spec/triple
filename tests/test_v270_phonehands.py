@@ -251,12 +251,13 @@ def test_the_tools_are_there_only_with_a_phone(monkeypatch):
     assert {"phone_do", "phone_screen"} <= names()
 
 
-def test_a_task_on_the_phone_leaves_the_window_and_is_not_learned():
+def test_a_task_on_the_phone_leaves_the_window_and_is_kept_with_the_rest():
     from triple.app import _OFF_SCREEN
     from triple.hands import steps_to_keep
 
     assert {"phone_do", "phone_screen"} <= _OFF_SCREEN
-    assert steps_to_keep("폰에서 메모 열어줘", [("phone_do", {"steps": [{"open": "메모"}]}, True, "1. opened 메모"), ("open_app", {"name": "메모장"}, True, "OK")]) == []
+    assert steps_to_keep("폰에서 메모 열어줘", [("phone_do", {"steps": [{"open": "메모"}]}, True, "1. opened 메모"), ("open_app", {"name": "메모장"}, True, "OK")]) == [
+        {"action": "tool", "tool": "phone_do", "given": {"steps": [{"open": "메모"}]}}, {"action": "tool", "tool": "open_app", "given": {"name": "메모장"}}]
 
 
 def test_a_bank_that_came_to_the_front_since_the_last_look(phone):

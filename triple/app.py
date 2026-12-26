@@ -1309,7 +1309,7 @@ class App:
 
         if not self._live:
             return
-        did = [tool_name(c[0]) for c in calls if c[2] and tool_name(c[0]) not in _OFF_SCREEN | ONLY_LOOKS
+        did = [tool_name(c[0]) for c in calls if c[2] and tool_name(c[0]) not in (_OFF_SCREEN | ONLY_LOOKS) - {"phone_do"}
                and not c[3].startswith(("Error", "No ", "Blocked", "The user", "Dry run"))]
         if did and not any(tool_name(c[0]) == "note_task" for c in calls):
             from .memory import Memory

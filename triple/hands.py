@@ -17,9 +17,10 @@ from .safety import final_press, is_an_answer, normalize_combo
 # Tools that mean the same the next time: they name what they act on. A point on the screen does not.
 SAME_AGAIN = {"open_app": ("name",), "press_element": ("text",), "type_into": ("field", "text"), "type_text": ("text",),
               "press_key": ("keys",), "open_shortcut": ("name",), "use_window": ("title",), "wait_until": ("text",),
-              "wait": (), "open_folder": ("name",), "search_web": ("site", "words"), "set_volume": ("percent",)}
+              "wait": (), "open_folder": ("name",), "search_web": ("site", "words"), "set_volume": ("percent",),
+              "phone_do": ("steps",)}  # on the phone, one step at a time and only by name
 ONLY_LOOKS = {"screenshot", "zoom", "list_elements", "find_element", "note_task", "show_status", "task_steps",
-               "recent_changes", "plan", "wait_for_change", "recall", "speak", "list_skills", "past_tasks"}
+               "recent_changes", "plan", "wait_for_change", "recall", "speak", "list_skills", "past_tasks", "phone_screen"}
 _FAILED = ("Blocked", "Error", "The user", "Dry run", "Guide mode", "Stopped", "Background mode", "No ", "More than one",
            "Accessibility", "That is a password")
 # These want an answer, not only the doing.
@@ -78,7 +79,15 @@ def _name(tool: str) -> str:
 _NEVER_BY_ITSELF = ({"delete"}, {"shift", "delete"}, {"ctrl", "enter"}, {"ctrl", "d"})
 
 
+def _by_name(step: dict) -> bool:
+    """Would this step on the phone find the same thing again?"""
+    named = [step[k] for k in ("press", "into") if k in step]
+    return not {"tap", "swipe"} & set(step) and all(isinstance(n, str) and n.strip() and not n.strip().isdigit() for n in named) and ("type" not in step or "into" in step)
+
+
 def _final_step(tool: str, given: dict) -> bool:
+    if tool == "phone_do":
+        return any(_final_step("press_element", {"text": s["press"]}) for s in given.get("steps", []) if "press" in s) or any(s.get("enter") for s in given.get("steps", []))
     if tool == "press_element":
         name = str(given.get("text"))
         return bool(final_press(name)) or is_an_answer(name) and name.strip().casefold() not in _MAY_BE_ANYTHING
@@ -114,6 +123,12 @@ def steps_to_keep(request: str, calls: list[tuple[str, dict, bool | None, str]])
                 return []
             parts = [({k: v for k, v in s.items() if k not in ("action", "expect")}, str(s.get("action")))
                      for s in given["steps"] if isinstance(s, dict)]
+        elif tool == "phone_do":
+            its = given.get("steps")
+            if failed or "were not done" in said or re.search(r"^\d+\. (?:Error|Blocked|The user|No |More than one|Stopped)", said, re.M) or not isinstance(its, list) \
+                    or not all(isinstance(s, dict) and _by_name(s) for s in its):
+                return []
+            parts = [({"steps": [s]}, tool) for s in its]
         elif tool not in SAME_AGAIN:
             return []
         elif failed:

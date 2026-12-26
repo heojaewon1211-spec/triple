@@ -140,7 +140,7 @@ def _add_phone(server, direct, in_window: bool = False) -> None:
         """Work on the user's Android phone: up to 15 steps in one call, then its screen as phone_screen gives it. Send all the steps you
         already know together. A step is one of:
         {"open": "카카오톡"}; {"press": "name"} or {"press": 12} (a number of the last answer), with "long": true held;
-        {"type": "text", "into": "field name"} writes it in place of what is there ("add": true: after it), "enter": true then presses Enter;
+        {"search": "words"} in the app's own search, its button, its field and Enter in one; {"type": "text", "into": "field name"} writes it in place of what is there ("add": true: after it), "enter": true then presses Enter;
         {"scroll": "down"} (up, left, right); {"key": "back"} (home, recents, notifications); {"wait": "text", "seconds": 15};
         {"tap": [x, y]} and {"swipe": [x0, y0, x1, y1]} only for what has no name. A name is waited for by itself.
         The user is asked by itself before anything is sent, paid or deleted: never call confirm for it. Passwords and apps for
@@ -183,7 +183,7 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         "one do_steps: a step waits by itself until the button it names appears. A whole form goes in one do_steps: type_into "
         "for each field and drop-down list by its name, press_element for boxes to tick. For many files use list_files and "
         "move_files, for spreadsheets read_sheet and write_sheet, "
-        "for PowerPoint files read_slides and edit_slides, for Word and Hangul (.hwpx) files read_document (text files too) and edit_document, rather than clicking. In design programs (Figma, Canva) use "
+        "for PowerPoint files read_slides and edit_slides, for Word, Hangul (.hwpx) and PDF files read_document (text files too) and edit_document, rather than clicking. In design programs (Figma, Canva) use "
         "their keys, and zoom then click with in_zoom=true for small things. open_code shows a code file at a line. "
         "Take a screenshot when names are not enough. All coordinates are pixels in the latest screenshot (origin top-left). "
         "Use zoom to read small text. In live mode click, press_key, scroll and drag return the "
@@ -742,7 +742,8 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
     @server.tool()
     def read_document(file: str, paragraphs: str = "") -> str:
         """Read a Word or Hangul file (.docx, .hwpx) without opening it: every paragraph with its number and style, and the tables;
-        or a text file (.txt, .md, .csv, .log, .json ..) as it is. paragraphs (or lines): "12" or "12-40" (all when empty)."""
+        a PDF page by page, scanned ones too; or a text file (.txt, .md, .csv, .log, .json ..) as it is. paragraphs (pages of a PDF,
+        lines of a text): "12" or "12-40" (all when empty)."""
         return direct.read_document(file, paragraphs)
 
     @server.tool()
