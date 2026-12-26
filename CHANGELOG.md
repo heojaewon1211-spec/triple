@@ -21,6 +21,8 @@
   lock screen is opened again. When Windows gives no picture (locked, UAC) or a black one, Claude is told and says so.
 - **Two monitors with different scales** (a laptop at 150 % beside a screen at 100 %): what the window does without Claude looked and pressed at
   the wrong place on the second one.
+- **Updating while Triple runs.** The window stays beside the clock and the Claude app keeps Triple's tools running: an update over them left old and
+  new files side by side until Windows was started again. The installer now ends what runs from Triple's own folder first.
 - **A program that runs as administrator** takes no keys and clicks from Triple: Windows drops them without a word, and Triple said it had pressed.
   Now it says so and what helps.
 - A mouse whose sensor trembles by a few pixels no longer counts as the user's hand, which held every click back.

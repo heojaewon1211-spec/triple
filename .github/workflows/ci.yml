@@ -229,8 +229,19 @@ jobs:
           if (-not (Test-Path "C:\Program Files\Triple\python\pythonw.exe")) { throw "no pythonw.exe for the windowless shortcuts" }
           & $py -I scripts\settings_check.py $py "C:\Program Files\Triple\Triple-Settings.cmd"; if ($LASTEXITCODE) { throw "the settings window" }
           & "C:\Program Files\Triple\bin\triple.cmd" report --no-open --no-bench; if ($LASTEXITCODE) { throw "triple report" }
-          $p = Start-Process msiexec -ArgumentList "/x `"$msi`" /qn" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "uninstall failed: $($p.ExitCode)" }
+          # As it is on a real PC: the window beside the clock, and Triple's tools started by the Claude app.
+          $app = Start-Process "C:\Program Files\Triple\python\pythonw.exe" -ArgumentList "-I -m triple app" -PassThru
+          $psi = New-Object System.Diagnostics.ProcessStartInfo $py, "-I -m triple mcp"
+          $psi.RedirectStandardInput = $true; $psi.UseShellExecute = $false
+          $tools = [System.Diagnostics.Process]::Start($psi)
+          $other = Start-Process python -ArgumentList "-c `"import time; time.sleep(300)`"" -PassThru
+          Start-Sleep 8
+          if ($app.HasExited -or $tools.HasExited) { throw "not running: $($app.HasExited) $($tools.HasExited)" }
+          $p = Start-Process msiexec -ArgumentList "/x `"$msi`" /qn /l*v remove.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content remove.log -Tail 60; throw "uninstall over a running Triple: $($p.ExitCode)" }
+          if (-not ($app.HasExited -and $tools.HasExited)) { throw "Triple still runs" }
+          if ($other.HasExited) { throw "a Python that is not Triple's was ended" }
+          Stop-Process $other
           if (Test-Path "C:\Program Files\Triple\python\python.exe") { throw "uninstall left Python behind" }
           if ([Environment]::GetEnvironmentVariable("TRIPLE_PYTHON", "Machine")) { throw "uninstall left TRIPLE_PYTHON" }
           Write-Host "MSI installs, runs and uninstalls cleanly"
