@@ -45,8 +45,9 @@ _POWER = {"off": re.compile(rf"^{_PC}(?:를|을)?\s*(?:좀\s*)?(?:완전히\s*)?
           "restart": re.compile(rf"^{_PC}(?:를|을)?\s*(?:좀\s*)?(?:다시\s?시작|재시작|재부팅|리부팅|껐다\s?켜)(?:해|시켜)?{_DONE}", re.I),
           "sleep": re.compile(rf"^(?:{_PC}(?:를|을)?\s*)?(?:절전(?:\s?모드)?|잠자기(?:\s?모드)?|슬립\s?모드)(?:로|으로)?\s*(?:해|바꿔|전환해|켜|들어가|재워|가){_DONE}|^{_PC}(?:를|을)?\s*재워{_DONE}", re.I),
           "screen": re.compile(rf"^(?:모니터|화면)(?:만|을|를)?\s*(?:좀\s*)?(?:꺼){_DONE}"),
+          "lock": re.compile(rf"^(?:{_PC}|화면)(?:를|을)?\s*(?:좀\s*)?(?:잠가|잠궈|잠금(?:\s?해)?){_DONE}", re.I),
           "bin": re.compile(rf"^휴지통(?:을|를)?\s*(?:좀\s*|싹\s*|다\s*)*(?:비워|비우기|정리해){_DONE}")}
-POWER = {"off": "컴퓨터 끄기", "restart": "컴퓨터 다시 시작", "sleep": "절전 모드", "screen": "화면 끄기", "bin": "휴지통 비우기"}
+POWER = {"off": "컴퓨터 끄기", "restart": "컴퓨터 다시 시작", "sleep": "절전 모드", "screen": "화면 끄기", "lock": "화면 잠그기", "bin": "휴지통 비우기"}
 
 
 def power(said: str) -> str:
@@ -76,6 +77,9 @@ def turn_power(kind: str) -> None:
             raise OSError("this PC does not go to sleep")
     elif kind == "screen":
         ctypes.windll.user32.PostMessageW(ctypes.c_void_p(0xFFFF), 0x0112, 0xF170, 2)  # everybody, WM_SYSCOMMAND, SC_MONITORPOWER, off
+    elif kind == "lock":
+        if not ctypes.windll.user32.LockWorkStation():
+            raise OSError("this PC cannot be locked")
     elif kind == "bin":
         ctypes.windll.shell32.SHEmptyRecycleBinW(None, None, 1 | 2 | 4)
 

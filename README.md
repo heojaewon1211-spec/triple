@@ -59,6 +59,17 @@ Since 1.5.5 a task ends with its last step, without waiting for one more answer 
 a learned task whose button has a new name offers to mend itself, and can be changed by hand (**고치기**); past talks can be
 searched; a written Excel or PowerPoint file can be taken back; the settings show how long things took.
 
+## An assistant that speaks first (2.8.0)
+
+The page **비서** gives Triple a name, a tone and a name for you, and turns on what it may do by itself. Everything there is off at first.
+
+- **It speaks first:** a question nobody answered in any program, an appointment, a finished download, a message of an error, a window that waits, a habit of
+  yours. It looks at this PC only, without Claude, at most 8 times a day, and never at night or over a film, a game or a call.
+- **It keeps an eye on things:** "이거 끝나면 알려줘", "다운로드 끝나면 압축 풀어줘", "민수한테 답장 오면 알려줘", "10분 타이머", "3시에 약 먹으라고 알려줘".
+- **The day at a glance:** "오늘 뭐 있어?", "오늘 뭐 했지?". The calendar and the mail come from the connectors of your Claude account, read only, when you want that.
+- **While you are away:** "나갔다 올게" sends what was done, and every question whether it may, to your connected phone.
+- **What it may never do alone:** send, pay, delete. It asks each time.
+
 ## The Triple pane inside Claude
 
 Triple also lives inside the Claude app (Claude Code in the desktop app's Code tab, or the terminal), as a

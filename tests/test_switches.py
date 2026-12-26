@@ -12,7 +12,7 @@ from triple.reflex import Reflex
     ("밝은 모드로 해줘", ("dark_mode", False)), ("다크 모드 꺼줘", ("dark_mode", False)), ("크롬이랑 엑셀 나란히 놔줘", ("side_by_side", "크롬", "엑셀")), ("창 두 개 나란히 놔줘", ("side_by_side", "", "")),
     ("엑셀은 오른쪽에 두고 크롬은 왼쪽에 놔줘", ("side_by_side", "크롬", "엑셀")), ("바탕화면에 회의록 폴더 만들어줘", ("make_folder", "회의록", "바탕화면")),
     ("문서에 여행이라는 폴더 하나 만들어줘", ("make_folder", "여행", "문서")), ("컴퓨터 꺼줘", ("power", "off")), ("노트북 종료해줘", ("power", "off")), ("컴퓨터 다시 시작해줘", ("power", "restart")), ("재부팅해줘", None),
-    ("절전 모드로 해줘", ("power", "sleep")), ("화면만 꺼줘", ("power", "screen")), ("휴지통 비워줘", ("power", "bin")), ("찾기 열어줘", ("press_key", "ctrl+f", 1))])
+    ("절전 모드로 해줘", ("power", "sleep")), ("화면만 꺼줘", ("power", "screen")), ("컴퓨터 잠가줘", ("power", "lock")), ("휴지통 비워줘", ("power", "bin")), ("찾기 열어줘", ("press_key", "ctrl+f", 1))])
 def test_done_at_once(text, want):
     assert did(text) == ([want] if want else [])
 
@@ -27,7 +27,7 @@ def test_what_needs_a_look_is_claudes(text):
     assert not [d for d in did(text) if d[0] in ("switch_radio", "dark_mode", "side_by_side", "make_folder", "power")]
 
 
-@pytest.mark.parametrize("kind, asks", [("off", True), ("restart", True), ("bin", True), ("sleep", False), ("screen", False)])
+@pytest.mark.parametrize("kind, asks", [("off", True), ("restart", True), ("bin", True), ("sleep", False), ("screen", False), ("lock", False)])
 def test_the_pc_is_not_put_off_without_a_yes(desk, monkeypatch, kind, asks):  # noqa: F811
     t, _, _, _ = desk()
     turned, asked, yes = [], [], [False]

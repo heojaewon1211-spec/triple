@@ -24,7 +24,6 @@ _OFF_FIRST = re.compile(rf"^(?P<p>\d+(?:\.\d+)?)\s*(?:%|퍼센트|프로)\s*(?P<
 _BATTERY = re.compile(r"^(?:지금\s*)?(?:노트북\s*|컴퓨터\s*)?배터리(?:가|는|이)?\s*(?:지금\s*)?(?:얼마(?:나)?|몇\s?(?:%|퍼센트|프로))\s*(?:남\S*|있\S*|야|이야|예요|이지)?(?:\s*(?:알려|말해)\s?(?:줘|주세요))?$")
 _DISK = re.compile(r"^(?:지금\s*)?(?:내\s*)?(?:컴퓨터\s*|노트북\s*|피시\s*|pc\s*)?(?:(?P<d>[a-z])\s?드라이브|디스크|하드|저장\s?공간|용량|드라이브)(?:\s*(?:용량|공간))?(?:이|가|은|는)?\s*(?:지금\s*)?(?:얼마(?:나)?|몇\s?기가)\s*(?:남\S*|있\S*|비\S*)(?:\s*(?:알려|말해)\s?(?:줘|주세요))?$", re.I)
 _NET = re.compile(r"^(?:지금\s*)?(?:인터넷|와이파이)(?:이|가|은|는)?\s*(?:연결\s*)?(?:돼|되나|되니|됐어|됐나|되어\s?있어|돼\s?있어|돼있어|잘\s?돼|잘\s?되나)(?:요)?$")
-_LOCK = re.compile(r"^(?:컴퓨터|노트북|피시|pc|화면)(?:을|를)?\s*(?:좀\s*)?(?:잠가|잠궈|잠금(?:\s?해)?)\s*(?:줘요|줘|주세요|줄래|봐)?$", re.I)
 _WEEK = "월화수목금토일"
 _WHICH = r"\s*(?:이|은|가|는)?\s*(?:며칠|몇\s?일|무슨\s?요일|언제)\s*(?:이야|야|이지|지|이에요|예요|이죠|인지)?\s*(?:좀\s*)?(?:알려|말해)?\s*(?:줘|주세요)?$"
 _OF_WEEK = re.compile(rf"^(?P<w>이번|다음|다다음|저번|지난)\s?주\s*(?P<d>[{_WEEK}])요일{_WHICH}")
@@ -235,10 +234,6 @@ def answer(asked: str, now: dt.datetime | None = None) -> str:
             return _disk(hit["d"])
         if _NET.match(said):
             return _net()
-        if _LOCK.match(said):
-            import ctypes
-
-            return "화면을 잠갔어요." if ctypes.windll.user32.LockWorkStation() else ""
     except (OSError, AttributeError):
         pass
     return ""

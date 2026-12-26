@@ -1847,7 +1847,7 @@ class DirectTools:
 
         what = POWER[kind]
         try:
-            if kind in ("sleep", "screen"):
+            if kind in ("sleep", "screen", "lock"):
                 no = self._may_open(what)
             else:
                 count, size = in_the_bin() if kind == "bin" else (1, 0)
