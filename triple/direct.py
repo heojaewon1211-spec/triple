@@ -154,6 +154,9 @@ def _recorded(fn):
         return result
     return wrapper
 
+_NOBODY_HERE_S = 15.0  # a card on this PC without an answer for so long goes to the phone as well
+_ON_THE_PHONE_S = 180.0  # it has to be taken out of a pocket first
+
 
 class DirectTools:
     def __init__(self, cfg: Config, runtime_factory=build_default_runtime,
@@ -2691,18 +2694,23 @@ class DirectTools:
         return "shown"
 
     def _ask_user(self, card: str, seconds: float, proceed: bool = False) -> bool:
-        """The card; on the phone as well when the request came from there: the user may not be at this PC."""
-        from .runtime import asked_on, last_asked, request_stop
+        """The card; on the phone as well when the request came from there or the user went away, and otherwise once nobody answered here
+        for a while: a task that waits for one answer should not wait for the user to come back."""
+        from .runtime import asked_on, has_left, last_asked, request_stop
 
-        overlay, phone = self.rt.overlay, asked_on(self._mode_file) if self._mode_file is not None else ""
-        if phone:
+        overlay, path = self.rt.overlay, self._mode_file
+        phone, left = (asked_on(path), has_left(path)) if path is not None else ("", False)
+        if phone or path is not None and not proceed:
             from .android import Phone, Phones, ask_both
+            from .nudges import Nudges
 
             phones = Phones()
-            row = next((r for r in phones.all() if r["phone"] == phone), None)
+            rows = phones.all()
+            row = next((r for r in rows if r["phone"] == phone), None) if phone else rows[0] if rows and Nudges().settings()["phone"] else None
             if row is not None:
                 title, _, body = card.partition("\n")
-                said = ask_both(overlay, None, Phone(row, phones), last_asked(self._mode_file), card, title, body or "PC에서 하는 일이에요", max(seconds, 60.0), False)
+                said = ask_both(overlay, None, Phone(row, phones), last_asked(path), card, title, body or "PC에서 하는 일이에요",
+                                max(seconds, 60.0 if phone else _ON_THE_PHONE_S), False, after=0.0 if phone or left else _NOBODY_HERE_S)
                 overlay.unanswered = said == "late"
                 if said == "stop":
                     self.rt.guard.request_stop()

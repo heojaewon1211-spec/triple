@@ -24,7 +24,7 @@ KINDS = {"soon": ("다가오는 일", "일정과 약속이 되기 전에 알려�
          "stuck": ("멈춘 일", "뒤에서 대답을 기다리는 창, 멈춘 프로그램, 하다 만 일을 알려줘요"),
          "habit": ("늘 하던 일", "늘 하던 때가 되면 먼저 물어봐요")}
 START = {"on": False, "asked": False, "kinds": {k: True for k in KINDS}, "a_day": 8, "quiet": ["22:00", "08:00"],
-         "phone": True, "aloud": False, "briefing": True, "look_up": False}
+         "phone": True, "aloud": False, "briefing": True, "look_up": False, "drafts": False, "auto": {"soon": False, "habit": False}}
 IGNORED = 3  # not answered so many times in a row: it is only listed from then on
 _KEEP = 60
 
@@ -42,6 +42,7 @@ class Nudge:
     acts: list[dict] = field(default_factory=list)  # {"label", "say": a request, or "do": something of the app's own, ...}
     until: float = 0.0  # no use any more after this
     now: bool = False  # it cannot wait for a better moment
+    more: dict = field(default_factory=dict)  # for what is prepared before it is said
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
     at: float = field(default_factory=time.time)
     state: str = "new"  # new, said, later, listed, done, no
@@ -55,7 +56,8 @@ def _of(row: dict) -> Nudge | None:
 
 
 def _group(n: Nudge) -> str:
-    return f"{n.kind}|{re.sub(r'[\W\d_]+', '', n.who).casefold()}"
+    who = re.sub(r"[\W\d_]+", "", n.who).casefold()
+    return f"{n.kind}|{who}"
 
 
 def in_quiet(quiet: list[str], now: dt.datetime) -> bool:
@@ -77,7 +79,8 @@ class Nudges:
         data = data if isinstance(data, dict) else {}
         kept = data.get("settings") if isinstance(data.get("settings"), dict) else {}
         settings = {**START, **{k: v for k, v in kept.items() if k in START and isinstance(v, type(START[k]))}}
-        settings["kinds"] = {k: bool(settings["kinds"].get(k, True)) for k in KINDS}
+        for key, start in (("kinds", dict.fromkeys(KINDS, True)), ("auto", START["auto"])):
+            settings[key] = {k: bool(settings[key].get(k, v)) for k, v in start.items()}
         return {"settings": settings, "rows": [r for r in data.get("rows", []) if isinstance(r, dict)], "told": dict(data.get("told", {})),
                 "days": dict(data.get("days", {})), "muted": list(data.get("muted", [])), "ignored": dict(data.get("ignored", {}))}
 
@@ -101,12 +104,14 @@ class Nudges:
             s = data["settings"]
             if key in KINDS:
                 s["kinds"][key] = bool(value)
+            elif key.startswith("auto ") and key[5:] in START["auto"]:
+                s["auto"][key[5:]] = bool(value)
             elif key == "a_day":
                 s[key] = max(1, min(30, int(value)))
             elif key == "quiet":
                 begin, end = value
                 s[key] = [dt.datetime.strptime(str(v).strip(), "%H:%M").strftime("%H:%M") for v in (begin, end)]
-            elif key in ("on", "asked", "phone", "aloud", "briefing", "look_up"):
+            elif key in ("on", "asked", "phone", "aloud", "briefing", "look_up", "drafts"):
                 s[key] = bool(value)
             else:
                 raise ValueError("그런 설정은 없어요.")
@@ -172,6 +177,15 @@ class Nudges:
         since = (now or dt.datetime.now()).timestamp() - 24 * 3600
         rows = [n for r in self._load()["rows"] if (n := _of(r)) and n.at >= since and n.state != "no"]
         return rows[::-1]
+
+    def amend(self, n: Nudge) -> None:
+        """More can be done about it by now than when it was taken."""
+        def do(data: dict) -> None:
+            row = next((r for r in reversed(data["rows"]) if r.get("id") == n.id), None)
+            if row is not None:
+                row.update(text=n.text, acts=n.acts)
+
+        self._change(do)
 
     def get(self, nid: str) -> Nudge | None:
         return next((n for r in reversed(self._load()["rows"]) if r.get("id") == nid and (n := _of(r))), None)

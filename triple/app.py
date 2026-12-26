@@ -250,6 +250,11 @@ PHONES = "phone"  # in what waits: the talk the phone that asked is in then
 
 
 
+# "끝나면 폰으로 알려줘", "나 나갔다 올게", "맡길게": they do not stay to watch
+_LEAVES = re.compile(r"(?:끝나면|다\s*(?:되|하)면|완료(?:되|하)면|마치면)[^.?!\n]{0,14}(?:알려|연락|문자|톡|폰|전화기|불러)|(?:나갔다|나가\s*있|다녀|갔다)\s*(?:올|있을)|자리\s*(?:를\s*)?비울|맡(?:길게|겨\s*둘게|긴다|겨\s*놓을게)"
+                     r"|\b(?:let me know|tell me|text me|notify me|ping me) (?:when|once)\b", re.I)
+
+
 class Along(NamedTuple):
     """What goes along with the words of a request."""
     pictures: list[bytes]
@@ -961,7 +966,7 @@ class App:
         begun, over = time.time(), threading.Event()
         self._speed = {"begun": time.monotonic(), "kind": "대화", "first": None, "calls": 0}
         problem = self._trouble = ""
-        self._unanswered = self._only_drawn = False
+        self._unanswered = self._only_drawn = left = False
         try:
             pause_hands(False, self._mode_path)
             if not (self._corrects or along.note and not along.phone or kind_of(text) == "go on"):
@@ -970,7 +975,8 @@ class App:
                 chat["work"] = along.work or uuid.uuid4().hex  # what is taken back together
             note_work(chat["work"], self._mode_path)
             note_request(self._mode_path)
-            note_phone(along.phone, self._mode_path)
+            left = not along.phone and bool(_LEAVES.search(text))
+            note_phone(along.phone, self._mode_path, left)
             write_mode("drive" if self._live else "dry", self._mode_path)
             write_busy(True, self._mode_path)
             self._window.begin()
@@ -1012,6 +1018,9 @@ class App:
         if self._ears:
             self._ears.tell("busy off")
         self._window.come_back()
+        if not (along.phone or self._stopping or self._talking):
+            words = [p["text"] for p in answer["parts"] if p.get("text")]
+            self._care.over(text, words[-1].strip() if words else "", problem, time.time() - begun, left)
         with self._lock:
             self._running = None
             self._undo = self._undo or self._helped(chat)
@@ -1044,6 +1053,12 @@ class App:
             return ""
         stuck = bool(along.note and not along.phone or self._stuck)  # Claude goes on where Triple was: it has to look there first
         text += along.note
+        if _LEAVES.search(asked) and not along.phone:
+            text += ("\n(They leave this to you and may go away. Work through to the end, decide what you can yourself, and end with a short "
+                     "account: the app brings it, and every confirm card, to their phone. Do not set up a reminder or a message for that.)")
+        told = self._care.told_lately() if along.phone else ""
+        if told:
+            text += f"\n(What you last told them on the phone by yourself, in case they mean it: {told[:1500]})"
         if corrects:
             text += ("\n(Said while you were acting; you were stopped in the middle for it. If it changes what you were "
                      "doing, go on that way from where the screen is now; if it is only a remark, finish what you were doing.)")

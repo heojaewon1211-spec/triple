@@ -25,6 +25,10 @@ _ASKED_KEPT = 500
 _RUNS = {".exe", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".scr", ".com", ".reg", ".lnk", ".hta", ".jar", ".msix", ".appx", ".url"}  # never opened by one press
 
 
+LONG_TASK_S = 60.0  # what took so long may have been left alone
+_NOBODY_S = 60.0
+
+
 def asked_path() -> Path:
     return default_config_path().with_name("asked-at.json")
 
@@ -35,14 +39,15 @@ def reminders_path() -> Path:
 
 class Care:
     def __init__(self, app, nudges: Nudges | None = None, signals=None, occupied=lookout.occupied, idle=lookout.idle_s, locked_screen=None, toast=None,
-                 look_up=briefing.look_up, every: float | None = None) -> None:
+                 look_up=briefing.look_up, reply_to=briefing.reply_to, every: float | None = None) -> None:
         from .apps import screen_locked
         from .toast import show
 
         self.app, self.nudges = app, nudges or Nudges()
         self.occupied, self.idle, self.locked = occupied, idle, locked_screen or screen_locked
         self.toast, self.look_up = toast or show, look_up
-        self.every = every
+        self.every, self.reply_to = every, reply_to
+        self._told = (0.0, "")
         self._signals = signals
         self._over, self._thread = threading.Event(), None
         self._briefing = threading.Lock()
@@ -92,7 +97,10 @@ class Care:
         said = []
         for n in found:
             how = self.nudges.take(n, when, busy=busy, away=away)
+            if how in ("now", "later") and n.kind == "reply" and settings["drafts"] and not busy:
+                self._draft(n)
             if how == "now":
+                self._by_itself(n, settings)
                 said.append(n)
             elif how == "later" and away and settings["phone"]:
                 self._on_the_phone(n.text)
@@ -107,6 +115,53 @@ class Care:
         for n in self.nudges.today(when):
             if n.state == "said" and now - n.at > FORGET_S and not away:
                 self.nudges.answered(n.id, "ignored")
+
+    def _draft(self, n: Nudge) -> None:
+        """준비해두기: the reply stands there to be looked at; it is written into the program on a press, and sent by the user."""
+        reply = self.reply_to(n.who, str(n.more.get("body") or ""))
+        if not reply:
+            return
+        app = n.more.get("app") or n.who
+        n.text += f"\n이렇게 답할까요? \"{reply}\""
+        n.acts[:1] = [{"label": "이 답장 넣기", "say": f"{app}에서 '{n.who}' 대화를 열고 입력칸에 이 글을 그대로 써 줘. 보내지는 말고 쓴 것만 보여줘: {reply}"}]
+        self.nudges.amend(n)
+
+    def _by_itself(self, n: Nudge, settings: dict) -> None:
+        """알아서 하기, for the kinds the user allowed: a file for the appointment is opened, what they always do is started."""
+        if not settings["auto"].get(n.kind) or self.app._running:
+            return
+        for i, act in enumerate(n.acts):
+            if n.kind == "soon" and act.get("do") == "open" and not str(act["path"]).startswith("http"):
+                if not self.do(n.id, i):
+                    n.text += f". '{Path(act['path']).name}' 열어 뒀어요."
+                    n.state = "done"
+                return
+            if n.kind == "habit" and act.get("say"):
+                self.do(n.id, i)
+                n.text, n.state = f"늘 하시던 때라 시작할게요: \"{act['say']}\"", "done"
+                return
+
+    # a task that was left to it ---------------------------------------------------------------------------------
+    def over(self, asked: str, said: str, problem: str, took: float, left: bool) -> None:
+        """A task on this PC is over. The phone hears of it when the user said they go away, or when nobody is here a minute later."""
+        if not self.nudges.settings()["phone"] or not left and took < LONG_TASK_S:
+            return
+        words = f"\"{lookout._short(asked, 40)}\" " + (f"끝내지 못했어요. {problem}" if problem else "다 했어요.") + (f"\n\n{said[:1500]}" if said else "")
+        if left:
+            return self._on_the_phone(words)
+
+        def look() -> None:
+            if not self.app._closed and not self.app._running and (self.locked() or self.idle() > _NOBODY_S - 5):
+                self._on_the_phone(words)
+
+        later = threading.Timer(_NOBODY_S, look)
+        later.daemon = True
+        later.start()
+
+    def told_lately(self) -> str:
+        """What was last said on the phone: "응, 그렇게 보내줘" there is about it."""
+        at, text = self._told
+        return text if time.time() - at < 3600 else ""
 
     # signals of Triple's own -----------------------------------------------------------------------------------
     def _coming(self, now: float) -> list[Nudge]:
@@ -204,6 +259,7 @@ class Care:
     def _on_the_phone(self, text: str) -> None:
         from .phone import send
 
+        self._told = (time.time(), text)
         line = self.app._line
         if line is not None:
             for p in line.phones.all():

@@ -146,7 +146,7 @@ class Notices:
             if now - min(f for _, f in those) < (URGENT_FOR_S if urgent else ASKED_FOR_S):
                 continue
             self.over |= {x.id for x, _ in those}
-            out.append(Nudge("reply", _key("asked", app, title, n.body), f"{_who(n)}{_sees(_who(n))} 답을 기다려요: \"{_short(n.body)}\"", who=title or app,
+            out.append(Nudge("reply", _key("asked", app, title, n.body), f"{_who(n)}{_sees(_who(n))} 답을 기다려요: \"{_short(n.body)}\"", who=title or app, more={"app": app, "body": n.body},
                              acts=[{"label": "답장 써 보기", "say": f"{app}에서 '{title}'에게 온 마지막 글을 읽고 답장을 써 줘. 보내지는 말고 쓴 것만 보여줘."}, _open(app)], now=urgent))
         return out
 

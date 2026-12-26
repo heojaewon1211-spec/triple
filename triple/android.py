@@ -282,14 +282,19 @@ class Phone:
             self._drop()
 
 
-def ask_both(overlay, work: Phone | None, aside: Phone, task: str, card: str, title: str, body: str, seconds: float, proceed: bool = False) -> str:
-    """The question on the PC and on the phone at once: the first answer counts, and takes the other card away.
+def ask_both(overlay, work: Phone | None, aside: Phone, task: str, card: str, title: str, body: str, seconds: float, proceed: bool = False,
+             after: float = 0.0) -> str:
+    """The question on the PC and on the phone at once (there `after` so many seconds without an answer here): the first answer counts, and
+    takes the other card away. A phone that is locked shows it as a notification first.
     "yes", "no", "late" (nobody answered) or "stop" (on the phone). `work`: a link that is free, to take the phone's card away with."""
-    there, over = {"answer": ""}, threading.Event()
+    there, over, here = {"answer": ""}, threading.Event(), threading.Event()
 
     def ask() -> None:
         try:
-            got = aside.ask("confirm", seconds + 10, task=task, title=title, body=body, yes="하기" if work is None else "누르기", up=int(seconds))
+            if after and here.wait(after):
+                return
+            up = int(seconds - after)
+            got = aside.ask("confirm", up + 10, task=task, title=title, body=body, yes="하기" if work is None else "누르기", up=up, **({"hold": True} if work is None else {}))
             there["answer"] = str(got.get("answer") or "")
         except PhoneError:  # locked, an older app or gone: the PC's card is there
             pass
@@ -302,6 +307,9 @@ def ask_both(overlay, work: Phone | None, aside: Phone, task: str, card: str, ti
     if getattr(overlay, "interactive", True):
         ok = overlay.confirm(card, seconds, proceed)
         late = bool(getattr(overlay, "unanswered", False))
+        here.set()
+        if after:
+            over.wait(0.05)  # it did not get to the phone at all
     else:  # no card on this PC: the phone is asked alone
         over.wait(seconds + 10)
         ok, late = there["answer"] == "yes", there["answer"] not in ("yes", "no", "stop")

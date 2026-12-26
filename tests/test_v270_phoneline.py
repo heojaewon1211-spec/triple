@@ -219,7 +219,7 @@ def test_the_card_goes_to_the_phone_when_asked_from_there(tmp_path, monkeypatch)
             return True
     t._rt = type("R", (), {"overlay": Overlay(), "guard": None})()
     t._mode_file = tmp_path / "r.json"
-    monkeypatch.setattr("triple.android.ask_both", lambda overlay, work, aside, task, card, title, body, seconds, proceed: asked.append((title, body, proceed)) or "late")
+    monkeypatch.setattr("triple.android.ask_both", lambda overlay, work, aside, task, card, title, body, seconds, proceed, after: asked.append((title, body, proceed)) or "late")
     monkeypatch.setattr("triple.android.Phones.all", lambda self: [{"phone": "p1", "token": "t", "address": "x:1", "key": "k"}])
     assert t._ask_user("보낼까요?\n되돌릴 수 없어요", 5, True) is True and asked == ["pc"]
     note_phone("p1", t._mode_file)
