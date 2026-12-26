@@ -299,6 +299,7 @@ const on = {
   speaking (e) { live.speaking = e.on; paintLive() },
   acting () { live.acting = true; paintLive() },
   text (e) { if (e.chat === busy) liveAnswer(e.text); if (e.chat === open && answer) follow(() => addText(e.text)) },
+  aside (e) { if (e.chat === open && answer) follow(() => answer.append(el('div', { className: 'aside' }, el('b', { textContent: e.asked }), el('span', { textContent: e.text })))); liveAnswer(e.text) },
   step (e) { if (e.chat === open && answer) follow(() => addStep(e.text, true)) },
   ended (e) {
     busy = null; live.acting = false; paintLive()

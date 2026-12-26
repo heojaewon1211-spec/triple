@@ -623,7 +623,24 @@ class DirectTools:
         w = self.watcher()
         if w is None:
             return ""
-        return w.note(w.events_since(self._last_look), time.monotonic())
+        note = w.note(w.events_since(self._last_look), time.monotonic())
+        return f"{note}\n{self._came_up()}".strip() if note else ""
+
+    _last_title = ""
+
+    def _came_up(self) -> str:
+        """Which window came to the front, and what a small one says: often no picture is needed then."""
+        title = self._title() if self._may_see() else ""
+        if not title or title == self._last_title:
+            return ""
+        self._last_title = title
+        try:
+            found = [e for e in self.uia.elements_in_foreground() if e.name.strip() and not getattr(e, "hidden", False)]
+        except Exception:  # noqa: BLE001 - its title then
+            found = []
+        words = "; ".join(f"{e.name.strip()[:120]} ({e.kind})" for e in found) if len(found) <= 15 else ""
+        self._heed(words)
+        return f'(In front now: "{title[:100]}"' + (f" with {words}" if words else "") + ")"
 
     def much_changed(self) -> bool:
         """Did much of the screen change since Claude last looked, and is it still again?"""
@@ -938,6 +955,19 @@ class DirectTools:
         self._heed(said)
         return said[:3000]
 
+    def plan(self):
+        """The list of a long task (triple.plan), None where there is no window to keep it for."""
+        from .plan import Plan
+
+        return Plan(self._mode_file) if self._mode_file is not None else None
+
+    def _note_final(self, what: str) -> None:
+        try:
+            if self.plan() is not None:
+                self.plan().pressed(what)
+        except (OSError, RuntimeError):
+            pass
+
     def _heeded(self, text):
         self._heed(str(text))
         return text
@@ -967,6 +997,7 @@ class DirectTools:
         self._was_asked = True
         for i, (said, _, where) in enumerate(self._approvals):
             if where == exe and approved_by(what, said, about):
+                self._note_final(what)
                 del self._approvals[i]  # one approval, one press
                 self._followed = (what, exe, now, said)
                 return None
@@ -974,14 +1005,19 @@ class DirectTools:
         if about != name and before and before[:2] == (what, exe) and now - before[2] < 20 and approved_by(what, before[3] + what, about):
             return None  # the program asks once more what the user just said yes to
         wary = now < self._wary_until
+        plan = self.plan()
+        again = plan is not None and plan.was_pressed(what)
         app = self._front_app().replace("\\", "/").rsplit("/", 1)[-1]
         card = f"“{name[:40]}” {'키를' if kind == 'Key' else '버튼을'} 누를까요?\n{what}: 되돌릴 수 없어요" + (f" ({app})" if app else "")
         if about != name:
             card += f"\n창에 적힌 말: {' '.join(about[len(name):].split())[:90]}"
+        if again:
+            card += "\n이 일에서 이미 한 번 했어요. 두 번 하게 될 수 있어요"
         if wary:
             card += "\n주의: 화면에 AI에게 시키는 글이 있어요"
         if self.rt.overlay.confirm(card, max(self.cfg.confirm_seconds, self.cfg.confirm_final_seconds), False):
             self._followed = (what, exe, time.monotonic(), about)
+            self._note_final(what)
             return None
         name = name if self._may_see() else "that"  # private mode: not even a name from another app
         if getattr(self.rt.overlay, "unanswered", False):
@@ -2134,10 +2170,10 @@ class DirectTools:
         self._wait_for_user(rt)
         self._look_for_stop(rt)
         if self.claudes and self._mode_file is not None:
-            from .runtime import hands_held
+            from .runtime import hands_held, hands_paused
 
             while not (rt.guard.stopped or rt.guard.stop_count != started) and hands_held(self._mode_file):
-                rt.overlay.status("듣고 있어요")
+                rt.overlay.status("멈춰 있어요. \"이어서\"라고 하면 계속해요" if hands_paused(self._mode_file) else "듣고 있어요")
                 time.sleep(0.05)
                 self._look_for_stop(rt)
         if rt.guard.stopped or rt.guard.stop_count != started:

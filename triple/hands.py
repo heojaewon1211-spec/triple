@@ -19,7 +19,7 @@ SAME_AGAIN = {"open_app": ("name",), "press_element": ("text",), "type_into": ("
               "press_key": ("keys",), "open_shortcut": ("name",), "use_window": ("title",), "wait_until": ("text",),
               "wait": (), "open_folder": ("name",), "search_web": ("site", "words"), "set_volume": ("percent",)}
 ONLY_LOOKS = {"screenshot", "zoom", "list_elements", "find_element", "note_task", "show_status", "task_steps",
-               "recent_changes", "wait_for_change", "recall", "speak", "list_skills", "past_tasks"}
+               "recent_changes", "plan", "wait_for_change", "recall", "speak", "list_skills", "past_tasks"}
 _FAILED = ("Blocked", "Error", "The user", "Dry run", "Guide mode", "Stopped", "Background mode", "No ", "More than one",
            "Accessibility", "That is a password")
 # These want an answer, not only the doing.

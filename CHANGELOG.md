@@ -12,6 +12,11 @@
 - **Money and banks are left to you** (`bank_presses = "never"`, or `"ask"`): Triple presses and types nothing on them.
 - **A card nobody answers** is not taken for a no: the task stops there and waits with 이어서 하기.
 - After words on the screen or in a file that tell the AI what to do, no earlier OK counts.
+- **Talk while it works.** "지금 뭐 해?" is answered from what is written down and a nod changes nothing: the work goes on, Claude is not
+  asked. "잠깐" holds the hands, "이어서" lets them go on, "그만" ends it. "아니, 파란색으로" changes what is being done, typed as well as said.
+- **Long tasks have a list on disk** (`plan`): parts, what shows that each is done, values for later parts. When the work breaks off only what
+  is left is done; what was sent, paid or deleted in the part that broke off is looked at first and never just done again.
+- **What came to the front is told in words**: its title and, for a small window, what it says, with the note about changes.
 - Nothing that was asked about is ever learned to be done by itself.
 
 ## 1.7.0

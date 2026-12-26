@@ -113,7 +113,21 @@ def hold_hands(on: bool, path: str | Path | None = None) -> None:
     _change(path, hold_until=time.time() + HOLD_S if on else 0)
 
 
+PAUSE_S = 1800.0  # "잠깐": until the user says to go on, at most this long
+
+
+def pause_hands(on: bool, path: str | Path | None = None) -> None:
+    _change(path, pause_until=time.time() + PAUSE_S if on else 0)
+
+
+def hands_paused(path: str | Path | None = None) -> bool:
+    until = _load(path).get("pause_until")
+    return isinstance(until, (int, float)) and 0 < until - time.time() <= PAUSE_S
+
+
 def hands_held(path: str | Path | None = None) -> bool:
+    if hands_paused(path):
+        return True
     until = _load(path).get("hold_until")
     return isinstance(until, (int, float)) and 0 < until - time.time() <= HOLD_S
 

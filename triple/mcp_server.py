@@ -698,6 +698,20 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         return direct.confirm(action)
 
     @server.tool()
+    def plan(parts: list = [], done: int = 0, seen: str = "", keep: dict = {}) -> str:  # noqa: B006
+        """The list of a long task: only when it goes through two or more programs or has three or more parts, never for a short one.
+        First parts=[{"do": "...", "seen_when": "what shows that it is done"}, ...] in their order. After each part, when you have
+        seen that it is done: done=its number, seen=what you saw; keep={"name": "value"} for what a later part needs (never passwords or
+        card numbers). It is kept on disk: if the work breaks off, only what is left is done. Files go to helpers, the screen is one after another."""
+        made = direct.plan()
+        if made is None:
+            return "Error: no plan here; just do it"
+        out = made.make(parts) if parts else made.done(int(done), seen, keep)
+        if made.where() and not out.startswith("Error"):
+            direct.status(made.where())
+        return out
+
+    @server.tool()
     def show_status(text: str) -> str:
         """Show a one-line status on the user's screen, e.g. what you are doing now."""
         return direct.status(text)
