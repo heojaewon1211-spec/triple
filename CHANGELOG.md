@@ -44,6 +44,11 @@
   | open an app that is not running | 1.02 | 1.03 |
 
 - **Fixed: "폰에서 유튜브 ..." opened YouTube on the PC** while it was still being said. Fixed: a card answered on the PC before it had come up on the phone stayed there.
+- **Fixed on the way to the phone and back.** After the PC had slept a few times the phone could refuse it until it was restarted (dead connections
+  were kept), and the first thing asked after a pause could fail. An answer the phone could not hear just then is said again instead of leaving
+  "하고 있어요" there for ever; so is it when the PC's Triple was started anew. ■ 멈춤 on the phone also ends what still waited for its turn. A file
+  that could not be saved ended the listening to the phone. A PC connected twice stood on the phone twice. An app installed meanwhile was not found.
+- **Fixed on the PC.** What waited behind a request whose talk had been deleted was never done, and a full disk could leave the window at work for ever.
 - **되돌리기 takes back all of a task**: every file it wrote or moved, its helpers' as well, not only the last one. What was changed since stays
   and is named; what is open in a program waits until it is closed.
 - **What came to the front is told in words**: its title and, for a small window, what it says, with the note about changes.

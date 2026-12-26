@@ -171,6 +171,8 @@ class PhoneHands:
                 done = self._step(link, step)
             except PhoneError as exc:
                 done = STOPPED_THERE if self._stopped_there else f"Error: {exc}"
+            except (TypeError, ValueError, OverflowError) as exc:  # what was done before it is told all the same
+                done = f"Error: this step cannot be read: {exc}"
             if self._stopped_there:
                 self._stopped_there, done = False, STOPPED_THERE
                 said.append(f"{i}. {done}")
@@ -208,7 +210,7 @@ class PhoneHands:
         if "open" in last:
             return True
         if "type" in last and not last.get("enter"):
-            return any(_plain(str(last["type"])) in _plain(t.get("text") or "") for t in self._now["things"])
+            return any(_plain(str(last["type"])) in _plain(t.get("text") or "") for t in self._now.get("things", []))
         return "press" in last and bool(new) and not any(_TROUBLE.search(f"{n[1]} {n[2] or ''}") for n in new)
 
     # at once, without Claude ------------------------------------------------------------------------------
@@ -260,8 +262,15 @@ class PhoneHands:
             return "Error: a step is one of press, tap, type, enter, scroll, swipe, key, open, wait"
         if what == "open":
             row = link.row["phone"]
-            self._apps[row] = self._apps.get(row) or link.ask("apps")["apps"]
-            app = find_app(str(s["open"]), self._apps[row])
+            known = self._apps.get(row)
+            self._apps[row] = known or link.ask("apps")["apps"]
+            try:
+                app = find_app(str(s["open"]), self._apps[row])
+            except PhoneError:
+                if not known:
+                    raise
+                self._apps[row] = link.ask("apps")["apps"]  # it may have been installed since
+                app = find_app(str(s["open"]), self._apps[row])
             if _BANKS.search(app["app"]):
                 return "Blocked by Triple: apps for money and passwords are the user's own to use. Say what is left for them to do."
             self._ask(link, "open", app=app["app"])

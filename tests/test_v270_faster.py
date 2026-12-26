@@ -130,3 +130,12 @@ def test_the_turn_ends_with_the_steps_only_when_it_shows(phone, steps, over):  #
     phone.goes = {"디스플레이": lambda p: s.update({p.app: [T("밝기")]}), "오류 나는 것": lambda p: s[p.app].append(T("오류가 났어요", at=(0, 400, 100, 450)))}
     said, _ = phone.hands.do(steps)
     assert phone.hands.surely_done(said, steps) is over, said
+
+
+def test_a_step_that_cannot_be_read_and_an_app_that_is_new(phone):  # noqa: F811
+    phone.screens["com.android.settings"] = [T("밝기")]
+    said, _ = phone.hands.do([{"open": "설정"}, {"tap": ["왼쪽", 3]}, {"key": "home"}])
+    assert "1. opened" in said and "2. Error: this step" in said and "1 step(s) after it" in said
+    row = phone.hands.phones.all()[0]["phone"]
+    phone.hands._apps[row] = [{"name": "시계", "app": "clock"}]  # as it was before 설정 was installed
+    assert phone.hands.one({"open": "설정"}).startswith("opened")

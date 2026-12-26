@@ -201,7 +201,8 @@ final class Shown {
         t.setTextSize(size);
         t.setTextColor(service.getColor(color));
         t.setPadding(0, dp(4), 0, dp(2));
-        t.setMaxLines(6);
+        t.setMaxLines(12);
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END); // that there is more is seen
         return t;
     }
 

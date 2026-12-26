@@ -60,6 +60,8 @@ final class Talk {
     private boolean over;
     boolean working, fresh;
     String step = "";
+    private String asked = ""; // the PC that was asked last
+    private final Map<String, Long> heard = new HashMap<>(); // the last thing each PC said
     private long lastId;
 
     Talk(Context context) {
@@ -120,14 +122,25 @@ final class Talk {
         for (Kept f : files) rows.put(new JSONObject().put("id", f.id()).put("name", f.name()).put("size", f.file().length()));
         add(pc, new JSONObject().put("text", text).put("fresh", fresh).put("files", rows), files);
         fresh = false;
+        asked = pc;
         working = true;
         step = files.isEmpty() ? "" : "파일을 보내고 있어요";
         changed();
     }
 
     synchronized void stop(String pc) throws JSONException {
+        line.removeIf(it -> { // what it has not taken yet is not asked any more
+            if (!it.pc().equals(pc)) return false;
+            for (Kept f : it.files()) f.file().delete();
+            return true;
+        });
         add(pc, new JSONObject().put("stop", true), List.of());
         step = "멈추는 중";
+        if (!hears(pc)) {
+            working = false;
+            step = "";
+            say("problem", "PC에 지금 닿지 않아요. 곧 다시 이어지면 멈추라고 할게요.");
+        }
         changed();
     }
 
@@ -156,7 +169,7 @@ final class Talk {
 
     // the PC -----------------------------------------------------------------------------------------------
     /** The PC waits here for the next thing; `done` is the one it has taken. */
-    synchronized JSONObject waitFor(String pc, long done, int seconds) throws JSONException, InterruptedException {
+    synchronized JSONObject waitFor(String pc, long done, int seconds, boolean first) throws JSONException, InterruptedException {
         boolean was = hears(pc);
         long end = SystemClock.elapsedRealtime() + Math.max(1, Math.min(60, seconds)) * 1000L;
         waited.put(pc, end);
@@ -167,11 +180,17 @@ final class Talk {
             if (it.id() != done && !late) continue;
             i.remove();
             for (Kept f : it.files()) f.file().delete();
-            if (late && it.id() != done) {
+            if (late && it.id() != done && !it.what().has("stop")) {
                 working = false;
                 say("problem", "PC가 받지 못해서 하지 않았어요.");
                 changed();
             }
+        }
+        if (first && working && pc.equals(asked) && line.stream().noneMatch(it -> it.pc().equals(pc))) { // it was started anew
+            working = false;
+            step = "";
+            say("problem", "PC의 Triple이 다시 켜졌어요. 하던 일이 끝났는지 PC에서 봐 주세요.");
+            changed();
         }
         JSONObject out = new JSONObject().put("ok", true);
         for (long now; !over && (now = SystemClock.elapsedRealtime()) < end; ) {
@@ -200,6 +219,8 @@ final class Talk {
     }
 
     synchronized JSONObject told(JSONObject what) throws JSONException {
+        long nr = what.optLong("nr");
+        if (nr != 0 && Long.valueOf(nr).equals(heard.put(what.optString("pc"), nr))) return new JSONObject().put("ok", true); // said again
         String state = what.optString("state"), text = what.optString("text"), problem = what.optString("problem");
         if (state.equals("working")) {
             working = true;

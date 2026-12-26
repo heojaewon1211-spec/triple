@@ -255,6 +255,9 @@ class Ears:
         except subprocess.TimeoutExpired:
             self._proc.kill()
 
+PHONES = "phone"  # in what waits: the talk the phone that asked is in then
+
+
 
 class Along(NamedTuple):
     """What goes along with the words of a request."""
@@ -832,7 +835,10 @@ class App:
         self._running, self._stopping = chat, False
         if along.phone:
             self._phone_chats[along.phone] = chat["id"]
-        self._chats.save(chat)
+        try:
+            self._chats.save(chat)
+        except OSError as exc:  # it is done all the same
+            self._emit("note", text=f"대화를 저장하지 못했어요: {exc}")
         self._emit("began", chat=chat["id"], text=text, pictures=len(pictures), quote=quote[:300], spoken=spoken, chats=self._chats.all(), here=self._current == chat["id"])
         threading.Thread(target=self._turn, args=(chat, text, spoken, along), name="triple-app-turn", daemon=True).start()
 
@@ -898,15 +904,17 @@ class App:
             self._undo = self._undo or self._helped(chat)
             self._emit("ended", chat=chat["id"], problem=problem, trouble=self._trouble, keep=bool(self._keepable) and not problem,
                        undo=bool(self._undo) and not problem, mend=None if problem else self._mend)
-            following = None if self._closed or not self._waiting else self._waiting.popleft()
-            if following:
-                cid, more, aloud, shown = following
+            while not self._closed and self._waiting and self._running is None:
+                cid, more, aloud, shown = self._waiting.popleft()
                 try:
-                    following = self._chats.get(cid) if cid else self._chats.new()
+                    if cid == PHONES:  # the talk that phone is in by now
+                        following = self._chat_or_new(self._phone_chats.get(shown.phone))
+                    else:
+                        following = self._chats.get(cid) if cid else self._chats.new()
                     if cid is None and self._current is None:  # asked from an empty page: it is still open
                         self._current = following["id"]
                     self._begin(following, more, aloud, shown)
-                except ValueError as exc:  # that chat was deleted meanwhile
+                except ValueError as exc:  # that chat was deleted meanwhile: the next one's turn
                     self._emit("note", text=str(exc))
 
     def _talk(self, chat: dict, answer: dict, text: str, spoken: bool, along: Along) -> str:
@@ -1322,6 +1330,9 @@ class App:
             if not self._running:
                 return
             self._stopping = True
+            here = self._phone_chats
+            for phone in {w[3].phone for w in self._waiting if w[3].phone and self._running["id"] != here.get(w[3].phone)}:
+                self._to_phone(phone, state="done", problem="PC에서 멈춰서 하지 않았어요.")
             self._waiting.clear()
             session = self._session
         if session is not None:
@@ -1743,8 +1754,18 @@ class App:
             line.look() if on else line.close()
 
     def _stop_from_phone(self, phone: str) -> None:
-        if self._running and self._running["id"] == self._phone_chats.get(phone):
+        with self._lock:
+            mine = self._running is not None and self._running["id"] == self._phone_chats.get(phone)
+            self._waiting = deque(w for w in self._waiting if w[3].phone != phone)  # nor what was to come after it
+        if mine:
             self.stop()
+        else:
+            self._to_phone(phone, state="done", problem="멈췄어요.")
+
+    def _to_phone(self, phone: str, **what) -> None:
+        line = self._line
+        if phone and line is not None:
+            line.tell(phone, **what)
 
     def _ask_from_phone(self, phone: str, text: str, files: list[Path], fresh: bool = False) -> None:
         """The user asked on their phone. It has a talk of its own, which stands in the list here as well."""
@@ -1753,7 +1774,7 @@ class App:
             names = ", ".join(p.name for p in files)
             self._emit("note", text=f"폰에서 파일이 왔어요: {names} (다운로드/Triple)")
             if not text:
-                self._line.tell(phone, state="done", text=f"PC에 저장했어요 (다운로드/Triple): {names}")
+                self._to_phone(phone, state="done", text=f"PC에 저장했어요 (다운로드/Triple): {names}")
                 return
             note = "\n(They sent these files from the phone along with it, saved on this PC:\n" + "\n".join(map(str, files)) + ")"
             pictures = [p for p in map(_as_picture, files[:MOST_PICTURES]) if p]
@@ -1765,8 +1786,8 @@ class App:
             if self._running and self._running["id"] == cid and not files and self._meanwhile(text, False):
                 return
             if self._running:
-                self._waiting.append((cid or "", text, False, along))
-                self._line.tell(phone, step="지금 하는 일이 끝나면 할게요")
+                self._waiting.append(("" if fresh else PHONES, text, False, along))
+                self._to_phone(phone, step="지금 하는 일이 끝나면 할게요")
                 return
             self._begin(self._chat_or_new(cid), text, False, along)
 
