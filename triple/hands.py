@@ -12,14 +12,14 @@ import re
 
 from .memory import looks_secret
 from .overlay import BaseOverlay
-from .safety import final_press
+from .safety import final_press, is_an_answer, normalize_combo
 
 # Tools that mean the same the next time: they name what they act on. A point on the screen does not.
 SAME_AGAIN = {"open_app": ("name",), "press_element": ("text",), "type_into": ("field", "text"), "type_text": ("text",),
               "press_key": ("keys",), "open_shortcut": ("name",), "use_window": ("title",), "wait_until": ("text",),
               "wait": (), "open_folder": ("name",), "search_web": ("site", "words"), "set_volume": ("percent",)}
 ONLY_LOOKS = {"screenshot", "zoom", "list_elements", "find_element", "note_task", "show_status", "task_steps",
-               "recent_changes", "wait_for_change", "recall", "speak", "list_skills", "past_tasks"}
+               "recent_changes", "plan", "wait_for_change", "recall", "speak", "list_skills", "past_tasks"}
 _FAILED = ("Blocked", "Error", "The user", "Dry run", "Guide mode", "Stopped", "Background mode", "No ", "More than one",
            "Accessibility", "That is a password")
 # These want an answer, not only the doing.
@@ -67,8 +67,24 @@ def _name(tool: str) -> str:
     return tool.rsplit("__", 1)[-1]
 
 
+_NEVER_BY_ITSELF = ({"delete"}, {"shift", "delete"}, {"ctrl", "enter"}, {"ctrl", "d"})
+
+
+def _final_step(tool: str, given: dict) -> bool:
+    if tool == "press_element":
+        name = str(given.get("text"))
+        return bool(final_press(name)) or is_an_answer(name) and name.strip().casefold() not in _MAY_BE_ANYTHING
+    return tool == "press_key" and normalize_combo(str(given.get("keys"))) in _NEVER_BY_ITSELF
+
+
+_MAY_BE_ANYTHING = {"확인", "계속", "ok", "continue"}  # mostly harmless; where they were not, the user was asked
+
+
 def pays_sends_or_deletes(steps: list[dict]) -> bool:
-    return any(s.get("tool") == "press_element" and final_press(str((s.get("given") or {}).get("text"))) for s in steps)
+    return any(_final_step(str(s.get("tool")), s.get("given") or {}) for s in steps)
+
+
+WAS_ASKED = "(the user was asked)"  # triple.direct says so
 
 
 def steps_to_keep(request: str, calls: list[tuple[str, dict, bool | None, str]]) -> list[dict]:
@@ -82,6 +98,8 @@ def steps_to_keep(request: str, calls: list[tuple[str, dict, bool | None, str]])
         if tool in ONLY_LOOKS:
             continue
         failed = ok is not True or said.startswith(_FAILED)
+        if WAS_ASKED in said:
+            return []  # it sent, paid or deleted: that is asked for each time
         if tool == "do_steps":
             if failed or "were not done" in said or not isinstance(given.get("steps"), list) \
                     or any(isinstance(s, dict) and "or" in s for s in given["steps"]):  # which of the two is not certain
@@ -99,7 +117,7 @@ def steps_to_keep(request: str, calls: list[tuple[str, dict, bool | None, str]])
                 continue
             if name == "press_element" and _TO_SAVE.search(str(what.get("text"))):
                 return []  # whether to save is asked each time
-            if name == "press_element" and final_press(str(what.get("text"))):
+            if _final_step(name, what):
                 return []  # it pays, sends or deletes, whatever the words of the request were
             need = SAME_AGAIN.get(name)
             if need is None or any(not str(what.get(k, "")).strip() for k in need) or looks_secret(json.dumps(
@@ -283,6 +301,12 @@ class Hands:
         """One step of Claude's do_steps, as its own tool would do it, but nothing that needs the user's OK."""
         self._overlay.asked = False
         return re.sub(r"^1\. \w+: ", "", self._reflex.direct.do_steps([step]))
+
+    def open_there(self, name: str) -> str:
+        """An app on the phone, before Claude has written what comes after it. Only when there is no question which phone."""
+        self._reflex._on_the_phone("")
+        there = self._reflex.there
+        return there.one({"open": name}) if len(there.phones.all()) == 1 else ""
 
     def undo(self) -> str:
         """The last step done here, taken back when that can be done."""

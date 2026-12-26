@@ -57,6 +57,9 @@ for _same, _words in {  # other everyday words for the same
 _FILLER = {"좀", "조금", "하나", "지금", "한번", "빨리", "페이지", "페이지를", "이", "여기서"}  # words that change nothing
 
 
+ON_THE_PHONE = re.compile(r"(?:^|\s)(?:내\s*)?(?:폰|휴대폰|핸드폰|스마트폰|휴대전화)(?:에서|에|의|으로|에다가?|은|는|을)?(?=\s)")
+
+
 def match_instant(text: str) -> tuple[str, dict, str] | None:
     """(action, params, label) for a whole simple command, else None."""
     plain = re.sub(r"[\s.,!?~。…]+", "", text)
@@ -207,6 +210,8 @@ def make_open_runner(direct):
     def run(text: str, mentioned: bool = False) -> str | None:
         run.stopped = run.waiting = False
         getattr(direct, "new_request", lambda: None)()  # a stop from before this sentence is over
+        if ON_THE_PHONE.search(text):  # "폰에서 유튜브 열어줘": not here
+            return None
         shortcuts = direct.cfg.shortcuts
         name = mentions_shortcut(text, shortcuts) if mentioned else find_shortcut(text, shortcuts)
         if name is None:

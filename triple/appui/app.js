@@ -290,7 +290,7 @@ const on = {
     mark(); buttons()
   },
   crew (e) { crew(e.all) },
-  helper (e) { if (e.chat === open) follow(() => talk.append(el('div', { className: 'triple' }, ...markdown(e.text)))) },
+  helper (e) { if (e.chat === open) follow(() => { if (e.undo) document.querySelectorAll('.after').forEach((b) => b.remove()); talk.append(el('div', { className: 'triple' }, ...markdown(e.text), ...(e.undo ? [el('div', { className: 'btns after' }, undoButton())] : []))) }) },
   live (e) { live.on = e.on; paintLive() },
   words (e) { $('#live-said').textContent = e.text },
   early (e) { $('#live-answer').textContent = e.text },
@@ -299,6 +299,7 @@ const on = {
   speaking (e) { live.speaking = e.on; paintLive() },
   acting () { live.acting = true; paintLive() },
   text (e) { if (e.chat === busy) liveAnswer(e.text); if (e.chat === open && answer) follow(() => addText(e.text)) },
+  aside (e) { if (e.chat === open && answer) follow(() => answer.append(el('div', { className: 'aside' }, el('b', { textContent: e.asked }), el('span', { textContent: e.text })))); liveAnswer(e.text) },
   step (e) { if (e.chat === open && answer) follow(() => addStep(e.text, true)) },
   ended (e) {
     busy = null; live.acting = false; paintLive()
@@ -425,7 +426,11 @@ const pages = {
       ...(s.said ? [el('p', { textContent: `"${s.said}"(이)라고 하면 시작해요. {쓸 말} 자리에는 그때 말한 것이 들어가요.` })] : []), form)
   },
   async settings (data) {
-    const [set, facts, claude, speed, often, words, test] = await Promise.all([data || call('settings'), call('facts'), call('setup'), call('speed'), call('often'), call('misheard'), call('mic_test', 'look')])
+    const [set, facts, claude, speed, often, words, test, phones] = await Promise.all([data || call('settings'), call('facts'), call('setup'), call('speed'), call('often'), call('misheard'), call('mic_test', 'look'), call('phones')])
+    const code = el('input', { placeholder: '폰에 나온 코드', autocomplete: 'off', maxLength: 12 }), where = el('input', { placeholder: '폰 주소 (못 찾을 때만)', autocomplete: 'off' })
+    code.setAttribute('aria-label', '폰에 나온 코드'); where.setAttribute('aria-label', '폰 주소')
+    const pair = el('form', { className: 'form' }, code, where, el('button', { className: 'btn', textContent: '연결' }))
+    pair.onsubmit = (e) => { e.preventDefault(); const b = pair.lastChild; b.disabled = true; safely(async () => { try { await call('pair_phone', code.value, where.value); await pages.settings(); note('폰을 연결했어요.') } finally { b.disabled = false } })() }
     const last = (test.before || [])[0], heard = el('input', { placeholder: '들린 말 (그럼)' }), means = el('input', { placeholder: '맞는 말 (크롬)' })
     heard.setAttribute('aria-label', '들린 말'); means.setAttribute('aria-label', '맞는 말')
     const teach = el('form', { className: 'form' }, heard, means, el('button', { className: 'btn', textContent: '더하기' }))
@@ -446,6 +451,9 @@ const pages = {
       row('내 마이크 시험', last ? `지난번: 20문장 중 ${last.right}개, 보통 ${last.seconds}초` : '20문장을 읽으면 얼마나 빠르고 맞게 듣는지 알려줘요', btn('시험하기', () => mic.open(), true)),
       el('p', { textContent: '자주 틀리게 들리는 말은 한 번 고치면 다음부터 맞게 들어요. 말한 것 아래의 "잘못 들었어요"로도 고칠 수 있어요.' }), teach,
       ...words.map((w) => row(`${w.heard} → ${w.means}`, '', btn('지우기', async () => { await call('forget_word', w.heard); await pages.settings() }))),
+      el('h2', { textContent: '휴대폰 연결' }),
+      el('p', { textContent: '안드로이드 17 폰에 Triple 앱(릴리즈의 Triple-Phone APK)을 깔고, 앱에서 "PC 연결하기"를 누르고, 나온 코드를 적어 주세요. 폰과 PC가 같은 와이파이에 있어야 해요. 연결한 뒤 "폰에서 유튜브 열어줘"처럼 말하면 돼요.' }), pair,
+      ...phones.map((p) => row(p.name, '', btn('연결 확인', async () => note(await call('try_phone', p.phone))), btn('연결 끊기', async () => { await call('forget_phone', p.phone); await pages.settings() }))),
       el('h2', { textContent: '속도' }),
       ...(speed.length ? [el('p', { textContent: '이 PC에서 걸린 시간의 가운데 값이에요. 무엇을 시켰는지는 적지 않아요.' }), speedTable(speed)]
         : [el('p', { textContent: '일을 시키면 걸린 시간이 여기에 나와요.' })]),

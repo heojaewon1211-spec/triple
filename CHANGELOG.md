@@ -1,5 +1,54 @@
 # Changelog
 
+## 2.7.0
+
+- **What cannot be taken back is asked about however it is done.** Until now only the name of the button counted. Now also: Enter (and a
+  line break in typed text) in a messenger or a comment field, Delete on a file or a mail, 예 / OK / 계속 in a window that asks "삭제할까요?",
+  아니요 where it asks whether to save; and installing, cancelling a subscription, writing over a file, 저장 안 함 and merging. On
+  pretend windows (tests/presses.py), presses that went through unasked, 1.7.0 and now: 71 and 0 of the 103 written first; of new ones
+  the rules were not made for, 36 and 24 of 67, then, with those learned, 21 and 3 of 42. All of them are caught now.
+- **An OK is for one press, in one program, of what the card said**: one for a.txt is none for the account. "보낼까요?" is an OK for 보내기,
+  and the program's own "삭제할까요?" right after is not asked again unless it goes further.
+- **Money and banks are left to you** (`bank_presses = "never"`, or `"ask"`): Triple presses and types nothing on them.
+- **A card nobody answers** is not taken for a no: the task stops there and waits with 이어서 하기.
+- After words on the screen or in a file that tell the AI what to do, no earlier OK counts.
+- **Talk while it works.** "지금 뭐 해?" is answered from what is written down and a nod changes nothing: the work goes on, Claude is not
+  asked. "잠깐" holds the hands, "이어서" lets them go on, "그만" ends it. "아니, 파란색으로" changes what is being done, typed as well as said.
+- **Long tasks have a list on disk** (`plan`): parts, what shows that each is done, values for later parts. When the work breaks off only what
+  is left is done; what was sent, paid or deleted in the part that broke off is looked at first and never just done again.
+- **A phone app** (`android/`, Android 17, an APK of its own beside the Windows installer): connected with a code on its screen, over TLS with a key made on the
+  phone, in the same Wi-Fi. The settings page connects, checks and forgets a phone.
+- **Triple works on the phone** (`phone_screen`, `phone_do`): opens apps, presses by name, writes, scrolls, swipes, back and home, up to 15 steps
+  in one call, while the PC and its mouse stay the user's. Sending, paying, deleting, installing and what an app may use are asked about on the PC
+  first; apps for money are neither read nor touched, password fields are never read or written.
+- **Safe on the phone.** The question before something final stands on the PC and on the phone at once; the first answer counts. A ■ 멈춤 button is
+  on the phone while a PC works there and ends the whole request. The phone itself refuses apps for money and passwords, whatever it is asked,
+  blackens secret fields (and the keyboard while one is typed in) in every picture, and presses nothing while its card is up.
+- **Asking the PC from the phone.** The app has a talk with the PC: what is written (or said to the keyboard) there is done on the PC, with the steps,
+  the answer, a stop button and a notification. Questions before something final then come to the phone as well. Nothing is done twice, and
+  what the PC could not take within ten minutes is not done at all. The switch 폰에서 시키기 turns it off.
+- **Files both ways.** Share pictures and files to Triple from any app of the phone: they land in 다운로드/Triple on the PC, with words along if wanted.
+  "이 파일 폰으로 보내줘" sends the other way (`phone_send_file`): pictures into the gallery, the rest into Download/Triple.
+- **Sooner on the phone.** "폰에서 유튜브 열어줘", "폰 홈으로 가줘" need no Claude: 0.3 s instead of 3.9. When Claude is needed the app is opened while it
+  still writes the rest, and the turn ends with the last step when what it did shows: a task of two steps 1.8 s instead of 4.7 to 6.7 (the
+  real Claude, a pretend phone). The phone answers as soon as its screen is still or what comes next has come; Android 17 emulator, medians:
+
+  | | before | now |
+  |---|---|---|
+  | home | 0.32 | 0.20 |
+  | back | 0.50 | 0.36 |
+  | press a row | 0.57 | 0.45 |
+  | write | 0.80 | 0.61 |
+  | scroll | 0.72 | 0.46 |
+  | open an app that is in front | 1.22 | 0.12 |
+  | open an app that is not running | 1.02 | 1.03 |
+
+- **Fixed: "폰에서 유튜브 ..." opened YouTube on the PC** while it was still being said. Fixed: a card answered on the PC before it had come up on the phone stayed there.
+- **되돌리기 takes back all of a task**: every file it wrote or moved, its helpers' as well, not only the last one. What was changed since stays
+  and is named; what is open in a program waits until it is closed.
+- **What came to the front is told in words**: its title and, for a small window, what it says, with the note about changes.
+- Nothing that was asked about is ever learned to be done by itself.
+
 ## 1.7.0
 
 - **Several Triples at once.** Longer work on files goes to up to two helpers, each a Claude with the file tools only; the first

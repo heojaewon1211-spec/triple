@@ -17,6 +17,7 @@ from pathlib import Path
 
 from .config import default_config_path
 from .filelock import locked, read_json, write_json
+from .runtime import work_now
 
 MAX_MOVES, MAX_LISTED, KEEP = 2000, 500, 20
 _KOREAN = {"바탕화면": "Desktop", "바탕 화면": "Desktop", "다운로드": "Downloads", "문서": "Documents", "내 문서": "Documents",
@@ -117,9 +118,15 @@ def _keep(done: list, made: list) -> None:
     path = moves_path()
     with locked(path):
         batches = read_json(path, [])
-        batches.append({"id": time.time_ns(), "at": time.strftime("%Y-%m-%d %H:%M"), "moves": [[str(a), str(b)] for a, b in done],
+        batches.append({"id": time.time_ns(), "work": work_now(), "at": time.strftime("%Y-%m-%d %H:%M"), "moves": [[str(a), str(b)] for a, b in done],
                         "folders": [str(m) for m in made]})
-        write_json(path, batches[-KEEP:], None)
+        write_json(path, _latest(batches), None)
+
+
+def _latest(batches: list) -> list:
+    """What is kept: the last KEEP tasks, whole, however many files one of them wrote."""
+    works = list(dict.fromkeys(b.get("work") or b["id"] for b in reversed(batches)))[:KEEP]
+    return [b for b in batches if (b.get("work") or b["id"]) in works][-MAX_MOVES:]
 
 
 def _mark(path: Path) -> str:
@@ -135,10 +142,10 @@ def keep_write(path: Path, copy: Path | None) -> None:
     """A sheet, slides or Word file was written; `copy` is the file as it was (None: there was none)."""
     record = moves_path()
     try:
-        batch = {"id": time.time_ns(), "at": time.strftime("%Y-%m-%d %H:%M"), "moves": [], "folders": [],
+        batch = {"id": time.time_ns(), "work": work_now(), "at": time.strftime("%Y-%m-%d %H:%M"), "moves": [], "folders": [],
                  "wrote": [str(path), str(copy) if copy else "", _mark(path)]}
         with locked(record):
-            write_json(record, [*read_json(record, []), batch][-KEEP:], None)
+            write_json(record, _latest([*read_json(record, []), batch]), None)
     except (OSError, RuntimeError):  # it is written all the same; only 되돌리기 is not offered
         pass
 
@@ -224,27 +231,65 @@ def undo(batch_id: int | None = None) -> str:
         if batch_id is not None and batches[-1].get("id") != batch_id:
             return "Error: those files were put back already, or others were moved since"
         batch = batches.pop()
-        if batch.get("wrote"):
-            said = _undo_write(*batch["wrote"])
-            if not said.startswith("Error") or "changed since" in said or "not there" in said:
-                write_json(path, batches, None)  # done, or it never can be
-            return said
-        back, left = 0, []
-        for src, dst in reversed(batch["moves"]):
-            try:
-                if os.path.exists(src) or not os.path.exists(dst):
-                    raise OSError("changed since")
-                os.makedirs(os.path.dirname(src), exist_ok=True)
-                _move(Path(dst), Path(src))
-                back += 1
-            except OSError:
-                left.append([src, dst])
-        for folder in reversed(batch.get("folders", [])):
-            try:
-                os.rmdir(folder)  # only when empty
-            except OSError:
-                pass
-        if left:
-            batches.append({**batch, "moves": left[::-1]})
-        write_json(path, batches, None)
-    return f"put back {back} file(s)" + (f"; {len(left)} could not go back" if left else "")
+        said, left = _put_back(batch)
+        write_json(path, [*batches, left] if left else batches, None)
+    return said
+
+
+def undo_work(work: str) -> tuple[int, list[str], list[str]]:
+    """Everything one request wrote and moved, its helpers included, back as it was before it, the last first: how many
+    files went back, the names of what stays because it was changed since, and of what stands open in a program."""
+    path, back, changed, opened = moves_path(), set(), [], []
+    with locked(path):
+        kept = []
+        for batch in reversed(read_json(path, [])):
+            if batch.get("work") != work:
+                kept.append(batch)
+                continue
+            wrote = batch["wrote"][0] if batch.get("wrote") else ""
+            if wrote in opened:  # written twice: the later one has to go back first
+                kept.append(batch)
+                continue
+            said, left = _put_back(batch)
+            if wrote:
+                if said.startswith("Error"):
+                    (opened if left else changed).append(wrote)
+                else:
+                    back.add(wrote)
+            else:
+                stayed = (left or {}).get("moves", [])
+                changed += [dst for _, dst in stayed]
+                back |= {src for src, dst in batch["moves"] if [src, dst] not in stayed}
+            if left:
+                kept.append(left)
+        write_json(path, kept[::-1], None)
+    return len(back - {*changed, *opened}), *([Path(p).name for p in dict.fromkeys(names)] for names in (changed, opened))
+
+
+def wrote_for(work: str) -> bool:
+    return bool(work) and any(b.get("work") == work for b in read_json(moves_path(), []))
+
+
+def _put_back(batch: dict) -> tuple[str, dict | None]:
+    """What is said, and what of the batch can still be tried again."""
+    if batch.get("wrote"):
+        said = _undo_write(*batch["wrote"])
+        gone = not said.startswith("Error") or "changed since" in said or "not there" in said
+        return said, None if gone else batch
+    back, left = 0, []
+    for src, dst in reversed(batch["moves"]):
+        try:
+            if os.path.exists(src) or not os.path.exists(dst):
+                raise OSError("changed since")
+            os.makedirs(os.path.dirname(src), exist_ok=True)
+            _move(Path(dst), Path(src))
+            back += 1
+        except OSError:
+            left.append([src, dst])
+    for folder in reversed(batch.get("folders", [])):
+        try:
+            os.rmdir(folder)  # only when empty
+        except OSError:
+            pass
+    return (f"put back {back} file(s)" + (f"; {len(left)} could not go back" if left else ""),
+            {**batch, "moves": left[::-1]} if left else None)

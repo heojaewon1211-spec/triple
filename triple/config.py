@@ -110,6 +110,7 @@ class Config:
     early_actions: bool = True
     head_start: bool = True  # 1.7.0: the first steps are done while Claude is still writing the rest
     live_sees: bool = True  # 1.7.0: in a live talk Claude gets the screen with your words when it changed since the last time
+    phone_asks: bool = True  # the user's own phone, connected with a code, may ask this PC for things
     keep_repeated: bool = True  # the same words done the same way twice: done at once from then on
     # 1.5.8: a small streaming model (about 133 MB, once) hears "크롬 들어가서" about a second sooner than Whisper. It
     # only opens exactly known names; Whisper's words decide at the end of the sentence.
@@ -159,6 +160,9 @@ class Config:
     # even when Claude forgot to. The card waits this long (confirm_seconds when that is longer).
     confirm_final_presses: bool = True
     confirm_final_seconds: float = 10.0
+    # 2.7: moving money and the pages and programs of banks. "never": Triple presses and types nothing there, the user
+    # does. "ask": like any other press that cannot be taken back.
+    bank_presses: str = "never"
     # Black out password fields in every screenshot Claude gets (Windows UI Automation).
     mask_passwords: bool = True
     # Private mode: when set (e.g. "notepad.exe"), Claude sees only that app's windows; the rest is black.
@@ -217,6 +221,8 @@ def validate(cfg: Config) -> None:
         raise ValueError("confirm_seconds must be between 0 and 60")
     if not 0 <= cfg.confirm_final_seconds <= 60:
         raise ValueError("confirm_final_seconds must be between 0 and 60")
+    if cfg.bank_presses not in ("never", "ask"):
+        raise ValueError('bank_presses must be "never" or "ask"')
     if cfg.confirm_timeout_action not in ("cancel", "proceed"):
         raise ValueError('confirm_timeout_action must be "cancel" or "proceed"')
     if cfg.monitor < 1:

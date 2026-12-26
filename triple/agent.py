@@ -264,7 +264,7 @@ class Agent:
             action = str(params.get("action", "continue"))
             ok = self._confirm(action)
             if ok and self._checks() is not None:
-                self._checks()._approvals.append((action, time.monotonic()))
+                self._checks().approve(action)
             text = "approved" if ok else "declined: do not do this; ask the user what to do instead"
             return [{"type": "text", "text": text}]
         if name == "annotate":

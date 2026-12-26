@@ -232,7 +232,12 @@ class BaseOverlay:
     quiet = False  # under Triple's own window: the bar shows only while something is being done
     on_stop: Callable[[], None] | None = None  # what the bar's stop button does
 
+    unanswered = False  # the last card: time ran out before anyone pressed a button
+
     def set_busy(self, on: bool) -> None: ...
+
+    def answer_card(self, ok: bool) -> None:
+        """The card that is up was answered elsewhere: on the user's phone."""
 
     @property
     def can_ask(self) -> bool:
@@ -711,7 +716,7 @@ class Overlay(BaseOverlay):
     def confirm(self, message: str, seconds: float, proceed_on_timeout: bool = False) -> bool:
         """Countdown card with 취소 / 지금 실행. When time runs out it cancels, or proceeds if asked to."""
         done = threading.Event()
-        result = {"ok": False}
+        result = {"ok": False, "late": False}
 
         def build():
             tk = self._tk
@@ -732,6 +737,7 @@ class Overlay(BaseOverlay):
 
             def finish(ok: bool):
                 if not done.is_set():
+                    self._finish_card = None
                     result["ok"] = ok
                     done.set()
                     win.destroy()
@@ -747,6 +753,7 @@ class Overlay(BaseOverlay):
                     return
                 left_s = deadline - time.monotonic()
                 if left_s <= 0:
+                    result["late"] = not proceed_on_timeout
                     finish(proceed_on_timeout)
                     return
                 bar.coords(fill, 0, 0, 420 * left_s / max(seconds, 0.001), 4)
@@ -759,6 +766,7 @@ class Overlay(BaseOverlay):
             if sys.platform == "win32":
                 _no_activate(_toplevel_hwnd(win.winfo_id()))
                 _return_focus(previous, {_toplevel_hwnd(win.winfo_id())})
+            self._finish_card = finish
             tick()
 
         from .claims import MAIN, me, one_card
@@ -768,7 +776,13 @@ class Overlay(BaseOverlay):
         with one_card(seconds):  # not on top of the question of another Triple
             self._post(build)
             self._wait(done)
+        self.unanswered = result["late"]  # nobody was there: not the same as a no
         return result["ok"]
+
+    _finish_card: Callable[[bool], None] | None = None
+
+    def answer_card(self, ok: bool) -> None:
+        self._post(lambda: self._finish_card and self._finish_card(ok))
 
     def ask_task(self) -> str | None:
         if self._asking:  # one typing box at a time

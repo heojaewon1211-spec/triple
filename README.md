@@ -296,6 +296,27 @@ both cut off by Esc twice:
 "깃허브" = "https://github.com"
 ```
 
+## An Android phone (2.7.0)
+
+`android/` is a small app for a phone with Android 17, an APK of its own. Claude on the PC then reads the phone's screen and works on it.
+
+1. On the phone, get **`Triple-Phone-<version>.apk`** from the [release](https://github.com/heojaewon1211-spec/triple/releases/latest), install it, open Triple
+   and turn it on in Android's accessibility settings. If Android says "제한된 설정", open the app's info page and choose "제한된 설정 허용" from its ⋮ menu.
+2. Press **PC 연결하기**. A code is shown, for three minutes and for one PC.
+3. On the PC: **설정 → 휴대폰 연결**, type the code. Both have to be in the same Wi-Fi; if the phone is not found, type the address it shows.
+
+The code itself is never sent, and the PC remembers the phone's key: another device at its address is refused. **연결 끊기** on either side ends it.
+Then say it: "폰에서 카톡 열어줘", "폰 설정에서 블루투스 켜줘". The phone has to be on and unlocked. The app asks for the local network
+(else Android 17 lets no PC through), and Android's Advanced Protection mode has to be off: it turns off apps like this one. Before anything is sent, paid, deleted or
+installed Triple asks on the PC and on the phone; answer on either. Apps for money and passwords and password fields are left to you: the
+phone refuses them by itself. While the PC works on the phone a ■ 멈춤 button is on its screen; "잠깐" and "멈춰" on the PC count too.
+
+The other way round, "PC에 시키기" in the phone app asks the PC: write or dictate, press 보내기, and see what it does. The PC's Triple has to be
+running. Share pictures or files to Triple from any app and they land in 다운로드/Triple on the PC; "이 파일 폰으로 보내줘" sends one to the phone.
+Whoever holds the unlocked phone can ask this PC: disconnect a lost phone in the settings, or turn 폰에서 시키기 off.
+
+Nothing goes through a server of ours, and the phone app asks for no Claude login: the PC does the thinking.
+
 ## Design and code programs (1.4.3)
 
 **PowerPoint files, without clicking.** *"다운로드의 발표.pptx에서 2025를 2026으로 바꿔줘"*, *"트리플 소개 5장짜리 발표자료 만들어줘"*.
@@ -377,8 +398,11 @@ virtual machine or a user account with minimal privileges.
 
 Since 1.4 Triple also reads the name of what is about to be pressed. Buttons that pay, delete, send or publish put a card on
 the screen even when Claude did not ask, and no answer within 10 seconds means no (`confirm_final_presses`,
-`confirm_final_seconds`). It goes by names: a button without a name, or one whose name does not say what it does, is
-not caught, so keep an eye on anything that matters.
+`confirm_final_seconds`). Since 2.7 it goes by more than the name of the button: Enter in a messenger, the Delete key on a
+file, and 예 / OK in a window that asks "삭제할까요?" are asked about too, as are installing, cancelling a subscription and
+writing over a file. An OK covers one press, in that program, of what the card said. Money transfers and the pages of
+banks are left to you altogether (`bank_presses = "never"`). It still goes by names and words: a button without a name is
+caught only in messengers, so keep an eye on anything that matters.
 
 ## Configuration
 

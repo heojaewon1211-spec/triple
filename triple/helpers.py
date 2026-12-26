@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import claims
 from .claude_session import TextDelta, ToolUse, TurnEnd
-from .runtime import note_request, request_stop, write_mode
+from .runtime import note_request, note_work, request_stop, write_mode
 
 MOST = 2
 _MOST_WAITING = 8
@@ -32,8 +32,8 @@ with the user and uses the screen. You cannot see the screen, and nobody can ans
 
 
 class Helper:
-    def __init__(self, number: int, chat: str, name: str, task: str, then: str) -> None:
-        self.id, self.chat, self.name, self.task, self.then = number, chat, name, task, then
+    def __init__(self, number: int, chat: str, name: str, task: str, then: str, work: str = "") -> None:
+        self.id, self.chat, self.name, self.task, self.then, self.work = number, chat, name, task, then, work
         self.state, self.step, self.slot, self.session, self.stopped = "waiting", "", 0, None, False
 
     def shown(self) -> dict:
@@ -61,12 +61,16 @@ class Crew:
         with self._lock:
             return any(h.chat == chat for h in [*self._work, *self._line])
 
-    def give(self, chat: str, name: str, task: str, then: str = "") -> bool:
+    def works_on(self, work: str) -> bool:
+        with self._lock:
+            return any(h.work == work for h in [*self._work, *self._line])
+
+    def give(self, chat: str, name: str, task: str, then: str = "", work: str = "") -> bool:
         with self._lock:
             if self._closed or not task.strip() or len(self._line) >= _MOST_WAITING:
                 return False
             self._count += 1
-            self._line.append(Helper(self._count, chat, " ".join(name.split())[:40] or "도우미", task, then))
+            self._line.append(Helper(self._count, chat, " ".join(name.split())[:40] or "도우미", task, then, work))
             self._next()
         self._changed(self.all())
         return True
@@ -85,6 +89,7 @@ class Crew:
             path = self.mode_path(h.slot)
             write_mode("drive" if self.live else "dry", path)
             note_request(path)
+            note_work(h.work, path)
             session = self._make(h.slot, path)
             with self._lock:
                 h.session = session
