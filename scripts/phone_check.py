@@ -334,6 +334,7 @@ def work(phone: Phone) -> None:
         start = time.perf_counter()
         phone.ask("look")
         look.append((time.perf_counter() - start) * 1000)
+    speeds(phone)
     safety(phone, hands, card)
     both_ways(phone, phone._phones)
     print(f"       one look {sorted(look)[10]:.0f} ms; one step {sorted(took)[len(took) // 2] * 1000:.0f} ms, slowest {max(took) * 1000:.0f} ms")
@@ -402,6 +403,52 @@ def both_ways(phone: Phone, phones: Phones) -> None:
     report("its own files cannot be shared into it", not re.search(r"^f\d+", left, re.M), left)
     adb("shell", "input", "keyevent", "HOME")
     line.close()
+
+
+def speeds(phone: Phone) -> None:
+    """How long steps take, the old way and the new one by turns, and whether the answer had all that is there 1.2 s later."""
+    names = lambda seen: [t["name"] for t in seen["things"]]  # noqa: E731
+    took, whole = {}, {}
+    field = lambda seen: next((t for t in seen["things"] if t["kind"] == "Edit"), None)  # noqa: E731
+
+    def one(kind, old, do, **given):
+        start = time.perf_counter()
+        got = phone.ask(do, old=old, **given)
+        ms = (time.perf_counter() - start) * 1000
+        time.sleep(1.2)
+        after = phone.ask("look")
+        took.setdefault((kind, old), []).append(ms)
+        whole.setdefault((kind, old), []).append(names(got) == names(after))
+        return after
+
+    def named(seen, name):
+        t = next(t for t in seen["things"] if t["name"].startswith(name))
+        return {"n": t["n"], "stamp": seen["stamp"]}
+
+    for i in range(12):
+        old = i % 2 == 0
+        try:
+            adb("shell", "am", "force-stop", "com.android.settings")
+            one("home", old, "key", key="home")
+            seen = one("open, not running", old, "open", app="com.android.settings")
+            one("home", old, "key", key="home")
+            seen = one("open, running", old, "open", app="com.android.settings")
+            seen = one("press a row", old, "press", **named(seen, "Connected devices"))
+            one("back", old, "key", key="back")
+            one("scroll", old, "scroll", to="down")
+            seen = one("scroll", old, "scroll", to="up")
+            seen = one("press the search", old, "press", **named(seen, "Search"))
+            f = field(seen)
+            if f:
+                one("type", old, "type", text=f"blue{i}", n=f["n"], stamp=seen["stamp"])
+        except (PhoneError, StopIteration) as exc:
+            print(f"       speeds, round {i}: {type(exc).__name__} {exc}")
+    for kind in dict.fromkeys(k for k, _ in took):
+        for old in (True, False):
+            t = sorted(took.get((kind, old), [0]))
+            w = whole.get((kind, old), [])
+            print(f"SPEED {kind:20} {'old' if old else 'new'} median {t[len(t) // 2]:5.0f} ms, slowest {t[-1]:5.0f}, whole {sum(w)}/{len(w)}")
+    adb("shell", "input", "keyevent", "HOME")
 
 
 def released(apk: str) -> None:

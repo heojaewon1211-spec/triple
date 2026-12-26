@@ -23,12 +23,14 @@ import org.json.JSONObject;
 
 /** Triple's hands on this phone. The user turns it on in the settings of Android; while it is on, connected PCs are answered. */
 public class Hands extends AccessibilityService {
+    private static final int STILL = 150;
+
     static volatile Hands here; // null while it is off
     static volatile Runnable watching; // the app's own window
 
     Link link;
     Talk talk;
-    private Eyes eyes;
+    private Eyes eyes, glance; // what the PC was told, and a look in between
     private Shown shown;
     private volatile String task = "", stopped; // the request the PC works on; the one the user stopped here
     private volatile long stoppedAt;
@@ -47,6 +49,7 @@ public class Hands extends AccessibilityService {
     @Override protected void onServiceConnected() {
         if (link != null) link.close();
         eyes = new Eyes(this);
+        glance = new Eyes(this);
         if (talk == null) talk = new Talk(this);
         if (shown != null) shown.close();
         shown = new Shown(this, this::stop);
@@ -112,6 +115,11 @@ public class Hands extends AccessibilityService {
             AccessibilityNodeInfo front = getRootInActiveWindow();
             if (front != null && getPackageName().contentEquals(String.valueOf(front.getPackageName()))) throw new Not("Triple's own app is in front: it is the user's to press");
         }
+        String before = "";
+        if (!what.equals("look")) { // as it is right now, without touching the numbers the PC has
+            glance.look(false);
+            before = glance.seen;
+        }
         long began = SystemClock.uptimeMillis();
         switch (what) {
             case "look": break;
@@ -123,9 +131,11 @@ public class Hands extends AccessibilityService {
             case "open": open(asked.optString("app")); break;
             default: throw new Not("unknown: " + what);
         }
-        if (!what.equals("look")) settle(began, what.equals("open") ? 1200 : 400);
-        if (what.equals("press") || what.equals("key")) { // a new screen can take its time after the button has moved
-            String before = eyes.seen;
+        boolean old = BuildConfig.DEBUG && asked.optBoolean("old");
+        if (!what.equals("look") && !old) settle(began, before, what, asked.optString("until"));
+        if (!what.equals("look") && old) settle(began, what.equals("open") ? 1200 : 400);
+        if (old && (what.equals("press") || what.equals("key"))) { // a new screen can take its time after the button has moved
+            before = eyes.seen;
             for (eyes.look(false); eyes.seen.equals(before) && SystemClock.uptimeMillis() - began < 2000; eyes.look(false)) {
                 long looked = SystemClock.uptimeMillis();
                 while (changed < looked && SystemClock.uptimeMillis() - began < 2000) SystemClock.sleep(20);
@@ -138,6 +148,25 @@ public class Hands extends AccessibilityService {
             seen = eyes.look(asked.optBoolean("picture"));
         }
         return seen;
+    }
+
+    /**
+     * Until what was done shows: the screen differs from before and is still, or `until`, a name the PC goes on with that was not there, has
+     * come. Where nothing differs it is waited longer: a new screen can take its time after the button has moved.
+     */
+    private void settle(long began, String before, String what, String until) throws JSONException {
+        long looked = 0, most = what.equals("press") || what.equals("key") ? 2000 : what.equals("open") ? 1200 : 400;
+        boolean differs = false;
+        for (long now; (now = SystemClock.uptimeMillis()) < began + 3000; SystemClock.sleep(15)) {
+            if (changed >= looked && now - looked >= 40) {
+                looked = now;
+                glance.look(false);
+                differs = !glance.seen.equals(before);
+                if (!until.isEmpty() && glance.has(until)) return;
+            }
+            long still = now - Math.max(changed, began);
+            if (changed < looked && (differs ? still > STILL : now - began > most || changed > began && still > 220 && most == 400)) return;
+        }
     }
 
     /** Until nothing changes any more; what has not begun to change after `begins` ms does not. */

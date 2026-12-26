@@ -98,6 +98,16 @@ final class Eyes {
         return out;
     }
 
+    /** Is something of that name there? As triple.phonehands compares them. */
+    boolean has(String name) {
+        String want = plain(name);
+        return things.stream().anyMatch(t -> plain(t.name()).contains(want));
+    }
+
+    private static String plain(String s) {
+        return s.replaceAll("[\\s_\\-·.]+", "").toLowerCase(java.util.Locale.ROOT);
+    }
+
     boolean isPrivate(String app) {
         return ownApps.computeIfAbsent(app, a -> Private.app(a, label(a)) || BuildConfig.DEBUG && a.equals("com.google.android.deskclock")); // a stand-in for scripts/phone_check.py
     }
