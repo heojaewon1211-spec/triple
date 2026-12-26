@@ -42,6 +42,12 @@ _COMMANDS: dict[str, tuple[str, dict, str]] = {
     "잘라내기": ("key", {"keys": "ctrl+x"}, "잘라내기"), "다시실행": ("key", {"keys": "ctrl+y"}, "다시 실행"),
     "인쇄": ("key", {"keys": "ctrl+p"}, "인쇄"), "전체화면": ("key", {"keys": "F11"}, "전체 화면"),
     "창최소화": ("key", {"keys": "super+Down", "repeat": 2}, "창 최소화"), "창바꿔": ("key", {"keys": "alt+Tab"}, "창 바꾸기"),
+    "찾기": ("key", {"keys": "ctrl+f"}, "찾기"), "원래크기로": ("key", {"keys": "ctrl+0"}, "원래 크기"), "새창": ("key", {"keys": "ctrl+n"}, "새 창"),
+    "창왼쪽으로": ("key", {"keys": "super+Left"}, "창을 왼쪽에"), "창오른쪽으로": ("key", {"keys": "super+Right"}, "창을 오른쪽에"),
+    "시크릿창": ("key", {"keys": "ctrl+shift+n", "only": "browser"}, "시크릿 창"), "북마크추가": ("key", {"keys": "ctrl+d", "only": "browser"}, "북마크 추가"),
+    "방문기록": ("key", {"keys": "ctrl+h", "only": "browser"}, "방문 기록"), "다운로드목록": ("key", {"keys": "ctrl+j", "only": "browser"}, "다운로드 목록"),
+    "시작메뉴": ("key", {"keys": "super"}, "시작 메뉴"), "알림창": ("key", {"keys": "super+n"}, "알림"), "빠른설정": ("key", {"keys": "super+a"}, "빠른 설정"),
+    "클립보드기록": ("key", {"keys": "super+v"}, "클립보드 기록"), "이모지창": ("key", {"keys": "super+period"}, "이모지"), "작업보기": ("key", {"keys": "super+Tab"}, "작업 보기"),
     "다음곡": ("key", {"keys": "nexttrack"}, "다음 곡"), "이전곡": ("key", {"keys": "prevtrack"}, "이전 곡"),
 }
 for _same, _words in {  # other everyday words for the same
@@ -52,7 +58,16 @@ for _same, _words in {  # other everyday words for the same
         "화면캡처": "캡처 캡쳐", "창최대화": "창크게", "전체선택": "모두선택", "음소거": "소리음소거",
         "되돌리기": "되돌려", "닫은탭다시열어": "방금닫은탭다시열어 방금닫은탭열어 닫은탭열어", "인쇄": "프린트 출력",
         "전체화면": "전체화면으로 전체화면으로바꿔", "창바꿔": "다른창으로 다른창으로바꿔 다른창으로가 이전창으로 이전창으로가 창전환",
-        "창최소화": "창내려 창작게", "화면캡쳐": "스크린샷 스크린샷찍어 화면캡처찍어"}.items():
+        "창최소화": "창내려 창작게", "화면캡쳐": "스크린샷 스크린샷찍어 화면캡처찍어",
+        "내려": "아래로내려 더내려 아래로 밑으로 밑으로내려 더아래로 더아래로내려 한아래로 스크롤더내려", "올려": "위로올려 더올려 위로 더위로 더위로올려 한위로 스크롤더올려",
+        "붙여넣기": "붙여넣어 붙여", "찾기": "찾기창열어 찾기창띄워 찾기창", "원래크기로": "원래크기 원래크기로바꿔 원래크기로돌려 100퍼센트로 원래대로확대",
+        "새창": "새창열어 새창띄워 새창만들어", "시크릿창": "시크릿창열어 시크릿모드로열어 시크릿모드열어 비공개창열어 인코그니토창열어",
+        "북마크추가": "북마크해 즐겨찾기추가 즐겨찾기에추가 북마크에추가 즐겨찾기해", "방문기록": "방문기록열어 방문기록보여 인터넷기록열어", "다운로드목록": "다운로드목록열어 다운로드목록보여",
+        "창왼쪽으로": "왼쪽반으로 왼쪽반으로붙여 왼쪽에붙여 왼쪽으로붙여 창왼쪽으로붙여 창왼쪽에붙여 왼쪽으로창옮겨 창왼쪽으로옮겨 왼쪽절반으로",
+        "창오른쪽으로": "오른쪽반으로 오른쪽반으로붙여 오른쪽에붙여 오른쪽으로붙여 창오른쪽으로붙여 창오른쪽에붙여 오른쪽으로창옮겨 창오른쪽으로옮겨 오른쪽절반으로",
+        "시작메뉴": "시작메뉴열어 시작열어 시작버튼눌러", "알림창": "알림창열어 알림보여 알림센터열어 알림열어", "빠른설정": "빠른설정열어", "클립보드기록": "클립보드열어 클립보드기록열어 클립보드보여",
+        "이모지창": "이모지열어 이모지창열어 이모티콘창열어", "작업보기": "작업보기열어 열린창보여 열린창다보여 창목록보여",
+        "확대": "글자키워 글씨키워 글자크게 글씨크게 화면확대 화면키워 더크게", "축소": "글자줄여 글씨줄여 글자작게 글씨작게 화면축소 더작게"}.items():
     _COMMANDS.update(dict.fromkeys(_words.split(), _COMMANDS[_same]))
 _FILLER = {"좀", "조금", "하나", "지금", "한번", "빨리", "페이지", "페이지를", "이", "여기서"}  # words that change nothing
 
@@ -108,7 +123,7 @@ def music_in(text: str) -> bool | None:
 
 
 _FOLDER = re.compile(r"^(다운로드|문서|내문서|바탕화면|사진|음악|동영상|비디오)폴더(?:를|을|로)?(?:열어|켜|보여|가|띄워)(?:줘요|줘|주세요|요)?$")
-_PLACE = re.compile(r"^(내pc|내컴퓨터|휴지통)(?:를|을|으로|로)?(?:열어|켜|보여|가|띄워)(?:줘요|줘|주세요|요)?$")
+_PLACE = re.compile(r"^(내pc|내컴퓨터|내문서|휴지통)(?:를|을|으로|로)?(?:열어|켜|보여|가|띄워)(?:줘요|줘|주세요|요)?$")
 
 
 def folder_in(text: str) -> str | None:
@@ -117,7 +132,7 @@ def folder_in(text: str) -> str | None:
     return hit.group(1) if hit else None
 
 
-_WINDOW = re.compile(r"^(.{1,20}?)\s*(?:창)?(?:으로|로)\s*(?:좀\s*)?(?:바꿔|가|전환해|넘어가|돌아가|이동해)" + _PLEASE)
+_WINDOW = re.compile(r"^(.{1,20}?)\s*(?:창)?(?:으로|로)\s*(?:좀\s*)?(?:창\s*)?(?:바꿔|가|전환해|넘어가|돌아가|이동해)" + _PLEASE)
 _NOT_WINDOWS = re.compile(r"(?:모드|화면|페이지|위|아래|옆|앞|뒤|탭|글자|영어|한글|한국어|폰트|색|배경|말투|반말|존댓말|폴더|사이트)$|\d$")
 
 
@@ -141,6 +156,7 @@ def search_in(text: str) -> tuple[str, ...] | None:
     """("유튜브", "아이유") in "유튜브에서 아이유 검색해줘". Without a place it may be the page's own search: Claude's."""
     from .memory import looks_secret
 
+    text = there_first(text)
     browser, inside = in_browser(" ".join(text.split()).rstrip(".!?~ "))
     if browser and _SEARCH.match(inside):  # "크롬에서 유튜브에서 아이유 검색해줘"
         found = search_in(inside)
@@ -166,14 +182,37 @@ _BROWSERS = ("크롬", "엣지", "웨일", "파이어폭스")
 _IN_BROWSER = re.compile(rf"^(?:구글\s*)?({'|'.join(_BROWSERS)})(?:\s*브라우저)?\s*(?:에서|으로|로|에)\s+(\S.*)$")
 
 
+_OPENED = r"\s*(?:을|를|에|으로|로)?\s*(?:들어가서|들어가고|가서|열고|열어서|켜고|켜서|접속해서|접속하고|띄우고|띄워서|실행하고|실행해서)(?:\s?나서)?\s+"
+_THERE_FIRST = re.compile(rf"(?:^|(?<=\s))({'|'.join([*SEARCHES, *_BROWSERS])}){_OPENED}(?=\S)")
+
+
+def there_first(text: str) -> str:
+    """"크롬 켜고 유튜브 들어가서 아이유 검색해줘" is "크롬에서 유튜브에서 아이유 검색해줘"."""
+    return _THERE_FIRST.sub(r"\1에서 ", " ".join(text.split()))
+
+
+_CLOSE = re.compile(r"^(?P<name>\S.{0,19}?)\s*(?:을|를)?\s*(?:닫아|꺼|종료해|끝내)" + _PLEASE)
+_NO_PROGRAM_NAME = re.compile(r"탭$|팝업|컴퓨터|피씨|^pc|윈도우|화면|모니터|전부|모두|다$|소리|볼륨|노래|음악|영상", re.I)
+
+
+def close_in(text: str) -> str | None:
+    """"" for the window in front ("창 닫아줘"), a program's name ("크롬 꺼줘"), None for anything else."""
+    hit = _CLOSE.match(" ".join(text.split()).rstrip(".!~ "))
+    if hit is None or _NO_PROGRAM_NAME.search(hit["name"]):
+        return None
+    name = re.sub(r"^(?:이|지금|현재)\s+", "", re.sub(r"\s*(?:창|앱|프로그램)$", "", " " + hit["name"]).strip())
+    return "" if name in ("", "이", "지금", "현재") else name
+
+
 def in_browser(text: str) -> tuple[str, str]:
     """("크롬", "유튜브 열어줘") in "크롬에서 유튜브 열어줘"; ("", text) when none is named."""
     hit = _IN_BROWSER.match(text.strip())
     return (hit.group(1), hit.group(2)) if hit else ("", text)
 
 
-_OPEN_ENDINGS = ("열어줘요", "열어줘", "열어요", "열어", "켜줘", "켜", "가줘", "가", "이동해줘", "이동해", "보여줘", "보여")
-_PARTICLES = ("으로", "로", "을", "를", "좀")
+_OPEN_ENDINGS = ("열어줘요", "열어줘", "열어요", "열어", "켜줘", "켜", "가줘", "가", "이동해줘", "이동해", "보여줘", "보여",
+                 "들어가줘", "들어가", "접속해줘", "접속해", "띄워줘", "띄워", "틀어줘", "틀어")
+_PARTICLES = ("으로", "로", "을", "를", "에", "좀")
 
 
 def _squash(text: str) -> str:

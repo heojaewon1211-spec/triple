@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-from .sentences import _LEADS, _MORE_IN_IT, _TO_WORK_OUT, _VAGUE, _batchim
+from .sentences import _LEADS, _MORE_IN_IT, _TO_WORK_OUT, _VAGUE, _batchim, before_said
 
 FIELDS, TICKS, BUTTONS = {"Edit", "ComboBox"}, {"CheckBox", "RadioButton"}, {"Button", "SplitButton", "Hyperlink"}
 # Different words for the same field or choice, as people say them and as pages write them.
@@ -19,7 +19,7 @@ _SAME = [set(words.split()) for words in (
     "받는사람 받는이 받는분 수신 수신인 수신자 to recipient recipients", "제목 subject title", "내용 본문 메시지 메세지 편지본문 메일본문 body message messagebody content",
     "직업 occupation job", "나이 연령 age", "회사 회사명 직장 company organization", "수량 개수 갯수 quantity qty", "색상 색 색깔 컬러 color colour", "크기 사이즈 size",
     "아이디 id userid username 사용자이름", "날짜 일자 date", "시간 시각 time", "인원 인원수 명수 guests people", "우편번호 zip zipcode postalcode", "도시 city", "나라 국가 country",
-    "남 남자 남성 male man m", "여 여자 여성 female woman f", "예 네 yes y", "아니요 아니오 아뇨 no n")]
+    "검색 검색창 검색어 검색칸 search", "비고 메모 note notes memo", "남 남자 남성 male man m", "여 여자 여성 female woman f", "예 네 yes y", "아니요 아니오 아뇨 no n")]
 _AROUND = re.compile(r"[(\[（]\s*(필수|선택|required|optional)[^)\]）]*[)\]）]|\b(필수|required|optional)\b|[*:：•·\"“”'‘’]", re.I)
 _ASKED = re.compile(r"\s*(을|를)?\s*(입력|선택|적어|작성)\s*(란|칸|하세요|해\s?주세요|하십시오)?\s*$|^(enter|type|select|choose)\s+(your\s+|a\s+|the\s+)?", re.I)
 _JOSA = r"(?:은|는|이|가|을|를|에는|엔|에|란에|칸에|칸은|란은|:)"
@@ -89,8 +89,8 @@ def _value(words: str, how: str) -> str | None:
         sound = _batchim(words)
         if how == "로" and sound and (ord(words[-1]) - ord("가")) % 28 != 8 or how == "으로" and sound is False:
             words += how  # "종로": no ending after ㅇ
-        elif how in ("이라고", "라고") and sound is not None and (how == "이라고" or sound):
-            return None  # 고양이라고: 고양이, or 고양?
+        elif how in ("이라고", "라고"):
+            words = before_said(words + how[:-2]) or ""  # 고양이라고: 고양이, or 고양?
     if not words or _VAGUE.search(words) or _MORE_IN_IT.search(words + " ") or _TO_WORK_OUT.search(words):
         return None
     return words
@@ -123,6 +123,16 @@ def _part(chunk: str, how: str, fields: list, ticks: list, everything: list) -> 
     return ("tick", box, not off)
 
 
+def search_field(things: list) -> tuple:
+    """(the one field to search in, its button or None), (None, None) when there is none or several."""
+    boxes = [t for t in things if t.kind in FIELDS and t.enabled and not t.hidden and re.search(r"검색|search|찾기|\bfind\b", t.name, re.I)]
+    if len(boxes) > 1:  # a combo box with an edit of the same name in it
+        inner = [b for b in boxes if b.kind == "Edit"]
+        boxes = inner if len(inner) == 1 and len({b.name for b in boxes}) == 1 else boxes
+    go = [t for t in things if t.kind in BUTTONS and not t.hidden and _key(t.name) in ("검색", "search", "찾기", "go", "검색하기", "googlesearch", "google검색")]
+    return (boxes[0], go[0] if len(go) == 1 else None) if len(boxes) == 1 else (None, None)
+
+
 def fit(sentence: str, things: list) -> list[tuple] | None:
     """[("fill", field, value) | ("tick", box, on) | ("press", button) | ("search", field, words, button or None) | ("rest", words)]:
     the elements themselves; None when it is not certain."""
@@ -139,11 +149,10 @@ def fit(sentence: str, things: list) -> list[tuple] | None:
     body = text[here.end():] if here else text
     search = _SEARCH.match(body) if here else None
     if search and not _VAGUE.search(search["words"]) and not re.search(_ON_WORDS, search["words"]):
-        boxes = [f for f in fields if f.kind == "Edit" and re.search(r"검색|search|찾기|find", f.name, re.I)]
-        go = [b for b in buttons if _key(b.name) in ("검색", "search", "찾기", "go", "검색하기")]
-        if len(boxes) == 1 and (search["rest"] or not left):
+        field, button = search_field(things)
+        if field is not None and (search["rest"] or not left):
             words = search["words"].strip().strip("\"'“”‘’")
-            return [("search", boxes[0], words, go[0] if len(go) == 1 else None)] + ([("rest", search["rest"])] if search["rest"] else [])
+            return [("search", field, words, button)] + ([("rest", search["rest"])] if search["rest"] else [])
         return None
     end, then = _END.match(body), _THEN.match(body)
     steps = end and _parts(end["body"], end["how"] or "", fields, ticks, things)

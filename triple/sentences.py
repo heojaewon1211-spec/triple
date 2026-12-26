@@ -57,6 +57,19 @@ def _batchim(word: str) -> bool | None:
     return (ord(last) - ord("가")) % 28 != 0 if "가" <= last <= "힣" else None
 
 
+# Words that end in 이 themselves (고양이, 목걸이, 쌍둥이, 떡볶이, 철수의 동생 영숙이): "고양이라고" may be 고양 or 고양이.
+_OWN_I = re.compile(r"(고양|호랑|가랑|원숭|부엉|거북|[렁팽챙벵둥쟁망팡덩퉁송종걸놀높길넓깊먹린은긴쓴잡떨볶말닫걷돋받맞꽂벌살들앗듬발뚝룩냉괭돌순석철숙])$")
+
+
+def before_said(text: str) -> str | None:
+    """What is said in "우유 사기라고", "노트북이라고": `text` is all before 라고. None when that is not certain."""
+    text = text.strip()
+    if not text.endswith("이") or len(text) < 2:
+        return None if text in ("", "이") or _batchim(text) else text  # 받침 + 라고 is not how it is said: misheard
+    word = text[:-1]
+    return text if _batchim(word) is False else None if _OWN_I.search(word) else word
+
+
 def _fields(sentence: str) -> list[tuple] | None:
     """"이름은 김하나, 전화는 010이라고 적어줘": each field with what goes in. What is not certain is not here."""
     body = _NOT_SENT.sub("", sentence).strip()
@@ -77,9 +90,11 @@ def _fields(sentence: str) -> list[tuple] | None:
             value = quoted[1]
         elif last and how:
             sound = _batchim(value)
-            # "점검이라고": 점검 or 점검이? "고양이로": the same. Only where the ending says it.
-            if how in ("이라고", "으로") and sound is not True or how == "라고" and sound is True \
-                    or how == "이라고" and sound is not None:
+            if how in ("이라고", "라고"):
+                value = before_said(value + how[:-2])
+            elif how == "으로" and sound is not True:
+                value = None
+            if value is None:
                 return None
         elif last and len(parts) == 1:
             return None  # "메모장에 우유 적어줘": a program, not a field

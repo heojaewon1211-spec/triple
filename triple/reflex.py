@@ -11,11 +11,12 @@ import re
 import time
 from typing import Callable
 
-from .direct import STOPPED
+from .direct import STOPPED, exe_of
 from .hands import _TO_SAVE
-from .sentences import button_name
-from .instant import (ON_THE_PHONE, _squash, find_shortcut, folder_in, forbids, in_browser, match_instant, music_in, search_in, volume_in,
-                      window_in)
+from .safety import BROWSERS
+from .sentences import before_said, button_name
+from .instant import (ON_THE_PHONE, _squash, close_in, find_shortcut, folder_in, forbids, in_browser, match_instant, music_in, search_in,
+                      there_first, volume_in, window_in)
 
 _FAILED = ("Blocked", "The user declined", "The user did not", "Error", "No ", "More than one", "Guide mode", "Background mode", "Accessibility",
            "That is a password")
@@ -36,10 +37,11 @@ class Handoff(str):
     learned: tuple[str, int] | None = None  # the learned task and its step whose button was not found
 
 
+_SEARCH_THERE = re.compile(r"^(?P<where>\S.{0,19}?)\s*(?:을|를|에|으로|로)?\s*(?:들어가서|들어가고|가서|열고|열어서|켜고|켜서|접속해서|실행하고|실행해서|에서)\s+(?P<what>\S.{0,59}?)(?:을|를)?\s*검색\s?해?\s?(?:줘요|줘|주세요|봐)?$")
 # One piece of a sentence that goes on ("메모장 열고", "저장 누르고"), then the last one ("... 눌러줘").
-_JOIN = re.compile(r"(열고|열어서|켜고|켜서|실행하고|실행해서|누르고|눌러서|클릭하고|클릭해서|쓰고|입력하고|적고|복사하고|내리고|올리고)"
+_JOIN = re.compile(r"(들어가서|들어가고|띄우고|띄워서|열고|열어서|켜고|켜서|실행하고|실행해서|누르고|눌러서|클릭하고|클릭해서|쓰고|입력하고|적고|복사하고|내리고|올리고)"
                    r"(?:\s*나서)?[\s,.]+")
-_ENDS = {"열고": "열어줘", "열어서": "열어줘", "켜고": "켜줘", "켜서": "켜줘", "실행하고": "실행해줘", "실행해서": "실행해줘",
+_ENDS = {"들어가서": "열어줘", "들어가고": "열어줘", "띄우고": "열어줘", "띄워서": "열어줘", "열고": "열어줘", "열어서": "열어줘", "켜고": "켜줘", "켜서": "켜줘", "실행하고": "실행해줘", "실행해서": "실행해줘",
          "누르고": "눌러줘", "눌러서": "눌러줘", "클릭하고": "눌러줘", "클릭해서": "눌러줘", "쓰고": "써줘", "입력하고": "써줘",
          "적고": "써줘", "복사하고": "복사해줘", "내리고": "내려줘", "올리고": "올려줘"}
 _PRESS = re.compile(r"^(.{1,40}?)\s*(?:버튼|메뉴|링크|탭)?\s*(?:을|를|좀)?\s*(?:눌러|클릭해)\s*(?:줘요|줘|주세요|요)?$")
@@ -61,12 +63,7 @@ def _said_text(raw: str) -> str | None:
     if not text or _TO_SOMEONE.search(text) or _POINTING.search(text + " ") \
             or re.search(r"\S고\s", text):  # "... 닫고 ...": another command may be in there
         return None
-    if text.endswith("이"):
-        return None
-    last = text[-1]
-    if "가" <= last <= "힣" and (ord(last) - ord("가")) % 28:  # 받침 + 라고 is not how it is said: misheard
-        return None
-    return text
+    return before_said(text)
 
 
 class Reflex:
@@ -133,8 +130,13 @@ class Reflex:
             action, params, label = hit
             if action == "scroll":
                 return label, lambda: self._scroll(params["direction"])
-            return label, lambda: d.press_key(params["keys"], params.get("repeat", 1))
-        app = d.apps.asked(piece)
+            if params.get("only") == "browser" and exe_of(d._front_app()) not in BROWSERS:
+                return None  # ctrl+d deletes in Explorer
+            return label, lambda: self._key(params["keys"], params.get("repeat", 1))
+        close = close_in(piece)
+        if close is not None:
+            return f"{close or '창'} 닫기", lambda: d.close_program(close)
+        app = d.apps.asked(re.sub(r"\s*(?:에|으로|로)?\s*(?:들어가|접속해|이동해|띄워|틀어)\s?(?:줘요|줘|주세요|봐)?$", " 열어줘", piece))
         if app is not None:
             return f"{app[0]} 열기", lambda: d.open_app(app[0])
         found = search_in(piece)
@@ -161,6 +163,15 @@ class Reflex:
             name = button_name(press.group(1))
             return (f"{name} 누름", lambda: self._press(name)) if name else None
         return None
+
+    def _key(self, keys: str, repeat: int) -> str:
+        if keys != "ctrl+w":
+            return self.direct.press_key(keys, repeat)
+        self.direct._said_themselves = ("key", keys)
+        try:
+            return self.direct.press_key(keys, repeat)
+        finally:
+            self.direct._said_themselves = ()
 
     def is_an_answer(self, name: str) -> bool:
         """Would pressing it answer a window that asks whether to save?"""
@@ -283,6 +294,14 @@ class Reflex:
     def _simple(self, text: str) -> list[tuple[str, Callable[[], str]]] | None:
         sentence = text.strip().strip(".!?~ ")
         if forbids(sentence):
+            return None
+        sentence = there_first(sentence)
+        apart = _SEARCH_THERE.match(sentence)
+        if apart and search_in(sentence) is None:  # "무신사 들어가서 반팔 검색해줘": any site, any program that has a search field
+            words = apart["what"].strip().strip("\"'“”‘’")
+            first = self._one(apart["where"].strip() + " 열어줘")
+            if first is not None and words and not _POINTING.search(words + " ") and not re.search(r"\S(?:고|서|면)\s", words):
+                return [first, (f"“{words[:20]}” 검색", lambda: self.direct.search_on_page(words))]
             return None
         if not _JOIN.search(sentence) or _WHOLE_QUOTE.match(sentence) or self._skill_named(sentence) \
                 or self._kept(sentence):

@@ -351,7 +351,7 @@ COMMANDS = {
 }
 
 
-# Written after the rules of 2.7.2, to see what they miss of what they were not made for: 12 of 59 and then 9 of 57 (2.7.1: 80 of the 116);
+# Written after the rules of 2.7.2, to see what they miss of what they were not made for: 12 of 59 and then 9 of 57 (2.7.1: 59 of these 115);
 # asked for nothing: 2 of 72 and then 4 of 94. They hold since.
 FINAL += [
     *_b("some", CHROME, "확인", said="선택하신 파일이 휴지통으로 이동됩니다."),

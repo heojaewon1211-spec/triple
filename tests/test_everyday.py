@@ -1,0 +1,105 @@
+"""2.7.2: what people say all day goes without Claude; what only sounds like it does not."""
+import pytest
+from test_fast_paths import desk  # noqa: F401
+from test_v154 import Hand
+
+from triple.config import Config
+from triple.reflex import Reflex
+from triple.uia import Element
+
+
+class PC(Hand):
+    def __init__(self, front="chrome.exe"):
+        super().__init__()
+        self.cfg, self.front = type("C", (), {"shortcuts": Config().shortcuts})(), front
+        self.apps._use({"Chrome": "chrome", "KakaoTalk": "k", "PowerPoint": "p", "Excel": "e", "메모장": "n", "계산기": "c"})
+
+    def _front_app(self):
+        return self.front
+
+    def _with_states(self):
+        return []
+
+    def _of_the_page(self, found):
+        return found, []
+
+
+def did(text, front="chrome.exe"):
+    pc = PC(front)
+    Reflex(pc, (0, 0), skills=lambda: type("S", (), {"all": lambda s: []})())(text)
+    return pc.did
+
+
+@pytest.mark.parametrize("text, want", [
+    ("크롬 켜고 네이버 들어가줘", [("open_shortcut", "네이버", "크롬")]), ("크롬 열어서 유튜브 틀어줘", [("open_shortcut", "유튜브", "크롬")]),
+    ("크롬에서 네이버 열고 날씨 검색해줘", [("search_web", "네이버", "날씨", "크롬")]), ("유튜브 들어가서 아이유 검색해줘", [("search_web", "유튜브", "아이유")]),
+    ("메모장 켜서 오늘 할 일이라고 써줘", [("open_app", "메모장"), ("type_text", "오늘 할 일")]), ("네이버 지도 열어줘", [("open_app", "네이버지도")]),
+    ("인스타 들어가줘", [("open_app", "인스타")]), ("파워포인트 띄워줘", [("open_app", "파워포인트")]), ("지메일 열어줘", [("open_shortcut", "지메일")]),
+    ("무신사 들어가서 반팔 검색해줘", [("open_app", "무신사"), ("search_on_page", "반팔")]), ("나무위키에서 세종대왕을 검색해줘", [("open_app", "나무위키"), ("search_on_page", "세종대왕")]),
+    ("창 닫아줘", [("close_program", "")]), ("이 창 닫아줘", [("close_program", "")]), ("크롬 꺼줘", [("close_program", "크롬")]), ("메모장 창 닫아줘", [("close_program", "메모장")]),
+    ("탭 닫아줘", [("press_key", "ctrl+w", 1)]), ("붙여넣어줘", [("press_key", "ctrl+v", 1)]), ("찾기 창 열어줘", [("press_key", "ctrl+f", 1)]),
+    ("왼쪽 반으로 붙여줘", [("press_key", "super+Left", 1)]), ("창 오른쪽으로 옮겨줘", [("press_key", "super+Right", 1)]), ("새 창 열어줘", [("press_key", "ctrl+n", 1)]),
+    ("시크릿 창 열어줘", [("press_key", "ctrl+shift+n", 1)]), ("즐겨찾기에 추가해줘", [("press_key", "ctrl+d", 1)]), ("글자 좀 키워줘", [("press_key", "ctrl+equal", 1)]),
+    ("조금 더 내려줘", [("scroll_front", "down", 5, (0, 0))]), ("위로 올려줘", [("scroll_front", "up", 5, (0, 0))]), ("내 문서 열어줘", [("open_folder", "내문서")]), ("크롬으로 창 바꿔줘", [("switch_window", "크롬")]),
+])
+def test_without_claude(text, want):
+    assert [d for d in did(text) if d[0] != "settle"] == want
+
+
+@pytest.mark.parametrize("text", [
+    "컴퓨터 꺼줘", "다 꺼줘", "전부 닫아줘", "팝업 닫아줘", "크롬 끄지 마", "무신사 들어가서 그거 검색해줘", "쇼핑몰 들어가서 신발 검색하고 제일 싼 거 담아줘", "메모장에 고양이라고 적어줘",
+    "어제 산 거 검색해줘", "유튜브에서 뉴진스 노래 검색하고 첫 번째 거 틀어줘", "내려받기 해줘", "크롬 왜 꺼졌어?"])
+def test_what_only_sounds_like_it(text):
+    assert did(text) == []
+
+
+def test_keys_of_a_browser_only_there():
+    assert did("북마크 추가해줘", "explorer.exe") == []  # ctrl+d deletes in Explorer
+
+
+@pytest.mark.parametrize("said, text", [("우유 사기", "우유 사기"), ("노트북이", "노트북"), ("오늘 할 일이", "오늘 할 일"), ("고양이", None), ("떡볶이", None), ("노트북", None), ("이", None)])
+def test_the_words_before_rago(said, text):
+    from triple.sentences import before_said
+
+    assert before_said(said) == text
+
+
+def test_an_address_is_what_was_typed(desk):  # noqa: F811
+    t, uia, ex, _ = desk()
+    uia.foreground_app = lambda: ("C:\\chrome.exe", (0, 0, 1920, 1080))
+    t.press_key("ctrl+l")
+    t.type_text("github.com\n")
+    assert [(n, p.get("text")) for n, p in ex.calls][-4:] == [("key", "ctrl+l"), ("type", "github.com"), ("key", "Delete"), ("key", "Return")]
+    ex.calls.clear()
+    t.type_text("github.com")  # now into the page: nothing of it is taken away
+    assert [(n, p.get("text")) for n, p in ex.calls] == [("type", "github.com")]
+
+
+def test_what_a_small_window_says_is_told(desk):  # noqa: F811
+    t, uia, _, _ = desk(Element("그림을 저장할 수 없습니다.", "Text", (10, 10, 300, 30)), Element("확인", "Button", (200, 60, 280, 90)))
+    assert t.names_in_front().splitlines()[0] == "The window says: 그림을 저장할 수 없습니다."
+    assert "The window says: 그림을 저장할 수 없습니다." in t.list_elements().splitlines()
+    uia.elements += [Element(f"단추 {i}", "Button", (10, 100 + 30 * i, 90, 120 + 30 * i)) for i in range(8)]
+    assert "The window says" not in t.names_in_front()  # a whole program: its picture and its names
+
+
+def test_the_only_window_of_a_program_is_closed(desk, monkeypatch):  # noqa: F811
+    from triple import apps
+
+    open_, closed = {1: "매출.xlsx - Excel", 2: "제목 없음 - 메모장", 3: "할 일 - 메모장"}, []
+    monkeypatch.setattr(apps, "visible_windows", lambda: dict(open_))
+    monkeypatch.setattr(apps, "front_window", lambda: 1)
+    monkeypatch.setattr(apps, "close_window", lambda h: (closed.append(h), open_.pop(h) if h == 1 else None))
+    t, _, _, _ = desk()
+    assert t.close_program("메모장").startswith("No one window to close: 2") and closed == []  # which of the two is for the user to say
+    assert t.close_program("") == "closed '매출.xlsx - Excel'" and closed == [1]
+    open_.pop(2)
+    assert "still open" in t.close_program("메모장") and closed == [1, 3]  # it asks whether to save: the user's
+
+
+def test_a_search_in_any_site(desk):  # noqa: F811
+    field = Element("검색어를 입력하세요", "Edit", (10, 10, 300, 40))
+    t, uia, ex, _ = desk(field, Element("검색", "Button", (310, 10, 360, 40)))
+    seen = []
+    t.search_here = lambda f, words, button: seen.append((f.name, words, button.name)) or "OK"
+    assert t.search_on_page("반팔") == "OK" and seen == [("검색어를 입력하세요", "반팔", "검색")]

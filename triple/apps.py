@@ -78,6 +78,19 @@ SITES = {
     "https://discord.com/app": ("디스코드", "discord"), "https://app.slack.com": ("슬랙", "slack"), "https://open.spotify.com": ("스포티파이", "spotify"),
     "https://miro.com/app": ("미로", "miro"), "https://claude.ai": ("클로드", "claude"), "https://www.instagram.com": ("인스타그램", "인스타", "instagram"),
     "https://www.netflix.com": ("넷플릭스", "netflix"), "https://chatgpt.com": ("챗지피티", "챗gpt", "chatgpt"),
+    "https://map.naver.com": ("네이버지도", "네이버맵"), "https://news.naver.com": ("네이버뉴스",), "https://shopping.naver.com": ("네이버쇼핑",),
+    "https://mail.naver.com": ("네이버메일",), "https://cafe.naver.com": ("네이버카페",), "https://blog.naver.com": ("네이버블로그",), "https://comic.naver.com": ("네이버웹툰",),
+    "https://papago.naver.com": ("파파고", "papago"), "https://map.kakao.com": ("카카오맵",), "https://www.daum.net": ("다음사이트", "daum"), "https://www.tistory.com": ("티스토리", "tistory"),
+    "https://www.facebook.com": ("페이스북", "페북", "facebook"), "https://x.com": ("트위터", "엑스사이트", "twitter"), "https://www.threads.net": ("스레드", "threads"),
+    "https://www.tiktok.com": ("틱톡", "tiktok"), "https://www.reddit.com": ("레딧", "reddit"), "https://www.linkedin.com": ("링크드인", "linkedin"),
+    "https://www.coupang.com": ("쿠팡", "coupang"), "https://www.11st.co.kr": ("11번가",), "https://www.gmarket.co.kr": ("지마켓", "gmarket"), "https://www.auction.co.kr": ("옥션",),
+    "https://www.musinsa.com": ("무신사", "musinsa"), "https://www.daangn.com": ("당근", "당근마켓"), "https://www.amazon.com": ("아마존", "amazon"), "https://www.aliexpress.com": ("알리익스프레스", "알리"),
+    "https://docs.google.com/document": ("구글문서", "구글독스", "googledocs"), "https://docs.google.com/spreadsheets": ("구글시트", "구글스프레드시트", "googlesheets"),
+    "https://docs.google.com/presentation": ("구글슬라이드", "googleslides"), "https://photos.google.com": ("구글포토", "googlephotos"), "https://maps.google.com": ("구글지도", "구글맵", "googlemaps"),
+    "https://meet.google.com": ("구글미트", "googlemeet"), "https://gemini.google.com": ("제미나이", "gemini"), "https://www.perplexity.ai": ("퍼플렉시티", "perplexity"),
+    "https://ko.wikipedia.org": ("위키백과", "위키피디아", "wikipedia"), "https://namu.wiki": ("나무위키",), "https://stackoverflow.com": ("스택오버플로", "stackoverflow"),
+    "https://www.tving.com": ("티빙", "tving"), "https://www.wavve.com": ("웨이브", "wavve"), "https://www.disneyplus.com": ("디즈니플러스", "디즈니", "disneyplus"), "https://www.twitch.tv": ("트위치", "twitch"),
+    "https://chzzk.naver.com": ("치지직", "chzzk"), "https://music.youtube.com": ("유튜브뮤직", "youtubemusic"), "https://trello.com": ("트렐로", "trello"), "https://calendar.google.com": ("구글캘린더",),
 }
 
 
@@ -332,7 +345,11 @@ def visible_windows() -> dict[int, str]:
 
 
 def window_called(name: str) -> int:
-    """The window of the program people call `name` (the one used last when it has several), else 0. The program is
+    return next(iter(windows_called(name)), 0)
+
+
+def windows_called(name: str) -> list[int]:
+    """The window of the program people call `name` (the one used last first). The program is
     the last part of a title ("매출.xlsx - Excel"): a page about it is not it."""
     want = _KIND.sub("", squash(name)) or squash(name)
     names, exes = {want}, set()
@@ -341,11 +358,9 @@ def window_called(name: str) -> int:
             names |= {key, *map(squash, others)}
             exes |= {command} if command.endswith(".exe") and command != "explorer.exe" else set()
     windows = visible_windows()
-    for hwnd, title in windows.items():  # the front one first
-        if squash(re.split(r"\s+[-–—]\s+", title.strip())[-1]) in names:
-            return hwnd
+    called = [h for h, title in windows.items() if squash(re.split(r"\s+[-–—]\s+", title.strip())[-1]) in names]  # the front one first
     # A browser may have its profile or nothing of its own at the end of the title.
-    return next((h for h in windows if exes and program_of(h).replace("\\", "/").rsplit("/", 1)[-1].lower() in exes), 0)
+    return called + [h for h in windows if exes and h not in called and program_of(h).replace("\\", "/").rsplit("/", 1)[-1].lower() in exes]
 
 
 def program_of(hwnd: int) -> str:

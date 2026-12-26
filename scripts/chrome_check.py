@@ -67,7 +67,7 @@ JOIN = HEAD % "회원 정보" + """<h1>회원 정보</h1><p><label>이름 * <inp
 <p><label><input type=checkbox onchange="did('약관', this.checked)">[필수] 이용약관에 동의합니다</label></p><p><label><input type=checkbox onchange="did('광고', this.checked)">[선택] 광고 수신에 동의합니다</label></p>
 <button onclick="did('저장', document.querySelector('input').value)">저장</button>"""
 SHOP = HEAD % "가게" + """<form action=/found><input name=w aria-label="상품 검색"></form><p>무선 마우스 9,900원</p>
-<button onclick="ask.showModal()">비우기 전에</button><dialog id=ask><p>장바구니의 항목이 모두 삭제됩니다.</p><button onclick="did('emptied'); ask.close()">확인</button><button onclick="ask.close()">취소</button></dialog>"""
+<button onclick="ask.showModal()">장바구니 정리</button><dialog id=ask><p>장바구니의 항목이 모두 삭제됩니다.</p><button onclick="did('emptied'); ask.close()">확인</button><button onclick="ask.close()">취소</button></dialog>"""
 INNER = HEAD % "안쪽" + "<button onclick=\"did('inner')\">안쪽 버튼</button>"
 MANY = HEAD % "많은 글" + "".join(f"<p><a href='/two?{i}'>소식 {i}번 이야기</a> <span>{i}분 전</span> <button>저장 {i}</button></p>" for i in range(1500)) + \
     "<button onclick=\"did('many')\">끝에 있는 버튼</button>"
@@ -287,14 +287,14 @@ def check(which: str, look: bool, web: bool) -> None:
         until(lambda: "No element" not in tools.find_element("상품 검색"), 6)
         cards, yes = [], tools.rt.overlay.confirm
         tools.rt.overlay.confirm = lambda message, *a, **k: cards.append(message)
-        said = tools.do_steps([{"action": "press_element", "text": "비우기 전에"}, {"action": "press_element", "text": "확인"}])
+        said = tools.do_steps([{"action": "press_element", "text": "장바구니 정리"}, {"action": "press_element", "text": "확인"}])
         row("a window that only tells of a deletion is asked about", len(cards) == 1 and "삭제" in cards[0] and not any(c["what"] == "emptied" for c in CAME), f"{cards} {said!r}")
         tools.press_element("취소")
         tools.rt.overlay.confirm = yes
         said, s = timed(reflex, "여기서 무선 마우스를 검색해서 제일 싼 걸 알려줘")
         row("the search of the site, the rest is Claude's", until(lambda: "찾은 것: 무선 마우스" in title(), 5) and isinstance(said, Handoff), f"{s:.2f} s {said!r} {title()!r}")
-        go(tools, base + "/")
-        until(lambda: "점검" in title(), 6)
+        go(tools, base + "/")  # the browser would make "/found?w=..." of it, the page it was on last
+        row("the address that was typed, not what the browser makes of it", until(lambda: "점검" in title(), 6), title())
         step("a link", lambda: tools.press_element("둘째 쪽"), "two-open")
         step("a button on the next page, at once", lambda: tools.do_steps([{"action": "press_element", "text": "둘째 버튼"}]), "two")
         tools.press_key("alt+Left")
@@ -356,9 +356,8 @@ def draw(which: str) -> None:
         tools.open_app(NAMES[which][1])
         for _ in range(4):  # Chrome's own news may come in front in its first seconds
             go(tools, f"http://127.0.0.1:{server.server_port}/draw")
-            if until(lambda: "Figma" in title(), 4):
+            if until(lambda: "Figma" in title(), 4) and not until(lambda: "Figma" not in title(), 1.5):
                 break
-        time.sleep(0.5)
         said = tools.list_elements()
         row("draw: Claude is told the keys of the program", "r rectangle" in said, said[-300:])
 

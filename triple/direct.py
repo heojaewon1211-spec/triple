@@ -315,6 +315,46 @@ class DirectTools:
             return f"No window of {name!r} is open."
         return self.use_window(name, hwnd)
 
+    _said_themselves: tuple = ()  # "탭 닫아줘": the user's whole sentence is this one key, so it is not asked about once more
+
+    def close_program(self, name: str = "") -> str:
+        """Close the window in front, or the only window of a program, as its × does: what is not saved is asked about by
+        the program itself. The user said so in these very words (triple.reflex)."""
+        from . import apps
+
+        windows = [w for w in (apps.windows_called(name) if name else [apps.front_window()]) if w and w in apps.visible_windows()]
+        if len(windows) != 1 or self.cfg.private_app:
+            return f"No one window to close: {len(windows)} of {name or 'the program in front'}."
+        if self._stopped():
+            return STOPPED
+        title = apps.visible_windows()[windows[0]]
+        if not self.is_live():
+            return f"Dry run: would close {title!r}."
+        self.log.append("close_program")
+        apps.close_window(windows[0])
+        end = time.monotonic() + 1.5 * self._patience
+        while time.monotonic() < end:
+            if windows[0] not in apps.visible_windows():
+                return f"closed {title!r}"
+            time.sleep(0.03)
+        return f"No close yet: {title!r} is still open: it may be asking whether to save, which is the user's to answer."
+
+    def search_on_page(self, words: str) -> str:
+        """The search field of whatever just opened, once it is there."""
+        from .onpage import search_field
+
+        end = time.monotonic() + 6.0 * self._patience
+        while not self._stopped():
+            page, own = self._of_the_page(self._with_states())
+            if page or exe_of(self._front_app()) not in BROWSERS:
+                field, button = search_field(page or own)
+                if field is not None:
+                    return self.search_here(field, words, button)
+            if time.monotonic() > end:
+                return "No field to search in was found in the window in front."
+            time.sleep(0.1)
+        return STOPPED
+
     def use_window(self, title: str = "", hwnd: int = 0) -> str:
         """Work in the window whose title has `title`, on whichever monitor it is. In background mode it stays
         where it is, behind the user's own; otherwise it comes to the front."""
@@ -1348,6 +1388,17 @@ class DirectTools:
         self.uia.focus(field)
         return self.press_key("Return")
 
+    _WORDS = {"Text", "Document", "Pane", "Group", "Static"}
+
+    def _it_says(self, found: list) -> str:
+        """What a small window has to say ("The file could not be saved" [OK]): its buttons alone do not tell."""
+        shown = [e for e in found if e.name.strip() and not getattr(e, "hidden", False)]
+        if not shown or exe_of(self._front_app()) in BROWSERS or sum(e.kind in self._PRESSABLE | self._TYPABLE for e in shown) > 6:
+            return ""
+        said = " ".join(dict.fromkeys(" ".join(e.name.split()) for e in shown if e.kind in self._WORDS))
+        self._heed(said)
+        return f"The window says: {said[:300]}" if len(said) > 3 else ""
+
     def names_in_front(self, limit: int = 40) -> str:
         """The first `limit` things with a name in the window in front, a line each, and the fields of a form that are
         further down; "" when there are none or it may not be seen. Of a browser the page, not the browser's own
@@ -1357,6 +1408,9 @@ class DirectTools:
         g, rows, form = self.rt.screen.geometry, [], False
         w, h = g.shot_size
         theirs, own = self._of_the_page(self._with_states())
+        said = self._it_says(own)
+        if said:
+            rows.append(said)
         for e in theirs or own:
             x, y = g.to_shot(*e.center)
             name = " ".join(e.name.split())[:60]
@@ -1424,6 +1478,9 @@ class DirectTools:
                 found = [e for e in found if front and inside(e.center, front[1])]
             w, h = g.shot_size
             self._heed("\n".join(e.name for e in found if len(e.name) > 15))
+            said = self._it_says(found)
+            if said:
+                rows.append(said)
             for e in found:
                 if e.kind not in self._PRESSABLE | self._TYPABLE or getattr(e, "hidden", False):
                     continue
@@ -2205,7 +2262,7 @@ class DirectTools:
             return f"Blocked by Triple's safety gate: {decision.reason}. Do not try to work around it."
         if decision.verdict is Verdict.CONFIRM:
             proceed = self.cfg.confirm_timeout_action == "proceed" and not decision.grave and not says_final(decision.reason)
-            if not self._ask_user(decision.reason, self.cfg.confirm_seconds, proceed):
+            if self._said_themselves != (name, params.get("text")) and not self._ask_user(decision.reason, self.cfg.confirm_seconds, proceed):
                 return self._not_agreed(decision.reason)
 
         coord = params.get("coordinate") or params.get("start_coordinate")
@@ -2242,7 +2299,9 @@ class DirectTools:
             and exe_of(self._front_app()) in CODE  # a list or box to type in comes up
         was = self._look_of(rt) if opens_list else None
         try:
-            result = rt.executor.run(name, params)
+            result = self._address(rt, params["text"]) if name == "type" and self._in_the_address_bar else rt.executor.run(name, params)
+            self._in_the_address_bar = mode == "drive" and name == "key" and normalize_combo(str(params.get("text", ""))) in self._ADDRESS_KEYS \
+                and exe_of(self._front_app()) in BROWSERS
             if opens_list:
                 self._list_came(rt, was)
             return result
@@ -2251,6 +2310,19 @@ class DirectTools:
                 self._stop_seen(rt)
                 return STOPPED
             return f"Error: {exc}"
+
+    _ADDRESS_KEYS = {normalize_combo(k) for k in ("ctrl+l", "alt+d", "F6", "ctrl+t", "ctrl+n")}
+    _in_the_address_bar = False
+
+    def _address(self, rt, text: str) -> str:
+        """A browser adds the rest of a page it knows ("github.com" + "/someone/something"), and Enter goes there: that
+        rest is marked, so Delete takes it away, and nothing when there is none."""
+        words, enter = text.rstrip("\n"), text.endswith("\n")
+        for name, params in (("type", {"text": words}), ("key", {"text": "Delete"}), *([("key", {"text": "Return"})] if enter else [])):
+            result = rt.executor.run(name, params) if words or name != "type" else "OK"
+            if result != "OK":
+                return result
+        return result
 
     def _put_in_whole(self, rt, text: str, started: int) -> str:
         """Code in a code editor, by the clipboard: typed, its brackets and indents would come out twice."""

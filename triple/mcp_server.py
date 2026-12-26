@@ -13,7 +13,6 @@ import sys
 import threading
 from dataclasses import replace
 
-import time
 
 from .config import Config
 from .direct import STOPPED, DirectTools
