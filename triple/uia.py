@@ -799,6 +799,25 @@ class WindowsUIA:
             return False
 
     @_com
+    def only_chooses(self, element: Element) -> bool:
+        """A drop-down list: one of its choices is taken, nothing is typed."""
+        if element.kind != "ComboBox":
+            return False
+        try:
+            edits = getattr(self.auto.PropertyId, "IsTextEditPatternAvailableProperty", 0)
+            return not (edits and element.handle.GetPropertyValue(edits)) and not any(
+                c.ControlTypeName == "EditControl" for c in element.handle.GetChildren())
+        except Exception:  # noqa: BLE001 - not known
+            return False
+
+    @_com
+    def fields_out_of_sight(self) -> list[Element]:
+        """What is filled in or ticked further up or down in the window in front."""
+        root = self._front()
+        found = self._all_at_once(root, 400, states=True, kinds=("Edit", "ComboBox", "CheckBox", "RadioButton")) if root is not None else None
+        return [e for e in found or [] if e.hidden]
+
+    @_com
     def focus(self, element: Element) -> bool:
         """Give it the keyboard. Did it take it?"""
         try:

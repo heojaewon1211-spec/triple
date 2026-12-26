@@ -60,6 +60,14 @@ host.shadowRoot.querySelector('button').onclick = () => did('shadow')</script>
 <label><input type=radio name=r onchange="did('radio', '작게')">작게</label><label><input type=radio name=r onchange="did('radio', '크게')">크게</label>
 <div style="height:2200px">아래로 더 있음</div><div onclick="did('far-card')" style="background:#cde;padding:8px">아래 카드</div><button onclick="did('below')">맨 아래 버튼</button>"""
 TWO = HEAD % "둘째 쪽" + "<h1>둘째 쪽</h1><p>여기까지 왔어요</p><button onclick=\"did('two')\">둘째 버튼</button><script>did('two-open')</script>"
+JOIN = HEAD % "회원 정보" + """<h1>회원 정보</h1><p><label>이름 * <input onchange="did('이름', this.value)"></label></p>
+<p><label>휴대폰 번호 (필수) <input onchange="did('전화', this.value)"></label></p><p><label>생년월일 <input type=date onchange="did('생일', this.value)"></label></p>
+<fieldset><legend>성별</legend><label><input type=radio name=s onchange="did('성별', '남')">남</label><label><input type=radio name=s onchange="did('성별', '여')">여</label></fieldset>
+<p><label for=job>직업</label><select id=job onchange="did('직업', this.value)"><option>선택하세요<option>학생<option>회사원<option>자영업</select></p>
+<p><label><input type=checkbox onchange="did('약관', this.checked)">[필수] 이용약관에 동의합니다</label></p><p><label><input type=checkbox onchange="did('광고', this.checked)">[선택] 광고 수신에 동의합니다</label></p>
+<button onclick="did('저장', document.querySelector('input').value)">저장</button>"""
+SHOP = HEAD % "가게" + """<form action=/found><input name=w aria-label="상품 검색"></form><p>무선 마우스 9,900원</p>
+<button onclick="ask.showModal()">비우기 전에</button><dialog id=ask><p>장바구니의 항목이 모두 삭제됩니다.</p><button onclick="did('emptied'); ask.close()">확인</button><button onclick="ask.close()">취소</button></dialog>"""
 INNER = HEAD % "안쪽" + "<button onclick=\"did('inner')\">안쪽 버튼</button>"
 MANY = HEAD % "많은 글" + "".join(f"<p><a href='/two?{i}'>소식 {i}번 이야기</a> <span>{i}분 전</span> <button>저장 {i}</button></p>" for i in range(1500)) + \
     "<button onclick=\"did('many')\">끝에 있는 버튼</button>"
@@ -91,7 +99,7 @@ class Site(http.server.BaseHTTPRequestHandler):
             CAME.append({k: v[0] for k, v in parse_qs(at.query, keep_blank_values=True).items()})
             body = b"ok"
         else:
-            page = {"/": FORM.replace("%d", str(self.server.server_port)), "/two": TWO, "/inner": INNER, "/many": MANY, "/react": REACT, "/draw": DRAW}.get(at.path)
+            page = {"/": FORM.replace("%d", str(self.server.server_port)), "/two": TWO, "/inner": INNER, "/many": MANY, "/join": JOIN, "/shop": SHOP, "/found": HEAD % ("찾은 것: " + parse_qs(at.query).get("w", [""])[0]) + "<h1>찾은 것</h1>", "/react": REACT, "/draw": DRAW}.get(at.path)
             if page is None:
                 self.send_response(404)
                 self.end_headers()
@@ -196,6 +204,8 @@ def check(which: str, look: bool, web: bool) -> None:
     base = f"http://127.0.0.1:{server.server_port}"
     tools = DirectTools(Config(live=True, overlay=False), build_default_runtime)
     tools.rt.overlay.confirm = lambda *a, **k: True
+    from triple.reflex import Handoff, Reflex
+
     print(f"\n== {browser}", flush=True)
     try:
         said, s = timed(tools.open_app, english)
@@ -262,6 +272,29 @@ def check(which: str, look: bool, web: bool) -> None:
                                                                   {"action": "press_element", "text": "늦게 온 버튼"}]), "late")
         step("a button far below", lambda: tools.press_element("맨 아래 버튼"), "below")
         step("a choice", lambda: tools.do_steps([{"action": "press_element", "text": "과일"}, {"action": "press_element", "text": "포도"}]), "select", "포도")
+        step("a choice by its name in one go", lambda: tools.type_into("과일", "배"), "select", "배")
+        said = tools.type_into("과일", "수박")
+        row("what a list does not have is told, with what it has", "사과" in said and "포도" in said, said)
+        go(tools, base + "/join")
+        until(lambda: "No element" not in tools.find_element("휴대폰"), 6)
+        reflex = Reflex(tools, (5, 5))
+        CAME.clear()
+        said, s = timed(reflex, "이름 김민수, 생년월일 2000-03-05, 전화번호 010-1234-5678, 여자, 직업은 회사원, 약관 동의로 채우고 저장해줘")
+        want = {("이름", "김민수"), ("생일", "2000-03-05"), ("전화", "010-1234-5678"), ("성별", "여"), ("직업", "회사원"), ("약관", "true"), ("저장", "김민수")}
+        filled = until(lambda: want <= {(c["what"], c["more"]) for c in CAME}, 4)
+        row("a whole form from one sentence, without Claude", filled and not isinstance(said, Handoff), f"{s:.2f} s {said!r} lacks {want - {(c['what'], c['more']) for c in CAME}}")
+        go(tools, base + "/shop")
+        until(lambda: "No element" not in tools.find_element("상품 검색"), 6)
+        cards, yes = [], tools.rt.overlay.confirm
+        tools.rt.overlay.confirm = lambda message, *a, **k: cards.append(message)
+        said = tools.do_steps([{"action": "press_element", "text": "비우기 전에"}, {"action": "press_element", "text": "확인"}])
+        row("a window that only tells of a deletion is asked about", len(cards) == 1 and "삭제" in cards[0] and not any(c["what"] == "emptied" for c in CAME), f"{cards} {said!r}")
+        tools.press_element("취소")
+        tools.rt.overlay.confirm = yes
+        said, s = timed(reflex, "여기서 무선 마우스를 검색해서 제일 싼 걸 알려줘")
+        row("the search of the site, the rest is Claude's", until(lambda: "찾은 것: 무선 마우스" in title(), 5) and isinstance(said, Handoff), f"{s:.2f} s {said!r} {title()!r}")
+        go(tools, base + "/")
+        until(lambda: "점검" in title(), 6)
         step("a link", lambda: tools.press_element("둘째 쪽"), "two-open")
         step("a button on the next page, at once", lambda: tools.do_steps([{"action": "press_element", "text": "둘째 버튼"}]), "two")
         tools.press_key("alt+Left")

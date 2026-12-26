@@ -1,0 +1,169 @@
+"""A sentence and the window it is about: "이름 김민수, 전화번호 010-1234-5678, 남자, 약관 동의로 채우고 저장해줘" (2.7.2).
+
+What is in front tells which words are the names of fields, of choices and of buttons, on any site and in any program:
+nothing here knows one by name. As in triple.sentences all of it has to fit, or it is Claude's; only what comes after
+the last thing that fits ("... 검색해서 제일 싼 걸 담아줘") is handed on, with the first part done.
+"""
+
+from __future__ import annotations
+
+import re
+
+from .sentences import _LEADS, _MORE_IN_IT, _TO_WORK_OUT, _VAGUE, _batchim
+
+FIELDS, TICKS, BUTTONS = {"Edit", "ComboBox"}, {"CheckBox", "RadioButton"}, {"Button", "SplitButton", "Hyperlink"}
+# Different words for the same field or choice, as people say them and as pages write them.
+_SAME = [set(words.split()) for words in (
+    "이름 성명 성함 name fullname yourname", "전화 전화번호 휴대폰 휴대폰번호 휴대전화 휴대전화번호 핸드폰 핸드폰번호 연락처 폰번호 phone phonenumber mobile tel telephone",
+    "이메일 메일 메일주소 이메일주소 email emailaddress e-mail", "생일 생년월일 birthday birthdate dateofbirth", "주소 배송지 address streetaddress",
+    "받는사람 받는이 받는분 수신 수신인 수신자 to recipient recipients", "제목 subject title", "내용 본문 메시지 메세지 편지본문 메일본문 body message messagebody content",
+    "직업 occupation job", "나이 연령 age", "회사 회사명 직장 company organization", "수량 개수 갯수 quantity qty", "색상 색 색깔 컬러 color colour", "크기 사이즈 size",
+    "아이디 id userid username 사용자이름", "날짜 일자 date", "시간 시각 time", "인원 인원수 명수 guests people", "우편번호 zip zipcode postalcode", "도시 city", "나라 국가 country",
+    "남 남자 남성 male man m", "여 여자 여성 female woman f", "예 네 yes y", "아니요 아니오 아뇨 no n")]
+_AROUND = re.compile(r"[(\[（]\s*(필수|선택|required|optional)[^)\]）]*[)\]）]|\b(필수|required|optional)\b|[*:：•·\"“”'‘’]", re.I)
+_ASKED = re.compile(r"\s*(을|를)?\s*(입력|선택|적어|작성)\s*(란|칸|하세요|해\s?주세요|하십시오)?\s*$|^(enter|type|select|choose)\s+(your\s+|a\s+|the\s+)?", re.I)
+_JOSA = r"(?:은|는|이|가|을|를|에는|엔|에|란에|칸에|칸은|란은|:)"
+_ON_WORDS = (r"(?:채우|적|쓰|써넣|입력\s?하|넣|고르|선택\s?하|체크\s?하|바꾸|설정\s?하|맞추)고(?:\s?나서)?"
+             r"|(?:채워|적어|써|입력\s?해|넣어|골라|선택\s?해|체크\s?해|바꿔)서")
+_LAST_WORDS = r"(?:(?:채워|적어|써|입력\s?해|넣어|골라|선택\s?해|체크\s?해|바꿔|설정\s?해|맞춰)(?:\s?(?:넣어|둬|놔))?\s?(?:줘요|줘|주세요|줄래)?)"
+_HOW = r"(?P<how{0}>이라고|라고|으로|로)?\s*"
+_BETWEEN = re.compile(rf"{_HOW.format('')}(?:{_ON_WORDS})[,\s]+|\s*,\s+(?:그리고\s+)?|\s+그리고\s+|\s*\n\s*")
+_END = re.compile(rf"^(?P<body>.+?){_HOW.format('')}\s*{_LAST_WORDS}$", re.S)
+_THEN = re.compile(rf"^(?P<body>.+?{_HOW.format('')}(?:{_ON_WORDS}))[,\s]+(?P<rest>(?:(?!{_ON_WORDS})[^,])+)$", re.S)
+_PRESS = re.compile(r"^(?P<name>[^,.]{1,20}?)\s*(?:버튼)?\s*(?:을|를|좀)?\s*(?:눌러|클릭\s?해|해)\s?(?:줘요|줘|주세요)$")
+_NOT_SENT = re.compile(r"[.,!]?\s*(?:아직\s?)?(?:제출|전송|저장|등록|보내|발송|누르)\S*(?:은|는)?\s?(?:하지\s?)?(?:마(?:세요)?|말고|말아\s?(?:줘|주세요))[.!~ ]*$")
+_HERE = re.compile(r"^(?:여기(?:에서|서|에다가|에다|에)?|이\s?(?:사이트|페이지|화면|창|앱|양식|폼|표|칸)(?:에서|에|를|을)?|지금\s?(?:화면|페이지|창)(?:에서|에)|(?:양식|폼|빈칸)(?:에|을|를)?)\s+")
+_SEARCH = re.compile(r"^(?P<words>.+?)(?:을|를)?\s*검색\s*(?:해\s?(?:줘요|줘|주세요|봐)$|(?:해서|하고(?:\s?나서)?|한\s?(?:다음|뒤|후)에?)[,\s]+(?P<rest>.+)$)", re.S)
+_TICKED = re.compile(r"\s*(?:에|을|를|은|는|만|도)?\s*(?:체크|선택|클릭)?\s*$")
+_OFF = re.compile(r"\s*(?:은|는|을|를)?\s*(?:체크\s*)?(?:해제|빼|끄|꺼)$")
+_MAY_FIT = re.compile(rf"{_LAST_WORDS}[.!~ ]*$|(?:{_ON_WORDS})[,\s]|검색\s*(?:해|하고|한)")
+
+
+def may_fit(sentence: str) -> bool:
+    """Is it worth a look at the window? A tenth of a second, for every sentence that fills in, chooses or searches."""
+    return bool(_MAY_FIT.search(_NOT_SENT.sub("", sentence.strip())))
+
+
+def _key(name: str) -> str:
+    name = _AROUND.sub(" ", name.casefold())
+    return re.sub(r"\s+", "", _ASKED.sub("", name.strip()) or name)
+
+
+def _group(key: str) -> set[str]:
+    return next((g for g in _SAME if key in g), {key})
+
+
+def _the_one(said: str, things: list):
+    """The thing that is called this, by the surest way that finds any; None when there is none, or several."""
+    want = _key(said)
+    if not want:
+        return None
+    names, same = [(t, _key(t.name)) for t in things], _group(want)
+    for fits in (lambda k: k == want, lambda k: k in same,
+                 lambda k: len(want) > 1 and (k.startswith(want) or k.endswith(want)),
+                 lambda k: any(len(w) > 1 and (k.startswith(w) or k.endswith(w)) for w in same)):
+        hits = [t for t, k in names if fits(k)]
+        if hits:
+            return hits[0] if len(hits) == 1 else None
+    return None
+
+
+def _choice(said: str, ticks: list):
+    """A box or a round button by what is said of it: "약관 동의" is "[필수] 이용약관에 동의합니다"."""
+    said = _TICKED.sub("", said)
+    hit = _the_one(said, ticks)
+    if hit is not None:
+        return hit
+    parts = [re.sub(rf"{_JOSA}$", "", w) or w for w in said.split()]
+    hits = [t for t in ticks if parts and all(len(p) > 1 and p.casefold() in _key(t.name) for p in parts)]
+    return hits[0] if len(hits) == 1 else None
+
+
+def _value(words: str, how: str) -> str | None:
+    """What goes in, without the ending that belongs to the sentence; None when that cannot be told apart."""
+    words = words.strip()
+    quoted = re.fullmatch(r"[\"'“‘](.+)[\"'”’]", words, re.S)
+    if quoted:
+        return quoted[1]
+    if how:
+        sound = _batchim(words)
+        if how == "로" and sound and (ord(words[-1]) - ord("가")) % 28 != 8 or how == "으로" and sound is False:
+            words += how  # "종로": no ending after ㅇ
+        elif how in ("이라고", "라고") and sound is not None and (how == "이라고" or sound):
+            return None  # 고양이라고: 고양이, or 고양?
+    if not words or _VAGUE.search(words) or _MORE_IN_IT.search(words + " ") or _TO_WORK_OUT.search(words):
+        return None
+    return words
+
+
+def _part(chunk: str, how: str, fields: list, ticks: list, everything: list) -> tuple | None:
+    """("fill", field, value) or ("tick", box, on) for one part of the sentence."""
+    chunk = _LEADS.sub("", chunk.strip() + " ").strip(" ,")
+    chunk = re.sub(r"^([^\s:=\"']{1,12}(?:\s[^\s:=\"']{1,8})?)\s*[:=]\s*(?=\S)", r"\1 ", chunk)
+    words = chunk.split(" ")
+    for n in (3, 2, 1):
+        rest = " ".join(words[n:]).strip()
+        if len(words) <= n or not rest:
+            continue
+        said = " ".join(words[:n])
+        for name in dict.fromkeys((said, re.sub(rf"{_JOSA}$", "", said))):
+            field = _the_one(name, fields) if name else None
+            if field is not None:
+                value = _value(rest, how)
+                return None if value is None else ("fill", field, value)
+    off = _OFF.search(chunk)
+    said = chunk[:off.start()] if off else chunk
+    box = _choice(said, ticks)
+    if box is None and len(words) > 1:  # "성별은 남자": the name of the group first, which has to be there too
+        group = re.sub(rf"{_JOSA}$", "", words[0])
+        if any(_key(t.name) in _group(_key(group)) for t in everything):
+            box = _choice(" ".join(words[1:]), ticks)
+    if box is None or box.state not in ("on", "off"):
+        return None
+    return ("tick", box, not off)
+
+
+def fit(sentence: str, things: list) -> list[tuple] | None:
+    """[("fill", field, value) | ("tick", box, on) | ("press", button) | ("search", field, words, button or None) | ("rest", words)]:
+    the elements themselves; None when it is not certain."""
+    from .instant import forbids
+
+    text = _NOT_SENT.sub("", sentence.strip()).strip(" .!~")
+    if not text or len(text) > 600 or "?" in sentence or forbids(re.sub(r"[\"'“‘].*?[\"'”’]", " ", text)):
+        return None
+    left = text != sentence.strip().strip(" .!~")  # "보내지는 마": nothing is pressed after it
+    fields = [t for t in things if t.kind in FIELDS and t.name.strip() and not t.is_password and t.enabled]
+    ticks = [t for t in things if t.kind in TICKS and t.name.strip()]
+    buttons = [t for t in things if t.kind in BUTTONS and t.name.strip() and not t.hidden]
+    here = _HERE.match(text)
+    body = text[here.end():] if here else text
+    search = _SEARCH.match(body) if here else None
+    if search and not _VAGUE.search(search["words"]) and not re.search(_ON_WORDS, search["words"]):
+        boxes = [f for f in fields if f.kind == "Edit" and re.search(r"검색|search|찾기|find", f.name, re.I)]
+        go = [b for b in buttons if _key(b.name) in ("검색", "search", "찾기", "go", "검색하기")]
+        if len(boxes) == 1 and (search["rest"] or not left):
+            words = search["words"].strip().strip("\"'“”‘’")
+            return [("search", boxes[0], words, go[0] if len(go) == 1 else None)] + ([("rest", search["rest"])] if search["rest"] else [])
+        return None
+    end, then = _END.match(body), _THEN.match(body)
+    steps = end and _parts(end["body"], end["how"] or "", fields, ticks, things)
+    if steps:
+        return steps
+    steps = then and _parts(then["body"] + " ", "", fields, ticks, things)
+    if not steps:
+        return None
+    press = _PRESS.match(then["rest"])
+    button = _the_one(press["name"], buttons) if press else None
+    return steps + [("press", button) if button is not None and not left else ("rest", then["rest"])]
+
+
+def _parts(body: str, ending: str, fields: list, ticks: list, things: list) -> list[tuple] | None:
+    at, parts = 0, []
+    quotes = [m.span() for m in re.finditer(r"[\"'“‘][^\"'”’]*[\"'”’]", body)]
+    for m in _BETWEEN.finditer(body):
+        if not any(a < m.start() < b for a, b in quotes):
+            parts.append((body[at:m.start()], m["how"] or ""))
+            at = m.end()
+    parts.append((body[at:], ending))
+    steps = [_part(chunk, how, fields, ticks, things) for chunk, how in parts if chunk.strip()]
+    return steps if steps and all(steps) and len({id(s[1]) for s in steps}) == len(steps) else None

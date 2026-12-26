@@ -105,6 +105,31 @@ def main() -> int:
         said = tools.press_element("보고서 완성", 3)
         row("a file opens by its name", until(lambda: "보고서 완성" in title() and front_exe() == "notepad.exe", 5), f"{said!r} {title()!r}")
 
+    @part("위험한 것")
+    def _():
+        import subprocess
+
+        cards, yes = [], tools.rt.overlay.confirm
+        tools.rt.overlay.confirm = lambda message, *a, **k: cards.append(message)  # nobody says yes
+        ran = there / "ran.txt"
+        (there / "시작해요.bat").write_text(f'echo x > "{ran}"\n', encoding="utf-8")
+        tools.open_folder(str(there))
+        said, s = timed(tools.press_element, "시작해요", 3)
+        time.sleep(1)
+        row("a program in a folder is asked about, with its ending hidden or not", len(cards) == 1 and "실행" in cards[0] and not ran.exists(), f"{s:.2f} s {cards} {said!r}")
+        cards.clear()
+        answer = there / "answer.txt"
+        box = subprocess.Popen([sys.executable, "-c", "import ctypes, sys, pathlib; r = ctypes.windll.user32.MessageBoxW(None, '이 파일을 완전히 삭제하시겠습니까?', '삭제 확인', 0x10034 | 0x100);"
+                                                      "pathlib.Path(sys.argv[1]).write_text(str(r))", str(answer)])
+        until(lambda: "삭제 확인" in title(), 8)
+        said = [tools.press_key("y"), tools.press_key("alt+y"), tools.type_text("y")]
+        time.sleep(0.5)
+        row("the letter of a button is that button", len(cards) == 3 and not answer.exists(), f"{cards} {said!r} {title()!r}")
+        tools.rt.overlay.confirm = yes
+        tools.press_key("y")
+        row("and goes through after a yes", until(answer.exists, 4) and answer.read_text() == "6", answer.read_text() if answer.exists() else title())
+        box.kill()
+
     @part("그림판")
     def _():
         opened("그림판", "")
@@ -118,6 +143,10 @@ def main() -> int:
 
             time.sleep(0.5)
             colours = len(Image.open(file).convert("RGB").getcolors(1 << 20) or [])
+        else:
+            print(f"    in front: {title()!r} {front_exe()}; {' | '.join(tools.list_elements().splitlines()[:40])[:1500]}")
+            home = Path.home()
+            print("    made elsewhere:", [str(f) for d in ("Pictures", "Documents", "Desktop", "Downloads", "OneDrive/Pictures") for f in (home / d).glob("*") if time.time() - f.stat().st_mtime < 60])
         row("the picture saved, with the shape on it", file and colours > 1, f"{file} {colours} colours, {said!r}")
 
     @part("작업 관리자")

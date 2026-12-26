@@ -6,6 +6,9 @@ import sys
 
 import pytest
 
+from test_fast_paths import E as named
+from test_fast_paths import desk  # noqa: F401
+
 from triple.apps import Apps
 from triple.uia import Element
 
@@ -271,3 +274,56 @@ def test_an_empty_note_says_its_own_name(tmp_path):
     page.shown["메모"] = "우유"
     t.type_into("메모", "빵")
     assert [c[1]["text"] for c in ex.calls] == ["우유", "ctrl+a", "빵"]
+
+
+# drop-down lists, and what a picture is sent with ----------------------------------------------------------
+class ListUIA:
+    """A page with a drop-down list: its choices are there only while it is open."""
+    title, only_when_open = "주문 - Chrome", ("검정", "흰색", "흰색 (품절)")
+
+    def __init__(self):
+        self.open, self.taken = False, None
+        self.box = Element("색상", "ComboBox", (100, 100, 300, 130), state="고르세요")
+
+    def _all(self):
+        return [self.box, *(Element(n, "ListItem", (100, 140 + 30 * i, 300, 165 + 30 * i)) for i, n in enumerate(self.only_when_open) if self.open)]
+
+    def elements_in_foreground(self, *a, **k):
+        return self._all()
+
+    def find(self, text, *a, **k):
+        return [e for e in self._all() if text.casefold() in e.name.casefold()]
+
+    find_in_lists = lambda self, *a, **k: []  # noqa: E731
+    only_chooses = lambda self, el: el.kind == "ComboBox"  # noqa: E731
+
+    def invoke(self, el):
+        if el.kind == "ListItem":
+            self.taken, self.open = el.name, False
+        else:
+            self.open = not self.open
+        return True
+
+    def foreground_app(self):
+        return ("C:\\chrome.exe", (0, 0, 1920, 1080))
+
+    def foreground_title(self):
+        return self.title
+
+
+def test_a_choice_of_a_list_is_taken_by_its_name(desk):  # noqa: F811
+    t, _, ex, _ = desk()
+    t._uia = u = ListUIA()
+    assert t.type_into("색상", "흰색") == "chose 흰색 in 색상" and u.taken == "흰색" and not u.open
+    said = t.type_into("색상", "빨강")
+    assert said.startswith("Error") and "검정, 흰색" in said and not u.open  # closed again, and Claude knows what there is
+    assert ex.calls == []  # nothing typed, nothing clicked by its place
+
+
+def test_names_come_with_what_is_in_the_fields(desk):  # noqa: F811
+    t, uia, _, _ = desk(named("이메일", "Edit"), named("광고 받기", "CheckBox", rect=(0, 32, 100, 58)), named("가입", rect=(0, 60, 100, 90)))
+    uia.elements[0].state, uia.elements[1].state, uia.elements[2].enabled = "kim@a.kr", "off", False
+    uia.fields_out_of_sight = lambda: [named("주소", "Edit")]
+    rows = t.names_in_front().splitlines()
+    assert rows[0].startswith("이메일 (Edit) = 'kim@a.kr' at") and rows[1].startswith("광고 받기 (CheckBox) off at")
+    assert rows[2:] == ["가입 (Button, greyed out) at (50, 75)", "Not in sight (type_into and press_element go there by themselves): 주소 (Edit)"], rows

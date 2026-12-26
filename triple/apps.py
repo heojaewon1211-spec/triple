@@ -110,6 +110,36 @@ def _from_the_shell() -> dict[str, str]:
         comtypes.CoUninitialize()
 
 
+def files_called(name: str) -> list[str]:
+    """The files of that name in the folder that Explorer shows in front: it may leave the ".exe" out."""
+    try:
+        import ctypes
+
+        import comtypes
+        import comtypes.client
+
+        comtypes.CoInitialize()
+        try:
+            front = ctypes.windll.user32.GetForegroundWindow()
+            windows = comtypes.client.CreateObject("Shell.Application", dynamic=True).Windows()
+            folders = [str(w.Document.Folder.Self.Path) for w in (windows.Item(i) for i in range(windows.Count)) if w is not None and w.HWND == front]
+        finally:
+            windows = None
+            comtypes.CoUninitialize()
+    except Exception:  # noqa: BLE001 - not a folder, or not Windows
+        folders = []
+    home = os.path.expanduser("~")
+    folders = folders or [os.path.join(home, "Desktop"), os.path.join(home, "OneDrive", "Desktop"), os.path.join(home, "OneDrive", "바탕 화면")]
+    found = []
+    for folder in folders:
+        try:
+            with os.scandir(folder) as there:
+                found += [e.name for e in there if name in (e.name, os.path.splitext(e.name)[0])]
+        except OSError:
+            pass
+    return found
+
+
 def _start_apps() -> dict[str, str]:
     """{"메모장": "Microsoft.WindowsNotepad_...!App"}: what Start shows, from Windows itself."""
     try:

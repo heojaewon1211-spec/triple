@@ -103,7 +103,7 @@ class Hand:
         return self.saving
 
     def __getattr__(self, name):
-        if name.startswith("_"):
+        if name.startswith("_") or name == "fits_here":  # nothing in front of it
             raise AttributeError(name)
         return lambda *a, **k: self.did.append((name, *a)) or self.answers.get(name, "OK")
 

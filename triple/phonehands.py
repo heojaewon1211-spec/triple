@@ -10,7 +10,7 @@ import time
 
 from .android import Phone, PhoneError, Phones, ask_both
 from .instant import THE_PHONE
-from .safety import Verdict, answered, enter_sends, final_press, is_an_answer
+from .safety import Verdict, WHY, answered, enter_sends, final_press, may_answer
 
 MOST_STEPS = 15
 _WAITS = 6.0  # for what a step names
@@ -430,7 +430,7 @@ class PhoneHands:
         """Paying, deleting, sending and the like: the user is asked on the PC. None when it may be done."""
         name, app = t["name"], self._now.get("app", "")
         what, about = final_press(name, t["kind"] if t["kind"] != "CheckBox" else "Text"), ""
-        if what is None and is_an_answer(name):
+        if what is None and may_answer(name):
             about = " ".join(e["name"] for e in self._now["things"] if e["w"] == t["w"] and not e.get("acts") and len(e["name"]) <= 400)[:3000]
             what = answered(name, about, self._now.get("title", ""))
         if what is None and _GRANTS.search(app) and t.get("acts") and not _NO.search(name):
@@ -455,7 +455,7 @@ class PhoneHands:
         d = self.direct
         self._asked = True
         plan = d.plan()
-        why = "앱이 폰의 것을 쓰게 돼요" if what == "허용" else "보내는 버튼일 수 있어요" if what == _MAYBE else f"{what}: 되돌릴 수 없어요"
+        why = "앱이 폰의 것을 쓰게 돼요" if what == "허용" else "보내는 버튼일 수 있어요" if what == _MAYBE else f"{what}: {WHY.get(what, '되돌릴 수 없어요')}"
         title, more = f"{name} 누를까요?", [f"{why} ({self._now.get('label') or self._now.get('app', '')})"]
         if about.strip():
             more.append(f"적힌 말: {' '.join(about.split())[:90]}")

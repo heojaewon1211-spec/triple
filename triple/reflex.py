@@ -25,6 +25,10 @@ _LEARNED = "배운 작업: "
 _ANSWERS = {"예", "네", "아니요", "아니오", "확인", "취소", "저장", "저장하기", "yes", "no", "ok", "cancel", "save"}
 
 
+class _Left(str):
+    """The part of a sentence that is Claude's, after what was done here."""
+
+
 class Handoff(str):
     """Not finished here: what Claude should be told instead of the sentence itself."""
 
@@ -184,7 +188,45 @@ class Reflex:
         """Every piece of the sentence, or None when any of it is not a simple command."""
         if ON_THE_PHONE.search(text):
             return self._on_the_phone(text)
-        return self._simple(text) or self._understood(text)
+        steps = self._simple(text)
+        if steps is None:
+            steps = self._on_page(text) or self._understood(text)
+        return steps
+
+    _fitted: tuple = ("", 0.0, None)
+
+    def _on_page(self, text: str) -> list[tuple[str, Callable[[], str]]] | None:
+        """Fields, choices and buttons that are in the window in front, by their names there."""
+        fits, now = getattr(self.direct, "fits_here", None), time.monotonic()
+        if fits is None:
+            return None
+        if self._fitted[0] != text or now - self._fitted[1] > 1.0:  # asked twice: can it be done here, and then do it
+            try:
+                self._fitted = text, now, fits(text)
+            except Exception:  # noqa: BLE001 - the window is changing
+                self._fitted = text, now, None
+        steps, d = self._fitted[2], self.direct
+        if not steps:
+            return None
+        acts, does, names = [], [], []
+        for kind, *what in steps:
+            if kind == "fill":
+                does.append({"action": "type_into", "field": what[0].name, "text": what[1]})
+                names.append(f"{what[0].name} “{what[1][:20]}”")
+            elif kind == "tick":
+                names.append(f"{what[0].name} {'선택' if what[1] else '해제'}")
+                if (what[0].state == "on") != what[1]:
+                    does.append({"action": "press_element", "text": what[0].name})
+        if names:
+            acts.append((", ".join(names), lambda: d.do_steps(does) if does else "OK"))
+        for kind, *what in steps:
+            if kind == "press":
+                acts.append((f"{what[0].name} 누름", lambda b=what[0]: self._press(b.name)))
+            elif kind == "search":
+                acts.append((f"“{what[1][:20]}” 검색", lambda w=what: d.search_here(*w)))
+            elif kind == "rest":
+                acts.append((what[0], lambda w=what[0]: _Left(w)))
+        return acts
 
     def _on_the_phone(self, text: str) -> list[tuple[str, Callable[[], str]]] | None:
         if self.there is None:
@@ -281,6 +323,11 @@ class Reflex:
             stopped = "\nstopped at step" in result  # a learned task that could not go on
             if stopped and (STOPPED in result or "The user declined" in result or "The user did not" in result):  # the user ended it: so it ends
                 return " → ".join([*labels, f"{label}: 멈췄어요"])
+            if isinstance(result, _Left):
+                note = f"\n(Triple already did: {', '.join(labels)}. Left for you: {str(result)!r}. The screen is as it is after that.)"
+                left = Handoff(text + note)
+                left.note = note
+                return left
             half = result.startswith("Error: the user is typing") or "took only part" in result
             slow = result.startswith("started") and i + 1 < len(steps)  # its window is not in front: nothing goes in yet
             if result.startswith(_FAILED) or stopped or slow:
