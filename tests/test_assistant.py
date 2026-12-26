@@ -186,6 +186,31 @@ def test_windows_does_not_let_us_see():
     assert Notices(lambda: None).look(1.0) == []
 
 
+def test_a_message_that_something_went_wrong():
+    wins, says, read = [Win(1, "한글", "한글", dialog=True, front=True), Win(2, "저장", "엑셀", dialog=True)], {1: "파일을 열 수 없습니다. 파일이 손상되었습니다.\n확인", 2: "이름을 정하세요"}, []
+    look = Windows(lambda: list(wins), lambda h: read.append(h) or says[h])
+    assert look.look(0.0) == []
+    said = look.look(10.0)
+    assert len(said) == 1 and said[0].kind == "stuck" and "파일을 열 수 없습니다" in said[0].text and "누르지 마" in said[0].acts[0]["say"]
+    assert look.look(300.0) == [] and read == [1, 2]  # read once, said once
+    wins[:] = [Win(3, "보고서 - 메모장", "메모장")]  # an ordinary window about an error is none
+    assert look.look(400.0) == [] and look.look(500.0) == [] and read == [1, 2]
+
+
+def test_a_drive_that_gets_full():
+    from types import SimpleNamespace
+
+    from triple.lookout import Room
+
+    gb, free = 1024 ** 3, [100]
+    room = Room(lambda: SimpleNamespace(total=500 * gb, free=free[0] * gb))
+    assert room.look(0.0) == []
+    free[0] = 3
+    assert room.look(10.0) == []  # once an hour is enough
+    said = room.look(4000.0)
+    assert "3.0GB밖에" in said[0].text and "지우지는 마" in said[0].acts[0]["say"] and room.look(8000.0)[0].key == said[0].key
+
+
 def test_windows_that_wait_hang_stand_still_or_are_done():
     wins = [Win(1, "저장하시겠습니까?", "한글", asks=True), Win(2, "보고서", "엑셀", hangs=True)]
     look = Windows(lambda: list(wins))

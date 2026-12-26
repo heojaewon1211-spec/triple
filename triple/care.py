@@ -181,9 +181,9 @@ class Care:
 
     def signals(self) -> dict:
         if self._signals is None:
-            notices, windows, downloads = lookout.Notices(), lookout.Windows(), lookout.Downloads()
+            notices, windows, downloads, room = lookout.Notices(), lookout.Windows(), lookout.Downloads(), lookout.Room()
             self.notices = notices
-            self._signals = {"reply": lambda now: notices.look(now, _front_app()), "stuck": windows.look, "done": downloads.look}
+            self._signals = {"reply": lambda now: notices.look(now, _front_app()), "stuck": windows.look, "done": downloads.look, "room": room.look}
         return self._signals
 
     def tick(self, now: float | None = None) -> None:

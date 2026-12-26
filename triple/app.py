@@ -690,7 +690,7 @@ class App:
             answer["parts"].append({"text": told})
             self._emit("text", chat=chat["id"], text=told)
             if spoken:
-                self._say([told])
+                self._say([briefing.aloud(told) if "\n" in told else told])
             chat["untold"] = [*chat.get("untold", []), f"{text} ({told})"][-10:]
             return True
         about = assistant.understood(said)

@@ -15,6 +15,7 @@ An assistant of your own, that also speaks first.
 - **What it remembers** can be read, corrected, added and deleted on the page 비서.
 - **Timers, alarms and reminders** at once, without Claude: "10분 타이머 맞춰줘", "3시에 약 먹으라고 알려줘", "평일 아침 7시에 깨워줘", "타이머 얼마나 남았어?", "3시 알림 취소해줘". Windows
   itself rings them, also when Triple is closed; "다시 알림" is on the notification. Away from the PC they go to the phone.
+- **When something goes wrong** (a message of an error stands there, the disk gets full) it offers to find out why. "오늘 뭐 했지?" tells what was done.
 - **It keeps an eye on things for you**: "이거 끝나면 알려줘", "다운로드 끝나면 압축 풀어줘", "'결제 완료' 뜨면 알려줘", "이 화면 바뀌면 알려줘", "민수한테 답장 오면 알려줘". It watches that window
   (also behind others), the downloads or the notifications, without Claude, and says so or goes on with what you asked.
 - **Left to it**: say "끝나면 폰으로 알려줘" or "나갔다 올게" and what was done, and every question whether it may, goes to the phone; an answer there or at the PC counts. When the phone is
@@ -29,7 +30,8 @@ Sooner, and with less of Claude's limit.
   Claude took 4.1 seconds and one turn instead of 8.5 seconds and five turns (each tried once, on a pretend desktop).
 - **PDF files** are read as text, page by page, without opening them, tables too; scanned pages with Windows' own text recognition.
 - **Sums, dates, the battery, the room on the disk, whether the internet is there, the time, locking the PC** are answered here, without Claude.
-- **Wi-Fi, Bluetooth, dark mode, two windows side by side, a new folder, "이거 복사해줘"** at once, without a settings window.
+- **Wi-Fi, Bluetooth, dark mode, two windows side by side, a new folder, "이거 복사해줘", sleep, screen off** at once, without a settings window; **shutting down, restarting, emptying the bin**
+  after one question.
 - **What is asked twice in the same way with other words is learned**: after "장보기에 우유 적어줘" and "장보기에 계란 적어줘", done alike by Claude, "장보기에 두부 적어줘" needs no Claude. Tasks on the phone are
   learned too.
 - **Several steps on the phone at once**: "폰에서 유튜브 열고 고양이 검색해줘", "폰에서 메모 열고 새 메모 누르고 저장 눌러줘".

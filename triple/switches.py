@@ -3,7 +3,9 @@ windows side by side, a new folder. Opening the settings and finding the switch 
 
 from __future__ import annotations
 
+import ctypes
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -36,6 +38,46 @@ def radio(said: str) -> tuple[str, bool | None] | None:
 def dark(said: str) -> bool | None:
     hit = _DARK.match(said)
     return None if hit is None else bool(hit["dark"]) == bool(hit["on"])
+
+
+_PC = r"(?:(?:이|내)\s?)?(?:컴퓨터|노트북|피시|피씨|pc|윈도우|시스템)"
+_POWER = {"off": re.compile(rf"^{_PC}(?:를|을)?\s*(?:좀\s*)?(?:완전히\s*)?(?:꺼|종료(?:해|시켜)?|끄고\s?싶어){_DONE}", re.I),
+          "restart": re.compile(rf"^{_PC}(?:를|을)?\s*(?:좀\s*)?(?:다시\s?시작|재시작|재부팅|리부팅|껐다\s?켜)(?:해|시켜)?{_DONE}", re.I),
+          "sleep": re.compile(rf"^(?:{_PC}(?:를|을)?\s*)?(?:절전(?:\s?모드)?|잠자기(?:\s?모드)?|슬립\s?모드)(?:로|으로)?\s*(?:해|바꿔|전환해|켜|들어가|재워|가){_DONE}|^{_PC}(?:를|을)?\s*재워{_DONE}", re.I),
+          "screen": re.compile(rf"^(?:모니터|화면)(?:만|을|를)?\s*(?:좀\s*)?(?:꺼){_DONE}"),
+          "bin": re.compile(rf"^휴지통(?:을|를)?\s*(?:좀\s*|싹\s*|다\s*)*(?:비워|비우기|정리해){_DONE}")}
+POWER = {"off": "컴퓨터 끄기", "restart": "컴퓨터 다시 시작", "sleep": "절전 모드", "screen": "화면 끄기", "bin": "휴지통 비우기"}
+
+
+def power(said: str) -> str:
+    """"컴퓨터 꺼줘", "휴지통 비워줘": which of POWER; "" when it is none."""
+    return next((kind for kind, way in _POWER.items() if way.match(said)), "") if not re.fullmatch(r"\S{1,3}", said) else ""
+
+
+def in_the_bin() -> tuple[int, int]:
+    """(how many, how many bytes) lie in the bin of all drives."""
+    class Info(ctypes.Structure):
+        _fields_ = [("size", ctypes.c_ulong), ("bytes", ctypes.c_longlong), ("count", ctypes.c_longlong)]
+
+    info = Info(ctypes.sizeof(Info))
+    if ctypes.windll.shell32.SHQueryRecycleBinW(None, ctypes.byref(info)):
+        raise OSError("the bin cannot be asked")
+    return info.count, info.bytes
+
+
+def turn_power(kind: str) -> None:
+    """The user said yes to it (off, restart, bin). Programs with unsaved work are asked by Windows as usual: nothing is forced."""
+    if kind in ("off", "restart"):
+        done = subprocess.run(["shutdown", "/s" if kind == "off" else "/r", "/t", "0"], capture_output=True, timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if done.returncode:
+            raise OSError(done.stderr.decode("utf-8", "replace").strip()[:200] or "Windows does not shut down")
+    elif kind == "sleep":
+        if not ctypes.windll.powrprof.SetSuspendState(0, 0, 0):
+            raise OSError("this PC does not go to sleep")
+    elif kind == "screen":
+        ctypes.windll.user32.PostMessageW(ctypes.c_void_p(0xFFFF), 0x0112, 0xF170, 2)  # everybody, WM_SYSCOMMAND, SC_MONITORPOWER, off
+    elif kind == "bin":
+        ctypes.windll.shell32.SHEmptyRecycleBinW(None, None, 1 | 2 | 4)
 
 
 def beside(said: str) -> tuple[str, str] | None:

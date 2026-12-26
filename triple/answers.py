@@ -183,6 +183,29 @@ def _net() -> str:
     return "네, 인터넷에 연결되어 있어요." if ctypes.windll.wininet.InternetGetConnectedState(ctypes.byref(flags), 0) else "아니요, 인터넷에 연결되어 있지 않아요."
 
 
+_DONE = re.compile(r"^(?P<day>오늘|어제|그저께|방금|아까|최근에?)\s*(?:내가\s*|네가\s*|너(?:가|한테)\s*|트리플(?:이|한테)\s*)?(?:뭐|무엇을|무슨\s?일(?:을)?|뭘)\s*(?:했(?:어|지|나|니|더라)|시켰(?:어|지|더라|나)|해\s?줬(?:어|지))(?:요)?$"
+                   r"|^(?P<day2>오늘|어제|그저께|최근에?)\s*(?:네가\s*|트리플이\s*)?(?:한\s?일|해\s?준\s?(?:일|것|거)|시킨\s?(?:일|것|거))(?:을|를|은|이)?\s*(?:좀\s*)?(?:뭐야|뭐지|알려\s?줘|보여\s?줘|정리해\s?줘|말해\s?줘|요약해\s?줘)?(?:요)?$")
+
+
+def _done(said: str, today: dt.date) -> str:
+    """"어제 뭐 했지?": what Triple did for the user, from its own memory."""
+    hit = _DONE.match(said)
+    if hit is None:
+        return ""
+    from .memory import Memory
+
+    day = hit["day"] or hit["day2"]
+    back = {"오늘": 0, "어제": 1, "그저께": 2}.get(day)
+    rows = Memory().tasks()
+    if back is not None:
+        rows = [t for t in rows if t["at"].startswith((today - dt.timedelta(days=back)).isoformat())]
+    rows = rows[-3:] if day in ("방금", "아까") else rows[-12:]
+    if not rows:
+        return f"{day} 한 일은 아직 없어요." if back is not None else "아직 한 일이 없어요."
+    return "\n".join([f"{day if back is not None else '최근에'} 한 일이에요." if len(rows) > 1 else f"{day if back is not None else '최근에'} 한 일은 하나예요.",
+                      *(f"- {t['at'][11:]} {t['request'][:80]}" for t in rows)])
+
+
 def answer(asked: str, now: dt.datetime | None = None) -> str:
     """The answer in a sentence, "" when it is not one of these for certain."""
     said = " ".join(asked.split()).strip(" .!?~")
@@ -198,7 +221,7 @@ def answer(asked: str, now: dt.datetime | None = None) -> str:
                 got = _reckoned(said)
             if got:
                 return f"{got}{'이에요' if _ends_closed(got) else '예요'}."
-        got = _date(said, (now or dt.datetime.now()).date())
+        got = _date(said, (now or dt.datetime.now()).date()) or _done(said, (now or dt.datetime.now()).date())
         if got:
             return got
     except (ValueError, IndexError, InvalidOperation, DivisionByZero, Overflow, OverflowError):

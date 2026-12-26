@@ -54,6 +54,9 @@ if kind == 'modal':
     r.mainloop()
 elif kind == 'hang':
     r.title('Busy program'); r.update(); time.sleep(40)
+elif kind == 'wrong':
+    import ctypes
+    ctypes.windll.user32.MessageBoxW(None, 'The file cannot be opened because it is damaged.', 'Report', 0x10)
 elif kind == 'full':
     r.title('Film'); r.attributes('-fullscreen', True); r.attributes('-topmost', True); r.update(); r.focus_force(); r.after(12000, r.destroy); r.mainloop()
 """
@@ -138,6 +141,19 @@ def windows() -> None:
             p.kill()
 
 
+def went_wrong() -> None:
+    box = window("wrong")
+    try:
+        there = until(lambda: [w for w in lookout.all_windows() if w.dialog and w.title == "Report"], 20)
+        check("Windows' kind of message", bool(there), there or lookout.all_windows())
+        look = lookout.Windows()
+        look.look(0.0)
+        said = [n for n in look.look(10.0) if "damaged" in n.text]
+        check("a message that something went wrong is read", len(said) == 1, said and said[0].text)
+    finally:
+        box.kill()
+
+
 def moment() -> None:
     check("nothing over the whole screen", not lookout.occupied(), f"microphone in use: {lookout.mic_in_use()}")
     p = window("full")
@@ -212,6 +228,21 @@ def switches() -> None:
     took, dark = time.perf_counter() - start, light()
     s.turn_dark(False)
     check("dark mode and back", dark == 0 and light() == 1, f"{took * 1000:.0f} ms")
+
+
+def the_bin() -> None:
+    """On this test machine: a file of its own is thrown away, counted and gone."""
+    import tempfile
+
+    from triple.switches import in_the_bin, turn_power
+
+    path = Path(tempfile.mkdtemp()) / "weg.txt"
+    path.write_text("x" * 5000)
+    subprocess.run(["powershell", "-NoProfile", "-Command", "Add-Type -AssemblyName Microsoft.VisualBasic; "
+                    f"[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('{path}', 'OnlyErrorDialogs', 'SendToRecycleBin')"], capture_output=True, timeout=60)
+    count, size = in_the_bin()
+    turn_power("bin")
+    check("the bin is counted and emptied", count >= 1 and size >= 5000 and in_the_bin() == (0, 0), (count, size))
 
 
 def leave_alarms() -> None:
@@ -308,7 +339,7 @@ def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     import tempfile
 
-    for part in (leave_alarms, notifications, own_notification, windows, moment, switches, waited_for, alarms):
+    for part in (leave_alarms, notifications, own_notification, windows, went_wrong, moment, switches, waited_for, the_bin, alarms):
         try:
             part()
         except Exception as exc:  # noqa: BLE001 - the other parts are checked all the same

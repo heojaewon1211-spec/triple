@@ -26,6 +26,18 @@ def test_what_is_claudes(said):
     assert answer(said, NOW) == ""
 
 
+def test_what_was_done(monkeypatch):
+    import triple.memory as memory
+
+    assert answer("오늘 뭐 했지?", NOW) == "오늘 한 일은 아직 없어요."
+    m = memory.Memory()
+    for at, what in (("2026-12-26 15:00", "메일 정리해줘"), ("2026-12-27 09:10", "보고서 열어줘"), ("2026-12-27 10:00", "회의록 써줘")):
+        monkeypatch.setattr("triple.memory.time.strftime", lambda f, at=at: at)
+        m.note_task(what)
+    assert answer("오늘 한 일 알려줘", NOW) == "오늘 한 일이에요.\n- 09:10 보고서 열어줘\n- 10:00 회의록 써줘"
+    assert "메일 정리해줘" in answer("어제 뭐 했더라?", NOW) and "보고서" not in answer("어제 뭐 시켰지", NOW) and answer("오늘 뭐 할까", NOW) == ""
+
+
 def test_in_the_chat_no_claude_is_started(make):  # noqa: F811
     a = make()
     a.send("12 곱하기 12는?")

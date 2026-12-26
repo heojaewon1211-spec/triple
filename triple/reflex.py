@@ -226,6 +226,9 @@ class Reflex:
         if dark is not None:
             there = self._on_page(piece) if "윈도우" not in said and "컴퓨터" not in said else None  # a program's own switch comes first
             return there[0] if there else ("다크 모드" if dark else "밝은 모드", lambda: d.dark_mode(dark))
+        power = switches.power(said)
+        if power:
+            return switches.POWER[power], lambda: d.power(power)
         pair = switches.beside(said)
         if pair is not None:
             return "창 나란히 놓기", lambda: d.side_by_side(*pair)

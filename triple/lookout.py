@@ -208,14 +208,19 @@ class Win:
     front: bool = False
     asks: bool = False  # it keeps the window it belongs to from going on until it is answered
     hangs: bool = False
+    dialog: bool = False
 
 
+_WENT_WRONG = re.compile(r"오류|에러|실패|(?:할|될|열|찾을|읽을|쓸|저장할|연결할|실행할)\s?수\s?없|하지 못|되지 않(?:았|습)|손상|부족합|거부|문제가 (?:발생|생)|\berrors?\b|fail(?:ed|ure)|cannot|can't|could\s?n[o']t|unable to|"
+                         r"denied|not (?:found|responding|enough)|corrupt|exception|0x[0-9a-f]{6,8}\b", re.I)
+WRONG_S = 8  # so long a message stands there before it is spoken about: read, and not just pressed away
 _PERCENT = re.compile(r"(?<![\d.])(100|\d{1,2})(?:\.\d+)?\s?%")
 
 
 class Windows:
-    def __init__(self, source=None) -> None:
-        self.source = source or all_windows
+    def __init__(self, source=None, read=None) -> None:
+        self.source, self.read = source or all_windows, read or words_of
+        self.texts: dict[int, str] = {}  # what a message says, read once
         self.since: dict[tuple[int, str], float] = {}
         self.said: set[tuple[int, str]] = set()
         self.going: dict[int, dict] = {}  # windows with a percentage in the title
@@ -234,11 +239,18 @@ class Windows:
     def look(self, now: float) -> list[Nudge]:
         out, wins = [], self.source()
         there = {w.hwnd for w in wins}
+        self.texts = {h: t for h, t in self.texts.items() if h in there}
         for keep in (self.since, self.said):
             for key in [k for k in keep if k[0] not in there]:
                 keep.pop(key) if isinstance(keep, dict) else keep.discard(key)
         for w in wins:
             what = _short(w.title or w.app, 40)
+            if self._long(w, "says", w.dialog or w.asks, now, WRONG_S):
+                text = self.texts.setdefault(w.hwnd, " ".join(self.read(w.hwnd).split()))
+                if _WENT_WRONG.search(f"{w.title} {text}"):
+                    self.said.add((w.hwnd, "asks"))  # not said again as a window that waits
+                    out.append(Nudge("stuck", _key("wrong", w.app, w.title, text[:200]), f"{w.app}에 문제가 생긴 것 같아요: \"{_short(text or w.title, 70)}\" 어떻게 풀지 알아볼까요?", who=w.app,
+                                     acts=[{"label": "알아보기", "say": f"화면에 뜬 {w.app}의 '{what}' 창을 읽고, 왜 이런지와 어떻게 풀지 쉬운 말로 알려줘. 창의 버튼은 누르지 마."}, {"label": "보기", "do": "show", "hwnd": w.hwnd}]))
             if self._long(w, "asks", w.asks and not w.front, now, WAITS_S):
                 out.append(Nudge("stuck", _key("asks", w.hwnd, w.title, int(now // 3600)), f"{w.app}의 '{what}' 창이 뒤에서 대답을 기다려요.", who=w.app,
                                  acts=[{"label": "보기", "do": "show", "hwnd": w.hwnd}]))
@@ -278,14 +290,53 @@ def all_windows() -> list[Win]:
 
     user32, front = ctypes.windll.user32, front_window()
     user32.GetWindow.restype = ctypes.c_void_p
-    out = []
+    out, kind = [], ctypes.create_unicode_buffer(64)
     for hwnd, title in visible_windows().items():
         if is_own(hwnd):
             continue
         owner = user32.GetWindow(ctypes.c_void_p(hwnd), 4)
         waits = bool(owner) and not user32.IsWindowEnabled(ctypes.c_void_p(owner)) and bool(user32.IsWindowEnabled(ctypes.c_void_p(hwnd)))
-        out.append(Win(hwnd, title, _called(program_of(hwnd), title), hwnd == front, waits, bool(user32.IsHungAppWindow(ctypes.c_void_p(hwnd)))))
+        out.append(Win(hwnd, title, _called(program_of(hwnd), title), hwnd == front, waits, bool(user32.IsHungAppWindow(ctypes.c_void_p(hwnd))),
+                       bool(user32.GetClassNameW(ctypes.c_void_p(hwnd), kind, 64)) and kind.value == "#32770"))  # Windows' own kind of message
     return out
+
+
+def words_of(hwnd: int) -> str:
+    """What a small window says."""
+    from .uia import make_uia
+
+    uia = make_uia()
+    if uia is None:
+        return ""
+    uia.target = hwnd
+    try:
+        found = uia.text_in_front(300)
+    except Exception:  # noqa: BLE001 - it is gone, or it hangs
+        return ""
+    return found[:2000] if isinstance(found, str) else " ".join(name for name, _, _ in found)[:2000]
+
+
+class Room:
+    """The drive Windows is on gets full: said once a week, before programs fail for it."""
+    LEAST, SHARE = 10 * 1024 ** 3, 0.05
+
+    def __init__(self, usage=None) -> None:
+        import shutil
+
+        self.usage, self.next = usage or (lambda: shutil.disk_usage(Path.home().anchor)), 0.0
+
+    def look(self, now: float) -> list[Nudge]:
+        if now < self.next:
+            return []
+        self.next = now + 3600
+        try:
+            d = self.usage()
+        except OSError:
+            return []
+        if d.free >= min(self.LEAST, self.SHARE * d.total):
+            return []
+        return [Nudge("stuck", _key("room", int(now // (7 * 86400))), f"디스크에 {d.free / 1024 ** 3:.1f}GB밖에 안 남았어요. 무엇이 자리를 차지하는지 볼까요?", who="디스크",
+                      acts=[{"label": "알아보기", "say": "내 컴퓨터 드라이브에서 자리를 많이 차지하는 폴더와 파일을 찾아서 큰 것부터 알려줘. 지우지는 마."}])]
 
 
 _names: dict[str, str] = {}

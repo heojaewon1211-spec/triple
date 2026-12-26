@@ -1841,6 +1841,29 @@ class DirectTools:
         return f"Windows is {'dark' if on else 'light'} now"
 
     @_recorded
+    def power(self, kind: str) -> str:
+        """The PC off, again, asleep, its screen off, the bin emptied. Off, again and the bin are asked about every time."""
+        from .switches import POWER, in_the_bin, turn_power
+
+        what = POWER[kind]
+        try:
+            if kind in ("sleep", "screen"):
+                no = self._may_open(what)
+            else:
+                count, size = in_the_bin() if kind == "bin" else (1, 0)
+                if not count:
+                    return "the bin is empty already"
+                card = {"off": "컴퓨터를 끌까요? 저장하지 않은 것이 있으면 먼저 저장해 주세요.", "restart": "컴퓨터를 다시 시작할까요? 저장하지 않은 것이 있으면 먼저 저장해 주세요.",
+                        "bin": f"휴지통을 비울까요? {count}개, {size / 1024 ** 2:,.0f}MB. 되돌릴 수 없어요."}[kind]
+                no = self._ask_for_batch(card, f"[dry run] would do: {what}")
+            if no:
+                return no
+            turn_power(kind)
+        except (OSError, AttributeError) as exc:
+            return f"Error: {exc}"
+        return f"{what}: done"
+
+    @_recorded
     def side_by_side(self, left: str = "", right: str = "") -> str:
         """Two open windows on the two halves of the screen; without names the two that were used last."""
         from . import apps
