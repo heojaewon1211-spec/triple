@@ -306,7 +306,8 @@ both cut off by Esc twice:
 3. On the PC: **설정 → 휴대폰 연결**, type the code. Both have to be in the same Wi-Fi; if the phone is not found, type the address it shows.
 
 The code itself is never sent, and the PC remembers the phone's key: another device at its address is refused. **연결 끊기** on either side ends it.
-Then say it: "폰에서 카톡 열어줘", "폰 설정에서 블루투스 켜줘". The phone has to be on and unlocked. Before anything is sent, paid, deleted or
+Then say it: "폰에서 카톡 열어줘", "폰 설정에서 블루투스 켜줘". The phone has to be on and unlocked. The app asks for the local network
+(else Android 17 lets no PC through), and Android's Advanced Protection mode has to be off: it turns off apps like this one. Before anything is sent, paid, deleted or
 installed Triple asks on the PC and on the phone; answer on either. Apps for money and passwords and password fields are left to you: the
 phone refuses them by itself. While the PC works on the phone a ■ 멈춤 button is on its screen; "잠깐" and "멈춰" on the PC count too.
 
