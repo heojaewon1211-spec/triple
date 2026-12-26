@@ -17,6 +17,7 @@ from . import assistant, briefing, lookout
 from .config import default_config_path
 from .filelock import locked, read_json, write_json
 from .nudges import KINDS, Nudge, Nudges
+from .reminders import Reminders
 
 EVERY_S, SLOW_EVERY_S = 12, 40
 AWAY_S = 5 * 60
@@ -33,13 +34,9 @@ def asked_path() -> Path:
     return default_config_path().with_name("asked-at.json")
 
 
-def reminders_path() -> Path:
-    return default_config_path().with_name("reminders.json")
-
-
 class Care:
     def __init__(self, app, nudges: Nudges | None = None, signals=None, occupied=lookout.occupied, idle=lookout.idle_s, locked_screen=None, toast=None,
-                 look_up=briefing.look_up, reply_to=briefing.reply_to, every: float | None = None) -> None:
+                 look_up=briefing.look_up, reply_to=briefing.reply_to, every: float | None = None, ring=None) -> None:
         from .apps import screen_locked
         from .toast import show
 
@@ -51,12 +48,17 @@ class Care:
         self.notices: lookout.Notices | None = None
         self._signals = signals
         self._over, self._thread = threading.Event(), None
+        self.reminders, self._clock = Reminders(ring), None
         self._briefing = threading.Lock()
         self._failed: set[str] = set()
 
     # the loop --------------------------------------------------------------------------------------------------
     def start(self) -> None:
-        """Runs while it is turned on."""
+        """Looks around while it is turned on. What the user asked to be told at a time is told in any case."""
+        if self._clock is None:
+            self._ends = threading.Event()
+            self._clock = threading.Thread(target=self._keep_time, args=(self._ends,), name="triple-reminders", daemon=True)
+            self._clock.start()
         if self._thread is None and self.nudges.settings()["on"]:
             self._over.clear()
             self._thread = threading.Thread(target=self._go, name="triple-care", daemon=True)
@@ -65,6 +67,42 @@ class Care:
     def stop(self) -> None:
         self._over.set()
         self._thread = None
+
+    def close(self) -> None:
+        self.stop()
+        if self._clock is not None:
+            self._ends.set()
+            self.reminders.changed.set()
+            self._clock = None
+
+    def _keep_time(self, over: threading.Event) -> None:
+        while not over.is_set():
+            try:
+                self.ring()
+                pause = self.reminders.wait_s(dt.datetime.now())
+            except Exception as exc:  # noqa: BLE001 - Windows rings all the same
+                print(f"[triple] reminders: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+                pause = 20.0
+            if self.reminders.changed.wait(pause):
+                self.reminders.changed.clear()
+
+    def ring(self, now: dt.datetime | None = None) -> None:
+        """What was asked for at this time. Quiet hours and films do not hold it back: the user chose the time."""
+        now = now or dt.datetime.now()
+        rows = self.reminders.due(now)
+        if not rows:
+            return
+        settings, late = self.nudges.settings(), now - dt.timedelta(minutes=2)
+        old = [r for r in rows if r["at"] < late.strftime("%Y-%m-%d %H:%M:%S")]  # Triple, or the PC, was off then
+        said = [Nudge("soon", f"remind {r['id']} {r['at']}", (f"{r['at'][5:16].replace('-', '/')}에 알려 달라고 하신 것: " if r in old else "") + r["text"], who=r["name"]) for r in rows]
+        self.app._emit("nudge", rows=[shown(n) for n in said], first="")
+        text = assistant.calling(" ".join(n.text for n in said))
+        if (self.app._talking or settings["aloud"]) and len(old) < len(rows):
+            self.app._say([text])
+        if not all(r.get("rings") for r in rows):
+            self.toast(assistant.name(), text, [], lambda i: self.app.expand())
+        if settings["phone"] and (self.locked() or self.idle() > AWAY_S):
+            self._on_the_phone(" ".join(n.text for n in said))
 
     def _go(self) -> None:
         from .pc import is_slow
@@ -179,21 +217,7 @@ class Care:
                     continue
             return None
 
-        out = lookout.coming_up(briefing.today(when).get("events", []), when, file_for)
-        due = [r for r in self._reminders() if r["at"] <= when.strftime("%Y-%m-%d %H:%M")]
-        if due:
-            self._reminders(drop=due)
-        return out + [Nudge("soon", f"remind {r['at']} {r['text']}", r["text"], who=r["text"], until=now + 3600, now=True) for r in due]
-
-    def _reminders(self, add: dict | None = None, drop: list[dict] = ()) -> list[dict]:
-        path = reminders_path()
-        if add is None and not drop:
-            return [r for r in read_json(path, []) if isinstance(r, dict) and "at" in r and "text" in r]
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with locked(path):
-            rows = [r for r in read_json(path, []) if r not in drop] + ([add] if add else [])
-            write_json(path, rows[-100:])
-        return rows
+        return lookout.coming_up(briefing.today(when).get("events", []), when, file_for)
 
     def note_asked(self, said: str, now: dt.datetime | None = None) -> None:
         """What was asked for and when, for "늘 하던 일": short requests, on this PC only."""
@@ -278,7 +302,7 @@ class Care:
         if act.get("say"):
             self.app.ask_anew(str(act["say"]))
         elif act.get("do") == "remind":
-            self._reminders(add={"at": act["at"], "text": re.sub(r"이라고 알려줘$", "이에요.", act["task"])})
+            self.reminders.add(dt.datetime.strptime(act["at"], "%Y-%m-%d %H:%M"), re.sub(r"이라고 알려줘$", "이에요.", act["task"]), name=n.who)
             said = f"{act['at'][11:]}에 알려 드릴게요."
         elif act.get("do") == "show":
             from .apps import bring_forward

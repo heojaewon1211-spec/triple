@@ -211,6 +211,7 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         "\nLearning: when the user offers to show you a task (\"보여줄게\", \"배워\", \"가르쳐줄게\"), call start_learning "
         "with a short name, tell them to do it once and press Ctrl+Alt+S, then call wait_learning. When they ask for "
         "a learned task by name, run_skill, then look at the screen and fix what differs. list_skills shows them. "
+        "\nReminders: to be told or woken at a time -> remind_me. "
         "\nScheduling: \"매일 9시에 ...\", \"평일 아침마다 ...\", \"내일 오후 3시에 ...\" -> schedule_task (a preview unless "
         "they say to really do it); list_schedules, cancel_schedule. "
         + "\nBefore keeping a habit you only noticed (not said by the user), ask them. When a way of doing something "
@@ -598,6 +599,25 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         return "forgotten" if Skills().remove(name) else f"No learned task named {name!r}."
 
     # scheduled tasks ---------------------------------------------------------------------------
+    @server.tool()
+    def remind_me(when: str = "", text: str = "", cancel: str = "") -> str:
+        """Tell or wake the user at a time: Windows shows it with a sound, also when Triple is closed; nothing runs and nothing is looked up then (that
+        is schedule_task). when: "30분 뒤", "내일 오후 3시", "평일 오전 7시"; text: what is said then, a short sentence to the user in their language.
+        Without anything: what is set, with ids. cancel: the id of one to take away. Tell the user the time in your answer."""
+        from .reminders import Reminders, set_by_words
+
+        its = Reminders()
+        if cancel.strip():
+            known = [r["id"] for r in its.all() if r["id"] == cancel.strip()]
+            its.drop(known)
+            return "taken away" if known else "No reminder with that id."
+        if not when.strip():
+            return "\n".join(f"{r['id']} {its.told(r)} - {r['text']}" for r in its.all()) or "No reminders."
+        try:
+            return set_by_words(its, when, text)
+        except ValueError as exc:
+            return f"Not set: {exc}"
+
     @server.tool()
     def schedule_task(when: str, task: str, live: bool = False) -> str:
         """Run a task by itself at a time, e.g. when="매일 9시" / "평일 오전 8시 30분" / "월수금 15:00" /

@@ -428,7 +428,7 @@ const mic = {
 
 const pages = {
   async assistant (data) {
-    const [me, care, facts, did] = await Promise.all([call('me'), data || call('care'), call('facts'), call('did')])
+    const [me, care, facts, did, set] = await Promise.all([call('me'), data || call('care'), call('facts'), call('did'), call('reminders')])
     const again = async (next) => { const at = $('#page').scrollTop; await pages.assistant(next); $('#page').scrollTop = at }
     const field = (key, label, about, hint) => {
       const box = el('input', { value: me[key], placeholder: hint, maxLength: key === 'manner' ? 200 : 12 }); box.setAttribute('aria-label', label)
@@ -467,6 +467,7 @@ const pages = {
       flip('phone', '자리에 없으면 폰으로', '다 한 일과 허락이 필요한 일을 연결한 폰으로도 보내요', care.phone),
       flip('look_up', '일정과 메일 보기', '브리핑할 때 Claude에 연결한 캘린더와 메일을 읽기만 해요. 하루 한두 번, 한도를 조금 써요', care.look_up),
       el('div', { className: 'btns' }, btn('지금 브리핑 듣기', async () => { note('살펴보고 있어요.'); const text = await call('brief'); page(null); on.briefing({ text }) })),
+      ...(set.length ? [el('h2', { textContent: '맞춰 둔 알림' }), ...set.map((r) => row(r.text, r.when, btn('지우기', async () => { await call('drop_reminder', r.id); await again() })))] : []),
       ...(care.rows.length ? [el('h2', { textContent: '오늘 알린 것' }), ...care.rows.map((n) => row(n.text, `${n.at} ${n.about}`,
         ...(n.state === 'done' ? [] : n.acts.slice(0, 1).map((label) => btn(label, async () => { const said = await call('nudge_do', n.id, 0); if (said) note(said); await again() })))))] : []),
       ...(care.muted.length ? [el('h2', { textContent: '알리지 않는 것' }), ...care.muted.map((m) => row(m.who || '전체', (care.about.find((k) => k.key === m.kind) || {}).label || '', btn('다시 알리기', async () => again(await call('hear_again', m.group)))))] : []),

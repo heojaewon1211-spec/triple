@@ -127,10 +127,10 @@ def test_a_reminder_comes_at_its_time(made):
     made.care.tick(morning)
     assert made.care.do(made.app.events[0][1]["rows"][0]["id"], 0) == "14:30에 알려 드릴게요."
     made.app.events.clear()
-    made.care.tick(morning + 3600)
+    made.care.ring(dt.datetime(2026, 12, 28, 10, 0))
     assert not made.app.events
     made.busy = True  # it does not wait
-    made.care.tick(dt.datetime(2026, 12, 28, 14, 30, 5).timestamp())
+    made.care.ring(dt.datetime(2026, 12, 28, 14, 30, 5))
     assert made.app.events[0][1]["rows"][0]["text"] == "15:00 민수: 3시에 보자, 30분 전이에요."
     made.app.events.clear()
     made.care.tick(dt.datetime(2026, 12, 28, 14, 31).timestamp())

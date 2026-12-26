@@ -16,9 +16,14 @@ def _nobodys_assistant(tmp_path, monkeypatch):
     import triple.briefing
     import triple.care
     import triple.nudges
+    import triple.reminders
+    import triple.toast
+
+    monkeypatch.setattr(triple.toast.Ring, "set", lambda *a, **k: False)  # nothing is left with the Windows of the machine
+    monkeypatch.setattr(triple.toast.Ring, "take_away", lambda *a: None)
 
     monkeypatch.setattr(triple.assistant, "assistant_path", lambda: tmp_path / "assistant.json")
-    for module, path in ((triple.nudges, "nudges_path"), (triple.briefing, "day_path"), (triple.care, "asked_path"), (triple.care, "reminders_path")):
+    for module, path in ((triple.nudges, "nudges_path"), (triple.briefing, "day_path"), (triple.care, "asked_path"), (triple.reminders, "path")):
         monkeypatch.setattr(module, path, lambda name=path: tmp_path / f"{name}.json")
 
 

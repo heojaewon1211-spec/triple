@@ -724,6 +724,8 @@ class WindowsUIA:
         c = element.handle
         try:
             value = c.GetPattern(self.auto.PatternId.ValuePattern).Value
+            if len(value or "") >= 4095:  # Windows gives no more of the older fields this way
+                value = max(value, c.GetPattern(self.auto.PatternId.TextPattern).DocumentRange.GetText(-1) or "", key=len)
             if value or not self._of_a_page(c):
                 return value
         except Exception:  # noqa: BLE001 - a document: its text instead

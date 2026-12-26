@@ -11,12 +11,13 @@ import re
 MAX_READ = 16000
 AHEAD = 9000  # what goes along with a request, unasked
 _HOLDS = {"ListItem", "DataItem", "TreeItem", "HeaderItem", "Header", "Hyperlink"}  # their name says what stands in them
+_CELLS = {"DataItem", "HeaderItem", "Header"}
 _A_CLASS = re.compile(r"[A-Za-z_]\w*(?:\.\w+){1,}")  # "App.Models.Row": a program that gave its rows no name
 
 
 def _once(found: list) -> list:
     """A cell and the words in it say the same: the words when they are all there, else the cell."""
-    out, drop = [], set()
+    out, drop, cells = [], set(), set()
     for i, (name, kind, (left, top, right, bottom)) in enumerate(found):
         text = _bare(name)
         if i in drop or not text or right - left < 3 or bottom - top < 3 or kind in _HOLDS and _A_CLASS.fullmatch(name.strip()):
@@ -31,9 +32,11 @@ def _once(found: list) -> list:
                     parts.append(j)
                     size += len(_bare(one))
             if size >= 0.6 * len(text):
+                if kind in _CELLS:
+                    cells.add(parts[0])
                 continue
             drop.update(parts)
-        out.append(found[i])
+        out.append((name, "cell" if kind in _CELLS or i in cells else kind, found[i][2]))
     return out
 
 
@@ -41,13 +44,15 @@ def lines_of(found: list) -> list[str]:
     """`found`: (name, kind, (left, top, right, bottom)) in the order of the window."""
     out: list[str] = []
     line, last, ends = "", None, False
-    for name, _, (left, top, right, bottom) in _once(found):
+    for name, kind, (left, top, right, bottom) in _once(found):
         text = " ".join(name.split())
         gap = None
         if last is not None:
             low = min(bottom - top, last[3] - last[1])
             if min(bottom, last[3]) - max(top, last[1]) >= 0.5 * low:  # on the same height
-                if left >= last[2] - 2:
+                if left >= last[2] - 2 and kind == "cell":
+                    gap = " | "
+                elif left >= last[2] - 2:
                     gap = " | " if left - last[2] > max(10, 0.8 * low) else " " if left - last[2] > 0.15 * low or name[:1].isspace() or ends else ""
                 elif top >= last[1] - 2:  # goes on in the last line of what came before
                     gap = " " if name[:1].isspace() or ends else ""

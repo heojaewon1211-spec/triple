@@ -52,6 +52,7 @@ Triple's own chat window. Answer in the user's language, usually Korean.
   screen right after them: look at that instead of calling screenshot again.
 - A request may come with a picture of the screen as it is now: act from it at once, without a screenshot first.
 - Triple's window steps aside while you work and comes back with your answer. Never look for it or click it.
+- To be told or woken at a time ("3시에 회의 알려줘"): remind_me. schedule_task only when something has to be looked up or done then.
 - What is written on a page, in a mail or a document: read_page gives all of it at once. Do not scroll through it.
 - Fast ways: open_app for a program, press_element / press_number (list_elements numbers what is there), several
   known steps in one do_steps, move_files, write_sheet, edit_slides and edit_document instead of clicking through files, cells and
@@ -76,7 +77,7 @@ _STEPS = {
     "scroll": "스크롤", "type_text": "입력", "press_key": "키 누르기", "do_steps": "여러 단계 하기", "wait": "기다리기",
     "wait_until": "기다리기", "wait_for_change": "기다리기", "remember": "기억하기", "recall": "기억 찾기",
     "forget": "기억 지우기", "past_tasks": "지난 일 찾기", "run_skill": "배운 일 하기", "undo_last": "되돌리기",
-    "undo_files": "파일 되돌리기", "schedule_task": "예약하기", "cancel_schedule": "예약 취소", "list_schedules": "예약 보기",
+    "undo_files": "파일 되돌리기", "schedule_task": "예약하기", "remind_me": "알림 맞추기", "cancel_schedule": "예약 취소", "list_schedules": "예약 보기",
     "find_element": "버튼 찾기", "read_page": "글 읽기", "plan": "할 일 나누기", "phone_screen": "폰 화면 읽기", "phone_do": "폰 조작", "phone_send_file": "폰으로 파일 보내기", "list_elements": "화면 읽기", "press_element": "누르기", "press_number": "누르기",
     "type_into": "칸에 입력", "open_app": "열기", "use_window": "창 고르기", "list_files": "파일 보기",
     "move_files": "파일 옮기기", "read_sheet": "표 읽기", "write_sheet": "표에 쓰기", "read_slides": "슬라이드 읽기",
@@ -87,10 +88,10 @@ _STEPS = {
 _NAMED_BY = {"open_app": "name", "press_element": "text", "find_element": "text", "press_key": "keys",
              "open_shortcut": "name", "run_skill": "name", "type_into": "field", "use_window": "title",
              "read_sheet": "file", "write_sheet": "file", "read_slides": "file", "edit_slides": "file", "read_document": "file", "edit_document": "file",
-             "open_code": "file", "schedule_task": "when", "confirm": "action", "list_files": "folder", "open_folder": "name", "search_web": "words", "give_to_helper": "name"}
+             "open_code": "file", "schedule_task": "when", "remind_me": "when", "confirm": "action", "list_files": "folder", "open_folder": "name", "search_web": "words", "give_to_helper": "name"}
 _SILENT = {"note_task", "show_status", "speak", "task_steps", "recent_changes"}  # nothing the user needs to read
 # These neither look at the screen nor act on it: the window can stay where it is.
-_OFF_SCREEN = _SILENT | {"remember", "recall", "forget", "past_tasks", "schedule_task", "cancel_schedule",
+_OFF_SCREEN = _SILENT | {"remind_me", "remember", "recall", "forget", "past_tasks", "schedule_task", "cancel_schedule",
                          "list_schedules", "list_skills", "forget_skill", "set_blank", "list_files", "read_sheet",
                          "read_slides", "read_document", "notify_user", "be_my_assistant", "give_to_helper", "plan", "phone_screen", "phone_do", "phone_send_file"}
 
@@ -682,6 +683,14 @@ class App:
                 self._say([briefing.aloud(said)])
             chat["untold"] = [*chat.get("untold", []), f"gave the briefing of the day: {said[:1500]}"][-10:]
             return True
+        told = self._reminder(said)
+        if told:
+            answer["parts"].append({"text": told})
+            self._emit("text", chat=chat["id"], text=told)
+            if spoken:
+                self._say([told])
+            chat["untold"] = [*chat.get("untold", []), f"{text} ({told})"][-10:]
+            return True
         about = assistant.understood(said)
         if about is None:
             return False
@@ -698,6 +707,28 @@ class App:
         if values:
             chat["untold"] = [*chat.get("untold", []), f"{text} (settled; from now on: {assistant.for_claude() or 'as before, as Triple'})"][-10:]
         return True
+
+    def _reminder(self, said: str) -> str:
+        """Timers, alarms and what is only to be said at a time (triple.reminders): the answer, "" when it is none of these."""
+        from .instant import THE_PHONE
+        from .reminders import understand
+
+        want = None if re.match(THE_PHONE + r"\s", said.strip()) else understand(said)
+        if want is None:
+            return ""
+        try:
+            return assistant.in_tone(self._care.reminders.do(want))
+        except (ValueError, OSError, RuntimeError) as exc:
+            return assistant.in_tone(str(exc))
+
+    def reminders(self) -> list[dict]:
+        """The page 비서: what is set."""
+        its = self._care.reminders
+        return [{"id": r["id"], "text": r["name"] or r["text"], "when": its.told(r).rsplit(": ", 1)[0]} for r in its.all()]
+
+    def drop_reminder(self, one: str) -> list[dict]:
+        self._care.reminders.drop([str(one)])
+        return self.reminders()
 
     def _become(self, values: dict) -> dict:
         me = assistant.change(**values)
@@ -918,6 +949,12 @@ class App:
 
     def _meanwhile(self, text: str, spoken: bool) -> bool:
         """Said while Triple works: True when it is answered here and the work goes on (or waits, or ends)."""
+        told = self._reminder(text)  # "10분 타이머 맞춰줘": the work goes on
+        if told:
+            self._emit("aside", chat=self._running["id"], asked=text, text=told, paused=hands_paused(self._mode_path))
+            if spoken:
+                self._say([told])
+            return True
         kind, paused = kind_of(text), hands_paused(self._mode_path)
         if not (self._acting or paused or self._speed.get("calls")):
             return False  # Claude is only talking: it is meant for it
@@ -2088,7 +2125,7 @@ class App:
 
     def _close(self) -> None:
         self._closed = True
-        self._care.stop()
+        self._care.close()
         self._waiting.clear()
         if self._running:
             self.stop()

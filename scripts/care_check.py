@@ -214,6 +214,29 @@ def switches() -> None:
     check("dark mode and back", dark == 0 and light() == 1, f"{took * 1000:.0f} ms")
 
 
+def leave_alarms() -> None:
+    """Set by a program that is over by the time they are due, as when Triple was closed."""
+    code = ("import datetime as dt; from triple.toast import Ring; r = Ring(); now = dt.datetime.now(); "
+            "print(r.set('soon', now + dt.timedelta(seconds=15), '라면 3분 지났어요!', True), r.set('later', now + dt.timedelta(hours=5), '약 먹으세요.', False), r.set('gone', now + dt.timedelta(hours=6), 'x', False))")
+    said = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=Path(__file__).resolve().parent.parent)
+    check("alarms are left with Windows", said.stdout.split() == ["True"] * 3, said.stdout + said.stderr)
+    ring = toast.Ring()
+    ring.take_away("gone")
+    check("one is taken away again", sorted(k for k, _ in ring.waiting()) == ["later", "soon"], ring.waiting())
+
+
+def alarms() -> None:
+    from winrt.windows.ui.notifications import ToastNotificationManager
+
+    def came():
+        return [t.tag for t in ToastNotificationManager.history.get_history_with_id("Triple.App")]
+
+    check("it came at its time, with Triple closed", until(lambda: "soon" in came(), 20), came())
+    ring = toast.Ring()
+    check("the other one still waits", [k for k, _ in ring.waiting()] == ["later"], ring.waiting())
+    ring.take_away("later")
+
+
 def cost(folder: Path) -> None:
     """Looking around must not be felt on a slow PC."""
     nudges = Nudges(folder / "nudges.json")
@@ -242,7 +265,7 @@ def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     import tempfile
 
-    for part in (notifications, own_notification, windows, moment, switches):
+    for part in (leave_alarms, notifications, own_notification, windows, moment, switches, alarms):
         try:
             part()
         except Exception as exc:  # noqa: BLE001 - the other parts are checked all the same
