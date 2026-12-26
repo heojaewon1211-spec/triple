@@ -13,6 +13,24 @@ An assistant of your own, that also speaks first.
 - **A briefing** in the morning or when you ask ("오늘 뭐 있어?"): appointments and mail that waits (from the calendar and mail connected to Claude, if you turn that
   on; it can only read them), what is planned for today and what was left unfinished.
 - **What it remembers** can be read, corrected, added and deleted on the page 비서.
+- **Timers, alarms and reminders** at once, without Claude: "10분 타이머 맞춰줘", "3시에 약 먹으라고 알려줘", "평일 아침 7시에 깨워줘", "타이머 얼마나 남았어?", "3시 알림 취소해줘". Windows
+  itself rings them, also when Triple is closed; "다시 알림" is on the notification. Away from the PC they go to the phone.
+- **Left to it**: say "끝나면 폰으로 알려줘" or "나갔다 올게" and what was done, and every question whether it may, goes to the phone; an answer there or at the PC counts. When the phone is
+  locked the question is a notification first. A question nobody answers at the PC goes to the phone after 15 seconds.
+- **Prepared, and by itself, only where you allow it**: a reply to who waits is written and shown (never sent), the file for an appointment is opened, what you always do at
+  that time is started. Each is a switch of its own and off at first.
+
+Sooner, and with less of Claude's limit.
+
+- **Everything written on a page, in a mail or in a document is read in one go**, also what is further down, tables with their columns: no scrolling through pictures. "이 페이지 요약해줘" and
+  the like bring the text along. A page of 26,000 letters is read in 0.35 to 0.47 seconds in Chrome and Edge on GitHub's Windows machine; a summary of a page five screens long by the real
+  Claude took 4.1 seconds and one turn instead of 8.5 seconds and five turns (each tried once, on a pretend desktop).
+- **PDF files** are read as text, page by page, without opening them, tables too; scanned pages with Windows' own text recognition.
+- **Sums, dates, the battery, the room on the disk, whether the internet is there, the time, locking the PC** are answered here, without Claude.
+- **Wi-Fi, Bluetooth, dark mode, two windows side by side, a new folder, "이거 복사해줘"** at once, without a settings window.
+- **What is asked twice in the same way with other words is learned**: after "장보기에 우유 적어줘" and "장보기에 계란 적어줘", done alike by Claude, "장보기에 두부 적어줘" needs no Claude. Tasks on the phone are
+  learned too.
+- **Several steps on the phone at once**: "폰에서 유튜브 열고 고양이 검색해줘", "폰에서 메모 열고 새 메모 누르고 저장 눌러줘".
 
 ## 2.7.2
 

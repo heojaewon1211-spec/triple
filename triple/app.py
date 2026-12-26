@@ -1314,6 +1314,7 @@ class App:
                          stuck: bool) -> tuple[list[bytes], str]:
         """The screen goes with a request that is about it: Claude acts at once instead of looking first."""
         from .hands import asks_what_it_says, may_need_the_screen
+        from .safety import gives_orders
 
         hands = self._hands
         fresh = not (session.session_id and len(chat["messages"]) > 2)  # else its tools may be on another monitor
@@ -1343,6 +1344,8 @@ class App:
         try:
             names = hands.names() if "names" in self._along else ""
         except Exception:  # noqa: BLE001 - the window is changing: the picture is enough
+            names = ""
+        if gives_orders(names):  # Claude lists them itself then: its tools are on their guard afterwards
             names = ""
         if pictures:
             text += "\n(The picture is the screen now.)"
