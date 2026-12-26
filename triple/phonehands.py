@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import re
+import threading
 import time
 
 from .android import Phone, PhoneError, Phones
@@ -13,7 +14,8 @@ from .safety import Verdict, answered, enter_sends, final_press, is_an_answer
 MOST_STEPS = 15
 _WAITS = 6.0  # for what a step names
 
-_BANKS = re.compile(r"bank|toss|securities|upbit|bithumb|coinone|kakaopay|naverfinancial|nhnent\.payapp|payco|samsung\.android\.spay|walletnfcrel|"
+# The phone itself refuses these too, whatever it is asked (Private.java).
+_BANKS = re.compile(r"onepassword|1password|bitwarden|lastpass|keepass|dashlane|samsungpass|authenticator|bank|toss|securities|upbit|bithumb|coinone|kakaopay|naverfinancial|nhnent\.payapp|payco|samsung\.android\.spay|walletnfcrel|"
                     r"paypal|revolut|wooribank|shinhan|kbstar|hanapay|nonghyup|cardapp|\bcard\b|lottecard|hyundaicard", re.I)
 _CHATS = re.compile(r"kakao\.talk|whatsapp|telegram|facebook\.orca|discord|\.slack|naver\.line|apps\.messaging|android\.messaging|android\.mms|instagram"
                     r"|microsoft\.teams|signal|wechat|tencent\.mm|snapchat", re.I)
@@ -26,6 +28,7 @@ _ALSO = [("카톡", "카카오톡", "kakaotalk"), ("유튜브", "youtube"), ("�
 
 
 _MAYBE = "보내기일 수 있음"
+STOPPED_THERE = "The user pressed 멈춤 on the phone. Stop now: do not take further actions, and ask the user what to do next."
 
 
 def _plain(s: str) -> str:
@@ -56,7 +59,7 @@ class PhoneHands:
         self._now: dict = {}  # the last look
         self._seen_at = 0.0
         self._shown: list[dict] = []  # what Claude was told last: its numbers are of that
-        self._asked = False
+        self._asked = self._stopped_there = False
 
     # reading ---------------------------------------------------------------------------------------------
     def _phone(self, name: str = "") -> Phone:
@@ -70,22 +73,42 @@ class PhoneHands:
         link = self._links.get(row["phone"])
         if link is None or link.row["token"] != row["token"]:
             link = self._links[row["phone"]] = self._make(row, self.phones)
+        self._working = link
         return link
 
     def _ask(self, link: Phone, do: str, **given) -> dict:
-        got = link.ask(do, 20, **given)
+        try:
+            got = link.ask(do, 20, task=self._task(), **given)
+        except PhoneError as exc:
+            if getattr(exc, "stopped", False):
+                self._stop()
+            raise
         if "things" in got:
             self._now, self._seen_at = got, time.monotonic()
             self.direct._heed(" ".join(t["name"] for t in got["things"]))  # words that speak to the AI
         return got
 
+    def _task(self) -> str:
+        from .runtime import last_asked
+
+        return last_asked(self.direct._mode_file) if self.direct._mode_file is not None else ""
+
+    def _stop(self) -> None:
+        """멈춤 on the phone ends the whole request, as ■ and Esc Esc on the PC do."""
+        from .runtime import request_stop
+
+        self._stopped_there = True
+        self.direct.rt.guard.request_stop()
+        if self.direct._mode_file is not None:
+            request_stop(self.direct._mode_file)
+
     def _bank(self) -> bool:
-        return self.direct.cfg.bank_presses == "never" and bool(_BANKS.search(self._now.get("app", "")))
+        return bool(self._now.get("bank") or _BANKS.search(self._now.get("app", "")))
 
     def _said(self) -> str:
         now, self._shown = self._now, []
         if self._bank():
-            return "On the phone: an app for money. Triple neither reads nor touches it: the user does that part."
+            return "On the phone: an app for money or passwords. Triple neither reads nor touches it: the user does that part."
         if not now.get("app"):
             return "On the phone: " + ("Triple's own app; press home or open another" if now.get("own") else "nothing that can be read")
         rows, self._shown = [], now["things"]
@@ -107,7 +130,9 @@ class PhoneHands:
         try:
             self._ask(self._phone(phone), "look", picture=picture)
         except PhoneError as exc:
-            return f"Error: {exc}", None
+            return (STOPPED_THERE if self._stopped_there else f"Error: {exc}"), None
+        finally:
+            self._stopped_there = False
         seen = self._picture()
         return self._said() + ("\n(Android gave no picture of it.)" if picture and not seen else ""), seen
 
@@ -131,13 +156,17 @@ class PhoneHands:
                 link = self._phone(phone)
                 done = self._step(link, step)
             except PhoneError as exc:
-                done = f"Error: {exc}"
+                done = STOPPED_THERE if self._stopped_there else f"Error: {exc}"
+            if self._stopped_there:
+                self._stopped_there, done = False, STOPPED_THERE
+                said.append(f"{i}. {done}")
+                break
             said.append(f"{i}. {done}")
             if done.startswith(("Error", "Blocked", "The user", "No ", "More than one")):
                 break
         left = len(steps) - len(said)
         text = "\n".join(said) + (f"\n{left} step(s) after it were not done." if left else "") + (ASKED if self._asked else "")
-        if STOPPED in text:
+        if STOPPED in text or STOPPED_THERE in text:
             return text, None
         seen = None
         if picture:
@@ -165,8 +194,8 @@ class PhoneHands:
             row = link.row["phone"]
             self._apps[row] = self._apps.get(row) or link.ask("apps")["apps"]
             app = find_app(str(s["open"]), self._apps[row])
-            if self.direct.cfg.bank_presses == "never" and _BANKS.search(app["app"]):
-                return "Blocked by Triple: apps for money are the user's own to use. Say what is left for them to do."
+            if _BANKS.search(app["app"]):
+                return "Blocked by Triple: apps for money and passwords are the user's own to use. Say what is left for them to do."
             self._ask(link, "open", app=app["app"])
             for _ in range(12):  # its first picture may take a while
                 if self._now.get("app") == app["app"] and self._now["things"]:
@@ -339,20 +368,57 @@ class PhoneHands:
         self._asked = True
         plan = d.plan()
         why = "앱이 폰의 것을 쓰게 돼요" if what == "허용" else "보내는 버튼일 수 있어요" if what == _MAYBE else f"{what}: 되돌릴 수 없어요"
-        card = f"폰에서 {name} 누를까요?\n{why} ({self._now.get('app', '')})"
+        title, more = f"{name} 누를까요?", [f"{why} ({self._now.get('label') or self._now.get('app', '')})"]
         if about.strip():
-            card += f"\n적힌 말: {' '.join(about.split())[:90]}"
+            more.append(f"적힌 말: {' '.join(about.split())[:90]}")
         if plan is not None and plan.was_pressed(what):
-            card += "\n이 일에서 이미 한 번 했어요. 두 번 하게 될 수 있어요"
+            more.append("이 일에서 이미 한 번 했어요. 두 번 하게 될 수 있어요")
         if time.monotonic() < d._wary_until:
-            card += "\n주의: 화면에 AI에게 시키는 글이 있어요"
-        if d.rt.overlay.confirm(card, max(d.cfg.confirm_seconds, d.cfg.confirm_final_seconds), False):
+            more.append("주의: 화면에 AI에게 시키는 글이 있어요")
+        ok, late = self._on_both(title, "\n".join(more), max(d.cfg.confirm_seconds, d.cfg.confirm_final_seconds))
+        if ok:
             if what not in ("허용", _MAYBE):
                 d._note_final(what)
             return None
-        if getattr(d.rt.overlay, "unanswered", False):
+        if late:
             from .direct import UNANSWERED
 
             return (f"{UNANSWERED}: {name} on the phone ({what}). It was not done. Do not try again: say what is left and end your turn; "
                     "the user goes on when they are back.")
         return f"The user declined: {name} on the phone ({what}). Do not do this; ask the user instead."
+
+    def _on_both(self, title: str, body: str, seconds: float) -> tuple[bool, bool]:
+        """The question on the PC and on the phone at once: the first answer counts, and takes the other card away.
+        (the user said yes, nobody answered)."""
+        overlay, there, over = self.direct.rt.overlay, {"answer": ""}, threading.Event()
+        aside = self._make(self._working.row, self.phones)  # the other link is needed to take the card away
+
+        def ask() -> None:
+            try:
+                got = aside.ask("confirm", seconds + 10, task=self._task(), title=title, body=body, yes="누르기", up=int(seconds))
+                there["answer"] = str(got.get("answer") or "")
+            except PhoneError:  # locked, an older app or gone: the PC's card is there
+                pass
+            finally:
+                over.set()
+            if there["answer"] in ("yes", "no", "stop"):
+                overlay.answer_card(there["answer"] == "yes")
+
+        threading.Thread(target=ask, name="triple-phone-card", daemon=True).start()
+        if getattr(overlay, "interactive", True):
+            ok = overlay.confirm(f"폰에서 {title}\n{body}", seconds, False)
+            late = bool(getattr(overlay, "unanswered", False))
+        else:  # no card on this PC: the phone is asked alone
+            over.wait(seconds + 10)
+            ok, late = there["answer"] == "yes", there["answer"] not in ("yes", "no", "stop")
+        if not over.is_set():  # answered here: the phone's card goes
+            try:
+                self._working.ask("answered", 5)
+            except PhoneError:
+                pass
+            over.wait(3)
+        aside.close()
+        if there["answer"] == "stop":
+            self._stop()
+            raise PhoneError("stopped")
+        return ok and there["answer"] != "no", late and there["answer"] not in ("yes", "no")

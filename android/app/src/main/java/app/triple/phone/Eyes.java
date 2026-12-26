@@ -41,6 +41,7 @@ final class Eyes {
     String seen = ""; // all of the last look, to tell whether another one differs
     private final List<Rect> secrets = new ArrayList<>();
     private int visited;
+    private final java.util.Map<String, Boolean> ownApps = new java.util.HashMap<>();
 
     Eyes(AccessibilityService service) {
         this.service = service;
@@ -75,21 +76,78 @@ final class Eyes {
             if (root == null) continue;
             over.add(place);
             String app = String.valueOf(root.getPackageName());
+            if (isPrivate(app)) { // for money or passwords: neither read nor pictured
+                out.put("bank", true);
+                if (!out.has("app")) out.put("app", app).put("label", label(app));
+                continue;
+            }
             if (app.equals(service.getPackageName())) { // Triple itself is not Triple's to press
                 own = true;
                 continue;
             }
-            if (!out.has("app")) out.put("app", app).put("title", w.getTitle() == null ? "" : w.getTitle().toString());
+            if (!out.has("app")) out.put("app", app).put("label", label(app)).put("title", w.getTitle() == null ? "" : w.getTitle().toString());
             walk(root, rows, over.size(), app, 0);
         }
         out.put("ok", true).put("stamp", stamp).put("wide", Math.round(wide * scale)).put("high", Math.round(high * scale))
             .put("things", rows).put("keyboard", keyboard).put("own", own).put("cut", visited >= 4000 || things.size() >= MOST);
         seen = out.optString("app") + out.optString("title") + keyboard + rows;
-        if (picture) {
+        if (picture && !out.has("bank")) {
             String taken = picture();
             if (taken != null) out.put("picture", taken);
         }
         return out;
+    }
+
+    boolean isPrivate(String app) {
+        return ownApps.computeIfAbsent(app, a -> Private.app(a, label(a)) || BuildConfig.DEBUG && a.equals("com.google.android.deskclock")); // a stand-in for scripts/phone_check.py
+    }
+
+    private String label(String app) {
+        try {
+            android.content.pm.PackageManager pm = service.getPackageManager();
+            return String.valueOf(pm.getApplicationLabel(pm.getApplicationInfo(app, 0)));
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            return "";
+        }
+    }
+
+    /** Is an app for money or passwords anywhere on the screen? */
+    boolean privateInSight() {
+        for (AccessibilityWindowInfo w : service.getWindows()) {
+            AccessibilityNodeInfo root = w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION ? w.getRoot() : null;
+            if (root != null && isPrivate(String.valueOf(root.getPackageName()))) return true;
+        }
+        return false;
+    }
+
+    /** What is written in it is nobody's but the user's. */
+    static boolean isSecret(AccessibilityNodeInfo n) {
+        return n.isPassword() || n.isEditable() && Private.field(ownName(n), String.valueOf(n.getViewIdResourceName()));
+    }
+
+    /** Every such field on the screen, in all windows, for the picture. The keyboard shows the letter just typed as well. */
+    private void findSecrets() {
+        boolean typing = false;
+        Rect keys = null;
+        for (AccessibilityWindowInfo w : service.getWindows()) {
+            if (w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
+                w.getBoundsInScreen(keys = new Rect());
+                continue;
+            }
+            java.util.ArrayDeque<AccessibilityNodeInfo> line = new java.util.ArrayDeque<>();
+            if (w.getRoot() != null) line.add(w.getRoot());
+            for (int i = 0; !line.isEmpty() && i < 20_000; i++) {
+                AccessibilityNodeInfo n = line.poll();
+                if (isSecret(n)) {
+                    Rect r = new Rect();
+                    n.getBoundsInScreen(r);
+                    secrets.add(r);
+                    typing |= n.isFocused();
+                }
+                for (int c = 0; c < n.getChildCount(); c++) if (n.getChild(c) != null) line.add(n.getChild(c));
+            }
+        }
+        if (typing && keys != null) secrets.add(keys);
     }
 
     private void walk(AccessibilityNodeInfo n, JSONArray rows, int window, String app, int depth) throws JSONException {
@@ -97,7 +155,7 @@ final class Eyes {
         Rect r = new Rect();
         n.getBoundsInScreen(r);
         boolean acts = n.isClickable() || n.isLongClickable() || n.isCheckable() || n.isEditable();
-        if (n.isPassword()) secrets.add(new Rect(r));
+        boolean secret = isSecret(n);
         String name = ownName(n);
         if (acts && !n.isEditable()) {
             StringBuilder inside = new StringBuilder();
@@ -109,8 +167,8 @@ final class Eyes {
             if (name.length() > 200) name = name.substring(0, 200) + "…";
             JSONObject row = new JSONObject().put("n", things.size() + 1).put("name", name).put("kind", kind(n)).put("w", window).put("app", app)
                 .put("at", new JSONArray(new int[] {scaled(r.left), scaled(r.top), scaled(r.right), scaled(r.bottom)}));
-            if (n.isEditable()) row.put("text", n.isPassword() || n.isShowingHintText() || n.getText() == null ? "" : clip(n.getText()));
-            if (n.isPassword()) row.put("password", true);
+            if (n.isEditable()) row.put("text", secret || n.isShowingHintText() || n.getText() == null ? "" : clip(n.getText()));
+            if (secret) row.put("password", true);
             if (n.isCheckable()) row.put("on", n.isChecked());
             if (n.isSelected()) row.put("chosen", true);
             if (n.isFocused() && n.isEditable()) row.put("focus", true);
@@ -183,6 +241,7 @@ final class Eyes {
 
     /** The screen now, JPEG in base64, or null (Android refuses some, and more than one or two a second). */
     private String picture() {
+        findSecrets();
         for (int i = 0; i < 4; i++) {
             CountDownLatch over = new CountDownLatch(1);
             Bitmap[] got = new Bitmap[1];
@@ -207,6 +266,8 @@ final class Eyes {
                 return null;
             }
             if (got[0] != null) {
+                findSecrets(); // as well where they are now: it may have moved meanwhile
+                if (privateInSight()) return null;
                 Canvas c = new Canvas(got[0]);
                 Paint black = new Paint();
                 black.setColor(Color.BLACK);

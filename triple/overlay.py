@@ -236,6 +236,9 @@ class BaseOverlay:
 
     def set_busy(self, on: bool) -> None: ...
 
+    def answer_card(self, ok: bool) -> None:
+        """The card that is up was answered elsewhere: on the user's phone."""
+
     @property
     def can_ask(self) -> bool:
         """Whether ask_task can show a typing box (or read the console)."""
@@ -734,6 +737,7 @@ class Overlay(BaseOverlay):
 
             def finish(ok: bool):
                 if not done.is_set():
+                    self._finish_card = None
                     result["ok"] = ok
                     done.set()
                     win.destroy()
@@ -762,6 +766,7 @@ class Overlay(BaseOverlay):
             if sys.platform == "win32":
                 _no_activate(_toplevel_hwnd(win.winfo_id()))
                 _return_focus(previous, {_toplevel_hwnd(win.winfo_id())})
+            self._finish_card = finish
             tick()
 
         from .claims import MAIN, me, one_card
@@ -773,6 +778,11 @@ class Overlay(BaseOverlay):
             self._wait(done)
         self.unanswered = result["late"]  # nobody was there: not the same as a no
         return result["ok"]
+
+    _finish_card: Callable[[bool], None] | None = None
+
+    def answer_card(self, ok: bool) -> None:
+        self._post(lambda: self._finish_card and self._finish_card(ok))
 
     def ask_task(self) -> str | None:
         if self._asking:  # one typing box at a time

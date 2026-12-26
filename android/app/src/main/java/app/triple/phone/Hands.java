@@ -28,6 +28,9 @@ public class Hands extends AccessibilityService {
 
     Link link;
     private Eyes eyes;
+    private Shown shown;
+    private volatile String task = "", stopped; // the request the PC works on; the one the user stopped here
+    private volatile long stoppedAt;
     private volatile long changed; // when the screen last did
 
     /** What went wrong, for the PC and its user. */
@@ -43,18 +46,64 @@ public class Hands extends AccessibilityService {
     @Override protected void onServiceConnected() {
         if (link != null) link.close();
         eyes = new Eyes(this);
+        if (shown != null) shown.close();
+        shown = new Shown(this, this::stop);
         link = new Link(this, this::answer, Hands::tell);
         link.start();
         here = this;
         tell();
     }
 
-    private synchronized JSONObject answer(JSONObject asked) throws Exception {
+    /** 멈춤 on the phone: nothing more is done here for this request. One that names none is let go after a while. */
+    private void stop() {
+        stoppedAt = SystemClock.elapsedRealtime();
+        stopped = task;
+        shown.answered("stop");
+    }
+
+    private boolean isStopped(String of) {
+        return of.equals(stopped) && (!of.isEmpty() || SystemClock.elapsedRealtime() - stoppedAt < 30_000);
+    }
+
+    private JSONObject answer(JSONObject asked) throws Exception {
+        switch (asked.optString("do")) { // these do not wait for one another
+            case "confirm": return confirm(asked);
+            case "answered": // on the PC
+                shown.answered("elsewhere");
+                return new JSONObject().put("ok", true);
+            default: return act(asked);
+        }
+    }
+
+    private JSONObject confirm(JSONObject asked) throws Exception {
+        synchronized (this) { // nothing is being pressed while the card comes up, and nothing is until it is gone
+            if (isLocked()) throw new Not("locked");
+            task = asked.optString("task");
+            if (isStopped(task)) return new JSONObject().put("ok", true).put("answer", "stop");
+            if (!shown.ask(asked.optString("title"), asked.optString("body"), asked.optString("yes", "하기"))) throw new Not("one is asked already");
+        }
+        return new JSONObject().put("ok", true).put("answer", shown.waitFor(Math.max(1, Math.min(600, asked.optInt("up", 60))) * 1000L));
+    }
+
+    private boolean isLocked() {
+        return getSystemService(KeyguardManager.class).isKeyguardLocked() || !getSystemService(PowerManager.class).isInteractive();
+    }
+
+    private synchronized JSONObject act(JSONObject asked) throws Exception {
         String what = asked.optString("do");
         if (what.equals("ping")) return link.about().put("ok", true);
         if (what.equals("apps")) return new JSONObject().put("ok", true).put("apps", apps());
-        if (getSystemService(KeyguardManager.class).isKeyguardLocked() || !getSystemService(PowerManager.class).isInteractive())
+        if (isLocked())
             throw new Not("폰이 잠겨 있거나 화면이 꺼져 있어요. 폰을 켜고 잠금을 풀어 주세요.");
+        task = asked.optString("task");
+        if (isStopped(task)) return new JSONObject().put("ok", false).put("stopped", true).put("error", "폰에서 멈춤을 눌렀어요.");
+        if (shown.asking()) throw new Not("the user is being asked on the phone: nothing is pressed until they answer");
+        shown.working();
+        if (!what.equals("look") && !what.equals("key") && !what.equals("open")) {
+            if (eyes.privateInSight()) throw new Not("돈이나 비밀번호를 다루는 앱이 떠 있어요. 그 앱은 폰 주인이 직접 써요.");
+            AccessibilityNodeInfo front = getRootInActiveWindow();
+            if (front != null && getPackageName().contentEquals(String.valueOf(front.getPackageName()))) throw new Not("Triple's own app is in front: it is the user's to press");
+        }
         long began = SystemClock.uptimeMillis();
         switch (what) {
             case "look": break;
@@ -129,6 +178,7 @@ public class Hands extends AccessibilityService {
     }
 
     private void touch(float x0, float y0, float x1, float y1, long ms) throws Not {
+        shown.outOfTheWay(x0, y0);
         Path p = new Path();
         p.moveTo(x0, y0);
         if (x0 != x1 || y0 != y1) p.lineTo(x1, y1);
@@ -155,7 +205,7 @@ public class Hands extends AccessibilityService {
     private void type(JSONObject asked) throws Not {
         AccessibilityNodeInfo n = asked.has("n") ? thing(asked).node() : findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
         if (n == null || !n.isEditable()) throw new Not("no field to write in: press one first");
-        if (n.isPassword()) throw new Not("a password is typed by the user");
+        if (Eyes.isSecret(n)) throw new Not("a password is typed by the user");
         String text = asked.optString("text");
         if (!text.isEmpty() || asked.optBoolean("clear")) {
             if (!n.isFocused()) n.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
@@ -244,6 +294,7 @@ public class Hands extends AccessibilityService {
 
     private void open(String app) throws Not {
         Intent go = getPackageManager().getLaunchIntentForPackage(app);
+        if (eyes.isPrivate(app)) throw new Not("돈이나 비밀번호를 다루는 앱은 폰 주인이 직접 써요.");
         if (go == null) throw new Not("no such app: " + app);
         startActivity(go.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
     }
@@ -257,6 +308,7 @@ public class Hands extends AccessibilityService {
     @Override public void onDestroy() {
         here = null;
         if (link != null) link.close();
+        if (shown != null) shown.close();
         tell();
         super.onDestroy();
     }

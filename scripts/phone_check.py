@@ -2,11 +2,15 @@
 
     python scripts/phone_check.py app-debug.apk     (adb and one device; a debug build, which writes its code to the log)
 """
+import io
 import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -151,7 +155,102 @@ class Asks:
 
     def confirm(self, card, seconds, proceed):
         self.said.append(card)
-        return self.yes
+        if self.yes is not None:
+            return self.yes
+        self.over = threading.Event()
+        self.unanswered = not self.over.wait(25)
+        return self.there
+
+    def answer_card(self, ok):
+        self.there = ok
+        self.over.set()
+
+    over, there = threading.Event(), False
+
+
+PAGE = """<!doctype html><meta name=viewport content="width=device-width"><title>Triple test</title><body style="font-size:20px">
+<h1>Shop</h1><p><input type=password aria-label="Password" value="hunter2" style="background:#fc0;height:40px"></p>
+<p><input type=text aria-label="비밀번호 보기" value="hunter3" style="background:#fc0;height:40px"></p><p><input aria-label="Note" style="height:40px"></p>
+<p><button onclick="this.textContent='Gone '+Date.now()" style="height:50px;width:200px">Delete</button></p>"""
+
+
+def placed(what: str, seconds: float = 12) -> list[str] | None:
+    """Where the phone shows it, once it does (the app says so in a debug build)."""
+    got = until(lambda: re.findall(rf"Triple\s*: place {what} (\d+) (\d+)", adb("logcat", "-d", "-s", "Triple:I")), seconds)
+    return list(got[-1]) if got else None
+
+
+def safety(phone: Phone, hands, card: Asks) -> None:
+    """멈춤, the card, apps for money and secrets, on the phone itself."""
+    adb("logcat", "-c")
+    phone.ask("key", key="home", task="one")
+    time.sleep(0.5)
+    at = placed("stop")
+    picture("phone-5-stop.png")
+    report("shows 멈춤 while it works", bool(at), adb("logcat", "-d", "-t", "60"))
+    if at:
+        adb("shell", "input", "tap", *at)
+        time.sleep(0.5)
+        said = refused(lambda: phone.ask("look", task="one"))
+        report("멈춤 stops this request", "멈춤" in said, said)
+        report("the next request goes on", phone.ask("look", task="two")["ok"])
+
+    adb("shell", "am", "start", "-n", "com.google.android.deskclock/com.android.deskclock.DeskClock")  # stands in for a bank in the debug build
+    time.sleep(4)
+    said, seen = hands.screen(picture=True)
+    report("an app for money is neither read nor pictured", "neither reads" in said and seen is None, said[:600])
+    say = refused(lambda: phone.ask("press", x=100, y=300)) + refused(lambda: phone.ask("scroll", to="down")) + refused(lambda: phone.ask("open", app="com.google.android.deskclock"))
+    report("nor touched, whatever the PC asks", say.count("직접 써요") == 3, say)
+    phone.ask("key", key="home")
+
+    folder = Path(tempfile.mkdtemp())
+    (folder / "index.html").write_text(PAGE, encoding="utf-8")
+    web = ThreadingHTTPServer(("127.0.0.1", 8123), partial(SimpleHTTPRequestHandler, directory=str(folder)))
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    adb("reverse", "tcp:8123", "tcp:8123")
+    adb("shell", "echo 'chrome --disable-fre --no-default-browser-check --no-first-run' > /data/local/tmp/chrome-command-line")
+    adb("shell", "am", "set-debug-app", "--persistent", "com.android.chrome")
+    adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", "http://127.0.0.1:8123/", "com.android.chrome")
+    said, _ = hands.do([{"wait": "Delete", "seconds": 40}])
+    said, seen = hands.screen(picture=True)
+    ok = "Delete" in said
+    report("reads a web page", ok, said[:1200])
+    if seen:
+        import base64
+
+        print(f"PICTURE phone-6-page.jpg {base64.b64encode(seen).decode()}")
+    if not ok:
+        picture("phone-6-no-page.png")
+        return
+    report("what stands in password fields is not read", "hunter" not in said and said.count("the user types it") == 2, said[:1200])
+    from PIL import Image
+
+    shot = Image.open(io.BytesIO(seen)) if seen else None
+    where = [t["at"] for t in hands._now["things"] if t.get("password")]
+    dark = [max(shot.getpixel(((a[0] + a[2]) // 2, (a[1] + a[3]) // 2))[:3]) < 40 for a in where] if shot else []
+    report("and black in the picture", dark == [True, True], f"{where} {dark}")
+    said = refused(lambda: phone.ask("type", n=next(t["n"] for t in hands._now["things"] if t.get("password")), stamp=hands._now["stamp"], text="x"))
+    report("nor written", "password" in said, said)
+    said, _ = hands.do([{"type": "milk", "into": "Note"}])
+    report("writes into a web page", "[milk]" in said, said[:900])
+    for button, expected in (("no", "The user declined"), ("yes", "pressed Delete")):
+        card.yes, card.said, got = None, [], []
+        adb("logcat", "-c")
+        doing = threading.Thread(target=lambda: got.append(hands.do([{"press": "Delete"}])[0]), daemon=True)
+        doing.start()
+        at = placed(button)
+        time.sleep(1)
+        picture(f"phone-7-card-{button}.png")
+        other = Phone(phone.row, phone._phones)
+        said = refused(lambda: other.ask("press", x=int(at[0]), y=int(at[1]))) if at else "no card"
+        other.close()
+        report(f"nothing is pressed while it asks ({button})", "being asked" in said, said)
+        if at:
+            adb("shell", "input", "tap", *at)
+        doing.join(40)
+        report(f"answered on the phone: {button}", bool(got) and expected in got[0] and ("Gone" in got[0]) == (button == "yes"), str(got)[:900])
+    adb("shell", "am", "force-stop", "com.android.chrome")
+    web.shutdown()
 
 
 def work(phone: Phone) -> None:
@@ -162,10 +261,11 @@ def work(phone: Phone) -> None:
     from triple.phonehands import PhoneHands
     from triple.safety import SafetyGate
 
-    card = Asks()
+    card, made = Asks(), []
     pc = NS(cfg=Config(), gate=SafetyGate(), rt=NS(overlay=card), _mode_file=None, _wary_until=0.0, is_live=lambda: True, _stopped=lambda: False,
             _stop_count=lambda: 0, _heed=lambda said: None, plan=lambda: None, _note_final=lambda what: None)
-    hands = PhoneHands(pc, NS(all=lambda: [phone.row]), lambda row, phones: phone)
+    hands = PhoneHands(pc, NS(all=lambda: [phone.row]), lambda row, phones: phone if not made else Phone(row, phone._phones))
+    made.append(hands._phone())
     took: list[float] = []
 
     def do(*steps, picture=False):
@@ -218,6 +318,7 @@ def work(phone: Phone) -> None:
         start = time.perf_counter()
         phone.ask("look")
         look.append((time.perf_counter() - start) * 1000)
+    safety(phone, hands, card)
     print(f"       one look {sorted(look)[10]:.0f} ms; one step {sorted(took)[len(took) // 2] * 1000:.0f} ms, slowest {max(took) * 1000:.0f} ms")
 
 

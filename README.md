@@ -307,7 +307,8 @@ both cut off by Esc twice:
 
 The code itself is never sent, and the PC remembers the phone's key: another device at its address is refused. **연결 끊기** on either side ends it.
 Then say it: "폰에서 카톡 열어줘", "폰 설정에서 블루투스 켜줘". The phone has to be on and unlocked. Before anything is sent, paid, deleted or
-installed Triple asks on the PC. Apps for money and password fields are left to you. "잠깐" and "멈춰" on the PC count for the phone too.
+installed Triple asks on the PC and on the phone; answer on either. Apps for money and passwords and password fields are left to you: the
+phone refuses them by itself. While the PC works on the phone a ■ 멈춤 button is on its screen; "잠깐" and "멈춰" on the PC count too.
 
 Nothing goes through a server of ours, and the phone app asks for no Claude login: the PC does the thinking.
 

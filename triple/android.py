@@ -237,7 +237,9 @@ class Phone:
                 self._drop()
                 raise PhoneError("폰과의 연결이 끊겼어요. 방금 한 것이 됐는지 폰 화면을 봐야 해요.") from exc
         if not got.get("ok"):
-            raise PhoneError(str(got.get("error") or "폰이 하지 못했어요."))
+            exc = PhoneError(str(got.get("error") or "폰이 하지 못했어요."))
+            exc.stopped = got.get("stopped") is True  # the user pressed 멈춤 there
+            raise exc
         return got
 
     def _drop(self) -> None:

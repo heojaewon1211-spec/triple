@@ -1,5 +1,7 @@
 """2.7, part 3: reading the phone's screen and working on it, against a pretend phone."""
 import base64
+import threading
+import time
 
 import pytest
 from test_fast_paths import desk  # noqa: F401
@@ -24,8 +26,12 @@ class Pretend:
     """The phone: a screen for each app, and what pressing leads to."""
 
     def __init__(self, row=None, phones=None):
+        self.card, self.cards, self.taken, self.stopped, self.tasks = None, [], threading.Event(), False, []
         self.row = {"phone": "p1", "name": "Pixel", "token": "t"}
         self.app, self.title, self.screens, self.goes, self.did, self.stamp, self.picture = "com.home", "", {}, {}, [], 0, None
+
+    def close(self):
+        pass
 
     def look(self):
         self.stamp += 1
@@ -34,6 +40,19 @@ class Pretend:
                 **({"picture": self.picture} if self.picture else {})}
 
     def ask(self, do, seconds=15, **g):
+        self.tasks.append(g.pop("task", None))
+        if do == "confirm":
+            if self.card is None:
+                raise PhoneError("locked")
+            self.cards.append(g)
+            return {"answer": self.card(self)}
+        if do == "answered":
+            self.taken.set()
+            return {"ok": True}
+        if self.stopped:
+            exc = PhoneError("폰에서 멈춤을 눌렀어요.")
+            exc.stopped = True
+            raise exc
         if do == "apps":
             return {"apps": APPS}
         if do != "look":
@@ -200,9 +219,6 @@ def test_not_really_when_only_showing(phone):
 
 
 def test_stop_and_wait_count_on_the_phone_too(phone, tmp_path):
-    import threading
-    import time
-
     from triple.runtime import pause_hands
 
     phone.direct._mode_file = tmp_path / "runtime.json"
@@ -261,3 +277,117 @@ def test_a_field_is_waited_for(phone):
         return real()
     phone.look = look
     assert "wrote into 검색" in phone.do({"press": "검색 열기"}, {"type": "우유"})
+
+
+# the card on both, and 멈춤 on the phone ----------------------------------------------------------------------------
+class Waits:
+    """The PC's card, up until somebody answers it here or there."""
+    interactive, unanswered = True, False
+
+    def __init__(self, says=None):
+        self.over, self.says, self.shown = threading.Event(), says, []
+
+    def confirm(self, message, seconds, proceed=False):
+        self.shown.append(message)
+        if self.says is not None:
+            return self.says
+        self.unanswered = not self.over.wait(1.5)
+        return bool(self.says)
+
+    def answer_card(self, ok):
+        self.says = ok
+        self.over.set()
+
+
+@pytest.fixture
+def asks(phone):
+    phone.app, phone.screens["com.memo"] = "com.memo", [T("삭제")]
+    phone.do({"wait": "삭제"})
+
+    def both(pc=None, there=None):
+        phone.direct.rt.overlay = card = Waits(pc)
+        phone.card = (lambda p: there) if there else (lambda p: "elsewhere" if p.taken.wait(3) else "late")
+        return phone.do({"press": "삭제"}), card
+    phone.both = both
+    return phone
+
+
+def test_yes_on_the_phone_is_enough(asks):
+    said, card = asks.both(there="yes")
+    assert "pressed 삭제 (the user was asked)" in said and asks.did == [("press", "삭제")]
+    assert asks.cards[0]["title"] == "“삭제” 버튼을 누를까요?" and "되돌릴 수 없어요" in asks.cards[0]["body"] and "“삭제” 버튼을" in card.shown[0]
+
+
+def test_no_on_the_phone_is_a_no(asks):
+    said, _ = asks.both(there="no")
+    assert "The user declined" in said and asks.did == []
+
+
+@pytest.mark.parametrize("pc, does", [(True, 1), (False, 0)])
+def test_answered_on_the_pc_the_phones_card_goes(asks, pc, does):
+    said, _ = asks.both(pc=pc)
+    assert len(asks.did) == does and asks.taken.is_set()
+
+
+def test_a_no_there_counts_over_a_yes_here(asks):
+    asks.both(pc=True, there="no")  # both at the same moment
+    assert asks.did in ([], [("press", "삭제")])  # whichever came first, but never when the no was known:
+    asks.did.clear()
+    asks.direct.rt.overlay = card = Waits()
+    asks.card = lambda p: "no"
+    card.answer_card = lambda ok: (setattr(card, "says", True), card.over.set())
+    assert "declined" in asks.do({"press": "삭제"}) and asks.did == []
+
+
+def test_nobody_answers_anywhere(asks):
+    said, _ = asks.both(there="late")
+    assert "did not answer" in said and asks.did == []
+
+
+def test_without_a_card_on_the_pc_the_phone_is_asked(asks):
+    asks.direct.rt.overlay = Waits(False)
+    asks.direct.rt.overlay.interactive = False
+    asks.card = lambda p: "yes"
+    assert "pressed 삭제" in asks.do({"press": "삭제"})
+    asks.card = None  # locked
+    assert "did not answer" in asks.do({"press": "삭제"}) and len(asks.did) == 1
+
+
+@pytest.mark.parametrize("on", ["card", "chip"])
+def test_stop_on_the_phone_ends_the_request_on_the_pc_too(asks, tmp_path, on):
+    from triple.phonehands import STOPPED_THERE
+    from triple.runtime import last_stop, note_request
+
+    mode = asks.direct._mode_file = tmp_path / "runtime.json"
+    note_request(mode)
+    if on == "card":
+        said, _ = asks.both(there="stop")
+    else:
+        asks.stopped = True
+        said = asks.do({"press": "삭제"}, {"key": "home"})
+    assert STOPPED_THERE in said and asks.did == [] and last_stop(mode) > 0
+    first = asks.tasks[-1]
+    asks.stopped = False
+    time.sleep(0.02)
+    note_request(mode)  # the user asks for something else
+    asks.direct.rt.guard.reset()
+    assert "OK" in asks.do({"key": "home"}) and asks.tasks[-1] and asks.tasks[-1] != first
+
+
+def test_the_phone_says_itself_what_is_private(phone):
+    phone.app = "com.new.wallet"
+    phone.look = lambda: {"ok": True, "app": "com.new.wallet", "label": "새 지갑", "bank": True, "things": [], "wide": 1, "high": 1, "stamp": 1}
+    assert "neither reads nor touches" in phone.hands.screen()[0] and "Blocked by Triple" in phone.do({"scroll": "down"})
+
+
+def test_the_card_on_the_pc_can_be_answered_elsewhere():
+    from triple.overlay import BaseOverlay, Overlay
+
+    assert BaseOverlay.answer_card(None, True) is None
+    o = Overlay(0, 0, 10, 10)
+    got = []
+    o._post = lambda fn: fn()
+    o.answer_card(True)  # there is none: nothing happens
+    o._finish_card = got.append
+    o.answer_card(False)
+    assert got == [False]

@@ -2,6 +2,7 @@
 <resources>
     <color name="back">#1A1F29</color><color name="card">#2A313E</color><color name="ink">#F1F3F7</color>
     <color name="muted">#9AA4B5</color><color name="live">#3CCFBF</color><color name="on_live">#10151D</color>
+    <color name="stop">#E5695B</color><color name="on_stop">#10151D</color>
     <style name="Triple" parent="@android:style/Theme.DeviceDefault.NoActionBar">
         <item name="android:windowBackground">@color/back</item>
         <item name="android:windowLightStatusBar">false</item>

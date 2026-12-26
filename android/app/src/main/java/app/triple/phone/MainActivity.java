@@ -84,6 +84,7 @@ public class MainActivity extends Activity {
                 paint();
             });
         }
+        text("PC가 이 폰을 쓰는 동안 화면에 ■ 멈춤 버튼이 떠요. 보내기, 결제, 삭제는 먼저 물어보고, 은행 앱과 비밀번호는 건드리지 않아요.", 14, R.color.muted, false, 20);
         if (!hands.link.pcs.all().isEmpty()) text("연결한 PC", 18, R.color.ink, true, 28);
         for (Pcs.Pc pc : hands.link.pcs.all()) {
             LinearLayout card = card();
