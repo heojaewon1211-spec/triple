@@ -300,7 +300,7 @@ class Transcriber:
     def transcribe(self, audio: bytes, window_s: float | None = None) -> str:
         """Whisper pads whatever it hears to 30 s and works on all of it; with a shorter window it is done sooner.
         Forty requests by two natural voices on a four core Windows PC (scripts/ears_check.py): 30 s took 2.78 s with 2.8%
-        of the letters wrong, 10 s took 0.94 s with 3.3%. On another day 10 s took 0.74 s with 1.9% and 7 s 0.57 s with 1.7%."""
+        of the letters wrong, 10 s took 0.94 s with 3.3%. Later, with 90 requests: 10 s took 0.74 s with 1.9%, 7 s took 0.57 s with 2.1%."""
         self.load()
         with self._busy:
             self._window = max(window_s or self.window_s, len(audio) / 32000 + self.ROOM_S)

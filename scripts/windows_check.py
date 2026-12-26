@@ -148,8 +148,13 @@ def check_fast_paths(shots: Path) -> None:
 
         import uiautomation as auto
 
+        from triple.apps import visible_windows
+
         subprocess.Popen(["mspaint.exe"])
-        time.sleep(4)
+        until = time.time() + 40  # this PC is busy: once Paint was not there after 4 s, and Notepad had nothing to be behind of
+        while time.time() < until and not any("Paint" in t for t in visible_windows().values()):
+            time.sleep(0.2)
+        time.sleep(2)
         behind = tools.use_window("Notepad")
         report("use_window brings a window to the front", "is in front" in behind
                and auto.GetForegroundControl().ClassName == "Notepad", behind[:100])
