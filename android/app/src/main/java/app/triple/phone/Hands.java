@@ -67,6 +67,14 @@ public class Hands extends AccessibilityService {
             default: throw new Not("unknown: " + what);
         }
         if (!what.equals("look")) settle(began, what.equals("open") ? 1200 : 400);
+        if (what.equals("press") || what.equals("key")) { // a new screen can take its time after the button has moved
+            String before = eyes.seen;
+            for (eyes.look(false); eyes.seen.equals(before) && SystemClock.uptimeMillis() - began < 2000; eyes.look(false)) {
+                long looked = SystemClock.uptimeMillis();
+                while (changed < looked && SystemClock.uptimeMillis() - began < 2000) SystemClock.sleep(20);
+                if (changed >= looked) settle(looked, 0);
+            }
+        }
         return eyes.look(asked.optBoolean("picture"));
     }
 

@@ -248,3 +248,16 @@ def test_a_bank_that_came_to_the_front_since_the_last_look(phone):
     for step in ({"scroll": "down"}, {"press": 1}, {"tap": [5, 5]}, {"swipe": [1, 1, 2, 2]}):
         assert "Blocked by Triple" in phone.do(step)
     assert phone.did == []
+
+
+def test_a_field_is_waited_for(phone):
+    phone.screens["com.home"] = [T("검색 열기")]
+    looks = iter(range(3))
+    real = phone.look
+
+    def look():
+        if next(looks, None) is None:
+            phone.screens["com.home"] = [T("검색", "Edit")]
+        return real()
+    phone.look = look
+    assert "wrote into 검색" in phone.do({"press": "검색 열기"}, {"type": "우유"})

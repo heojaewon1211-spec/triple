@@ -38,6 +38,7 @@ final class Eyes {
     int stamp; // which look that was
     float scale = 1; // from the screen to the picture
     int wide, high; // the screen
+    String seen = ""; // all of the last look, to tell whether another one differs
     private final List<Rect> secrets = new ArrayList<>();
     private int visited;
 
@@ -83,9 +84,10 @@ final class Eyes {
         }
         out.put("ok", true).put("stamp", stamp).put("wide", Math.round(wide * scale)).put("high", Math.round(high * scale))
             .put("things", rows).put("keyboard", keyboard).put("own", own).put("cut", visited >= 4000 || things.size() >= MOST);
+        seen = out.optString("app") + out.optString("title") + keyboard + rows;
         if (picture) {
-            String seen = picture();
-            if (seen != null) out.put("picture", seen);
+            String taken = picture();
+            if (taken != null) out.put("picture", taken);
         }
         return out;
     }

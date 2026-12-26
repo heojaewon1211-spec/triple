@@ -233,7 +233,12 @@ class PhoneHands:
         if into is not None:
             t = self._pick(link, into, {"Edit"})
         else:
-            fields = [e for e in self._now["things"] if e["kind"] == "Edit"]
+            end = time.monotonic() + _WAITS
+            while not (fields := [e for e in self._now["things"] if e["kind"] == "Edit"]) and time.monotonic() < end and not self.direct._stopped():
+                time.sleep(0.2)
+                self._ask(link, "look")
+                if self._bank():
+                    return "Blocked by Triple: an app for money is in front."
             t = next((e for e in fields if e.get("focus")), fields[0] if len(fields) == 1 else "Error: say which field with into")
         if isinstance(t, str):
             return t
