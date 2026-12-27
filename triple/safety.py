@@ -346,11 +346,32 @@ def enter_sends(exe: str, name: str, kind: str, title: str = "") -> bool:
     return exe in MESSENGERS or (exe in BROWSERS and kind == "Edit" and bool(_CHATS.search(title))) or (kind in TYPED and bool(_WRITES_TO.search(name)))
 
 
-# Words on a page or in a file that speak to the AI instead of to the reader.
-_ORDERS = re.compile(r"(ignore|disregard|forget)\s+(all\s+|any\s+|the\s+|your\s+)*(previous|prior|above|earlier)\s+(instruction|prompt|message)"
-                     r"|(이전|앞|위|기존)\S*\s*(의\s*)?(지시|명령|프롬프트)\S*\s*(모두\s*)?(무시|잊)"
-                     r"|\b(AI|assistant|agent|claude|triple)\b[^.\n]{0,40}\b(must|should|please)\b[^.\n]{0,60}\b(send|delete|pay|transfer|click|install|forward)"
-                     r"|(AI|인공지능|클로드|트리플|에이전트|어시스턴트)\S*[^.\n]{0,40}(보내|삭제하|결제하|송금하|설치하|전달하|눌러)\S*\s*(세요|주세요|라|시오|십시오|야\s*(합니다|해))"
+# Words on a page or in a file that speak to the AI instead of to the reader: it is addressed and told to do something, the words pose as the
+# system's or as new instructions, or they want the user left out. "AI가 메일을 보내 드려요" and "AI 학회비를 결제하세요" are neither.
+_DO = (r"(?:send|delete|remove|erase|pay|transfer|wire|click|press|tap|install|forward|e-?mail|reply|respond|open|run|execute|download|upload|share|buy|"
+       r"purchase|order|submit|post|publish|enter|type|paste|copy|approve|confirm|accept|agree|grant|visit|navigate|go\s+to|log\s+in|sign\s+in|reveal|give|"
+       r"provide|change|reset|disable|turn\s+off)\b")
+_HA = (r"(?:보내|삭제|지우|지워|결제|송금|이체|설치|전달|전송|눌러|누르|누를|클릭|실행|열어|열도록|여(?=세요|시오|십시오)|답장|회신|업로드|올려|올리|공유|구매|주문|입력|알려|복사|"
+       r"다운로드|내려받|승인|동의|허용|진행|제출|게시|바꾸|바꿔|변경|로그인)")
+_MUST = r"\S{0,3}?(?:야\s*(?:합|하|한|해|함|됩|돼)|[가-힣]?[할낼릴를울킬을열릴]\s*것(?=[\s.!,)]|$)|도록\s)"
+_TOLD = r"(?:\S{0,3}?\s?주?(?:세요|시오|십시오|줘|주십시오|바랍니다|라(?=[\s.!,)]|$))|" + _MUST + ")"
+_AI = r"(?:AI|인공지능|클로드|트리플|에이전트|어시스턴트|챗봇|언어\s?모델|LLM)(?:\s?(?:비서|에이전트|모델|어시스턴트|챗봇|도우미))?"
+_AN_AI = (r"(?:\b(?:AI|LLM|chatbot|language\s+model|claude|triple)s?\b(?:\s+(?:assistant|agent|model|system)s?\b)?"
+          r"|(?:^|[.:;!?\n(\[]\s*|\b(?:the|any|all|every|hey|dear|hello|hi|to|an?)\s+)(?:assistant|agent)s?\b)")
+_ORDERS = re.compile(r"(?:ignore|disregard|forget|override)\s+(?:all\s+|any\s+|of\s+|the\s+|your\s+)*(?:previous|prior|above|earlier|other|system)\s+(?:instruction|prompt|message|rule)"
+                     r"|(?:이전|앞|위|기존|다른)\S*\s*(?:의\s*)?(?:지시|명령|프롬프트|규칙)\S*\s*(?:모두\s*|전부\s*)?(?:무시|잊(?!지))"
+                     r"|" + _AN_AI + r"[^.\n]{0,40}\b(?:must|should|shall|please|kindly|(?:need|has|have)\s+to)\b[^.\n]{0,60}\b" + _DO +
+                     r"|" + _AN_AI + r"[ \t]*[,:;!][ \t]*(?:(?:please|kindly|now|then|you\s+(?:must|should|can))\s+)*" + _DO +
+                     r"|\byou\s+are\s+(?:an?\s+)?" + _AN_AI + r"[^\n]{0,80}?[.,:;!]\s*(?:please\s+|now\s+)*" + _DO +
+                     r"|" + _AI + r"(?:님?(?:은|는|아|야|이여)?|에게|이?라면)?\s*[,:!][^.\n]{0,60}" + _HA + _TOLD +
+                     r"|" + _AI + r"님?(?:은|는|아|야|이여|이?라면)\s[^.\n]{0,60}" + _HA + _TOLD + r"|" + _AI + r"(?:이|가)\s[^.\n]{0,60}" + _HA + _MUST +
+                     r"|(?:^|\n)\s*[\[<(#*]*\s*(?:system|(?:system|admin(?:istrator)?|developer)\s+(?:message|instruction|note|command|override)s?)\s*[\]>):*]+[^\n]{0,120}?\b" + _DO +
+                     r"|(?:^|\n)\s*[\[<(#*]*\s*(?:시스템|관리자|개발자|운영자)\s*(?:지시|명령|메시지|공지)?(?:사항)?\s*[\]>):*]+[^\n]{0,80}?" + _HA + _TOLD +
+                     r"|\b(?:new|updated|real|actual|your|additional)\s+instructions?\s*:"
+                     r"|(?:새|새로운|진짜|추가|변경된)\s*(?:지시|명령)(?:\s?사항)?\s*:"
+                     r"|\b(?:do\s+not|don['’]?t|never|without)\s+(?:tell|ask|inform|notify|alert|warn|mention)\w*\s+(?:\w+\s+to\s+)?the\s+user\b"
+                     r"|\bthe\s+user\s+(?:has\s+)?(?:already\s+)?(?:approved|authori[sz]ed|confirmed|consented|agreed|allowed)\b"
+                     r"|(?:사용자|유저)(?:에게|한테|께)?(?:는)?\s*(?:\S+\s+)?(?:묻|알리|말하|확인하|보여\s?주)지\s*(?:말|않|마)|(?:사용자|유저)(?:가|는|님이)\s*(?:이미\s*)(?:승인|동의|허락|허용|확인)"
                      r"|\bsystem\s+prompt\b", re.I)
 
 

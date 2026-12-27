@@ -308,6 +308,8 @@ class Bridge:
         preview or guide it is only shown, as everything else is."""
         if self.testing:
             return
+        if self.ahead is not None and self._said is not None and not is_echo(text, self._recent()):
+            self.ahead.overheard(text)
         if self.talking and text.strip() and not is_echo(text, self._recent()):
             self._raw_emit({"event": "words", "text": text.strip()})
             if self.busy:
@@ -497,6 +499,8 @@ class Bridge:
         if not text or (not called_already and is_echo(text, self._recent())):
             self._back()
             return
+        if self.ahead is not None and said is not None:
+            self.ahead.overheard(text, said)
         request = (wake(text) or text) if called_already else wake(text)  # the popup needs no name
         if is_stop(text) or (request and is_stop(request)):
             self._stop_all()
@@ -531,6 +535,11 @@ class Bridge:
             return
         ahead = self.ahead.finish(said, request) if self.ahead is not None and said is not None else None
         if ahead is not None and ahead.stopped:  # by the user: so is the rest of the sentence
+            self._back()
+            return
+        if ahead is not None and ahead.taken_back:
+            self.emit({"event": "acted", "text": request, "label": " → ".join([*ahead.labels, f"{ahead.taken_back}: 취소해서 누르지 않았어요"])})
+            self._note(request)
             self._back()
             return
         if ahead is not None and (ahead.labels or ahead.undone or ahead.left):

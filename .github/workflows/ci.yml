@@ -241,7 +241,7 @@ jobs:
         env:
           PYTHONIOENCODING: utf-8
       - name: Buttons the user takes back in the same breath
-        run: python scripts/changed_mind_check.py --wait 300,600
+        run: python scripts/changed_mind_check.py --wait 300 --hold 0,200,350
 
   korean-user:
     if: ${{ !inputs.only || inputs.only == 'korean-user' }}

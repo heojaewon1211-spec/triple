@@ -119,6 +119,8 @@ class Config:
     # Never early: paying, deleting, sending, two buttons of one name.
     spoken_click: bool = True
     spoken_click_confirm_ms: int = 300
+    # A button at the end of a sentence waits this long for the user to speak on: "로그인 눌러 줘." ... "아니 취소".
+    spoken_click_hold_ms: int = 200
     # The Claude model the voice conversation runs on (a Claude Code alias): fast first.
     voice_claude_model: str = "haiku"
     # Talk while it works: a fast talker (voice_claude_model, no tools) answers at once while a worker
@@ -211,6 +213,8 @@ def validate(cfg: Config) -> None:
         raise ValueError(f'voice_engine must be "windows" or "edge", got {cfg.voice_engine!r}')
     if cfg.effort not in _VALID_EFFORT:
         raise ValueError(f"effort must be one of {sorted(_VALID_EFFORT)}, got {cfg.effort!r}")
+    if not 0 <= cfg.spoken_click_hold_ms <= 1000:
+        raise ValueError("spoken_click_hold_ms must be between 0 and 1000")
     if not 0 <= cfg.spoken_click_confirm_ms <= 3000:
         raise ValueError("spoken_click_confirm_ms must be between 0 and 3000")
     if not 5 <= cfg.voice_window_s <= 30:
