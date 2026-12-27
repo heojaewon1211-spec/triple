@@ -66,6 +66,7 @@ def main(apk):
     from triple.phoneline import PhoneLine
     from triple.safety import SafetyGate
 
+    __import__("socket").gethostname = lambda: "내 노트북"
     print(adb("shell", "getprop", "persist.sys.locale"), adb("shell", "getprop", "ro.product.locale"), adb("shell", "wm", "size"))
     time.sleep(25)  # the language is changed at the start, and Android starts its own half again for it
     until(lambda: "1" in adb("shell", "getprop", "sys.boot_completed") and "package:" in adb("shell", "pm", "path", "android"), 120)
@@ -145,7 +146,7 @@ def main(apk):
         said, _x = hands.do([{"wait": "모두 삭제", "seconds": 12}])
         if "모두 삭제" in said and "사진 2장" in said:
             break
-        for no in ("No thanks", "사용 안함", "아니요"):
+        for no in ("나중에", "No thanks", "사용 안함", "아니요"):
             hands.do([{"press": no}])
     print("SEEN", hands.screen()[0][:1500])
     with Film("card"):
@@ -160,18 +161,18 @@ def main(apk):
     line.look()
     time.sleep(10)
     who = phones.all()[0]["phone"]
+    adb("logcat", "-c")
     with Film("ask"):
         adb("shell", "am", "start", "-W", "-a", "android.intent.action.SEND", "-t", "text/plain", "--es", "android.intent.extra.TEXT",
             "'다운로드 폴더 정리해 줘'", "-n", "app.triple.phone/.AskActivity")
-        time.sleep(3)
-        adb("logcat", "-c")
-        adb("shell", "input", "keyevent", "TAB")
-        spot = placed("send", 4)
+        time.sleep(4)
+        spot = placed("send", 8)
         at(f"send {spot}")
+        time.sleep(1)
         if spot:
             adb("shell", "input", "tap", *spot)
         else:
-            print(adb("shell", "uiautomator", "dump", "/dev/tty")[:3000])
+            print(adb("shell", "logcat", "-d", "-s", "Triple:I")[-1500:])
         until(lambda: asked, 15)
         at(f"asked {bool(asked)}")
         line.tell(who, state="working", asked="다운로드 폴더 정리해 줘")
