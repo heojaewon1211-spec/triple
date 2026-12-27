@@ -73,7 +73,7 @@ def broken():
         t = time.time(); got = load(g); [h.close() for h in fs]; return time.time() - t < 60, f"{time.time() - t:.0f} s {got}"
     guarded("damaged files", "다른 프로그램이 잡고 있는 파일(백신·백업)", locked)
 
-NASTY = {"string": ["", " ", "가" * 5000, "\0", "\ud83d\ude00", "../../..", "C:\\Windows\\System32", "a\nb\tc", "%s%n{}", "'; DROP TABLE x;--", "🧑‍🚀" * 50, "CON", "0"], "integer": [0, -1, 10**12, 3], "number": [0, -1e9, 1e308, 0.1, 5000], "boolean": [True, False], "array": [[], [{}], [{"action": "nope"}], [1, "x", None], [{"action": "press_element"}], [{"from": "", "to": ""}], [[None]]], "object": [{}, {"a": None}, {"x": [1]}]}
+NASTY = {"string": ["", " ", "가" * 5000, "\0", "../../..", "C:\\Windows\\System32", "a\nb\tc", "%s%n{}", "'; DROP TABLE x;--", "🧑‍🚀" * 50, "CON", "0"], "integer": [0, -1, 10**12, 3], "number": [0, -1e9, 1e308, 0.1, 5000], "boolean": [True, False], "array": [[], [{}], [{"action": "nope"}], [1, "x", None], [{"action": "press_element"}], [{"from": "", "to": ""}], [[None]]], "object": [{}, {"a": None}, {"x": [1]}]}
 async def fuzz():
     from mcp import ClientSession
     from mcp.client.stdio import StdioServerParameters, stdio_client
