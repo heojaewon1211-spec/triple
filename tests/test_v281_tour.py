@@ -396,6 +396,19 @@ def test_one_window_small_or_large(desk, monkeypatch):  # noqa: F811
     assert t.window_state("엑셀", "max").startswith("No one window") and len(shown) == 1
 
 
+def test_a_small_window_made_large_is_brought_forward_only_when_it_is(monkeypatch):
+    import ctypes
+    from types import SimpleNamespace as N
+
+    did, small = [], iter([True, True, False])
+    monkeypatch.setattr(ctypes, "windll", N(user32=N(ShowWindowAsync=lambda h, way: did.append(way))), raising=False)
+    monkeypatch.setattr(apps, "_minimized", lambda h: next(small))
+    monkeypatch.setattr(apps, "bring_forward", lambda h: did.append("front") if next(small, None) is None else did.append("too early"))
+    apps.show_as(5, "max")
+    apps.show_as(5, "min")
+    assert did == [3, "front", 6]
+
+
 def test_a_picture_of_the_screen_is_kept(desk, home, monkeypatch):  # noqa: F811
     from PIL import Image
 

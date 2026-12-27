@@ -637,8 +637,12 @@ def show_as(hwnd: int, way: str) -> None:
     import ctypes
 
     ctypes.windll.user32.ShowWindowAsync(ctypes.c_void_p(hwnd), {"min": 6, "max": 3}.get(way, 9))
-    if way != "min":
-        bring_forward(hwnd)
+    if way == "min":
+        return
+    end = time.monotonic() + 1.0
+    while _minimized(hwnd) and time.monotonic() < end:  # it is only asked to; brought forward too early it would be put back to its old size
+        time.sleep(0.01)
+    bring_forward(hwnd)
 
 
 def close_window(hwnd: int) -> bool:
