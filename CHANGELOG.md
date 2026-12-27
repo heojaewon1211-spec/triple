@@ -11,6 +11,9 @@ You see what goes out before it goes, can ask for it afterwards, and hear on the
 - The live talk hears you from the first time it is opened. On Windows, loading the speech model stood still until the next command reached the
   voice helper: "말해 주세요" was on the screen and nothing was heard until the talk was closed and opened again. The same wait could hold up
   the first Excel file and the first `listen` of a session.
+- **The first thing typed after a browser, VS Code or a chat program was opened goes to the right field.** They make the names of
+  their fields only when somebody asks, and the first answer was "a pane": a password field was not known as one, and a command for
+  VS Code's terminal was pasted like code and not run. Triple now waits for the name (up to 0.1 s where measured).
 - On a screen set to 125%, 150% or more, as most laptops are, the card, the bar at the top, the labels and the typing box grow as a whole. Until now their letters grew and their frames did not.
 - **"오늘 뭐 보냈어?"**, "어제 결제한 거 알려줘", "이번 주에 지운 거 뭐야", "너 오늘 뭐 했어?": answered at once on this PC, without Claude. The record (`deeds.jsonl`, 90 days) holds buttons that Triple pressed, stays on
   this PC, keeps no passwords, and can be read and deleted on the page 비서. Whether a mail arrived only the mail program knows, and what you sent yourself is not in it.
