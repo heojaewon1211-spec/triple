@@ -25,6 +25,22 @@ def _nobodys_assistant(tmp_path, monkeypatch):
     monkeypatch.setattr(triple.assistant, "assistant_path", lambda: tmp_path / "assistant.json")
     for module, path in ((triple.nudges, "nudges_path"), (triple.briefing, "day_path"), (triple.care, "asked_path"), (triple.reminders, "path")):
         monkeypatch.setattr(module, path, lambda name=path: tmp_path / f"{name}.json")
+    # Its clock looks at the real time: left running, it would ring and take away what the next tests write down.
+    started, start = [], triple.care.Care.start
+    monkeypatch.setattr(triple.care.Care, "start", lambda self: (started.append(self), start(self))[1])
+    yield
+    for care in started:
+        care.close()
+
+
+@pytest.fixture(autouse=True)
+def _no_real_record(tmp_path, monkeypatch):
+    """Nor to the record of what was sent, or to a phone that is really connected."""
+    import triple.deeds
+    import triple.phoneline
+
+    monkeypatch.setattr(triple.deeds, "deeds_path", lambda: tmp_path / "own-deeds.jsonl")
+    monkeypatch.setattr(triple.phoneline, "_kept_path", lambda: tmp_path / "phone-news.json")
 
 
 @pytest.fixture(autouse=True)

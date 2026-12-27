@@ -215,6 +215,109 @@ def _com(fn):
     return wrapper
 
 
+def _user32():
+    """With prototypes of its own: other packages change those of ctypes.windll.user32, which all share."""
+    global _USER32
+    if _USER32 is None:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32")
+        user32.GetForegroundWindow.restype = user32.GetAncestor.restype = wintypes.HWND
+        user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+        user32.IsWindow.argtypes = user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+        user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        user32.IsWindowVisible.argtypes = user32.IsIconic.argtypes = [wintypes.HWND]
+        user32.GetWindowRect.argtypes = user32.GetWindowRgnBox.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.EnumWindows.argtypes = [ctypes.c_void_p, wintypes.LPARAM]
+        user32.IsHungAppWindow.argtypes = [wintypes.HWND]
+        user32.WindowFromPoint.argtypes, user32.WindowFromPoint.restype = [wintypes.POINT], wintypes.HWND
+        user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        _USER32 = user32
+    return _USER32
+
+
+_USER32 = None
+
+
+def _hangs(hwnd: int) -> bool:
+    """Its program has not looked at what Windows tells it for 5 s ("응답 없음"), or Windows shows a stand-in for it."""
+    import ctypes
+
+    user32, kind = _user32(), ctypes.create_unicode_buffer(16)
+    return bool(user32.IsHungAppWindow(hwnd)) or bool(user32.GetClassNameW(hwnd, kind, 16)) and kind.value == "Ghost"
+
+
+def _wait_less(auto) -> None:
+    """UI Automation waits 20 s for each answer of a program that hangs. The newer client of Windows can be told to give up sooner."""
+    try:
+        import comtypes.client
+
+        inner = getattr(auto, "uiautomation", auto)
+        client = getattr(inner, "_AutomationClient").instance()
+        newer = comtypes.client.CreateObject("{e22ad333-b25f-460c-83d0-0581107395c9}", interface=client.UIAutomationCore.IUIAutomation2)
+        newer.TransactionTimeout = 8000
+        client.IUIAutomation = newer
+    except Exception:  # noqa: BLE001 - an older Windows: it waits as long as before
+        pass
+
+
+def _top_windows() -> list[tuple[int, Rect, bool, bool]]:
+    """(number, place, surely hides what is behind it, very likely does) of every window that Windows shows, the one in front first."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32, dwm = _user32(), ctypes.WinDLL("dwmapi")
+    dwm.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+    left, top, wide, high = (user32.GetSystemMetrics(n) for n in (76, 77, 78, 79))  # all monitors together
+    numbers: list[int] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(hwnd, _):
+        numbers.append(int(hwnd or 0))
+        return True
+
+    user32.EnumWindows(each, 0)
+    out = []
+    for hwnd in numbers:
+        cloaked, r = wintypes.DWORD(), wintypes.RECT()
+        if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+            continue
+        dwm.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloaked), 4)  # on another desktop, or a Store app that sleeps
+        if cloaked.value or dwm.DwmGetWindowAttribute(hwnd, 9, ctypes.byref(r), ctypes.sizeof(r)) and not user32.GetWindowRect(hwnd, ctypes.byref(r)):
+            continue
+        rect = (max(r.left, left), max(r.top, top), min(r.right, left + wide), min(r.bottom, top + high))
+        if rect[2] - rect[0] < 8 or rect[3] - rect[1] < 8:
+            continue
+        # An ordinary maximized window hides what is behind it. One that draws itself with DirectComposition nearly always does (a browser), but
+        # a terminal can be made to let the others shine through, and does not say so.
+        ex = user32.GetWindowLongW(hwnd, -20)
+        likely = (user32.GetWindowLongW(hwnd, -16) & 0x01C00000 == 0x01C00000  # WS_MAXIMIZE and WS_CAPTION
+                  and not ex & (0x80000 | 0x20) and not user32.GetWindowRgnBox(hwnd, ctypes.byref(r)))  # WS_EX_LAYERED, WS_EX_TRANSPARENT
+        out.append((hwnd, rect, likely and not ex & 0x200000, likely))  # WS_EX_NOREDIRECTIONBITMAP
+    return out
+
+
+def in_sight(windows: list[tuple[int, Rect, bool]]) -> list[int]:
+    """Of `windows` (number, place, hides what is behind it), the front one first, those of which any part can be seen."""
+    seen, before = [], []
+    for number, rect, hides in windows:
+        parts = [rect]
+        for x0, y0, x1, y1 in before:
+            left = []
+            for a, b, c, d in parts:
+                t, u, v, w = max(a, x0), max(b, y0), min(c, x1), min(d, y1)
+                left += [(a, b, c, u), (a, w, c, d), (a, u, t, w), (v, u, c, w)] if t < v and u < w else [(a, b, c, d)]
+            parts = [p for p in left if p[0] < p[2] and p[1] < p[3]]
+        if parts:
+            seen.append(number)
+        if hides:
+            before.append(rect)
+    return seen
+
+
 class _Aside:
     """One thread of its own for a search that must come back in time. Windows has been seen never to answer the very
     first call of a program (once on the test PC); whoever waits here then goes on, and the stuck thread is left behind."""
@@ -254,13 +357,77 @@ class WindowsUIA:
     """The real backend, on Windows with the `uiautomation` package."""
 
     def __init__(self, max_elements: int = 800, max_depth: int = 30, auto=None) -> None:
+        self._on_windows = auto is None and sys.platform == "win32"
         if auto is None:
             import uiautomation as auto
 
         self.auto = auto
+        if self._on_windows:
+            _wait_less(auto)
         self.max_elements, self.max_depth = max_elements, max_depth
+        self._nameless: set[int] = set()  # windows whose names never came
+        self._named: set[int] = set()  # windows whose names came only when asked for
 
     target: int = 0  # the window worked in while the user uses another one (background mode)
+
+    def _front_number(self) -> int:
+        """The window of _front() from Windows itself, which takes no time (UI Automation: 2 ms, and some actions ask 15 times); 0: not known."""
+        if not self._on_windows:
+            return 0
+        user32 = _user32()
+        if self.target and not user32.IsWindow(self.target):
+            raise RuntimeError("the window Triple was working in is gone")
+        hwnd = self.target or user32.GetForegroundWindow()
+        return int(user32.GetAncestor(hwnd, 2) or hwnd or 0) if hwnd else 0  # GA_ROOT
+
+    def not_responding(self, point: tuple[int, int] | None = None) -> str:
+        """The title of the window in front (or at `point` of the screen) when its program hangs, else "". It takes no time."""
+        if not self._on_windows:
+            return ""
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = _user32()
+        hwnd = int(user32.WindowFromPoint(wintypes.POINT(*map(int, point))) or 0) if point else self._front_number()
+        hwnd = int(user32.GetAncestor(hwnd, 2) or hwnd) if hwnd else 0
+        if not hwnd or not _hangs(hwnd):
+            return ""
+        title = ctypes.create_unicode_buffer(200)
+        user32.GetWindowTextW(hwnd, title, 200)
+        return re.sub(r"\s*\((?:응답 없음|Not Responding)\)$", "", title.value) or "the program"
+
+    def front_places(self) -> list[Rect]:
+        """Where the program in front is on the screen: its window, and what it opened outside of it (a menu, a small window)."""
+        front = self._front_number()
+        if not front:
+            return []
+        from ctypes import byref, wintypes
+
+        def owner(hwnd: int) -> int:
+            pid = wintypes.DWORD()
+            _user32().GetWindowThreadProcessId(hwnd, byref(pid))
+            return pid.value
+
+        mine = owner(front)
+        found = []
+        for hwnd, rect, *_ in _top_windows():
+            if hwnd == front or owner(hwnd) == mine:
+                found.append(rect)
+            if hwnd == front:
+                return found
+        return []
+
+    def front_exe(self) -> str:
+        """The program of the window in front."""
+        hwnd = self._front_number()
+        if not hwnd:
+            front = self.foreground_app()
+            return front[0] if front else ""
+        from ctypes import byref, wintypes
+
+        pid = wintypes.DWORD()
+        _user32().GetWindowThreadProcessId(hwnd, byref(pid))
+        return self._process_path(pid.value)
 
     def _front(self):
         """The window in front, or the one chosen to work in behind it."""
@@ -315,7 +482,7 @@ class WindowsUIA:
         return self._all_at_once(root, limit, texts) if root is not None else None
 
     def _all_at_once(self, root, limit: int, named: tuple[str, ...] = (), states: bool = False,
-                     kinds: tuple[str, ...] = (), in_sight: bool = False) -> list[Element] | None:
+                     kinds: tuple[str, ...] = (), in_sight: bool = False, words: bool = False) -> list[Element] | None:
         """Every element under `root` with its name, kind and place in ONE call to the app (a walk asks the app
         five times per element). None when this Windows or this app cannot."""
         try:
@@ -327,6 +494,8 @@ class WindowsUIA:
                       ids.IsOffscreenProperty, ids.IsEnabledProperty, ids.IsKeyboardFocusableProperty]
             edits = getattr(ids, "IsTextEditPatternAvailableProperty", 0)
             wanted += [edits] if edits else []
+            if words:  # to be read only: a long page has thousands of them
+                wanted, edits = wanted[:4], 0
             if states:
                 wanted += [ids.ValueValueProperty, ids.ToggleToggleStateProperty, ids.SelectionItemIsSelectedProperty]
             for pid in wanted:
@@ -355,7 +524,7 @@ class WindowsUIA:
                 if kind == "Group" and edits and e.CachedIsKeyboardFocusable and e.GetCachedPropertyValue(edits):
                     kind = "Edit"  # a part of a page that is written in (mail, notes) and does not call itself a field
                 out.append(Element(e.CachedName or "", kind, rect, bool(e.CachedIsPassword), _Later(auto, e),
-                                   hidden=bool(e.CachedIsOffscreen), enabled=bool(e.CachedIsEnabled),
+                                   hidden=not words and bool(e.CachedIsOffscreen), enabled=words or bool(e.CachedIsEnabled),
                                    state=self._state(e, kind, ids) if states else ""))
                 if len(out) >= limit:
                     break
@@ -371,6 +540,8 @@ class WindowsUIA:
             if kind in ("CheckBox", "Button"):
                 on = e.GetCachedPropertyValueEx(ids.ToggleToggleStateProperty, True)
                 return ("off", "on", "partly on")[on] if isinstance(on, int) and 0 <= on < 3 else ""
+            if kind in ("ListItem", "DataItem"):
+                return "chosen" if e.GetCachedPropertyValueEx(ids.SelectionItemIsSelectedProperty, True) is True else ""
             if kind in ("RadioButton", "TabItem"):
                 return {True: "on", False: "off"}.get(e.GetCachedPropertyValueEx(ids.SelectionItemIsSelectedProperty, True), "")
             if kind in ("Edit", "ComboBox", "Spinner", "Slider") and not e.CachedIsPassword:
@@ -545,31 +716,56 @@ class WindowsUIA:
         cond = core.CreateOrCondition(
             core.CreatePropertyCondition(auto.PropertyId.IsPasswordProperty, True),
             core.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, auto.ControlType.EditControl))
-        descendants = 4  # TreeScope_Descendants
-        rects: list[Rect] = []
-        for win in self.auto.GetRootControl().GetChildren()[:max_windows * 3]:
+        want = core.CreateCacheRequest()
+        for pid in (auto.PropertyId.NameProperty, auto.PropertyId.ControlTypeProperty, auto.PropertyId.BoundingRectangleProperty,
+                    auto.PropertyId.IsPasswordProperty):
+            want.AddProperty(pid)
+        everywhere: list[Rect] = []
+        known, self._looked = self._looked, {}
+        for key, window, behind in self._seen_windows(max_windows):
+            now = time.monotonic()
+            if behind and now - known.get(key, (-self.BEHIND_S,))[0] < self.BEHIND_S:
+                self._looked[key] = known[key]
+                everywhere += known[key][1]
+                continue
+            if self._on_windows and _hangs(key[0]):  # it cannot say where they are: where they were, else nothing of it is shown
+                self._looked[key] = known.get(key) or (now - self.BEHIND_S, [key[1]])
+                everywhere += self._looked[key][1]
+                continue
             try:
-                if win.IsOffscreen:
-                    continue
-                found = win.Element.FindAll(descendants, cond)
+                found = window().FindAllBuildCache(4, cond, want)  # TreeScope_Descendants
             except Exception:  # noqa: BLE001 - a window that went away
                 continue
+            rects: list[Rect] = []
             for i in range(found.Length):
-                try:
-                    e = found.GetElement(i)
-                    r = e.CurrentBoundingRectangle
-                    rect = (r.left, r.top, r.right, r.bottom)
-                    if rect[2] <= rect[0] or rect[3] <= rect[1]:
-                        continue
-                    kind = "Edit" if e.CurrentControlType == auto.ControlType.EditControl else ""
-                    if looks_like_password(Element(e.CurrentName or "", kind, rect, bool(e.CurrentIsPassword))):
-                        rects.append(rect)
-                except Exception:  # noqa: BLE001 - an element that vanished meanwhile
-                    continue
-            max_windows -= 1
-            if max_windows <= 0:
-                break
-        return rects
+                e = found.GetElement(i)
+                r = e.CachedBoundingRectangle
+                rect = (r.left, r.top, r.right, r.bottom)
+                kind = "Edit" if e.CachedControlType == auto.ControlType.EditControl else ""
+                if rect[2] > rect[0] and rect[3] > rect[1] and looks_like_password(Element(e.CachedName or "", kind, rect, bool(e.CachedIsPassword))):
+                    rects.append(rect)
+            self._looked[key] = (now, rects)
+            everywhere += rects
+        return everywhere
+
+    BEHIND_S = 10.0  # a window behind a maximized one is looked through again only after so long
+    _looked: dict = {}
+
+    def _seen_windows(self, most: int) -> list[tuple]:
+        """(which, what gives its element, is it most likely hidden) of each window that may be in sight. Windows itself knows them at once
+        (UI Automation takes 30 ms to list them), and also which are behind a maximized one."""
+        if self._on_windows:
+            get, windows = self._core().ElementFromHandle, _top_windows()
+            maybe, likely = ({*in_sight([(w[0], w[1], w[n]) for w in windows])} for n in (2, 3))
+            return [((number, rect), functools.partial(get, number), number not in likely) for number, rect, *_ in windows if number in maybe]
+        seen = []
+        for win in self.auto.GetRootControl().GetChildren()[:most * 3]:
+            try:
+                if not win.IsOffscreen:
+                    seen.append((len(seen), lambda w=win: w.Element, False))
+            except Exception:  # noqa: BLE001 - a window that went away
+                continue
+        return seen[:most]
 
     @_com
     def elements_in_windows(self, max_windows: int = 10, per_window: int = 300) -> list[Element]:
@@ -636,6 +832,9 @@ class WindowsUIA:
     @_com
     def pressed_at(self, x: int, y: int) -> Element | None:
         """What a click at a point presses: the button around an icon or a word, else what is there."""
+        return self._once_named(lambda: self._pressed_now(x, y), always=False)
+
+    def _pressed_now(self, x: int, y: int) -> Element | None:
         control = self.auto.ControlFromPoint(x, y)
         first = self._described(control)
         at = first
@@ -648,8 +847,34 @@ class WindowsUIA:
 
     @_com
     def describe_focused(self) -> Element | None:
-        """The element that has the keyboard focus, with the title of its window."""
-        return self._described(self.auto.GetFocusedControl())
+        """The element that has the keyboard focus, with the title of its window.
+
+        Browsers and the programs built like them (VS Code, chat programs) make their names only once somebody asks:
+        the first answer is a pane without a name, and the field itself comes up to 0.1 s later. Taken as it is, a
+        password field would pass for no field at all. A window that has no names to give is waited for only once."""
+        return self._once_named(lambda: self._described(self.auto.GetFocusedControl()))
+
+    def _once_named(self, ask, always: bool = True) -> Element | None:
+        """What `ask` finds, after the names of the window are there. `always`: also in a window that gave names before."""
+        el, window = ask(), self._front_number()
+        if self._says_what(el) or window in self._nameless or not always and window in self._named:
+            return el
+        until = time.monotonic() + self.NAMES_COME
+        while time.monotonic() < until:
+            time.sleep(.03)
+            now = ask()
+            if self._says_what(now):
+                self._named.add(window)
+                return now
+            el = now or el
+        self._nameless.add(window)
+        return el
+
+    NAMES_COME = .6
+
+    @staticmethod
+    def _says_what(el: Element | None) -> bool:
+        return el is not None and (bool(el.name.strip()) or el.kind not in ("Pane", "Window", "Custom", "Group", "Document"))
 
     def _described(self, control) -> Element | None:
         import os
@@ -666,11 +891,22 @@ class WindowsUIA:
     @_com
     def foreground_title(self) -> str:
         """The title of the window in front ("" when there is none)."""
+        hwnd = self._front_number()
+        if hwnd:
+            from ctypes import create_unicode_buffer
+
+            text = create_unicode_buffer(_user32().GetWindowTextLengthW(hwnd) + 1)
+            _user32().GetWindowTextW(hwnd, text, len(text))
+            if text.value:
+                return text.value
         control = self._front()
         return ((control.GetTopLevelControl() or control).Name or "") if control else ""
 
     @_com
     def foreground_handle(self) -> int:
+        hwnd = self._front_number()
+        if hwnd:
+            return hwnd
         control = self._front()
         return int((control.GetTopLevelControl() or control).NativeWindowHandle)
 
@@ -678,10 +914,9 @@ class WindowsUIA:
     def text_in_front(self, most: int = 12000) -> list | str:
         """Everything written in the window in front, also what is further down: a document's own text, else the pieces (name, kind, place)."""
         root = self._front()
-        papers = [e for e in self._all_at_once(root, 60, kinds=("Document",)) or [] if not e.hidden and not e.is_password]
-        paper = max(papers, key=lambda e: (e.rect[2] - e.rect[0]) * (e.rect[3] - e.rect[1]), default=None)
+        paper = self._paper(root)
         if paper is not None and self._of_a_page(paper.handle):
-            found = self._all_at_once(paper.handle, most, kinds=("Text", "Hyperlink", "ListItem", "DataItem", "HeaderItem")) or []
+            found = self._all_at_once(paper.handle, most, kinds=("Text", "Hyperlink", "ListItem", "DataItem", "HeaderItem"), words=True) or []
         else:
             fields = [paper] if paper is not None else []
             if not fields:  # the large field of an editor
@@ -693,8 +928,26 @@ class WindowsUIA:
                 text = self.value_of(e)
                 if text and text.strip():
                     return text
-            found = self._all_at_once(root, most, kinds=("Text", "ListItem", "DataItem", "TreeItem", "HeaderItem")) or []
+            found = self._all_at_once(root, most, kinds=("Text", "ListItem", "DataItem", "TreeItem", "HeaderItem"), words=True) or []
         return [(e.name, e.kind, e.rect) for e in found if not e.is_password]
+
+    def _paper(self, root) -> Element | None:
+        """The largest document in sight. The first one that comes is it when it fills more than half of the window; looking for all of them takes as
+        long as a page is long."""
+        def size(r) -> int:
+            return (r[2] - r[0]) * (r[3] - r[1])
+
+        try:
+            core, auto = self._core(), self.auto
+            e = root.Element.FindFirst(4, core.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, auto.ControlType.DocumentControl))
+            r, w = e.CurrentBoundingRectangle, root.BoundingRectangle
+            rect = (r.left, r.top, r.right, r.bottom)
+            if 2 * size(rect) > size((w.left, w.top, w.right, w.bottom)) and not e.CurrentIsOffscreen and not e.CurrentIsPassword:
+                return Element(e.CurrentName or "", "Document", rect, handle=_Later(auto, e))
+        except Exception:  # noqa: BLE001 - there is none, or it does not tell: all of them
+            pass
+        papers = [e for e in self._all_at_once(root, 60, kinds=("Document",)) or [] if not e.hidden and not e.is_password]
+        return max(papers, key=lambda e: size(e.rect), default=None)
 
     @_com
     def text_before_caret(self, length: int) -> str | None:
@@ -772,6 +1025,11 @@ class WindowsUIA:
             return control.GetPropertyValue(self.auto.PropertyId.FrameworkIdProperty) in ("Chrome", "Gecko")
         except Exception:  # noqa: BLE001 - not known
             return False
+
+    @_com
+    def is_a_page(self, element: Element) -> bool:
+        """A web page, in a browser or in a program made as one."""
+        return self._of_a_page(element.handle)
 
     @_com
     def only_typed(self, element: Element) -> bool:
@@ -867,6 +1125,51 @@ class WindowsUIA:
             return True
         except Exception:  # noqa: BLE001 - it is gone: it was pressed
             return False
+
+    def _range(self, element: Element):
+        return element.handle.GetPattern(self.auto.PatternId.RangeValuePattern)
+
+    @_com
+    def number_of(self, element: Element) -> float | None:
+        try:
+            return float(self._range(element).Value)
+        except Exception:  # noqa: BLE001 - it has none
+            return None
+
+    @_com
+    def set_number(self, element: Element, number: float) -> float | None:
+        """A number field or a bar with a knob, set at once. What it stands at then; None when it does not take one this way."""
+        try:
+            p = self._range(element)
+            was = float(p.Value)
+            if p.IsReadOnly:
+                return None
+            number = min(max(number, p.Minimum), p.Maximum) if p.Maximum > p.Minimum else number
+            _at_once(p.SetValue, number)
+            end = time.monotonic() + 0.4
+            while (now := float(self._range(element).Value)) == was != number and time.monotonic() < end:
+                threading.Event().wait(0.02)
+            return None if now == was != number else now
+        except Exception:  # noqa: BLE001 - not that kind of field
+            return None
+
+    @_com
+    def mark_in_list(self, element: Element, wanted: list[str]) -> list[str] | None:
+        """Exactly these of a list are marked. What is not in it (then nothing is changed); None when it is no such list."""
+        try:
+            there = {" ".join((c.Name or "").split()).casefold(): c for c, _ in self.auto.WalkControl(element.handle, maxDepth=3)
+                     if c.ControlTypeName == "ListItemControl"}
+            if not there:
+                return None
+            missing = [w for w in wanted if " ".join(w.split()).casefold() not in there]
+            if missing:
+                return missing
+            for i, w in enumerate(wanted):
+                p = there[" ".join(w.split()).casefold()].GetSelectionItemPattern()
+                _at_once(p.AddToSelection if i else p.Select)
+            return []
+        except Exception:  # noqa: BLE001 - not to be marked this way
+            return None
 
     @_com
     def only_chooses(self, element: Element) -> bool:

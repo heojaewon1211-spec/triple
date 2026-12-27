@@ -231,8 +231,10 @@ final class Talk {
         if (!text.isBlank()) say("pc", text);
         if (!problem.isBlank()) say("problem", problem);
         if (state.equals("done")) {
-            working = false;
-            step = "";
+            if (!what.optBoolean("news")) { // something else that is going on there goes on
+                working = false;
+                step = "";
+            }
             if (watching == null) announce(problem.isBlank() ? text.isBlank() ? "다 했어요." : text : problem);
         }
         changed();

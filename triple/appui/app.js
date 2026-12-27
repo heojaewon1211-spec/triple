@@ -428,7 +428,7 @@ const mic = {
 
 const pages = {
   async assistant (data) {
-    const [me, care, facts, did, set] = await Promise.all([call('me'), data || call('care'), call('facts'), call('did'), call('reminders')])
+    const [me, care, facts, did, set, deeds] = await Promise.all([call('me'), data || call('care'), call('facts'), call('did'), call('reminders'), call('deeds')])
     const again = async (next) => { const at = $('#page').scrollTop; await pages.assistant(next); $('#page').scrollTop = at }
     const field = (key, label, about, hint) => {
       const box = el('input', { value: me[key], placeholder: hint, maxLength: key === 'manner' ? 200 : 12 }); box.setAttribute('aria-label', label)
@@ -464,7 +464,7 @@ const pages = {
         flip('briefing', '아침 브리핑', '그날 처음 PC를 쓸 때 오늘 할 일을 알려줘요', care.briefing),
         flip('aloud', '소리로도 알려주기', '화면 알림과 함께 말로도 해요', care.aloud),
         row('조용한 시간', '이때는 모아 뒀다가 나중에 알려줘요', from, to), row('하루에 많아야', '넘으면 아래 목록에만 남겨요', most)] : []),
-      flip('phone', '자리에 없으면 폰으로', '다 한 일과 허락이 필요한 일을 연결한 폰으로도 보내요', care.phone),
+      flip('phone', '폰으로도 알리기', '자리에 없으면 다 한 일과 허락이 필요한 일을, 예약한 일의 결과는 언제나 연결한 폰으로도 보내요', care.phone),
       flip('look_up', '일정과 메일 보기', '브리핑할 때 Claude에 연결한 캘린더와 메일을 읽기만 해요. 하루 한두 번, 한도를 조금 써요', care.look_up),
       el('div', { className: 'btns' }, btn('지금 브리핑 듣기', async () => { note('살펴보고 있어요.'); const text = await call('brief'); page(null); on.briefing({ text }) })),
       ...(set.length ? [el('h2', { textContent: '맞춰 둔 알림' }), ...set.map((r) => row(r.text, r.when, btn('지우기', async () => { await call('drop_reminder', r.id); await again() })))] : []),
@@ -477,6 +477,8 @@ const pages = {
         box.onchange = safely(async () => { try { await call('change_fact', f.id, box.value); note('고쳤어요.') } catch (e) { box.value = f.text } })
         return el('div', { className: 'row' }, box, btn('지우기', async () => { await call('forget_fact', f.id); await again() }))
       }),
+      ...(deeds.length ? [el('h2', { textContent: '보낸 것, 결제, 삭제' }), ...deeds.map((d) => row(d.said, `${d.at} ${d.what}`)), el('p', { textContent: '트리플이 버튼을 누른 기록이에요. 이 PC에만 있어요. "오늘 뭐 보냈어?"라고 물어봐도 돼요.' }),
+        el('div', { className: 'btns' }, btn('기록 지우기', async () => { if (confirm('보낸 것, 결제, 삭제 기록을 모두 지울까요?')) { await call('forget_deeds'); await again() } }))] : []),
       ...(did.length ? [el('h2', { textContent: '최근에 한 일' }), ...did.map((d) => row(d.said, `${d.at} ${d.result}`)), el('div', { className: 'btns' }, btn('모두 지우기', async () => { if (confirm('최근에 한 일을 모두 지울까요?')) { await call('forget_did'); await again() } }))] : []))
   },
   async schedules (rows, what) {

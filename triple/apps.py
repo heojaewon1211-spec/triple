@@ -49,6 +49,15 @@ ALIASES: dict[str, tuple[tuple[str, ...], str]] = {
     "한컴": (("한컴오피스 한글", "한글", "한컴오피스", "hwp"), "hwp.exe"),
     "제어판": (("control panel",), "control.exe"), "명령프롬프트": (("command prompt", "cmd"), "cmd.exe"),
     "파워셸": (("windows powershell", "powershell", "파워쉘"), "powershell.exe"), "터미널": (("terminal", "windows terminal"), "wt.exe"),
+    # Windows' own tools: some are in no Start menu, and an English Windows has none under its Korean name
+    "장치관리자": (("device manager", "디바이스 관리자"), "devmgmt.msc"), "디스크관리": (("disk management",), "diskmgmt.msc"),
+    "컴퓨터관리": (("computer management",), "compmgmt.msc"), "이벤트뷰어": (("event viewer", "이벤트 표시기"), "eventvwr.msc"),
+    "서비스": (("services",), "services.msc"), "작업스케줄러": (("task scheduler",), "taskschd.msc"),
+    "레지스트리편집기": (("registry editor", "레지스트리", "regedit"), "regedit.exe"), "디스크정리": (("disk cleanup",), "cleanmgr.exe"),
+    "돋보기": (("magnifier",), "magnify.exe"), "화상키보드": (("on-screen keyboard", "화면 키보드", "터치 키보드"), "osk.exe"),
+    "문자표": (("character map",), "charmap.exe"), "리소스모니터": (("resource monitor",), "resmon.exe"),
+    "성능모니터": (("performance monitor",), "perfmon.exe"), "원격데스크톱": (("remote desktop connection", "원격 데스크톱 연결", "원격 데스크탑"), "mstsc.exe"),
+    "볼륨믹서": (("volume mixer", "음량 믹서", "소리 믹서"), "ms-settings:apps-volume"), "글꼴": (("fonts", "폰트"), "ms-settings:fonts"),
 }
 _KIND = re.compile(r"(?:브라우저|browser|프로그램|어플|앱)$")
 _OPEN = re.compile(r"(?:을|를|좀)?(?:열어줘요|열어줘|열어요|열어|켜줘요|켜줘|켜요|켜|실행해줘요|실행해줘|실행해|실행|틀어줘)$")
@@ -77,7 +86,8 @@ def registered(exe: str) -> str:
 
 # These are on every Windows; the other commands count only where the program is installed.
 _ALWAYS = {"notepad.exe", "calc.exe", "mspaint.exe", "explorer.exe", "taskmgr.exe", "ms-settings:", "ms-windows-store:", "control.exe", "cmd.exe",
-           "powershell.exe"}
+           "powershell.exe", "regedit.exe", "cleanmgr.exe", "magnify.exe", "osk.exe", "charmap.exe", "resmon.exe", "perfmon.exe", "mstsc.exe",
+           "devmgmt.msc", "diskmgmt.msc", "compmgmt.msc", "eventvwr.msc", "services.msc", "taskschd.msc", "ms-settings:apps-volume", "ms-settings:fonts"}
 # Programs that are as good on the web: that page, where the program itself is not on this PC.
 SITES = {
     "https://www.figma.com/files": ("피그마", "figma"), "https://www.canva.com": ("캔바", "canva"), "https://www.notion.so": ("노션", "notion"),
@@ -109,10 +119,10 @@ _PAGES = {name: page for page, called in {
     "bluetooth": "블루투스 bluetooth", "display": "디스플레이 화면 모니터 해상도 display", "sound": "소리 사운드 볼륨 스피커 마이크 sound", "network-wifi": "와이파이 무선랜 wifi",
     "network-status": "네트워크 인터넷 network", "windowsupdate": "업데이트 update", "powersleep": "전원 절전 power", "batterysaver": "배터리 battery", "personalization": "개인설정 테마 personalization",
     "personalization-background": "배경 배경화면 바탕화면", "notifications": "알림 notifications", "printers": "프린터 printer", "mousetouchpad": "마우스 mouse", "devices-touchpad": "터치패드 touchpad",
-    "typing": "키보드 입력 keyboard", "storagesense": "저장소 저장공간 용량 storage", "defaultapps": "기본앱 기본프로그램", "appsfeatures": "설치된앱 앱및기능", "startupapps": "시작프로그램 시작앱",
+    "typing": "키보드 입력 keyboard", "storagesense": "저장소 저장공간 용량 storage", "defaultapps": "기본앱 기본프로그램", "appsfeatures": "설치된앱 앱및기능 앱설치제거 앱제거 프로그램추가제거 프로그램추가/제거 프로그램제거", "startupapps": "시작프로그램 시작앱",
     "dateandtime": "날짜및시간 날짜와시간", "regionlanguage": "언어 language", "privacy-microphone": "마이크권한", "privacy-webcam": "카메라권한", "nightlight": "야간모드 블루라이트",
     "easeofaccess": "접근성", "about": "컴퓨터정보 시스템정보 pc정보", "taskbar": "작업표시줄", "lockscreen": "잠금화면", "multitasking": "멀티태스킹", "clipboard": "클립보드", "network-vpn": "vpn", "signinoptions": "로그인옵션"}.items() for name in called.split()}
-_PAGES_ALONE = {"윈도우업데이트"}
+_PAGES_ALONE = {"윈도우업데이트", "시작프로그램", "앱설치제거", "프로그램추가제거", "프로그램추가/제거"}
 _MAKERS = ("adobe", "microsoft", "jetbrains", "google", "autodesk")
 _VERSION = re.compile(r"[\d.]*(\(?(x64|x86|64-?bit|32-?bit|64비트)\)?)?")
 _ABOUT = re.compile(r"\bhelp$|도움말$|manuals?\b|설명서|documentation|release notes|website|웹 ?사이트", re.I)  # beside the program
@@ -407,7 +417,49 @@ def windows_called(name: str) -> list[int]:
     programs = {h: re.split(r"\s+[-–—|]\s+", title.strip())[-1] for h, title in windows.items()}
     called = [h for h, own in programs.items() if squash(own) in names or alike(want, own)]  # the front one first
     # A browser may have its profile or nothing of its own at the end of the title.
-    return called + [h for h in windows if exes and h not in called and program_of(h).replace("\\", "/").rsplit("/", 1)[-1].lower() in exes]
+    called += [h for h in windows if exes and h not in called and _exe(h) in exes]
+    if not called:  # "명령 프롬프트 닫아줘", where its window is one of the terminal: the one Triple brought up under that name
+        hwnd, owner = _BROUGHT.get(want, (0, 0))
+        return [hwnd] if hwnd in windows and _process(hwnd) == owner else []
+    if len(called) > 1:  # Settings keeps a second window that is never shown; one on another desktop comes after those here
+        called = [h for h in called if not _cloaked(h)] or called
+    return called
+
+
+_BROUGHT: dict[str, tuple[int, int]] = {}  # what was opened here: (its window, the process that owns it)
+
+
+def _exes(name: str) -> set[str]:
+    """The files of the program people call `name`, as far as they are known here."""
+    want = _KIND.sub("", squash(name)) or squash(name)
+    return {command for key, (others, command) in ALIASES.items() if command.endswith(".exe") and command != "explorer.exe" and (want == key or want in map(squash, others))}
+
+
+def _exe(hwnd: int) -> str:
+    return program_of(hwnd).replace("\\", "/").rsplit("/", 1)[-1].lower()
+
+
+def _process(hwnd: int) -> int:
+    if sys.platform != "win32":
+        return 0
+    import ctypes
+    from ctypes import wintypes as w
+
+    pid = w.DWORD()
+    ctypes.windll.user32.GetWindowThreadProcessId(w.HWND(hwnd), ctypes.byref(pid))
+    return pid.value
+
+
+def _cloaked(hwnd: int) -> bool:
+    """There for Windows, shown to nobody: a Store app that sleeps, a window on another desktop."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    from ctypes import wintypes as w
+
+    hidden = w.DWORD()
+    ctypes.windll.dwmapi.DwmGetWindowAttribute(w.HWND(hwnd), 14, ctypes.byref(hidden), 4)
+    return bool(hidden.value)
 
 
 def program_of(hwnd: int) -> str:
@@ -580,6 +632,19 @@ def screen_locked() -> bool:
         return False
 
 
+def show_as(hwnd: int, way: str) -> None:
+    """"min", "max" or "back" (as it was before)."""
+    import ctypes
+
+    ctypes.windll.user32.ShowWindowAsync(ctypes.c_void_p(hwnd), {"min": 6, "max": 3}.get(way, 9))
+    if way == "min":
+        return
+    end = time.monotonic() + 1.0
+    while _minimized(hwnd) and time.monotonic() < end:  # it is only asked to; brought forward too early it would be put back to its old size
+        time.sleep(0.01)
+    bring_forward(hwnd)
+
+
 def close_window(hwnd: int) -> bool:
     """Ask a window to close, as its × does (it may still ask the user something)."""
     import ctypes
@@ -587,28 +652,48 @@ def close_window(hwnd: int) -> bool:
     return bool(ctypes.windll.user32.PostMessageW(hwnd, 0x0010, 0, 0))  # WM_CLOSE
 
 
+def _another(hwnd: int, name: str) -> bool:
+    """Is this new window plainly of another program than the one called `name` (Chrome's, that came up late, for "엣지")?"""
+    want = _KIND.sub("", squash(name)) or squash(name)
+    own = {command for key, (others, command) in ALIASES.items() if want == key or want in map(squash, others)}
+    if not any(command.endswith(".exe") for command in own):
+        return False
+    shells = {"explorer.exe", "cmd.exe", "powershell.exe"}  # windows of other programs (the control panel) are theirs
+    return _exe(hwnd) in {command for _, command in ALIASES.values() if command.endswith(".exe")} - own - shells
+
+
 def open_and_wait(target: str, timeout: float = 6.0, should_stop=lambda: False, start=launch, name: str = "") -> str:
     """Start a program and wait only until its window is there and in front. Returns its title, or ""."""
     before, first = visible_windows(), front_window()
     below = next((h for h, title in before.items() if h != first and title != "Program Manager" and not _minimized(h)), 0)
+    known = "설정" if target.startswith("ms-settings:") else name  # each of its pages comes in the one window of the settings
     start(target)
     deadline = time.monotonic() + timeout
+
+    def brought(hwnd: int, title: str) -> str:
+        if name:
+            _BROUGHT[_KIND.sub("", squash(name)) or squash(name)] = (hwnd, _process(hwnd))
+        return title
+
     while time.monotonic() < deadline and not should_stop():
         now = visible_windows()
-        new = [h for h in now if h not in before]
+        new = [h for h in now if h not in before and not (name and _another(h, name))]
         if new:
             front = front_window()
             hwnd = front if front in new else new[0]
             for _ in range(5):
                 if bring_forward(hwnd) or front_window() == hwnd:
-                    return visible_windows().get(hwnd, now[hwnd])
+                    return brought(hwnd, visible_windows().get(hwnd, now[hwnd]))
                 time.sleep(0.1)
             return ""  # there, but behind another window: nothing may be typed as if it were in front
         front = front_window()
+        if name and front != first and front not in now and time.monotonic() - deadline + timeout > 0.7 and _exe(front) in _exes(name):
+            return brought(front, name)  # its window has no title: a welcome, a question before it begins
         if front != first and front in now and (
-                first in now and not _minimized(first) or front != below or name and front in windows_called(name)):
-            return now[front]  # it was running: its window came forward, not only what lay below one that has just closed
-        if name and front == first and time.monotonic() - deadline + timeout > 1.0 and front in windows_called(name):
-            return now.get(front, "")  # there is one of it, and it was in front already
+                front in before and first in now and not _minimized(first) or front in before and front != below
+                or known and front in windows_called(known)):
+            return brought(front, now[front])  # it was running: its window came forward, not only what lay below one that has just closed
+        if known and front == first and time.monotonic() - deadline + timeout > 1.0 and front in windows_called(known):
+            return brought(front, now.get(front, ""))  # there is one of it, and it was in front already
         time.sleep(0.03)
     return ""

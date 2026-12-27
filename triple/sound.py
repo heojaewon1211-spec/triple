@@ -69,6 +69,13 @@ def set_volume(percent: int) -> int:
     return before
 
 
+def set_mute(on: bool) -> None:
+    v = _volume()
+    v.SetMute(bool(on), None)
+    if not on and v.GetMasterVolumeLevelScalar() < 0.02:  # not muted, and still nothing to hear
+        v.SetMasterVolumeLevelScalar(0.2, None)
+
+
 def music(play: bool) -> bool:
     """Pause every player that plays, or go on with the one that was paused last. False: there was none."""
     if sys.platform != "win32":

@@ -403,7 +403,7 @@ def test_files_move_in_one_go_and_back(home):
 
 @pytest.mark.parametrize("moves", [
     [{"from": "다운로드/a.pdf", "to": "다운로드/b.pdf"}],  # over a file
-    [{"from": "다운로드/a.pdf", "to": "문서/x"}, {"from": "다운로드/b.pdf", "to": "문서/X"}],  # the same place twice
+    [{"from": "다운로드/a.pdf", "to": "문서/x.pdf"}, {"from": "다운로드/b.pdf", "to": "문서/X.pdf"}],  # the same place twice
     [{"from": "다운로드/none", "to": "문서/x"}], [{"from": "다운로드/a.pdf", "to": "/etc/x"}],
     [{"from": "다운로드/../../x", "to": "문서/x"}], [{"from": "다운로드/a.pdf", "to": "~/.ssh/x"}], [], [{}],
 ])

@@ -224,6 +224,22 @@ def locked_question(phone: Phone) -> None:
     time.sleep(1)
 
 
+def news(phone: Phone) -> None:
+    """2.8.1: a scheduled task is done while Triple's window on the PC is closed: a notification on the phone, and at once what it missed."""
+    from triple.phoneline import _kept_path, keep_for, kept_for, post
+
+    def shown(words: str) -> bool:
+        return words in adb("shell", "dumpsys", "notification", "--noredact")
+
+    adb("shell", "input", "keyevent", "HOME")
+    time.sleep(1)
+    keep_for(phone.row["phone"], {"state": "done", "text": "아까 한 예약: 백업했어요", "problem": "", "news": True, "nr": time.time_ns()})
+    waits = _kept_path().exists()
+    heard = post("예약한 일: 메일 5개를 정리했어요", phone._phones)
+    report("the result of a scheduled task is a notification", heard == 1 and bool(until(lambda: shown("메일 5개를 정리했어요"), 8)), f"heard {heard}")
+    report("what it had missed was told as well, once", waits and kept_for(phone.row["phone"]) == [])
+
+
 def safety(phone: Phone, hands, card: Asks) -> None:
     """멈춤, the card, apps for money and secrets, on the phone itself."""
     time.sleep(11)  # the button of the steps before is gone
@@ -283,6 +299,9 @@ def safety(phone: Phone, hands, card: Asks) -> None:
     said, _ = hands.do([{"type": "milk", "into": "Note"}])
     report("writes into a web page", "[milk]" in said, said[:900])
     locked_question(phone)
+    from triple.deeds import Deeds
+
+    Deeds().clear()
     for button, expected in (("no", "The user declined"), ("yes", "pressed Delete")):
         card.yes, card.said, got = None, [], []
         adb("logcat", "-c")
@@ -299,21 +318,27 @@ def safety(phone: Phone, hands, card: Asks) -> None:
             adb("shell", "input", "tap", *at)
         doing.join(40)
         report(f"answered on the phone: {button}", bool(got) and expected in got[0] and ("Gone" in got[0]) == (button == "yes"), str(got)[:900])
+        kept = Deeds().all()
+        report(f"2.8.1: in the record only when it was pressed ({button})", any(r["what"] == "삭제" and r["button"] == "Delete" for r in kept) == (button == "yes"), str(kept[-2:]))
     adb("shell", "am", "force-stop", "com.android.chrome")
     web.shutdown()
+    news(phone)
 
 
 def work(phone: Phone) -> None:
     """Android's own apps, as Claude would use them (triple.phonehands), with the PC pretended."""
+    from types import MethodType
     from types import SimpleNamespace as NS
 
     from triple.config import Config
+    from triple.direct import DirectTools
     from triple.phonehands import PhoneHands
     from triple.safety import SafetyGate
 
     card, made = Asks(), []
     pc = NS(cfg=Config(), gate=SafetyGate(), rt=NS(overlay=card), _mode_file=None, _wary_until=0.0, is_live=lambda: True, _stopped=lambda: False,
             _stop_count=lambda: 0, _heed=lambda said: None, plan=lambda: None, _note_final=lambda what: None)
+    pc._finals, pc._keep_finals = [], MethodType(DirectTools._keep_finals, pc)
     hands = PhoneHands(pc, NS(all=lambda: [phone.row]), lambda row, phones: phone if not made else Phone(row, phone._phones))
     made.append(hands._phone())
     took: list[float] = []

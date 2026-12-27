@@ -171,7 +171,7 @@ class PhoneHands:
             return STOPPED, None
         if not self.direct.is_live():
             return f"Dry run: {len(steps)} step(s) on the phone were not done.", None
-        said, self._asked = [], False
+        said, self._asked, self.direct._finals = [], False, []
         started, self._seen_at = self.direct._stop_count(), 0.0
         for i, step in enumerate(steps, 1):
             after = steps[i] if i < len(steps) else {}
@@ -192,6 +192,7 @@ class PhoneHands:
                 self._stopped_there, done = False, STOPPED_THERE
                 said.append(f"{i}. {done}")
                 break
+            self.direct._keep_finals(done)
             said.append(f"{i}. {done}")
             if done.startswith(("Error", "Blocked", "The user", "No ", "More than one")):
                 break
@@ -532,7 +533,9 @@ class PhoneHands:
         plan = d.plan()
         why = "앱이 폰의 것을 쓰게 돼요" if what == "허용" else "보내는 버튼일 수 있어요" if what == _MAYBE else f"{what}: {WHY.get(what, '되돌릴 수 없어요')}"
         title, more = f"{name} 누를까요?", [f"{why} ({self._now.get('label') or self._now.get('app', '')})"]
-        if about.strip():
+        goes = self._goes(what, name, about)
+        more += [f"{label}: {words}" for label, words in goes]
+        if about.strip() and not any(label == "내용" for label, _ in goes):
             more.append(f"적힌 말: {' '.join(about.split())[:90]}")
         if plan is not None and plan.was_pressed(what):
             more.append("이 일에서 이미 한 번 했어요. 두 번 하게 될 수 있어요")
@@ -542,6 +545,7 @@ class PhoneHands:
         if ok:
             if what not in ("허용", _MAYBE):
                 d._note_final(what)
+                d._finals = [*d._finals, {"what": what, "button": quoted[1] if (quoted := re.search("“(.*)”", name)) else name, "app": f"폰의 {self._now.get('label') or self._now.get('app', '')}", "goes": goes}]
             return None
         if late:
             from .direct import UNANSWERED
@@ -549,6 +553,18 @@ class PhoneHands:
             return (f"{UNANSWERED}: {name} on the phone ({what}). It was not done. Do not try again: say what is left and end your turn; "
                     "the user goes on when they are back.")
         return f"The user declined: {name} on the phone ({what}). Do not do this; ask the user instead."
+
+    def _goes(self, what: str, button: str, says: str = "") -> list[tuple[str, str]]:
+        """Who gets it and what it says, from what the phone shows (triple.goes)."""
+        from .goes import SENDS, goes_with
+        from .uia import Element
+
+        things = [Element(t["name"], "Edit" if t["kind"] == "Edit" else t["kind"] or "Text", tuple(t["at"]), is_password=bool(t.get("password")),
+                          state="chosen" if t.get("chosen") else str(t.get("text") or "") if t["kind"] == "Edit" else "") for t in self._now.get("things", [])]
+        try:
+            return goes_with("보내기" if what == _MAYBE else what, things, None, button, self._now.get("title") or "", says if what in SENDS and button.startswith("Enter") else "")
+        except Exception:  # noqa: BLE001 - the card asks without it
+            return []
 
     def _on_both(self, title: str, body: str, seconds: float) -> tuple[bool, bool]:
         """(the user said yes, nobody answered)."""

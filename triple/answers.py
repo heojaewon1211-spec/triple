@@ -133,8 +133,8 @@ _SAID_SUMS = [("+", re.compile(rf"^{_WON}에(?:다가?)?\s*(?P<b>{_NUMBER})\s*(?
 _POWER_OF = re.compile(rf"^(?P<a>\d[\d,]*(?:\.\d+)?)의?\s*(?:(?P<n>\d{{1,3}})\s*제?곱|(?P<two>제곱)|(?P<three>세제곱)){_ASK}")
 _ROOT = re.compile(rf"^(?:루트|제곱근)\s*(?P<a>\d[\d,]*(?:\.\d+)?){_ASK}")
 # kind: {unit: how many of the first}; the words people use, the longer first
-_UNITS = {"m": {"미터": "1", "킬로미터": "1000", "km": "1000", "센티미터": "0.01", "센티": "0.01", "센치": "0.01", "cm": "0.01", "밀리미터": "0.001", "mm": "0.001", "m": "1", "킬로": "1000", "마일": "1609.344", "야드": "0.9144", "피트": "0.3048", "인치": "0.0254"},
-          "g": {"그램": "1", "g": "1", "킬로그램": "1000", "킬로": "1000", "kg": "1000", "톤": "1000000", "밀리그램": "0.001", "mg": "0.001", "파운드": "453.59237", "온스": "28.349523125", "근": "600", "돈": "3.75"},
+_UNITS = {"m": {"미터": "1", "킬로미터": "1000", "km": "1000", "센티미터": "0.01", "센티": "0.01", "센치": "0.01", "cm": "0.01", "밀리미터": "0.001", "mm": "0.001", "m": "1", "킬로": "1000", "키로": "1000", "마일": "1609.344", "야드": "0.9144", "피트": "0.3048", "인치": "0.0254"},
+          "g": {"그램": "1", "g": "1", "킬로그램": "1000", "킬로": "1000", "키로": "1000", "kg": "1000", "톤": "1000000", "밀리그램": "0.001", "mg": "0.001", "파운드": "453.59237", "온스": "28.349523125", "근": "600", "돈": "3.75"},
           "m2": {"제곱미터": "1", "평방미터": "1", "m2": "1", "㎡": "1", "평": "3.3057851", "헥타르": "10000", "에이커": "4046.8564224", "제곱킬로미터": "1000000"},
           "s": {"초": "1", "분": "60", "시간": "3600", "일": "86400", "주일": "604800", "주": "604800"},
           "l": {"리터": "1", "l": "1", "밀리리터": "0.001", "ml": "0.001", "cc": "0.001", "갤런": "3.785411784"},
@@ -289,7 +289,9 @@ def answer(asked: str, now: dt.datetime | None = None) -> str:
                 got = _converted(said) or _said_sum(said) or _reckoned(said)
             if got:
                 return f"{got}{'이에요' if _ends_closed(got) else '예요'}."
-        got = _date(said, (now or dt.datetime.now()).date()) or _done(said, (now or dt.datetime.now()).date())
+        from .deeds import asked as deeds_of
+
+        got = deeds_of(said, now) or _date(said, (now or dt.datetime.now()).date()) or _done(said, (now or dt.datetime.now()).date())
         if got:
             return got
     except (ValueError, IndexError, InvalidOperation, DivisionByZero, Overflow, OverflowError):
@@ -299,6 +301,13 @@ def answer(asked: str, now: dt.datetime | None = None) -> str:
     try:
         if _BATTERY.match(said):
             return _battery()
+        from . import this_pc, trash
+
+        what = this_pc.asked(said)
+        if what:
+            return this_pc.told(what)
+        if trash.asked(said) == ("list", ""):
+            return trash.told(trash.items())
         if (hit := _DISK.match(said)):
             return _disk(hit["d"])
         if _NET.match(said):

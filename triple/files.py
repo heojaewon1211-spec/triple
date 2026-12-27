@@ -1,6 +1,6 @@
 """Many files in one step: listing, moving and renaming without clicking through File Explorer.
 
-Only inside the user's own folders, never over an existing file, never deleting. One card asks before a
+Only inside the user's own folders (and on the other drives of this PC), never over an existing file, never deleting. One card asks before a
 batch is moved, and the last batches can be undone (%APPDATA%\\triple\\file-moves.json).
 """
 
@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import time
+import unicodedata
 from pathlib import Path
 
 from .config import default_config_path
@@ -48,19 +49,63 @@ def _known(name: str) -> Path | None:
     return Path.home() / english
 
 
+_NO_DATA = {"windows", "program files", "program files (x86)", "programdata", "$recycle.bin", "system volume information", "recovery", "boot", "perflogs"}
+
+
+def _other_drive(path: Path) -> Path | None:
+    """The root of the disk or stick `path` is on, unless it is the one with Windows: people keep their things on D: too."""
+    if os.name != "nt" or not re.fullmatch(r"[A-Za-z]:", path.drive) or path.drive.casefold() == os.environ.get("SystemDrive", "C:").casefold():
+        return None
+    import ctypes
+
+    root = path.drive + "\\"
+    if ctypes.windll.kernel32.GetDriveTypeW(root) not in (2, 3):  # a stick, a disk; not a share, a CD, or nothing there
+        return None
+    return Path(root)
+
+
+def _as_written(path: Path) -> Path:
+    """`path` with the letters its name has on the disk: a Mac writes 한글 taken apart, which looks the same and is another name."""
+    if path.exists() or path.parent == path:
+        return path
+    parent = _as_written(path.parent)
+    want = unicodedata.normalize("NFC", path.name).casefold()
+    try:
+        return next((parent / n for n in os.listdir(parent) if unicodedata.normalize("NFC", n).casefold() == want), parent / path.name)
+    except OSError:
+        return parent / path.name
+
+
+def _fits_windows(path: Path) -> None:
+    """ValueError when Windows cannot have a file of that name (a ":" in it would even hide the words inside another file)."""
+    for part in path.parts[1:]:
+        bad = sorted(set(re.findall(r'[<>:"|?*\x00-\x1f]', part)))
+        if bad:
+            raise ValueError(f"{part!r}: Windows takes no {' '.join(bad)} in a name; choose another one")
+        if part[-1:] in ". " and part not in (".", "..") or len(part) > 240 or re.fullmatch(r"(?:con|prn|aux|nul|com\d|lpt\d)", part.split(".")[0].strip(), re.I):
+            raise ValueError(f"{part[:60]!r}: Windows takes no such name; choose another one")
+
+
 def resolve(text: str, home: Path | None = None) -> Path:
     """A path the user may mean ("다운로드", "다운로드/사진", "~/Desktop", a full path), inside their own folders."""
     text = str(text).strip().strip('"')
     if not text:
         raise ValueError("which folder or file?")
+    drive = re.match(r"([A-Za-z])(?::|\s?드라이브)(?=$|[\\/])", text) if home is None else None
+    if drive:  # "D:", "D드라이브/사진"
+        text = f"{drive[1]}:/" + text[drive.end():].lstrip("\\/")
     first, *rest = text.replace("\\", "/").split("/")
     base = _known(first) if home is None else (home / _KOREAN.get(first, first) if first in _KOREAN else None)
     path = base.joinpath(*rest) if base is not None else Path(os.path.expanduser(os.path.expandvars(text)))
-    path = Path(os.path.abspath(path)).resolve()
+    path = _as_written(Path(os.path.abspath(path))).resolve()
     own = [(home or Path.home()).resolve()]
     if home is None:
         own += [k.resolve() for k in (_known(n) for n in set(_KOREAN.values())) if k is not None]
     inside = next((o for o in own if path == o or o in path.parents), None)
+    if inside is None and home is None:
+        inside = _other_drive(path)
+        if inside is not None and path != inside and path.relative_to(inside).parts[0].casefold() in _NO_DATA:
+            inside = None
     if inside is None:
         raise ValueError(f"{path} is not in the user's own folders")
     hidden = [p for p in path.relative_to(inside).parts if p.startswith(".") or p.lower() == "appdata"]
@@ -79,6 +124,8 @@ def listing(folder: str, pattern: str = "*", home: Path | None = None) -> str:
             try:
                 st = e.stat()
             except OSError:
+                continue
+            if getattr(st, "st_file_attributes", 0) & 6:  # what Windows itself keeps there, and does not show (desktop.ini)
                 continue
             size = "folder" if e.is_dir() else f"{st.st_size:,} B"
             rows.append(f"{e.name}\t{size}\t{time.strftime('%Y-%m-%d %H:%M', time.localtime(st.st_mtime))}")
@@ -123,6 +170,31 @@ def find(name: str, place: str = "", home: Path | None = None) -> Path:
     return best[0]
 
 
+def find_folder(name: str, home: Path | None = None) -> Path:
+    """The one folder called `name` in the user's usual folders, the one nearest to them. ValueError when there is none, or several."""
+    want, found, end = re.sub(r"[\s_\-]", "", unicodedata.normalize("NFC", name)).casefold(), [], time.monotonic() + 1.5
+    for where in (*_PLACES, "사진", "음악", "동영상"):
+        try:
+            root = resolve(where, home)
+        except ValueError:
+            continue
+        for folder, inner, _ in os.walk(root):
+            depth = len(Path(folder).relative_to(root).parts)
+            inner[:] = [d for d in inner if not d.startswith((".", "node_modules", "$"))]
+            found += [(depth, Path(folder, d)) for d in inner if re.sub(r"[\s_\-]", "", unicodedata.normalize("NFC", d)).casefold() == want]
+            if depth >= 3:
+                inner[:] = []
+            if time.monotonic() > end:
+                break
+    found = [(d, p) for i, (d, p) in enumerate(found) if p not in [q for _, q in found[:i]]]
+    best = [p for d, p in found if d == min(e for e, _ in found)]
+    if not best:
+        raise ValueError(f"no folder {name!r} in {', '.join(_PLACES)}")
+    if len(best) > 1:
+        raise ValueError("more than one folder it may be: " + "; ".join(map(str, best[:8])))
+    return best[0]
+
+
 def plan(moves: list, home: Path | None = None) -> list[tuple[Path, Path]]:
     """Check a whole batch before anything moves. Raises ValueError naming the first problem."""
     if not isinstance(moves, list) or not moves:
@@ -136,10 +208,13 @@ def plan(moves: list, home: Path | None = None) -> list[tuple[Path, Path]]:
         src, dst = resolve(m["from"], home), resolve(m["to"], home)
         if not src.exists():
             raise ValueError(f"no such file: {src}")
+        if src.is_file() and src.suffix and not re.fullmatch(r"\.[A-Za-z][A-Za-z0-9]{0,9}", dst.suffix) and not dst.exists():  # "사진모음", which is not there yet: a folder; in the same place a new name
+            dst = dst.with_name(dst.name + src.suffix) if dst.parent == src.parent and not str(m["to"]).endswith(("/", "\\")) else dst / src.name
         if dst.is_dir():
             dst = dst / src.name
         if src == dst:
             continue
+        _fits_windows(dst)
         if src in sources:
             raise ValueError(f"{src} is moved twice")
         if src.is_dir() and src in dst.parents:

@@ -129,6 +129,31 @@ jobs:
         shell: bash
         run: python scripts/scorecard.py compare old.json new.json | tee -a "$GITHUB_STEP_SUMMARY"
 
+  where-time-goes:
+    if: ${{ inputs.only == 'where-time-goes' }}
+    # Only when asked for: everyday steps on the last release and on this code, and the functions that take the time.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          ref: v2.8.0
+          path: old
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -e ".[mcp,windows]"
+      - name: The last release
+        shell: bash
+        run: PYTHONPATH="$(cygpath -w "$PWD/old")" python scripts/where_time_goes.py run --out old.json
+      - name: This code
+        run: python scripts/where_time_goes.py run --out new.json
+      - name: Side by side
+        shell: bash
+        run: python scripts/where_time_goes.py compare old.json new.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Where it goes
+        run: python scripts/where_time_goes.py run --out deep.json --deep
+
   windows-tasks:
     if: ${{ !inputs.only || inputs.only == 'windows-tasks' }}
     # Whole tasks in Triple's own window (scripts/score_tasks.py). Claude is not signed in here, so only those that need
@@ -294,7 +319,7 @@ jobs:
           $py = [Environment]::GetEnvironmentVariable("TRIPLE_PYTHON", "Machine")
           if ($py -ne "C:\Program Files\Triple\python\python.exe") { throw "TRIPLE_PYTHON is '$py'" }
           & $py -I -m triple --version; if ($LASTEXITCODE) { throw "python -m triple" }
-          & $py -I -c "import faster_whisper, sherpa_onnx, sounddevice, mcp, tkinter, uiautomation, edge_tts, openpyxl, pptx, docx, webview, triple.app; print('extras ok')"; if ($LASTEXITCODE) { throw "extras" }
+          & $py -I -c "import faster_whisper, sherpa_onnx, sounddevice, mcp, tkinter, uiautomation, edge_tts, openpyxl, xlrd, olefile, pptx, docx, webview, triple.app; print('extras ok')"; if ($LASTEXITCODE) { throw "extras" }
           & "C:\Program Files\Triple\bin\triple.cmd" --version; if ($LASTEXITCODE) { throw "bin\triple.cmd" }
           & "C:\Program Files\Triple\bin\triple.cmd" config --path; if ($LASTEXITCODE) { throw "triple config" }
           $env:TRIPLE_PYTHON = $py

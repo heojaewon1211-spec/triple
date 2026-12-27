@@ -120,5 +120,5 @@ def test_locked_signed_old_and_missing_files(home):
         change(home, {"add": "x"}, name="문서/서명.hwpx")
     with pytest.raises(ValueError, match="made as .docx"):
         change(home, {"add": "x"}, name="문서/새.hwpx")
-    with pytest.raises(ValueError, match="hwp as .hwpx"):
+    with pytest.raises(ValueError, match="no such file"):
         documents.read("문서/옛날.hwp", home=home)

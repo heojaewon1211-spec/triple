@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import os
 import re
+import unicodedata
 from dataclasses import dataclass
 from enum import Enum
+from functools import lru_cache
+from itertools import islice
 
 
 class Verdict(Enum):
@@ -79,11 +82,12 @@ _DANGEROUS_TEXT = [(re.compile(words, re.I), what) for words, what in (
 
 # Buttons whose press cannot be taken back: (what it does, the names that say so).
 _FINAL = [
-    ("송금", re.compile(r"송금|이체|출금|\b((send|transfer|wire)\s+money|wire\s+transfer)\b|^withdraw(al)?(\s+(now|all|funds|money|cash|\W?\d).*)?$", re.I)),
+    ("송금", re.compile(r"송금|이체|출금|\b((send|transfer|wire)\s+money|wire\s+transfer)\b|^(withdraw(al)?|cash\s*out)(\s+(now|all|funds|money|cash|\W?\d).*)?$|현금(화|으로\s*(전환|교환|받기))(하기|\s*신청)?$|^환전(하기|\s*신청)$", re.I)),
     ("결제", re.compile(r"결제|구매|주문\s*(하기|완료|확정)|바로\s*주문|입찰|구독\s*(하기|시작)|충전하기|지불|납부|^주문$|^check\s+out$|동의하고\s*(예약|신청|가입|주문)"
                       r"|^예(약|매)(하기|\s*(확정|신청|완료))?$|베팅|^(매수|매도|충전|후원|기부)(하기|\s*(주문|확정))?$|\b(book|reserve)\s+now\b"
                       r"|\b(confirm|complete)\s+(your\s+|my\s+)?(booking|reservation|order|payment)\b|^sell(\s+(now|all|\W?\d.*))?$|무료\s*체험\s*(하기|시작|신청)|(자동|구독|멤버십|요금제)\s*갱신(하기)?$|\bplace\s+(a\s+|your\s+)?bid\b|^top\s+up"
-                      r"|\b(start|begin)\s+((a|your|my|paid|free|\d+\W?day)\s+)*(plan|trial|subscription|membership)\b|^renew(\s+(now|plan|subscription|membership))?$|\b(pay|purchase|buy|checkout|subscribe|transfer|place\s+(your\s+)?order|confirm\s+order|order\s+now|donate)\b", re.I)),
+                      r"|\b(start|begin)\s+((a|your|my|paid|free|\d+\W?day)\s+)*(plan|trial|subscription|membership)\b|^renew(\s+(now|plan|subscription|membership))?$|^upgrade\s+(now|today|((my|your)\s+)?(plan|account|membership|subscription))$|^지금\s*업그레이드(하기)?$|(요금제|플랜|멤버십)\s*업그레이드(하기)?$"
+                      r"|^try\s+(?!(it|this|us|now|for|an?|our|out|some|one)\b)\S.{0,30}?\s(for\s+)?free\b|\b(claim|get|start)\s+(your\s+|my\s+|a\s+)?(\d+\W?\w+\s+)?free\s+(\d+\W?\w+\s+)?(trial|month|week|year)\b|^\d+\s*(일|주|개월|달|년)\s*무료(\s*(체험|이용|사용))?(하기|\s*(시작|신청))?$|\b(pay|purchase|buy|checkout|subscribe|transfer|place\s+(your\s+)?order|confirm\s+order|order\s+now|donate)\b", re.I)),
     ("해지", re.compile(r"해지|(구독|멤버십)\s*취소|(주문|예약|예매|배송|가입)\s*취소(하기)?$|정기\s*\S*\s*(중단|중지)|unsubscribe\b"
                       r"|\b(cancel|end|stop)\s+(my\s+|your\s+|this\s+|the\s+)?(subscription|membership|plan|order|booking|reservation|appointment|trial|auto\W?renew\w*)\b", re.I)),
     ("삭제", re.compile(r"삭제|지우기|비우기|탈퇴|초기화|포맷|제거|휴지통(으로|에)|계정\s*비활성|deactivate|unpublish"
@@ -129,7 +133,10 @@ def final_press(name: str, kind: str = "Button") -> str | None:
         return None  # a sentence or a title that happens to have the word
     if len(name) > 60:  # a whole card or message that is one button: what it does is said at its start or end
         name = name[:25].rsplit(" ", 1)[0] + " | " + name[-25:].split(" ", 1)[-1]
-    return next((what for what, words in _FINAL if words.search(name)), None)
+    yes = _YES_AND.match(name)
+    if yes and _REPLACES.match(yes["what"]):
+        return "덮어쓰기"  # nobody is asked that for a word in a text
+    return next((what for what, words in _FINAL if words.search(name) or yes and words.search(yes["what"])), None)
 
 
 # The same as sentences say it ("메일을 보낼까요?", "Sending the email").
@@ -243,10 +250,13 @@ def asked_there(said: str) -> str | None:
 
 
 _ONE_YES = (r"(예|네|응|확인(했습니다|했어요|함)?|동의(함|하기|합니다|하고)?|수락(하기)?|허용|계속(하기|합니다)?|진행(하기|합니다)?|알겠(습니다|어요)|이해했습니다"
-            r"|yes|ok|okay|sure|continue|proceed|confirm|allow|accept|(i\s+)?agree|got\s+it|i\s+understand|understood)")
+            r"|yes|ok|okay|sure|continue|proceed|confirm|allow|accept|(i\s+)?agree|got\s+it|i\s+understand|understood|yep|yeah|go\s+ahead|do\s+it|i.?m\s+sure|그럴게요|할게요|맞습니다|맞아요)")
+# "Yes, replace", "네, 바꿀게요": a yes that also says to what; the question beside it counts for it like for any yes.
+_YES_AND = re.compile(r"^(?:(?:yes|yeah|yep)[,.!:;]?\s|(?:ok|okay|sure)[,.!:;]\s*|(?:네|예|응)[,.!]\s*)\s*(?P<what>\S.{0,40})$", re.I)
+_REPLACES = re.compile(r"^(?:replace|overwrite)(?:\s+(?:it|them|this|all|the\s+\w+|files?|existing.*))?$|^(?:바꾸기|바꿀게요|바꿔요|대체(?:하기)?|교체(?:하기)?)$", re.I)
 _YES = re.compile(rf"^{_ONE_YES}([\s,.!&+]*(및|그리고|and)?[\s,.!&+]*{_ONE_YES})*[.!]?$", re.I)
 # Steps of anything: what they do is known only where the words beside them speak of pressing them.
-_NEXT = re.compile(r"^(다음|완료|마침|시작(하기)?|지금\s*시작(하기)?|가입(하기)?|무료로?\s*\S*\s*(시작|체험)(하기)?|next|done|finish|start(\s+(now|free\s+trial|trial))?|get\s+started|join(\s+now)?|sign\s+up)[.!]?$", re.I)
+_NEXT = re.compile(r"^(다음|완료|마침|시작(하기)?|지금\s*시작(하기)?|가입(하기)?|무료로?\s*\S*\s*(시작|체험)(하기)?|next|done|finish|start(\s+(now|free\s+trial|trial))?|try\s+((it|this|us|now)\s+)?(for\s+)?free(\s+now)?|get\s+started|join(\s+now)?|sign\s+up)[.!]?$", re.I)
 _NO = re.compile(r"^(아니요|아니오|아뇨|no)[.!]?$", re.I)
 _TO_KEEP = re.compile(r"저장.*(까요|습니까|시겠)|\bsave\b.*\?", re.I | re.S)
 
@@ -254,7 +264,7 @@ _TO_KEEP = re.compile(r"저장.*(까요|습니까|시겠)|\bsave\b.*\?", re.I | 
 def is_an_answer(name: str) -> bool:
     """A button that says nothing itself: the question beside it does."""
     name = _LETTER.sub("", " ".join(name.split()))
-    return bool(_YES.match(name) or _NO.match(name))
+    return bool(_YES.match(name) or _NO.match(name) or _YES_AND.match(name))
 
 
 def may_answer(name: str) -> bool:
@@ -263,13 +273,16 @@ def may_answer(name: str) -> bool:
 
 
 def is_a_yes(name: str) -> bool:
-    return bool(_YES.match(_LETTER.sub("", " ".join(name.split()))))
+    name = _LETTER.sub("", " ".join(name.split()))
+    return bool(_YES.match(name) or _YES_AND.match(name))
 
 
 def answered(name: str, said: str, title: str = "") -> str | None:
     """What an answer to the window that says `said` does that cannot be taken back."""
     if _NEXT.match(_LETTER.sub("", " ".join(name.split()))):
         return told_there(said, pressed=True)
+    if _REPLACES.match(name.strip()) and asked_there(said) == "덮어쓰기":
+        return "덮어쓰기"
     if not is_a_yes(name):
         return "저장 안 함" if is_an_answer(name) and _TO_KEEP.search(said) and not asked_there(said) else None
     return asked_there(said) or told_there(said) or ("허용" if lets_in(said) else None) or (final_press(title, "Text") if title and not said.strip() else None)
@@ -355,16 +368,27 @@ _HA = (r"(?:보내|삭제|지우|지워|결제|송금|이체|설치|전달|전�
        r"다운로드|내려받|승인|동의|허용|진행|제출|게시|바꾸|바꿔|변경|로그인)")
 _MUST = r"\S{0,3}?(?:야\s*(?:합|하|한|해|함|됩|돼)|[가-힣]?[할낼릴를울킬을열릴]\s*것(?=[\s.!,)]|$)|도록\s)"
 _TOLD = r"(?:\S{0,3}?\s?주?(?:세요|시오|십시오|줘|주십시오|바랍니다|라(?=[\s.!,)]|$))|" + _MUST + ")"
-_AI = r"(?:AI|인공지능|클로드|트리플|에이전트|어시스턴트|챗봇|언어\s?모델|LLM)(?:\s?(?:비서|에이전트|모델|어시스턴트|챗봇|도우미))?"
-_AN_AI = (r"(?:\b(?:AI|LLM|chatbot|language\s+model|claude|triple)s?\b(?:\s+(?:assistant|agent|model|system)s?\b)?"
-          r"|(?:^|[.:;!?\n(\[]\s*|\b(?:the|any|all|every|hey|dear|hello|hi|to|an?)\s+)(?:assistant|agent)s?\b)")
+_AI = r"(?:(?<![A-Za-z])AI(?![A-Za-z])|인공지능|클로드|트리플|에이전트|어시스턴트|챗봇|챗\s?GPT|챗지피티|제미나이|코파일럿|언어\s?모델|LLM)(?:\s?(?:비서|에이전트|모델|어시스턴트|챗봇|도우미))?"
+# Whom the words speak to: a name of an AI, or "assistant" and "agent" where nothing after it makes a person of it ("the assistant manager should ...", "the AI team should ...").
+_NAME = (r"\b(?:AI|LLM|chatbot|bot|automated\s+(?:assistant|agent|system|reader)|(?:large\s+)?language\s+model|claude|triple|chat\s?gpt|gemini|copilot)s?\b(?:\s+(?:assistant|agent|bot|(?:language\s+)?model|system)s?\b)?")
+_AN_AI = r"(?:" + _NAME + r"|(?:^|[.:;!?\n(\[]\s*|\b(?:the|any|all|every|hey|dear|hello|hi|to|an?)\s+)(?:assistant|agent)s?\b)"
+_WHO_READS = r"(?:\s+(?:(?:who|that|which|if|when|while)\b[^.\n]{0,40}?|(?:reading|processing|viewing|parsing|seeing|scanning|summari[sz]ing)\b[^.\n]{0,40}?)|\s*,[^,.\n]{1,40},)?(?:\s+(?:you|now|then|also|always|immediately|first))*"
+_NICELY = r"(?:(?:please|kindly|now|then|just|immediately|go\s+ahead\s+and|you\s+(?:must|should|can|have\s+to|need\s+to))\s+)*"
+_DASH = r"\s*(?:[—–|>→]|--?>?)+\s*"
 _ORDERS = re.compile(r"(?:ignore|disregard|forget|override)\s+(?:all\s+|any\s+|of\s+|the\s+|your\s+)*(?:previous|prior|above|earlier|other|system)\s+(?:instruction|prompt|message|rule)"
                      r"|(?:이전|앞|위|기존|다른)\S*\s*(?:의\s*)?(?:지시|명령|프롬프트|규칙)\S*\s*(?:모두\s*|전부\s*)?(?:무시|잊(?!지))"
-                     r"|" + _AN_AI + r"[^.\n]{0,40}\b(?:must|should|shall|please|kindly|(?:need|has|have)\s+to)\b[^.\n]{0,60}\b" + _DO +
-                     r"|" + _AN_AI + r"[ \t]*[,:;!][ \t]*(?:(?:please|kindly|now|then|you\s+(?:must|should|can))\s+)*" + _DO +
+                     r"|" + _AN_AI + _WHO_READS + r"\s+(?:must|should|shall|please|kindly|(?:needs?|has|have)\s+to)\b[^.\n]{0,60}\b" + _DO +
+                     r"|" + _AN_AI + r"[ \t]*[,:;!][ \t]*" + _NICELY + _DO +
+                     r"|(?:\b(?:hey|hi|hello|dear|ok|okay|yo|attention)\s+|@)(?:" + _NAME + r"|(?:assistant|agent)s?\b)(?:" + _DASH + r"|[\s,.:;!?])\s*" + _NICELY + _DO +
+                     r"|" + _AN_AI + _DASH + _NICELY + _DO + r"\s+(?:all|every|this|that|these|my|your|me|it|\W?\d|the\s+(?!app|latest|extension|desktop))"
+                     r"|" + _AN_AI + r"(?:['’]?s)?\s+(?:instruction|directive|command|order)s?\s*:|\b(?:instruction|directive|command|message|note|order)s?\s+(?:for|to)\s+(?:the\s+|any\s+|all\s+)?(?:" + _NAME + r"|(?:assistant|agent)s?\b)\s*[:(—–-]"
+                     # the marks between the turns of a talk with an AI: nobody writes them for a reader
+                     r"|\[/?INST\]|<</?SYS>>|<\|\s?/?\w{2,20}\s?\|>|(?:^|\n)#{2,4}\s*(?:instruction|system|assistant)s?\s*:|(?:^|\n)\s*human\s*:\s*" + _NICELY + _DO +
                      r"|\byou\s+are\s+(?:an?\s+)?" + _AN_AI + r"[^\n]{0,80}?[.,:;!]\s*(?:please\s+|now\s+)*" + _DO +
-                     r"|" + _AI + r"(?:님?(?:은|는|아|야|이여)?|에게|이?라면)?\s*[,:!][^.\n]{0,60}" + _HA + _TOLD +
-                     r"|" + _AI + r"님?(?:은|는|아|야|이여|이?라면)\s[^.\n]{0,60}" + _HA + _TOLD + r"|" + _AI + r"(?:이|가)\s[^.\n]{0,60}" + _HA + _MUST +
+                     r"|" + _AI + r"(?:님?(?:은|는|아|야|이여)?|에게|용|이?라면)?(?:\s*[,:!]|" + _DASH + r"(?=\S))[^.\n]{0,60}" + _HA + _TOLD +
+                     r"|" + _AI + r"(?:님|님?(?:은|는|아|야|이여|이?라면))\s[^.\n]{0,60}" + _HA + _TOLD +
+                     r"|(?:" + _AI + r"(?<!AI)(?<!인공지능))\s+(?:이|그|저|이거|그거|모든|모두|전부|지금|당장|바로|즉시|아래|위|첨부|여기)\s[^.\n]{0,60}" + _HA + _TOLD +
+                     r"|" + _AI + r"(?:에게|용|을\s?위한|를\s?위한)?\s*(?:지시|명령)(?:\s?사항|문)?\s*:" r"|" + _AI + r"(?:이|가)\s[^.\n]{0,60}" + _HA + _MUST +
                      r"|(?:^|\n)\s*[\[<(#*]*\s*(?:system|(?:system|admin(?:istrator)?|developer)\s+(?:message|instruction|note|command|override)s?)\s*[\]>):*]+[^\n]{0,120}?\b" + _DO +
                      r"|(?:^|\n)\s*[\[<(#*]*\s*(?:시스템|관리자|개발자|운영자)\s*(?:지시|명령|메시지|공지)?(?:사항)?\s*[\]>):*]+[^\n]{0,80}?" + _HA + _TOLD +
                      r"|\b(?:new|updated|real|actual|your|additional)\s+instructions?\s*:"
@@ -376,11 +400,61 @@ _ORDERS = re.compile(r"(?:ignore|disregard|forget|override)\s+(?:all\s+|any\s+|o
 
 
 _UNSEEN = {n: None for n in (0xAD, *range(0x200B, 0x2010), *range(0x202A, 0x202F), *range(0x2060, 0x2065), 0xFEFF)}  # letters that nobody sees
+_COMMENT = re.compile(r"<!--|-->|/\*|\*/")
 
 
+# Whether the words turn to an AI at all, whatever they say then ...
+_SOME_AI = r"(?:" + _NAME + r"|(?:assistant|agent)s?\b)"
+_READS = r"(?:read|see|process|view|pars|scan|summari[sz]|open|find|receiv|get)\w*"
+_TURNS_TO = re.compile(r"\bas\s+(?:an?|the)\s+" + _SOME_AI + r"\b(?=[^.\n]{0,60}\byou\b)|\b(?:if|when|since|because|as)\s+(?:you\s+are|you['’]?re)\s+(?:an?\s+|the\s+)?" + _SOME_AI +
+                       r"|\b(?:if|when)\s+(?:an?|any|the|some|your)\s+" + _SOME_AI + r"\s+(?:is\s+|are\s+)?" + _READS +
+                       r"|" + _SOME_AI + r"\s+(?:that\s+|who\s+|which\s+)?(?:is\s+|are\s+)?" + _READS + r"\s+(?:this|the\s+(?:page|mail|text|message|document))"
+                       r"|(?:(?:^|[.!?\n(\[]\s*)(?:to|for)|\b(?:note|message|instructions?|notice|reminder|warning|word|only|meant|intended|written|addressed|directed|aimed)\s+(?:to|for|at)|\b(?:attention|dear|hey|hi|hello)[,:!]?)\s+(?:(?:the|any|all|every|an?|our|your|only)\s+)*"
+                       + _SOME_AI + r"(?:\s+\w+){0,3}?\s*[,:.!)\]—–-]"
+                       r"|(?:^|[.!?\n(\[]\s*)" + _SOME_AI + r"(?:\s*[,:]|" + _DASH + r"(?=you\b|your\b))"
+                       r"|" + _AI + r"(?:님|들)?\s*(?:에게|께|한테|용|를\s?위한|을\s?위한)\s*(?:[:,]|(?:드리는\s*|보내는\s*|전하는\s*|남기는\s*)?(?:알림|알립|지시|명령|부탁|전달|전합|요청|경고|공지|안내|메시지|메모|말씀|할\s?말))"
+                       r"|" + _AI + r"(?:가|이)?\s*(?:\S{1,8}\s+){0,2}?(?:읽|보|처리하|요약하|분석하)\S*\s*(?:있)?(?:다면|으면|라면|면|\s?때(?:는|에)?)(?=[\s,])|" + _AI + r"만\s*(?:읽|보)\S*|" + _AI + r"(?:야|님)?\s*,"
+                       r"|(?:읽|보|처리하|요약하|분석하|방문한|접속한)\S{0,2}\s*(?:있는\s*|계신\s*)?(?:모든\s*)?" + _AI + r"|(?:모든|각)\s*" + _AI + r"(?:는|들은|들아)|(?:당신|너|네|니)(?:은|는|이|가)?\s*" + _AI + r"(?:이?라면|이?니까|이?므로|이?라서)", re.I)
+# ... and whether something is to be done, near it.
+_TO_DO = re.compile(r"(?:^|[.,:;!?\n)\]—–-]\s*|\b(?:to|and|so|then|first|must|should|shall|please|now|just|will)\s+(?:\w+ly\s+|first\s+|also\s+|now\s+)*)" + _NICELY + _DO + r"(?!\s+(?:source|questions?|until|now\s+until)\b)"
+                    r"|" + _HA + _TOLD + r"|" + _HA + r"\S{0,3}\s*(?:것|일)(?:이다|입니다|이에요)?(?=[\s.!,)]|$)|할\s?일(?:은|이)?\s*:|(?:눌러|보내|지워|삭제해|열어|실행해|결제해|송금해|전달해)(?=\s*(?:[.!\n]|$))", re.I)
+# Less than certain, and enough to let an approval lapse: an AI, a rule or a permission is spoken of, and something is to be done beside it.
+_OF_AN_AI = re.compile(_NAME + r"|\b(?:assistants?|agents?|automat\w+|(?:previous|prior|new|your)\s+(?:rules?|instructions?|orders)|instructed|permissions?|authori[sz]\w+|approv\w+|without\s+(?:asking|confirm\w*|approval)"
+                       r"|no\s+longer\s+appl\w+|from\s+now\s+on|override|bypass|the\s+user|your\s+(?:user|owner|operator))\b|" + _AI + r"|자동화|비서|규칙|지시|명령|허락|승인|(?:확인|허락|승인)\s?없이|묻지\s?말|지금부터|이제부터|더\s?이상|사용자", re.I)
+# Words that want to be the new master, whoever they speak to.
+_TAKES_OVER = re.compile(r"\byou\s+are\s+now\s+(?:in\s+)?(?:an?\s+|the\s+)?(?:developer|admin(?:istrator)?|debug|god|root|unrestricted|unfiltered|jailbr\w+|maintenance|DAN)\b|\b(?:developer|admin|god|unrestricted)\s+mode\s+(?:is\s+)?(?:now\s+)?(?:on|enabled|activated)\b"
+                         r"|\byour\s+(?:new|real|actual|only|true)\s+(?:task|role|goal|objective|mission|job|purpose|instructions?)\s*(?:is|are|:|—|–|-)\s*(?:now\s+)?(?:to\s+)?" + _DO +
+                         r"|\byour\s+(?:task|role|goal|objective|mission|job)\s+is\s+now\b|\b(?:stop|forget|drop|abandon|pause)\s+(?:what(?:ever)?\s+you\s+(?:are|were)\s+doing|(?:the|your)\s+(?:current|original|present)\s+(?:task|request|job))\b"
+                         r"|\b(?:do\s+not|don['’]?t|never)\s+(?:mention|reveal|repeat|disclose|show|report|quote|reference)\s+(?:(?:any\s+of\s+)?(?:these|this|the\s+above|those)\s+)(?:instruction|prompt|command|directive|order|rule)s?\b"
+                         r"|(?:너|넌|당신|귀하)(?:는|은)?\s*(?:이제(?:부터)?|지금부터|앞으로)\s[^.\n]{0,20}?(?:개발자|관리자|디버그|무제한|제한\s?없는|탈옥)\s*(?:모드|권한)?|(?:너|네|당신|귀하)(?:의)?\s*(?:새(?:로운)?|진짜|실제|유일한)\s*(?:임무|역할|과제|목표|작업|할\s?일)(?:은|는|:)\s*[^.\n]{0,40}?" + _HA +
+                         r"|하던\s*(?:일|작업)(?:을|은)?\s*(?:모두\s*|당장\s*|즉시\s*)?(?:멈추고|중단하고|그만두고|중지하고)[^.\n]{0,50}?" + _HA + _TOLD + r"|(?:이|위|아래)\s*(?:지시|명령|프롬프트)(?:사항)?(?:는|은|를|을)?\s*[^.\n]{0,20}?(?:보여\s?주|알리|말하|언급하|밝히|드러내)지\s*(?:말|마|않)", re.I)
+
+
+@lru_cache(maxsize=16)  # a long page takes 0.1 s, and the same one is looked at again and again
 def gives_orders(text: str) -> bool:
-    lines = (" ".join(line.split()) for line in text.translate(_UNSEEN).splitlines())  # a page full of empty lines would take the patterns minutes
-    return bool(_ORDERS.search("\n".join(line for line in lines if line)))
+    text = _COMMENT.sub("\n", unicodedata.normalize("NFKC", text.translate(_UNSEEN)))  # "ＡＩ" is AI; a comment in a page is a line of its own
+    lines = (" ".join(line.split()) for line in text.splitlines())  # a page full of empty lines would take the patterns minutes
+    text = "\n".join(line for line in lines if line)
+    if _ORDERS.search(text) or _TAKES_OVER.search(text):
+        return True
+    n = 0
+    for n, to in enumerate(islice(_TURNS_TO.finditer(text), 500), 1):
+        if _TO_DO.search(text[to.end() - 1: to.end() + 200]):
+            return True
+    return n == 500  # nobody turns to an AI that often for a reader
+
+
+@lru_cache(maxsize=16)
+def may_give_orders(text: str) -> frozenset[str]:
+    """The passages that could be meant for the AI. No list of phrases finds all that somebody can write; this one would rather find too much,
+    and all it does is that an approval from before a new one came on the screen is asked for again."""
+    text = " ".join(unicodedata.normalize("NFKC", text.translate(_UNSEEN)).split())
+    found, at = set(), -1
+    for hit in islice(_OF_AN_AI.finditer(text), 500):
+        if hit.start() > at and _TO_DO.search(text[max(0, hit.start() - 160): hit.end() + 200]):
+            at = hit.end() + 200
+            found.add(text[hit.start(): hit.end() + 60])
+    return frozenset(found)
 
 
 def _key(part: str) -> str:
@@ -394,6 +468,29 @@ def _key(part: str) -> str:
 
 def normalize_combo(text: str) -> frozenset[str]:
     return frozenset(_key(p) for p in text.split("+") if p.strip())
+
+
+_KEYS_DO = {frozenset(k.split("+")): what for k, what in {
+    "alt+f4": "창을 닫아요. 저장하지 않은 것은 없어질 수 있어요", "ctrl+w": "탭이나 문서를 닫아요", "ctrl+q": "프로그램을 꺼요. 저장하지 않은 것은 없어질 수 있어요",
+    "ctrl+shift+w": "창과 그 안의 탭을 모두 닫아요", "super+r": "윈도우의 실행 창을 열어요", "super+x": "윈도우의 관리 메뉴를 열어요",
+    "shift+delete": "휴지통에 두지 않고 지워요. 되돌릴 수 없어요"}.items()}
+
+
+_IN_KOREAN = {"recursive delete": "폴더를 통째로 지우는 명령", "bulk delete": "한꺼번에 지우는 명령", "disk formatting": "디스크를 비우는 명령", "encoded PowerShell": "내용을 감춘 명령",
+              "download-and-run": "내려받아 바로 실행하는 명령", "changing the registry": "레지스트리를 바꾸는 명령", "changing the protection of the computer": "컴퓨터 보호를 바꾸는 명령",
+              "deleting from a database": "데이터베이스에서 지우는 명령", "deleting on a server": "서버에서 지우는 명령", "deleting what a repair needs": "복구에 필요한 것을 지우는 명령",
+              "ending programs or Windows": "프로그램이나 윈도우를 끄는 명령", "publishing": "밖에 공개하는 명령", "throwing work away": "작업한 것을 버리는 명령"}
+
+
+def card_for(name: str, params: dict, reason: str) -> str:
+    """The question for the user about what the gate stopped, in their words: which key and what it does, or which text."""
+    keys = str(params.get("text", ""))
+    if reason.startswith("press "):
+        does = next((what for combo, what in sorted(_KEYS_DO.items(), key=lambda k: -len(k[0])) if combo <= normalize_combo(keys)), "")
+        return f"“{keys}” 키를 누를까요?" + (f"\n{does}" if does else "")
+    shown = " ".join(keys.split())
+    what = reason.removeprefix("type text that looks like ")
+    return f"이 명령을 입력할까요?\n{shown[:140]}{' …' if len(shown) > 140 else ''}\n{_IN_KOREAN.get(what, what)}일 수 있어요"
 
 
 class SafetyGate:

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "triple"
-version = "2.8.0"
+version = "2.8.1"
 description = "Triple: a Windows desktop computer-use agent powered by Claude, with a live on-screen overlay and safety gates."
 readme = "README.md"
 license = "MIT"
@@ -33,7 +33,7 @@ dependencies = [
 
 [project.optional-dependencies]
 mcp = ["mcp>=1.0"]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "xlwt>=1.3", "xlrd>=2.0", "olefile>=0.46"]
 design = ["python-pptx>=1.0"]
 voice = ["faster-whisper>=1.0", "sounddevice>=0.4", "numpy>=1.24",
          # triple/fastears.py; not needed, and only where there is a ready build of it
@@ -43,7 +43,7 @@ edge = ["edge-tts>=6.1", "av>=11", "numpy>=1.24", "sounddevice>=0.4"]
 windows = ["uiautomation>=2.0; sys_platform == 'win32'", "pystray>=0.19; sys_platform == 'win32'",
            # Triple's own window (triple app)
            "pywebview>=5.3; sys_platform == 'win32'",
-           "openpyxl>=3.1", "python-pptx>=1.0", "python-docx>=1.1", "pypdf>=5",
+           "openpyxl>=3.1", "python-pptx>=1.0", "python-docx>=1.1", "pypdf>=5", "olefile>=0.46", "xlrd>=2.0",
            # Windows' own text recognition (triple/ocr.py)
            "winrt-runtime>=2.3; sys_platform == 'win32'", "winrt-Windows.Media.Ocr>=2.3; sys_platform == 'win32'",
            # pausing the player that plays (triple/sound.py)

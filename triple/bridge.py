@@ -32,6 +32,7 @@ from typing import Callable
 from .hearing import is_stop
 from .instant import Early
 from .live import is_echo, wake
+from .pipes import stdin_for_commands
 from .runtime import default_mode_path, read_mode, request_stop
 
 ECHO_MEMORY_SECONDS = 30
@@ -649,6 +650,7 @@ def run(cfg) -> int:
     """`triple bridge`: wire the real microphone, Whisper and voice, then read commands from stdin."""
     # UTF-8 both ways whatever the Windows code page, and only \n ends a command (a \r in a sentence
     # Claude wrote must not become a command of its own).
+    stdin_for_commands()  # before anything is loaded beside the wait for a command
     for stream, kw in ((sys.stdin, {"newline": "\n"}), (sys.stdout, {})):
         try:
             stream.reconfigure(encoding="utf-8", **kw)

@@ -119,7 +119,10 @@ def folders(tools) -> None:
         row("and read", "내일 3시 회의" in said, repr(said[:100]))
         for words, there in (("바탕화면에 있는 회의록 열어줘", "회의록"), ("방금 받은 파일 열어줘", "계약서"), ("블루투스 설정 열어줘", ""), ("화면 밝기 올려줘", None), ("지금 몇 시야?", None)):
             said, s = timed(reflex, words)
-            row(f"without Claude: {words}", bool(said) and (there is None or there in tools._title()), f"{s:.2f} s {said!r} {tools._title()!r}", required=there is not None)
+            since = time.perf_counter()  # Notepad is "Untitled" until it has read the file
+            while there and there not in tools._title() and time.perf_counter() - since < 3:
+                time.sleep(0.02)
+            row(f"without Claude: {words}", bool(said) and (there is None or there in tools._title()), f"{s:.2f} s {said!r} {tools._title()!r} {time.perf_counter() - since:.2f} s later", required=there is not None)
         said = tools.move_files([{"from": "바탕화면/회의록.txt", "to": "문서/회의/회의록.txt"}])
         row("and moved", (where["Personal"] / "회의" / "회의록.txt").exists(), repr(said[:150]))
         said, s = timed(tools.open_folder, "바탕화면")

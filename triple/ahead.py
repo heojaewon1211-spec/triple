@@ -468,7 +468,7 @@ class Ahead:
         if sort.startswith("key:"):
             keys = sort[4:]
             return (lambda: d.press_key(keys).startswith("OK")) if keys else None
-        if sort == "press" or sys.platform != "win32" or not front:
+        if sort == "press" or sys.platform != "win32" or not windows:  # (the desktop is always one; none: they were not told)
             return None
 
         def back() -> bool:
@@ -481,7 +481,7 @@ class Ahead:
                     d.rt.executor.run("key", {"text": "ctrl+w"})
                     return True
                 if self._clock() >= until:
-                    return sort != "site" and (new == front or apps.bring_forward(front))
+                    return sort != "site" and bool(front) and (new == front or apps.bring_forward(front))
                 time.sleep(0.05)
 
         return back

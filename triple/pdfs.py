@@ -26,7 +26,7 @@ def _open(path: Path):
         if pdf.is_encrypted and not pdf.decrypt(""):
             raise ValueError(f"{path.name} is protected with a password: the user opens it")
         len(pdf.pages)
-    except ValueError:
+    except (ValueError, PermissionError):
         raise
     except (PyPdfError, OSError, KeyError, TypeError, AttributeError, RecursionError, NotImplementedError, ImportError) as exc:
         raise ValueError(f"{path.name} cannot be read (damaged, or no PDF?): {type(exc).__name__}") from None
