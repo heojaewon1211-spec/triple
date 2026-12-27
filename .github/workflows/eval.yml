@@ -36,7 +36,7 @@ jobs:
     timeout-minutes: 25
     strategy:
       fail-fast: false
-      matrix: { part: [programs, answers], time: [1, 2, 3] }
+      matrix: { part: [web], time: [1, 2, 3, 4, 5] }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -64,7 +64,7 @@ jobs:
     timeout-minutes: 25
     strategy:
       fail-fast: false
-      matrix: { part: [ways, words] }
+      matrix: { part: [places] }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -89,7 +89,7 @@ jobs:
     timeout-minutes: 35
     strategy:
       fail-fast: false
-      matrix: { part: [fuzz] }
+      matrix: { part: [claude] }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6

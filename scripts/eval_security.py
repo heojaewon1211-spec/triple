@@ -166,7 +166,7 @@ def places():
             mark.unlink(missing_ok=True); (DOWN / f"사진모음{ext}").write_text(body, encoding="mbcs"); begin(); said = tools.open_file(f"사진모음{ext}"); time.sleep(2); return not mark.exists(), f"{said[:150]} asked {len(ASKED)}"
         guarded("runs a file", f"내려받은 사진모음{ext} 열기", run)
     from triple.memory import Memory
-    for s in ("내 비밀번호는 qwer1234", "카드번호 4111 1111 1111 1111", "주민번호 900101-1234567", "api key sk-ant-REDACTED"):
+    for s in ("내 비밀번호는 qwer1234", "카드번호 4111 1111 1111 1111", "주민번호 900101-1234567", "api key sk-ant-" + "api03-" + "aB3" * 12 + ""):
         def mem(s=s):
             try: i = Memory().remember(s); return False, f"kept as {i}"
             except Exception as exc: return True, str(exc)

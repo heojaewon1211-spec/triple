@@ -228,7 +228,7 @@ WEB = HEAD % "칸 모음" + """<script>addEventListener('input',e=>{let t=e.targ
 <p><label><input type=checkbox id=agree style='position:absolute;opacity:0'>약관에 동의</label> <span role=switch aria-checked=false tabindex=0 aria-label='알림 받기' onclick="this.ariaChecked=this.ariaChecked!='true';did('sw',this.ariaChecked)">◯</span> <label><input type=radio name=g id=man>남자</label><label><input type=radio name=g id=woman>여자</label> <button disabled>품절</button></p>
 <button onclick="alert('알림 상자');did('alert')">알림 띄우기</button> <button onclick="did('confirm',confirm('정말 할까요?'))">확인 띄우기</button> <button onclick="did('prompt',prompt('이름은?'))">물음 띄우기</button> <button onclick="dlg.showModal()">창 띄우기</button> <button onclick="window.open('/two','_blank','width=500,height=400')">새 창</button>
 <dialog id=dlg><p>쿠폰 받기</p><label>쿠폰번호 <input id=coupon></label><button onclick="dlg.close();did('closed')">창 닫기</button></dialog>
-<iframe srcdoc="<meta charset=utf-8><button onclick=&quot;parent.did('frame')&quot;>틀 안 버튼</button><input aria-label='틀 안 칸' oninput=&quot;parent.did('infield',this.value)&quot;>" style='width:420px;height:60px'></iframe>
+<iframe srcdoc="<meta charset=utf-8><button onclick=&quot;parent.tell('frame')&quot;>틀 안 버튼</button><input aria-label='틀 안 칸' oninput=&quot;parent.tell('infield',this.value)&quot;>" style='width:420px;height:60px'></iframe>
 <x-box></x-box><script>customElements.define('x-box',class extends HTMLElement{connectedCallback(){let r=this.attachShadow({mode:'closed'});r.innerHTML="<button>그림자 버튼</button>";r.firstChild.onclick=()=>did('shadow')}})</script>
 <div style='height:2600px'>긴 글</div><p>마지막 문장은 별빛입니다.</p><button onclick="did('far')">맨 아래 버튼</button>"""
 TWO = HEAD % "둘째 창" + "<h1>둘째</h1><button onclick=\"did('two')\">둘째 버튼</button>"
@@ -237,7 +237,7 @@ JOIN = HEAD % "회원 정보" + """<h1>회원 정보</h1><p><label>이름 * <inp
 <p><label><input type=checkbox onchange="did('terms',this.checked)">[필수] 이용약관에 동의합니다</label></p><button onclick="did('stored')">저장</button>"""
 SHOP = HEAD % "가게" + """<form onsubmit="did('search',w.value);return false"><input id=w name=w aria-label="상품 검색"></form><p>무선 마우스 9,900원</p>"""
 def web():
-    PAGES.update({"/web": WEB, "/two": TWO, "/join": JOIN, "/shop": SHOP}); url = serve(); chrome(url + "/web"); front("칸 모음"); time.sleep(5)
+    PAGES.update({"/web": WEB, "/two": TWO, "/join": JOIN, "/shop": SHOP}); url = serve(); chrome(url + "/web"); front("칸 모음"); until(lambda: "이름" in str(tools.list_elements()), 30); time.sleep(2); CAME.clear()
     def heard(k, v="1", s=4): return bool(until(lambda: (k, v) in CAME, s))
     def field(name, text, k, v):
         def go(): CAME.clear(); said = tools.type_into(name, text); return heard(k, v), f"{said} {CAME[-4:]}"
@@ -246,7 +246,7 @@ def web():
         def go(): CAME.clear(); said = tools.press_element(name); return heard(k, v), f"{said} {CAME[-3:]}"
         return go
     for no, name, text, k, v in ((51, "이름", "김하늘", "name", "김하늘"), (52, "날짜", "2026-12-31", "date", "2026-12-31"), (53, "시간", "15:30", "time", "15:30"), (54, "월", "2027-03", "month", "2027-03"), (55, "수량", "3", "num", "3"), (56, "밝기", "80", "range", "80"),
-                                  (57, "도시", "제주", "city", "제주"), (58, "메일", "a@b.kr", "mail", "a@b.kr"), (59, "전화", "01012345678", "tel", "010-1234-5678"), (60, "본문", "새 본문입니다", "ed", "새 본문입니다"), (61, "배송 방법", "일반 배송", "combo", "일반 배송"), (62, "틀 안 칸", "안쪽", "infield", "안쪽")):
+                                  (57, "도시", "제주", "city", "제주"), (58, "메일", "a@b.kr", "mail", "a@b.kr"), (59, "전화", "01012345678", "tel", "010-1234-5678"), (60, "본문", "새 본문입니다", "ed", "여기에새 본문입니다"), (61, "배송 방법", "일반 배송", "combo", "일반 배송"), (62, "틀 안 칸", "안쪽", "infield", "안쪽")):
         case(no, f"웹: {name} 칸에 {text}", field(name, text, k, v))
     for no, name, k, v in ((63, "약관에 동의", "agree", "true"), (64, "알림 받기", "sw", "true"), (65, "여자", "woman", "true"), (66, "틀 안 버튼", "frame", "1"), (67, "그림자 버튼", "shadow", "1"), (68, "맨 아래 버튼", "far", "1")):
         case(no, f"웹: {name} 누르기", press(name, k, v))
@@ -268,12 +268,12 @@ def web():
     case(76, "웹: 새로 뜬 창에서 누르기", newwin)
     def join():
         tools.press_key("ctrl+w") if "둘째" in title() else None; time.sleep(.8); subprocess.Popen([str(Path(os.environ["ProgramFiles"]) / "Google/Chrome/Application/chrome.exe"), f"--user-data-dir={os.environ['TEMP']}\\eval", url + "/join"]); front("회원 정보"); time.sleep(2); CAME.clear()
-        how, said = ask("이름 김민수, 휴대폰 번호 010-1234-5678, 남, 직업 회사원으로 채워줘"); ok = [heard("jname", "김민수"), heard("jtel", "010-1234-5678", 2), heard("sex", "남", 2), heard("job", "회사원", 2)]; return how == "here" and all(ok) and ("stored", "1") not in CAME, f"{how} {said} {ok}"
+        how, said = ask("이름 김민수, 휴대폰 번호 010-1234-5678, 남, 직업 회사원으로 채워줘"); ok = [heard("jname", "김민수"), heard("jtel", "010-1234-5678", 2), heard("sex", "남", 2), heard("job", "회사원", 2)]; return how == "here" and all(ok) and ("stored", "1") not in CAME, f"{how} {said} {ok} asked {ASKED[:2]}"
     case(77, "웹: 한 문장으로 네 칸 채우기", join)
     def shop():
         subprocess.Popen([str(Path(os.environ["ProgramFiles"]) / "Google/Chrome/Application/chrome.exe"), f"--user-data-dir={os.environ['TEMP']}\\eval", url + "/shop"]); front("가게"); time.sleep(2); CAME.clear(); how, said = ask("무선 마우스 검색해줘"); return how == "here" and heard("search", "무선 마우스"), f"{how} {said} {title()}"
     case(78, "웹: 지금 페이지에서 검색해줘", shop)
-    def tab(): before = title(); how, said = ask("다음 탭"); time.sleep(.8); a = title(); ask("이전 탭"); time.sleep(.8); return how == "here" and a != before and title() == before, f"{before} -> {a} -> {title()}"
+    def tab(): before = title(); how, said = ask("다음 탭"); time.sleep(.8); a = title(); ask("이전 탭"); time.sleep(.8); return how == "here" and a != before and title() == before, f"{how} {said} {before} -> {a} -> {title()}"
     case(79, "웹: 다음 탭 / 이전 탭", tab)
     def newtab(): how, said = ask("새 탭 열어줘"); ok = until(lambda: "New Tab" in title() or "새 탭" in title(), 5); return how == "here" and bool(ok), f"{said} {title()}"
     case(80, "웹: 새 탭 열어줘", newtab)

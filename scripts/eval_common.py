@@ -6,7 +6,7 @@ from urllib.parse import parse_qsl, urlsplit
 PY = os.environ.get("TRIPLE_PYTHON") or r"C:\Program Files\Triple\python\python.exe"
 CAME = []
 HEAD = """<!doctype html><meta charset=utf-8><title>%s</title><style>body{font:20px sans-serif;margin:30px}input,button,textarea,select{font:inherit;margin:6px;padding:6px}</style>
-<script>const did=(k,v='1')=>fetch('/did?'+new URLSearchParams({k,v}))</script>"""
+<script>const did=(k,v='1')=>fetch('/did?'+new URLSearchParams({k,v}));window.tell=did</script>"""
 SOAK = HEAD % "신청서" + """<h1>신청서</h1><p><label>이름 <input id=n oninput="did('name',value)"></label> <label>메모 <textarea oninput="did('memo',value)"></textarea></label></p>
 <p><button onclick="did('saved',n.value)">저장</button> <button onclick="did('sent')">보내기</button> <label><input type=checkbox onchange="did('agree',checked)">약관 동의</label></p>
 <div id=l></div><script>for(let i=1;i<=200;i++)l.insertAdjacentHTML('beforeend','<p><a href=# onclick="did(\\'item\\','+i+');return false">소식 '+i+'번</a></p>')</script>"""
