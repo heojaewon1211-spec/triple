@@ -73,7 +73,7 @@ elif WHAT == "terminal":
         began, last = time.perf_counter(), 0
         while time.perf_counter() - began < 4:
             el = tools.uia.pressed_at(800, 500); new = None if el is None else (el.name[:40], el.kind)
-            if new != last: print("FOCUS", name, round(time.perf_counter() - began, 2), new, flush=True); last = new
+            if new != last: print("FOCUS fixed", name, round(time.perf_counter() - began, 2), new, flush=True); last = new
             time.sleep(.02)
     pic("pay")
 else:
