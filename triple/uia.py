@@ -339,6 +339,7 @@ class WindowsUIA:
         self.auto = auto
         self.max_elements, self.max_depth = max_elements, max_depth
         self._nameless: set[int] = set()  # windows whose names never came
+        self._named: set[int] = set()  # windows whose names came only when asked for
 
     target: int = 0  # the window worked in while the user uses another one (background mode)
 
@@ -763,6 +764,9 @@ class WindowsUIA:
     @_com
     def pressed_at(self, x: int, y: int) -> Element | None:
         """What a click at a point presses: the button around an icon or a word, else what is there."""
+        return self._once_named(lambda: self._pressed_now(x, y), always=False)
+
+    def _pressed_now(self, x: int, y: int) -> Element | None:
         control = self.auto.ControlFromPoint(x, y)
         first = self._described(control)
         at = first
@@ -780,14 +784,19 @@ class WindowsUIA:
         Browsers and the programs built like them (VS Code, chat programs) make their names only once somebody asks:
         the first answer is a pane without a name, and the field itself comes up to 0.1 s later. Taken as it is, a
         password field would pass for no field at all. A window that has no names to give is waited for only once."""
-        el, window = self._described(self.auto.GetFocusedControl()), self._front_number()
-        if self._says_what(el) or window in self._nameless:
+        return self._once_named(lambda: self._described(self.auto.GetFocusedControl()))
+
+    def _once_named(self, ask, always: bool = True) -> Element | None:
+        """What `ask` finds, after the names of the window are there. `always`: also in a window that gave names before."""
+        el, window = ask(), self._front_number()
+        if self._says_what(el) or window in self._nameless or not always and window in self._named:
             return el
         until = time.monotonic() + self.NAMES_COME
         while time.monotonic() < until:
             time.sleep(.03)
-            now = self._described(self.auto.GetFocusedControl())
+            now = ask()
             if self._says_what(now):
+                self._named.add(window)
                 return now
             el = now or el
         self._nameless.add(window)
