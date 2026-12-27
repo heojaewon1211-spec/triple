@@ -225,6 +225,68 @@ class Scripted:
                 yield from self._do("click", x=SPOTS[f"slide {n}"][0], y=SPOTS[f"slide {n}"][1])
                 time.sleep(1.3)
             yield from self._say("신메뉴 발표 4장을 만들었어요. 포스터는 2번에 넣었어요.")
+        elif "포스터" in said:
+            yield from self._say("디자인 앱에서 만들어 볼게요.\n\n")
+            yield from self._do("use_window", title="Polotno")
+            self.t.status("바탕색 고르는 중")
+            time.sleep(0.6)
+            yield from self._go(r"Background \(Button\)")
+            yield from self._go(r"Pick color \(Button\)")
+            yield from self._colour("FBDAD6")
+            self.t.status("사진 넣는 중")
+            yield from self._go(r"Assets \(Button\)")
+            yield from self._go(r"Uploads \(TabItem\)")
+            yield from self._go(r"Upload assets \(Button\)")
+            time.sleep(2.2)
+            at("dialog: " + title())
+            yield from self._do("type_text", text=str(Path.home() / "Downloads" / "딸기케이크.png"))
+            yield from self._do("press_key", keys="Return")
+            time.sleep(3)
+            at("uploaded: " + self.t.list_elements()[:2500].replace("\n", " | "))
+            if not self._spot(r"Position \(Button\)", 0.5):  # not on the page by itself: a click on it puts it there
+                yield from self._do("click", x=250, y=430)
+                time.sleep(1.2)
+            yield from self._do("drag", x0=1292, y0=606, x1=1292, y1=666)
+            self.t.status("글자 넣는 중")
+            yield from self._go(r"Text \(Button\)")
+            yield from self._go(r"Add a heading \(Button\)")
+            yield from self._words("딸기 케이크")
+            yield from self._go(r"Font family \(Button\)")
+            yield from self._do("type_text", text="Black Han")
+            time.sleep(0.9)
+            yield from self._go(r"Black Han Sans \(Button\)")
+            yield from self._size("120")
+            yield from self._do("drag", x0=1292, y0=606, x1=1292, y1=412)
+            time.sleep(0.3)
+            yield from self._go(r"Add a subheading \(Button\)")
+            yield from self._words("겨울에만 구워요")
+            yield from self._go(r"Font family \(Button\)")
+            yield from self._do("type_text", text="Black Han")
+            time.sleep(0.9)
+            yield from self._go(r"Black Han Sans \(Button\)")
+            yield from self._go(r"Pick color \(Button\)")
+            yield from self._colour("3B2420")
+            yield from self._do("drag", x0=1292, y0=606, x1=1292, y1=334)
+            time.sleep(0.6)
+            yield from self._do("click", x=1760, y=800)
+            yield from self._say("포스터를 만들었어요. 바꿀 데가 있으면 말해 주세요.")
+        elif "빨갛게" in said:
+            yield from self._do("use_window", title="Polotno")
+            time.sleep(0.5)
+            yield from self._do("click", x=1292, y=412)
+            time.sleep(0.6)
+            yield from self._size("178")
+            yield from self._go(r"Pick color \(Button\)")
+            yield from self._colour("E4334F")
+            yield from self._go(r"(Name this design|Untitled design) \(Button\)")
+            yield from self._do("press_key", keys="ctrl+a")
+            yield from self._do("type_text", text="딸기케이크 포스터")
+            yield from self._do("press_key", keys="Return")
+            time.sleep(0.4)
+            yield from self._go(r"Download \(Button\)")
+            yield from self._go(r"Download PNG \(Button\)")
+            time.sleep(3)
+            yield from self._say("제목을 키우고 빨갛게 바꿨어요. 그림은 다운로드에 저장했어요.")
         elif "메일" in said:
             yield from self._say("메일 창에 써 볼게요.\n\n")
             yield from self._do("use_window", title="메일 쓰기")
@@ -241,6 +303,48 @@ class Scripted:
             yield from self._say("김민수 님께 메일을 보냈어요.")
         else:
             yield from self._say("네, 알겠어요.")
+
+    def _spot(self, pattern: str, seconds: float = 5):
+        end = time.time() + seconds
+        while time.time() < end:
+            m = re.search(r"(?:^|[|\n] ?)\d+ " + pattern + r"[^|\n]*? at \((\d+), (\d+)\)", self.t.list_elements())
+            if m:
+                return int(m[m.lastindex - 1]), int(m[m.lastindex])
+            time.sleep(0.2)
+        at(f"NOT THERE: {pattern}")
+        return None
+
+    def _go(self, pattern: str):
+        spot = self._spot(pattern)
+        if spot:
+            yield from self._do("click", x=spot[0], y=spot[1])
+        time.sleep(0.6)
+
+    def _colour(self, code: str):
+        yield from self._go(r"\(no name\) \(Edit\) = '[0-9a-fA-F]{6}'")
+        yield from self._do("press_key", keys="ctrl+a")
+        yield from self._do("type_text", text=code)
+        yield from self._do("press_key", keys="Return")
+        time.sleep(0.5)
+        yield from self._do("press_key", keys="Escape")
+        time.sleep(0.4)
+
+    def _words(self, text: str):
+        time.sleep(0.4)
+        yield from self._do("click", x=1292, y=606, clicks=2)
+        time.sleep(0.4)
+        yield from self._do("press_key", keys="ctrl+a")
+        yield from self._do("type_text", text=text)
+        time.sleep(0.4)
+        yield from self._do("press_key", keys="Escape")
+        time.sleep(0.4)
+
+    def _size(self, n: str):
+        yield from self._do("click", x=1045, y=165, clicks=2)
+        yield from self._do("press_key", keys="ctrl+a")
+        yield from self._do("type_text", text=n)
+        yield from self._do("press_key", keys="Return")
+        time.sleep(0.5)
 
     def _find(self, what: str):
         yield from self._do("press_key", keys="ctrl+Home")
@@ -485,6 +589,16 @@ def desktop() -> None:
         front(60, 20, 1800, 1000)
         time.sleep(1)
         user32.ShowWindow(user32.GetForegroundWindow(), 6)
+    if TAKE == "design":
+        import shutil
+
+        shutil.copy(ROOT / "scripts/film/cake.png", downloads / "딸기케이크.png")
+        edge("--app=https://studio.polotno.com/", f"--user-data-dir={tempfile.gettempdir()}\\film-edge")
+        time.sleep(16)
+        print("design page:", title(), flush=True)
+        front(20, 10, 1880, 1012)
+        time.sleep(1)
+        user32.ShowWindow(user32.GetForegroundWindow(), 6)
     if TAKE == "slides":
         import shutil
 
@@ -627,7 +741,7 @@ def film(tools, claude, page, app, window, leave) -> None:
             if during:
                 threading.Thread(target=during, daemon=True).start()
             if claudes:
-                claude.done.wait(90)
+                claude.done.wait(150)
             time.sleep(0.5)
             at("told")
             time.sleep(2.5)
@@ -736,6 +850,20 @@ def take_code(hand, js, app, window, ask, card, big) -> None:
     where = Path.home() / "Documents" / "빵집 주문"
     print("CODE", (where / "order.py").read_text(encoding="utf-8"))
     print("LOG", subprocess.run(["git", "log", "--oneline", "origin/main"], cwd=where, capture_output=True, text=True, encoding="utf-8").stdout, flush=True)
+
+
+def take_design(hand, js, app, window, ask, card, big) -> None:
+    window.expand()
+    time.sleep(1)
+    ask("딸기 케이크 포스터 만들어 줘. 사진은 다운로드에 있어")
+    big()
+    time.sleep(0.6)
+    ask("제목 더 크게, 빨갛게 하고 저장해 줘")
+    time.sleep(1)
+    for f in sorted((Path.home() / "Downloads").glob("*")):
+        print("DOWNLOADED", f.name, f.stat().st_size)
+        if f.suffix == ".png" and f.name != "딸기케이크.png":
+            print("FILE", f.name, base64.b64encode(f.read_bytes()).decode(), flush=True)
 
 
 def take_slides(hand, js, app, window, ask, card, big) -> None:

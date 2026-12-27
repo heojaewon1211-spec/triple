@@ -43,7 +43,7 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      matrix: { take: [code] }
+      matrix: { take: [design] }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
