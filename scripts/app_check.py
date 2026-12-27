@@ -39,10 +39,11 @@ class Pretend:
     session_id = "pretend"
 
     def __init__(self) -> None:
-        self.asked = 0
+        self.asked, self.words, self.pictures = 0, "", 0
         self.at_work, self.go_on = threading.Event(), threading.Event()
 
     def send(self, text, images=None, **more):
+        self.words, self.pictures = str(text), len(images or [])
         self.asked += 1
         yield TextDelta("메모장을 볼게요.")
         yield ToolUse("mcp__triple__screenshot", {})
@@ -142,6 +143,52 @@ def at_once(js, app, claude, window) -> None:
                 f"{ms:.0f} ms; {title(user32.GetForegroundWindow())}; {said!r}")
 
 
+def assistant_page(js, app, claude, window, shots, s) -> None:
+    """2.8.0: the page 비서, what is answered here, a timer that rings, and the text that goes along with a question about it."""
+    window.expand()
+    js("$('[data-page=assistant]').click(); 0")
+    row("the page of the assistant", until(lambda: "먼저 말 걸기" in (js("$('#page').innerText") or ""), 10))
+    js("[...document.querySelectorAll('#page input[type=checkbox]')].find(b => b.getAttribute('aria-label') === '먼저 말 걸기').click(); 0")
+    row("turned on there", until(lambda: "조용한 시간" in (js("$('#page').innerText") or ""), 8) and app._care._thread is not None)
+    s.screenshot().save(shots / "app-assistant.png")
+    for words, what, told in (("12 곱하기 12는?", "a sum", "144"), ("디스크 용량 얼마나 남았어", "the room on the disk", "GB 남았어요"), ("30분 뒤에 빨래 꺼내라고 알려줘", "a reminder", "알려 드릴게요"),
+                              ("2초 타이머", "a timer", "시작했어요")):
+        before = claude.asked
+        window.expand()
+        t = time.perf_counter()
+        js(f"$('#text').value = '{words}'; $('#ask').requestSubmit(); 0")
+        done = until(lambda: told in (js("$('#talk').innerText") or ""), 6)
+        row(f"{what}, answered here", done and claude.asked == before, f"{(time.perf_counter() - t) * 1000:.0f} ms; {(js('$(`#talk`).innerText') or '')[-90:]!r}")
+    row("the timer is told when it is over", until(lambda: "2초 지났어요" in (js("document.body.innerText") or ""), 6), (js("$('#nudges')?.innerText") or "")[:200])
+    row("the reminder is on the page", len(app.reminders()) == 1 and "빨래" in app.reminders()[0]["text"], app.reminders())
+    app.drop_reminder(app.reminders()[0]["id"])
+    from triple.deeds import Deeds
+
+    Deeds().add("보내기", "보내기", "KakaoTalk.exe", [("창", "김민수"), ("내용", "“저녁에 봐요”")])
+    before = claude.asked
+    window.expand()
+    js("$('#text').value = '오늘 뭐 보냈어?'; $('#ask').requestSubmit(); 0")
+    row("2.8.1: what was sent today, answered here", until(lambda: "저녁에 봐요" in (js("$('#talk').innerText") or ""), 6) and claude.asked == before, (js("$('#talk').innerText") or "")[-160:])
+    js("$('[data-page=assistant]').click(); 0")
+    row("2.8.1: and on the page of the assistant", until(lambda: "김민수 “저녁에 봐요” (KakaoTalk)" in (js("$('#page').innerText") or ""), 8), (js("$('#page').innerText") or "")[-400:])
+    s.screenshot().save(shots / "app-deeds.png")
+    app.forget_deeds()
+    paper = Path(shots) / "paper.txt"
+    paper.write_text("\n".join(f"{i}번째 문단, 화면 아래쪽까지 이어지는 글입니다." for i in range(1, 201)), encoding="utf-8")
+    note = subprocess.Popen(["notepad.exe", str(paper)])
+    until(lambda: "paper" in title(user32.GetForegroundWindow()), 10)
+    window.expand()
+    time.sleep(0.5)
+    claude.go_on.set()
+    before = claude.asked
+    js("$('#text').value = '이 페이지 요약해줘'; $('#ask').requestSubmit(); 0")
+    until(lambda: claude.asked == before + 1, 15)
+    until(lambda: app._running is None, 15)
+    row("the text goes along with a question about it", "200번째 문단" in claude.words and not claude.pictures, f"{len(claude.words)} letters, {claude.pictures} pictures; {claude.words[:200]!r}")
+    note.kill()
+    app.set_care("on", False)
+
+
 def again(js, app, claude, window) -> None:
     """1.5.3: the same sentence with another word, taking it back, on a schedule, and the picture for Claude."""
     from triple.hands import blanks_in
@@ -201,6 +248,10 @@ def drive(shots: Path, claude: Pretend, page, app, window, leave) -> None:
 
         s = Screen()
         s.screenshot().save(shots / "app-home.png")
+        aware = ctypes.c_int(-1)
+        ctypes.windll.shcore.GetProcessDpiAwareness(None, ctypes.byref(aware))
+        row("sees every monitor in its own scale", aware.value == 2, str(aware.value))
+        first_choice(js)
         js("$('#text').value = '메모장 봐줘'; $('#ask').requestSubmit(); 0")
         working = claude.at_work.wait(10)
         row("steps aside while it works", working and until(lambda: user32.IsIconic(h), 3))
@@ -222,6 +273,9 @@ def drive(shots: Path, claude: Pretend, page, app, window, leave) -> None:
         row("the settings page", until(lambda: "Claude 연결" in (js("$('#page').innerText") or ""), 40))
         s.screenshot().save(shots / "app-settings.png")
         without_claude(js, app, claude, h, window)
+        app.set_mode(True)
+        assistant_page(js, app, claude, window, shots, s)
+        app.set_mode(False)
         js("$('#b-live').click(); 0")
         row("the live talk opens", until(lambda: js("$('#live').hidden") is False, 10))
         s.screenshot().save(shots / "app-live.png")
@@ -237,13 +291,53 @@ def drive(shots: Path, claude: Pretend, page, app, window, leave) -> None:
         leave()
 
 
+def its_tools() -> None:
+    """2.7.1: the window worked while Claude had no tools, because an older Triple in the user's own Python folder ran
+    in their place. The trap is set here, in the pretend %APPDATA%."""
+    import shutil
+
+    from triple.claude_session import try_tools, write_mcp_config
+
+    folder = Path(os.environ["APPDATA"]) / "Python" / "Python{}{}".format(*sys.version_info) / "site-packages"
+    if sys.flags.isolated:
+        (folder / "triple").mkdir(parents=True)
+        (folder / "triple" / "__init__.py").touch()
+        (folder / "triple" / "__main__.py").write_text("raise SystemExit('an older Triple')")
+    config = Path(write_mcp_config(Path(tempfile.mkdtemp()) / "mcp.json", live=False, speak=False, python=app_module.console_python(),
+                                   extra_args=["--app", "--own-mode", "--monitor", "1"]))
+    began = time.perf_counter()
+    try:
+        many = try_tools(config, 90)
+        row("Claude's tools start, whatever else is on the PC", many > 40, f"{many} in {time.perf_counter() - began:.1f} s")
+    except RuntimeError as exc:
+        row("Claude's tools start, whatever else is on the PC", False, str(exc))
+    if sys.flags.isolated:
+        try:
+            config.write_text(config.read_text(encoding="utf-8").replace('"-I",', ""), encoding="utf-8")
+            row("(the trap is a real one)", False, f"{try_tools(config, 90)} tools")
+        except RuntimeError as exc:
+            row("(the trap is a real one)", "older Triple" in str(exc), str(exc))
+        shutil.rmtree(folder / "triple")
+
+
+def first_choice(js) -> None:
+    """2.7.1: a new Triple is in the preview; who does not know that sees nothing work."""
+    app_module.find_claude, app_module.signed_in = (lambda: "claude"), (lambda claude: True)
+    js("setup(); 0")
+    row("asks at first whether it may really act", until(lambda: "정말로 움직여도" in (js("$('#setup').innerText") or ""), 5),
+        js("$('#setup').innerText"))
+    js("[...document.querySelectorAll('#setup .btn')].pop().click(); 0")
+    row("and only once", until(lambda: js("$('#setup').hidden") is True, 5), js("$('#mode').value"))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--shots", default=".")
     ap.add_argument("--installed", action="store_true", help="the Triple this Python has, not this folder's")
     shots = Path(ap.parse_args().shots)
     sys.stdout.reconfigure(encoding="utf-8")
-    threading.Timer(120, lambda: os._exit(3)).start()  # a window that hangs does not hold up the rest
+    threading.Timer(240, lambda: os._exit(3)).start()  # a window that hangs does not hold up the rest
+    its_tools()
     claude = Pretend()
     app_module.App._claude = lambda self, resume: claude
     code = app_window.run(on_ready=lambda *a: drive(shots, claude, *a))

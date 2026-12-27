@@ -91,6 +91,11 @@ function goOnButton () { // what was done stays; Claude looks at the screen firs
   b.onclick = safely(async () => { b.disabled = true; try { await call('go_on') } finally { b.disabled = false } })
   return el('div', { className: 'btns after' }, b)
 }
+function reallyButton () { // it was only the preview: the press switches to 실제 조작 and does the task
+  const b = el('button', { className: 'btn main', textContent: '실제로 하기', title: '실제 조작으로 바꾸고, 방금 한 말을 정말로 해요' })
+  b.onclick = safely(async () => { b.disabled = true; try { await call('really'); mode(true) } finally { b.disabled = false } })
+  return el('div', { className: 'btns after' }, el('p', { textContent: '미리보기라서 실제로는 아무것도 하지 않았어요.' }), b)
+}
 function undoButton () {
   const b = el('button', { className: 'btn keep', textContent: '되돌리기' })
   b.onclick = safely(async () => { b.disabled = true; try { const said = await call('undo_task'); if (said) note(said) } finally { b.remove() } })
@@ -277,7 +282,41 @@ $('#model').onchange = safely((e) => call('set_model', e.target.value))
 function mode (live) { $('#mode').value = live ? 'live' : 'dry'; document.body.classList.toggle('dry', !live) }
 
 // what happens ------------------------------------------------------------------------------------------------
+// what the assistant says by itself ------------------------------------------------------------------------------
+const nudges = $('#nudges')
+function card (inside, buttons, away) {
+  const one = el('div', null, el('div', { className: 'said' }, el('div', null, ...inside),
+    el('button', { type: 'button', title: '닫기', onclick: safely(async () => { gone(one); if (away) await away() }) }, icon('x'))),
+  ...(buttons.length ? [el('div', { className: 'btns' }, ...buttons)] : []))
+  return one
+}
+function gone (one) { one.remove(); nudges.hidden = !nudges.children.length }
+function put (one) { nudges.prepend(one); while (nudges.children.length > 4) nudges.lastChild.remove(); nudges.hidden = false }
+function nudge (n) {
+  const one = card([el('p', { textContent: n.text })], [
+    ...n.acts.map((label, i) => btn(label, async () => { gone(one); const said = await call('nudge_do', n.id, i); if (said) note(said) }, !i)),
+    ...(n.asked ? [] : [el('button', { type: 'button', className: 'never', textContent: '이런 건 알리지 마', onclick: safely(async () => { gone(one); await call('nudge_no', n.id, true); note('네, 이런 것은 다시 알리지 않을게요. 비서에서 되돌릴 수 있어요.') }) })])
+  ], () => call('nudge_no', n.id))
+  return one
+}
+function offer (care) { // once: it looks at nothing before the user says so
+  if (care.asked || care.on) return
+  const one = card([el('b', { textContent: '제가 먼저 챙겨 드릴까요?' }),
+    el('p', { textContent: '답을 기다리는 글, 다가오는 약속, 끝난 다운로드, 멈춘 창을 살펴보고 필요할 때만 말할게요. 이 PC 안에서만 보고, 보내기와 삭제는 언제나 먼저 물어봐요.' })],
+  [btn('켜기', async () => { gone(one); await call('set_care', 'on', true); note('이제 먼저 챙겨 드릴게요. 비서에서 고를 수 있어요.') }, true), btn('괜찮아요', async () => { gone(one); await call('set_care', 'asked', true) })],
+  () => call('set_care', 'asked', true))
+  put(one)
+}
+function called (me) { // it goes by the name the user gave it, everywhere in the window
+  document.querySelectorAll('.brand span').forEach((b) => { b.textContent = me.called === '트리플' ? 'Triple' : me.called })
+  $('#hello').textContent = me.hello
+}
+
 const on = {
+  nudge (e) { for (const n of e.rows) put(nudge(n)); if (e.first) put(card([el('b', { textContent: e.first })], [])) },
+  briefing (e) { put(card(markdown(e.text), [])) },
+  me (e) { called(e) },
+  open (e) { show(e.chat) },
   began (e) {
     document.querySelectorAll('.after').forEach((b) => b.remove())
     busy = e.chat; past(e.chats)
@@ -289,6 +328,8 @@ const on = {
     live.last = ''; $('#live-said').textContent = e.text; $('#live-answer').textContent = ''; paintLive()
     mark(); buttons()
   },
+  crew (e) { crew(e.all) },
+  helper (e) { if (e.chat === open) follow(() => { if (e.undo) document.querySelectorAll('.after').forEach((b) => b.remove()); talk.append(el('div', { className: 'triple' }, ...markdown(e.text), ...(e.undo ? [el('div', { className: 'btns after' }, undoButton())] : []))) }) },
   live (e) { live.on = e.on; paintLive() },
   words (e) { $('#live-said').textContent = e.text },
   early (e) { $('#live-answer').textContent = e.text },
@@ -297,6 +338,7 @@ const on = {
   speaking (e) { live.speaking = e.on; paintLive() },
   acting () { live.acting = true; paintLive() },
   text (e) { if (e.chat === busy) liveAnswer(e.text); if (e.chat === open && answer) follow(() => addText(e.text)) },
+  aside (e) { if (e.chat === open && answer) follow(() => answer.append(el('div', { className: 'aside' }, el('b', { textContent: e.asked }), el('span', { textContent: e.text })))); liveAnswer(e.text) },
   step (e) { if (e.chat === open && answer) follow(() => addStep(e.text, true)) },
   ended (e) {
     busy = null; live.acting = false; paintLive()
@@ -305,6 +347,7 @@ const on = {
       follow(() => {
         finishStep(); if (e.problem) answer.append(el('div', { className: 'problem', textContent: e.problem }))
         if (e.trouble) answer.append(goOnButton())
+        if (e.drawn) answer.append(reallyButton())
         if (e.keep || e.undo || e.mend) answer.append(el('div', { className: 'btns after' }, ...(e.mend ? [mendButton(e.mend)] : []), ...(e.keep ? [keepButton()] : []), ...(e.undo ? [undoButton()] : [])))
       })
     }
@@ -384,6 +427,60 @@ const mic = {
 }
 
 const pages = {
+  async assistant (data) {
+    const [me, care, facts, did, set, deeds] = await Promise.all([call('me'), data || call('care'), call('facts'), call('did'), call('reminders'), call('deeds')])
+    const again = async (next) => { const at = $('#page').scrollTop; await pages.assistant(next); $('#page').scrollTop = at }
+    const field = (key, label, about, hint) => {
+      const box = el('input', { value: me[key], placeholder: hint, maxLength: key === 'manner' ? 200 : 12 }); box.setAttribute('aria-label', label)
+      box.onchange = safely(async () => { try { called(await call('set_me', key, box.value)); note('네, 그렇게 할게요.') } catch (e) { box.value = me[key] } })
+      return row(label, about, box)
+    }
+    const tone = el('select', null, ...[['polite', '다정한 존댓말'], ['formal', '깍듯한 존댓말'], ['friend', '친구 같은 반말']].map(([v, t]) => el('option', { value: v, textContent: t })))
+    tone.value = me.tone; tone.setAttribute('aria-label', '말투')
+    tone.onchange = safely(async () => { await call('set_me', 'tone', tone.value); note('네, 그렇게 할게요.') })
+    const flip = (key, label, about, is) => {
+      const box = el('input', { type: 'checkbox', checked: is }); box.setAttribute('aria-label', label)
+      box.onchange = safely(async () => again(await call('set_care', key, box.checked)))
+      return row(label, about, box)
+    }
+    const from = el('input', { type: 'time', value: care.quiet[0] }), to = el('input', { type: 'time', value: care.quiet[1] })
+    from.setAttribute('aria-label', '조용한 시간 시작'); to.setAttribute('aria-label', '조용한 시간 끝')
+    from.onchange = to.onchange = safely(() => call('set_care', 'quiet', [from.value, to.value]))
+    const most = el('select', null, ...[3, 5, 8, 12, 20].map((n) => el('option', { value: n, textContent: `${n}번` }))); most.value = care.a_day; most.setAttribute('aria-label', '하루에 많아야')
+    most.onchange = safely(() => call('set_care', 'a_day', Number(most.value)))
+    const more = el('input', { placeholder: '예: 보고서는 항상 PDF로 저장해' }); more.setAttribute('aria-label', '기억할 것')
+    const add = el('form', { className: 'form' }, more, el('button', { className: 'btn', textContent: '기억하기' }))
+    add.onsubmit = (e) => { e.preventDefault(); safely(async () => { await call('change_fact', 0, more.value); await again() })() }
+    $('#page').replaceChildren(el('h1', { textContent: '비서' }),
+      el('p', { textContent: '나만의 비서로 만들어 보세요. "네 이름은 이제 자비스야", "나를 대표님이라고 불러줘", "반말로 해줘"처럼 말로 해도 돼요.' }),
+      field('name', '이름', '이 이름으로 불러도 대답해요', '트리플'), field('call', '나를 부르는 말', '', '예: 대표님'),
+      row('말투', '', tone), field('manner', '성격', '어떤 비서면 좋을지 적어 주세요', '예: 짧고 재치 있게'),
+      el('h2', { textContent: '먼저 챙기기' }),
+      flip('on', '먼저 말 걸기', '이 PC 안에서만 살펴보고, 살펴볼 때는 Claude 한도를 쓰지 않아요', care.on),
+      ...(care.on && care.blind ? [row('Windows가 알림을 보여주지 않아요', '열리는 설정에서 데스크톱 앱이 알림에 액세스하도록 허용해 주세요. 그래야 답을 기다리는 글을 알 수 있어요', btn('설정 열기', () => call('let_see'), true))] : []),
+      ...(care.on ? [...care.about.flatMap((k) => [flip(k.key, k.label, k.about, k.on),
+        ...(k.on && k.auto !== undefined ? [flip('auto ' + k.key, '↳ 알아서 하기', k.key === 'soon' ? '약속 전에 관련 파일을 미리 열어 둬요' : '묻지 않고 시작해요. 보내기, 결제, 삭제는 그래도 물어봐요', k.auto)] : []),
+        ...(k.on && k.key === 'reply' ? [flip('drafts', '↳ 답장 준비해 두기', '받은 글을 Claude가 읽고 답장을 미리 써 둬요. 보내지는 않아요. 한도를 조금 써요', care.drafts)] : [])]),
+        flip('briefing', '아침 브리핑', '그날 처음 PC를 쓸 때 오늘 할 일을 알려줘요', care.briefing),
+        flip('aloud', '소리로도 알려주기', '화면 알림과 함께 말로도 해요', care.aloud),
+        row('조용한 시간', '이때는 모아 뒀다가 나중에 알려줘요', from, to), row('하루에 많아야', '넘으면 아래 목록에만 남겨요', most)] : []),
+      flip('phone', '폰으로도 알리기', '자리에 없으면 다 한 일과 허락이 필요한 일을, 예약한 일의 결과는 언제나 연결한 폰으로도 보내요', care.phone),
+      flip('look_up', '일정과 메일 보기', '브리핑할 때 Claude에 연결한 캘린더와 메일을 읽기만 해요. 하루 한두 번, 한도를 조금 써요', care.look_up),
+      el('div', { className: 'btns' }, btn('지금 브리핑 듣기', async () => { note('살펴보고 있어요.'); const text = await call('brief'); page(null); on.briefing({ text }) })),
+      ...(set.length ? [el('h2', { textContent: '맞춰 둔 알림' }), ...set.map((r) => row(r.text, r.when, btn('지우기', async () => { await call('drop_reminder', r.id); await again() })))] : []),
+      ...(care.rows.length ? [el('h2', { textContent: '오늘 알린 것' }), ...care.rows.map((n) => row(n.text, `${n.at} ${n.about}`,
+        ...(n.state === 'done' ? [] : n.acts.slice(0, 1).map((label) => btn(label, async () => { const said = await call('nudge_do', n.id, 0); if (said) note(said); await again() })))))] : []),
+      ...(care.muted.length ? [el('h2', { textContent: '알리지 않는 것' }), ...care.muted.map((m) => row(m.who || '전체', (care.about.find((k) => k.key === m.kind) || {}).label || '', btn('다시 알리기', async () => again(await call('hear_again', m.group)))))] : []),
+      el('h2', { textContent: '기억하고 있는 것' }), add,
+      ...facts.map((f) => {
+        const box = el('input', { value: f.text, maxLength: 300 }); box.setAttribute('aria-label', '기억')
+        box.onchange = safely(async () => { try { await call('change_fact', f.id, box.value); note('고쳤어요.') } catch (e) { box.value = f.text } })
+        return el('div', { className: 'row' }, box, btn('지우기', async () => { await call('forget_fact', f.id); await again() }))
+      }),
+      ...(deeds.length ? [el('h2', { textContent: '보낸 것, 결제, 삭제' }), ...deeds.map((d) => row(d.said, `${d.at} ${d.what}`)), el('p', { textContent: '트리플이 버튼을 누른 기록이에요. 이 PC에만 있어요. "오늘 뭐 보냈어?"라고 물어봐도 돼요.' }),
+        el('div', { className: 'btns' }, btn('기록 지우기', async () => { if (confirm('보낸 것, 결제, 삭제 기록을 모두 지울까요?')) { await call('forget_deeds'); await again() } }))] : []),
+      ...(did.length ? [el('h2', { textContent: '최근에 한 일' }), ...did.map((d) => row(d.said, `${d.at} ${d.result}`)), el('div', { className: 'btns' }, btn('모두 지우기', async () => { if (confirm('최근에 한 일을 모두 지울까요?')) { await call('forget_did'); await again() } }))] : []))
+  },
   async schedules (rows, what) {
     rows = rows || await call('schedules')
     const when = el('input', { placeholder: '매일 9시' }), task = el('input', { placeholder: '메일 정리해줘' })
@@ -423,7 +520,11 @@ const pages = {
       ...(s.said ? [el('p', { textContent: `"${s.said}"(이)라고 하면 시작해요. {쓸 말} 자리에는 그때 말한 것이 들어가요.` })] : []), form)
   },
   async settings (data) {
-    const [set, facts, claude, speed, often, words, test] = await Promise.all([data || call('settings'), call('facts'), call('setup'), call('speed'), call('often'), call('misheard'), call('mic_test', 'look')])
+    const [set, claude, speed, often, words, test, phones] = await Promise.all([data || call('settings'), call('setup'), call('speed'), call('often'), call('misheard'), call('mic_test', 'look'), call('phones')])
+    const code = el('input', { placeholder: '폰에 나온 코드', autocomplete: 'off', maxLength: 12 }), where = el('input', { placeholder: '폰 주소 (못 찾을 때만)', autocomplete: 'off' })
+    code.setAttribute('aria-label', '폰에 나온 코드'); where.setAttribute('aria-label', '폰 주소')
+    const pair = el('form', { className: 'form' }, code, where, el('button', { className: 'btn', textContent: '연결' }))
+    pair.onsubmit = (e) => { e.preventDefault(); const b = pair.lastChild; b.disabled = true; safely(async () => { try { await call('pair_phone', code.value, where.value); await pages.settings(); note('폰을 연결했어요.') } finally { b.disabled = false } })() }
     const last = (test.before || [])[0], heard = el('input', { placeholder: '들린 말 (그럼)' }), means = el('input', { placeholder: '맞는 말 (크롬)' })
     heard.setAttribute('aria-label', '들린 말'); means.setAttribute('aria-label', '맞는 말')
     const teach = el('form', { className: 'form' }, heard, means, el('button', { className: 'btn', textContent: '더하기' }))
@@ -444,14 +545,14 @@ const pages = {
       row('내 마이크 시험', last ? `지난번: 20문장 중 ${last.right}개, 보통 ${last.seconds}초` : '20문장을 읽으면 얼마나 빠르고 맞게 듣는지 알려줘요', btn('시험하기', () => mic.open(), true)),
       el('p', { textContent: '자주 틀리게 들리는 말은 한 번 고치면 다음부터 맞게 들어요. 말한 것 아래의 "잘못 들었어요"로도 고칠 수 있어요.' }), teach,
       ...words.map((w) => row(`${w.heard} → ${w.means}`, '', btn('지우기', async () => { await call('forget_word', w.heard); await pages.settings() }))),
+      el('h2', { textContent: '휴대폰 연결' }),
+      el('p', { textContent: '안드로이드 17 폰에 Triple 앱(릴리즈의 Triple-Phone APK)을 깔고, 앱에서 "PC 연결하기"를 누르고, 나온 코드를 적어 주세요. 폰과 PC가 같은 와이파이에 있어야 해요. 연결한 뒤 "폰에서 유튜브 열어줘"처럼 말하면 돼요.' }), pair,
+      ...phones.map((p) => row(p.name, '', btn('연결 확인', async () => note(await call('try_phone', p.phone))), btn('연결 끊기', async () => { await call('forget_phone', p.phone); await pages.settings() }))),
       el('h2', { textContent: '속도' }),
       ...(speed.length ? [el('p', { textContent: '이 PC에서 걸린 시간의 가운데 값이에요. 무엇을 시켰는지는 적지 않아요.' }), speedTable(speed)]
         : [el('p', { textContent: '일을 시키면 걸린 시간이 여기에 나와요.' })]),
       ...(often.length ? [el('h2', { textContent: '자주 시키는 말' }), ...often.map((o) => row(o.said, o.can ? `Claude가 ${o.times}번 했어요. 바로 하게 하면 기다리지 않아요` : `Claude가 ${o.times}번 했어요. 할 때마다 화면을 봐야 해서 Claude가 필요해요`,
         ...(o.can ? [btn('바로 하게 하기', async () => { await call('keep_often', o.said); await pages.settings(); mine(); note('다음부터 바로 할게요.') })] : [])))] : []),
-      el('h2', { textContent: '기억하고 있는 것' }),
-      ...(facts.length ? facts.map((f) => row(f.text, '', btn('지우기', async () => { await call('forget_fact', f.id); await pages.settings() })))
-        : [el('p', { textContent: '"기억해줘"라고 하면 여기에 남아요.' })]),
       el('div', { className: 'btns' }, btn('자세한 설정', () => call('more_settings')), btn('점검', () => call('check'))))
   }
 }
@@ -459,7 +560,7 @@ const pages = {
 // the first time ----------------------------------------------------------------------------------------------------
 async function setup () {
   const box = $('#setup'), s = await call('setup')
-  box.hidden = s.claude && s.signed_in !== false && !s.billing.length
+  box.hidden = s.claude && s.signed_in !== false && !s.billing.length && s.chosen
   if (box.hidden) return
   const again = btn('다 했어요', setup)
   if (!s.claude) {
@@ -470,6 +571,11 @@ async function setup () {
     box.replaceChildren(el('b', { textContent: 'Claude에 로그인해 주세요' }),
       el('p', { textContent: '새 창에서 로그인해요. 쓰던 Claude 요금제를 그대로 쓰고 API 키는 필요 없어요.' }),
       el('div', { className: 'btns' }, btn('로그인', () => call('sign_in'), true), again))
+  } else if (!s.billing.length) { // the first time: else Triple only draws, and seems to do nothing at all
+    const choose = (live) => async () => { mode(await call('set_mode', live)); await setup() }
+    box.replaceChildren(el('b', { textContent: 'Triple이 정말로 움직여도 될까요?' }),
+      el('p', { textContent: '실제 조작은 정말로 클릭하고 입력해요. 보내기, 결제, 삭제는 먼저 물어보고, Esc를 두 번 누르면 바로 멈춰요. 미리보기는 어디를 누를지 그려서 보여 주기만 해요.' }),
+      el('div', { className: 'btns' }, btn('실제 조작으로 시작', choose(true), true), btn('미리보기로 둘러보기', choose(false))))
   } else {
     box.replaceChildren(el('b', { textContent: 'API 키 설정을 지워 주세요' }),
       el('p', { textContent: '이대로면 요금이 따로 나올 수 있어서 Triple이 시작하지 않아요: ' + s.billing.join(', ') }),
@@ -477,10 +583,19 @@ async function setup () {
   }
 }
 
+function crew (all) { // the helpers, what each does now, and a stop for each
+  $('#crew').hidden = !all.length
+  $('#crew').replaceChildren(...all.map((h) => el('div', { className: h.state }, el('i'), el('b', { textContent: h.name }),
+    el('span', { textContent: h.state === 'waiting' ? '기다리는 중' : h.step || '일하는 중' }),
+    el('button', { type: 'button', title: h.name + ' 멈추기', onclick: safely(() => call('stop_helper', h.id)) }, icon('stop')))))
+}
+
 async function begin () {
   const s = await call('start')
+  crew(s.crew); called(s.me)
   mode(s.live); $('#model').value = s.model; busy = s.busy; past(s.chats); show(null)
   events(); safely(mine)(); await setup()
+  if ($('#setup').hidden) offer(await call('care'))
 }
 if (window.pywebview && window.pywebview.api) safely(begin)()
 else window.addEventListener('pywebviewready', safely(begin), { once: true })

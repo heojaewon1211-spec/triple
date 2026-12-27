@@ -48,9 +48,27 @@ Since 1.5.3: **자동** picks Haiku for one easy command and Opus for the rest; 
 ("장보기에 계란 적어줘"); kept tasks are buttons on the first screen and can be put on a schedule, without Claude;
 **되돌리기** takes the last typed text or moved files back; Ctrl+Alt+T brings the text you marked along.
 
+Since 1.7.0 several Triples work at once: longer work on files (Excel, Word, Hangul, PowerPoint, many files) goes to up to two
+**helpers**, each a Claude of its own with the file tools only, while the first one stays free for you and the screen. Each stands
+above the chat with what it does and its own stop button; its answer comes into the chat, and the first Triple puts the parts
+together. No two change one file, every write asks as before, and "멈춰" stops them when nothing else is at work. They use your
+plan like any other talk. In a live talk the screen goes along with your words when it changed (settings: 라이브에서 화면 같이 보기),
+the first steps are done while Claude is still writing the rest, and **자동** gives short tasks on the screen to Sonnet.
+
 Since 1.5.5 a task ends with its last step, without waiting for one more answer from Claude. Since 1.5.4: searches, folders, other windows and "소리 30으로" are done at once too; "멈춰" stops Claude without closing it;
 a learned task whose button has a new name offers to mend itself, and can be changed by hand (**고치기**); past talks can be
 searched; a written Excel or PowerPoint file can be taken back; the settings show how long things took.
+
+## An assistant that speaks first (2.8.0)
+
+The page **비서** gives Triple a name, a tone and a name for you, and turns on what it may do by itself. Everything there is off at first.
+
+- **It speaks first:** a question nobody answered in any program, an appointment, a finished download, a message of an error, a window that waits, a habit of
+  yours. It looks at this PC only, without Claude, at most 8 times a day, and never at night or over a film, a game or a call.
+- **It keeps an eye on things:** "이거 끝나면 알려줘", "다운로드 끝나면 압축 풀어줘", "민수한테 답장 오면 알려줘", "10분 타이머", "3시에 약 먹으라고 알려줘".
+- **The day at a glance:** "오늘 뭐 있어?", "오늘 뭐 했지?". The calendar and the mail come from the connectors of your Claude account, read only, when you want that.
+- **While you are away:** "나갔다 올게" sends what was done, and every question whether it may, to your connected phone.
+- **What it may never do alone:** send, pay, delete. It asks each time.
 
 ## The Triple pane inside Claude
 
@@ -289,6 +307,27 @@ both cut off by Esc twice:
 "깃허브" = "https://github.com"
 ```
 
+## An Android phone (2.7.0)
+
+`android/` is a small app for a phone with Android 17, an APK of its own. Claude on the PC then reads the phone's screen and works on it.
+
+1. On the phone, get **`Triple-Phone-<version>.apk`** from the [release](https://github.com/heojaewon1211-spec/triple/releases/latest), install it, open Triple
+   and turn it on in Android's accessibility settings. If Android says "제한된 설정", open the app's info page and choose "제한된 설정 허용" from its ⋮ menu.
+2. Press **PC 연결하기**. A code is shown, for three minutes and for one PC.
+3. On the PC: **설정 → 휴대폰 연결**, type the code. Both have to be in the same Wi-Fi; if the phone is not found, type the address it shows.
+
+The code itself is never sent, and the PC remembers the phone's key: another device at its address is refused. **연결 끊기** on either side ends it.
+Then say it: "폰에서 카톡 열어줘", "폰 설정에서 블루투스 켜줘". The phone has to be on and unlocked. The app asks for the local network
+(else Android 17 lets no PC through), and Android's Advanced Protection mode has to be off: it turns off apps like this one. Before anything is sent, paid, deleted or
+installed Triple asks on the PC and on the phone; answer on either. Apps for money and passwords and password fields are left to you: the
+phone refuses them by itself. While the PC works on the phone a ■ 멈춤 button is on its screen; "잠깐" and "멈춰" on the PC count too.
+
+The other way round, "PC에 시키기" in the phone app asks the PC: write or dictate, press 보내기, and see what it does. The PC's Triple has to be
+running. Share pictures or files to Triple from any app and they land in 다운로드/Triple on the PC; "이 파일 폰으로 보내줘" sends one to the phone.
+Whoever holds the unlocked phone can ask this PC: disconnect a lost phone in the settings, or turn 폰에서 시키기 off.
+
+Nothing goes through a server of ours, and the phone app asks for no Claude login: the PC does the thinking.
+
 ## Design and code programs (1.4.3)
 
 **PowerPoint files, without clicking.** *"다운로드의 발표.pptx에서 2025를 2026으로 바꿔줘"*, *"트리플 소개 5장짜리 발표자료 만들어줘"*.
@@ -300,6 +339,10 @@ clicking in PowerPoint. Open the result and look: words can run over their box.
 **Word files, without clicking (1.5.8).** *"문서의 보고서.docx에서 12월 24일을 25일로 바꿔줘"*. `read_document` lists the paragraphs
 and tables, `edit_document` changes words (they keep their look, also in tables, headers and text boxes), fills cells, adds
 rows, tables and paragraphs. One card, a copy beside it, closed in Word, `.docx` only. Tracked changes and layout still need Word.
+
+**Several steps in one sentence, without Claude (1.6.1).** "화면에서 시작을 누르고, 나오는 창에서 확인을 눌러줘", "마법사를 끝까지 넘겨줘", "이름은 김하나,
+전화는 010-1234 적어줘". What is not certain goes to Claude as before. The same words done the same way twice are done at once from
+then on (settings: 두 번 한 일은 바로 하기).
 
 **Hangul files, without clicking (1.6.0).** The same two tools read and change `.hwpx`: words, cells, one more row, paragraphs.
 No new tables and no new files (a new document is a `.docx`), and an old `.hwp` has to be saved as `.hwpx` in Hangul first. The
@@ -366,8 +409,11 @@ virtual machine or a user account with minimal privileges.
 
 Since 1.4 Triple also reads the name of what is about to be pressed. Buttons that pay, delete, send or publish put a card on
 the screen even when Claude did not ask, and no answer within 10 seconds means no (`confirm_final_presses`,
-`confirm_final_seconds`). It goes by names: a button without a name, or one whose name does not say what it does, is
-not caught, so keep an eye on anything that matters.
+`confirm_final_seconds`). Since 2.7 it goes by more than the name of the button: Enter in a messenger, the Delete key on a
+file, and 예 / OK in a window that asks "삭제할까요?" are asked about too, as are installing, cancelling a subscription and
+writing over a file. An OK covers one press, in that program, of what the card said. Money transfers and the pages of
+banks are left to you altogether (`bank_presses = "never"`). It still goes by names and words: a button without a name is
+caught only in messengers, so keep an eye on anything that matters.
 
 ## Configuration
 
@@ -380,7 +426,7 @@ claude mcp add triple -- triple mcp
 ```
 
 Fast tools (1.4): `open_app`, `list_elements`, `press_number`, `use_window`, `list_files`, `move_files`, `undo_files`,
-`read_sheet`, `write_sheet`, `task_steps`, `undo_last`, `set_blank`, `notify_user`; (1.4.3) `read_slides`,
+`read_sheet`, `write_sheet`, `task_steps`, `what_went_out`, `undo_last`, `set_blank`, `notify_user`; (1.4.3) `read_slides`,
 `edit_slides`, `open_code`.
 
 Direct tools (Claude is the brain): `screenshot`, `zoom`, `click`, `move`, `drag`, `scroll`,

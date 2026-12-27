@@ -14,6 +14,7 @@ from tkinter import messagebox, ttk
 
 from .config import Config, default_config_path, load_config, open_config, save_settings
 from .overlay import PALETTE
+from .pc import is_slow
 
 FONT = ("Malgun Gothic", 10)
 FONT_BOLD = ("Malgun Gothic", 10, "bold")
@@ -25,8 +26,12 @@ SWITCHES = [
     ("voice_speak_replies", "목소리로 대답", "Triple이 대답을 소리 내어 읽어요"),
     ("wake_gate", "호출어 먼저 확인", "\"트리플\"이 들렸을 때만 큰 음성 모델을 써요 (CPU 절약)"),
     ("mask_passwords", "비밀번호 칸 가리기", "Claude에게 보내는 화면에서 비밀번호 칸을 가려요"),
-    ("confirm_final_presses", "되돌릴 수 없는 버튼 확인", "결제·삭제·보내기·게시 버튼은 누르기 전에 화면에서 물어봐요"),
+    ("confirm_final_presses", "되돌릴 수 없는 버튼 확인", "결제·보내기·게시·삭제·설치·해지·덮어쓰기는 하기 전에 화면에서 물어봐요"),
     ("early_actions", "말하는 중에 먼저 하기", "\"크롬 들어가서\"가 들리면 말이 끝나기 전에 바로 열어요"),
+    ("live_sees", "라이브에서 화면 같이 보기", "라이브 중에 화면이 바뀌면 말할 때 화면도 함께 Claude에게 보내요. 한도를 조금 더 써요"),
+    ("head_start", "Claude가 쓰는 중에 먼저 하기", "Claude가 할 일을 다 적기 전에 첫 단계부터 해요"),
+    ("phone_asks", "폰에서 시키기", "연결한 폰의 Triple 앱에서 이 PC에 일을 시키고 사진과 파일을 보내요"),
+    ("keep_repeated", "두 번 한 일은 바로 하기", "같은 말에 똑같이 두 번 한 일은 다음부터 Claude 없이 바로 해요"),
     ("fast_ears", "더 빨리 알아듣기", "작은 모델(약 133MB, 한 번 받음)이 앱과 사이트 이름을 말하는 도중에 알아들어요"),
     ("spoken_click", "말하는 중에 버튼 누르기", "화면에 있는 버튼 이름을 말하면 바로 눌러요. 되돌릴 수는 없어요. 결제·삭제·보내기는 안 눌러요"),
     ("tray", "알림 영역 아이콘", "작업 표시줄 오른쪽에 Triple 아이콘"),
@@ -38,6 +43,7 @@ def _switch_values(cfg) -> dict:
     values = {key: bool(getattr(cfg, key)) for key, _, _ in SWITCHES}
     values["screen_watch"] = cfg.screen_watch_fps > 0
     values["edge_voice"] = cfg.voice_engine == "edge"
+    values["slow_pc"] = is_slow(cfg)
     return values
 
 
@@ -48,6 +54,8 @@ def to_settings(values: dict, cfg) -> dict:
         out["screen_watch_fps"] = 5.0 if values["screen_watch"] else 0.0
     if values["edge_voice"] != (cfg.voice_engine == "edge"):
         out["voice_engine"] = "edge" if values["edge_voice"] else "windows"
+    if values["slow_pc"] != is_slow(cfg):
+        out["slow_pc"] = "yes" if values["slow_pc"] else "no"
     return out
 
 
@@ -126,7 +134,8 @@ class SettingsWindow:
         f = self._frame("기본")
         self.vars = {k: tk.BooleanVar(value=v) for k, v in _switch_values(self.cfg).items()}
         rows = SWITCHES[:2] + [("edge_voice", "자연스러운 목소리", "Microsoft 신경망 목소리 (문장을 Microsoft로 보내요)"),
-                               ("screen_watch", "화면 지켜보기", "일하는 동안 초당 5번 화면 변화를 기록해요 (CPU 약 4%)")]
+                               ("screen_watch", "화면 지켜보기", "일하는 동안 초당 5번 화면 변화를 기록해요 (CPU 약 1%)"),
+                               ("slow_pc", "느린 PC에 맞추기", "프로그램이 늦게 떠도 더 오래 기다리고, 안 쓰는 것은 메모리에서 내려요")]
         rows += SWITCHES[2:]
         for key, label, explain in rows:
             row = ttk.Frame(f)

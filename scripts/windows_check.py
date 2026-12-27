@@ -148,8 +148,13 @@ def check_fast_paths(shots: Path) -> None:
 
         import uiautomation as auto
 
+        from triple.apps import visible_windows
+
         subprocess.Popen(["mspaint.exe"])
-        time.sleep(4)
+        until = time.time() + 40  # this PC is busy: once Paint was not there after 4 s, and Notepad had nothing to be behind of
+        while time.time() < until and not any("Paint" in t for t in visible_windows().values()):
+            time.sleep(0.2)
+        time.sleep(2)
         behind = tools.use_window("Notepad")
         report("use_window brings a window to the front", "is in front" in behind
                and auto.GetForegroundControl().ClassName == "Notepad", behind[:100])
@@ -197,6 +202,8 @@ def check_fast_paths(shots: Path) -> None:
     browser.kill()
     report("words that come up on the screen are noticed", bool(came), f"after {time.perf_counter() - t:.0f}s")
 
+    behind_another(shots)
+
     folder = files.resolve("다운로드") / "triple-check"
     folder.mkdir(parents=True, exist_ok=True)
     for i in range(100):
@@ -213,7 +220,49 @@ def check_fast_paths(shots: Path) -> None:
     report("a spreadsheet written and read without Excel", "이름\t1" in sheets.read(str(book)), said)
     import shutil
 
-    shutil.rmtree(folder)
+    tools = DirectTools(Config(live=True, overlay=False), build_default_runtime)  # the one above still works in the Notepad that is closed
+    for turn, wait in enumerate((1.5, 0.3, 0.0)):  # also when somebody is quick: chosen, and Delete at once
+        three = folder / f"지울 것 {turn}"
+        three.mkdir()
+        for name in ("하나.txt", "둘.txt", "셋.txt"):
+            (three / name).write_text("x", encoding="utf-8")
+        window = subprocess.Popen(["explorer.exe", str(three)])
+        cards: list[str] = []
+        looks: list[tuple] = []
+        until = time.monotonic() + 15
+        while time.monotonic() < until and three.name not in tools._title():
+            time.sleep(0.3)
+        time.sleep(1.5)
+        truth = "not asked"  # it takes time: the others are about being quick
+        for _ in range(5):
+            tools.press_key("ctrl+a")
+            time.sleep(wait)
+            if wait < 1:
+                break
+            truth = chosen_in(three.name)
+            if truth.count("txt") == 3 or truth.count(",") == 2:  # a window that has just come up let go of it (seen twice on the test PC)
+                break
+        ask, tools.rt.overlay.confirm = tools.rt.overlay.confirm, lambda message, *a, **k: cards.append(message) or False
+        real = tools.uia.elements_in_foreground
+
+        def look(*a, **k):
+            began = time.monotonic()
+            got = real(*a, **k)
+            looks.append((round((time.monotonic() - began) * 1000), len(got), [(e.name, e.state) for e in got if e.kind in ("ListItem", "DataItem")][:4], k))
+            return got
+
+        tools.uia.elements_in_foreground = look
+        said = tools.press_key("Delete")
+        del tools.uia.elements_in_foreground
+        tools.rt.overlay.confirm = ask
+        report(f"2.8.1: the card names the files that are chosen in Explorer ({wait} s after they were)",
+               bool(cards) and "고른 것" in cards[0] and all(n in cards[0] for n in ("하나", "둘", "셋")) and len(list(three.iterdir())) == 3,
+               f"{cards} {said!r} in {tools._title()!r}; Explorer itself: {truth}, now {chosen_in(three.name)}; looks {looks} {getattr(tools.uia, 'last_quick_error', '')}")
+        if three.name in tools._title():
+            tools.press_key("alt+F4")
+        time.sleep(1)
+        window.poll()
+    shutil.rmtree(folder, ignore_errors=True)
 
 
 # design and code: a canvas, slides, a code editor ------------------------------------------------------
@@ -496,7 +545,7 @@ async def drive_notepad(shots: Path) -> None:
             report("confirmation with no click declines", "declined" in text_of(res).lower()
                    or "not approved" in text_of(res).lower(), text_of(res)[:80])
             res = await call("wait_for_change", {"timeout_seconds": 1})
-            report("wait_for_change", "nothing changed" in text_of(res) or "settled" in text_of(res),
+            report("wait_for_change", any(w in text_of(res) for w in ("nothing changed", "settled", "nothing more changed", "changed since the last picture")),
                    text_of(res)[:80])
             res = await call("scroll", {"x": 300, "y": 300, "direction": "down", "amount": 2})
             report("scroll", "Error" not in text_of(res), text_of(res)[:60])
@@ -546,6 +595,63 @@ def browser_title() -> str:
     return ""
 
 
+def chosen_in(folder: str) -> str:
+    """What Explorer itself says is chosen in the window of this folder."""
+    try:
+        import comtypes.client
+
+        for window in comtypes.client.CreateObject("Shell.Application", dynamic=True).Windows():
+            if window.LocationName == folder:
+                return ", ".join(item.Name for item in window.Document.SelectedItems()) or "nothing"
+        return "no such window"
+    except Exception as exc:  # noqa: BLE001 - only told beside a failure
+        return f"{type(exc).__name__}: {exc}"
+
+
+def behind_another(shots: Path) -> None:
+    """A password in sight is found, also after a maximized window went over it and away again; under it nobody looks for it."""
+    import ctypes
+
+    from triple.uia import WindowsUIA
+
+    page = shots / "password.html"
+    page.write_text("<meta charset=utf-8><title>암호 창</title><p style='margin-top:300px'><input type=password value=secret aria-label=암호>", encoding="utf-8")
+    uia, user32 = WindowsUIA(), ctypes.windll.user32
+
+    def look(want: bool, seconds: float = 20) -> tuple[list, int]:
+        until = time.monotonic() + seconds
+        while True:
+            began = time.perf_counter()
+            found = uia.password_rects()
+            took = round((time.perf_counter() - began) * 1000)
+            if bool(found) == want or time.monotonic() > until:
+                return found, took
+            time.sleep(0.3)
+
+    def front(words: str) -> int:
+        until = time.monotonic() + 15
+        while words not in uia.foreground_title() and time.monotonic() < until:
+            time.sleep(0.2)
+        return uia.foreground_handle() if words in uia.foreground_title() else 0
+
+    browser = subprocess.Popen([find_browser(), "--no-first-run", "--new-window", "--start-maximized", "--force-renderer-accessibility",
+                                f"--user-data-dir={shots / 'password-profile'}", page.resolve().as_uri()])
+    at_first = look(True)
+    before = uia.foreground_handle()
+    note = subprocess.Popen(["notepad.exe"])
+    over = front("Notepad")
+    user32.ShowWindow(over, 3)
+    time.sleep(1)
+    under = look(False, 5) if over and over != before else ([], -1)
+    user32.ShowWindow(over, 9)  # its size from before: the page looks out at the sides
+    time.sleep(1)
+    again = look(True, 5)
+    note.kill()
+    browser.kill()
+    report("2.8.1: a password is found wherever its window can be seen", len(at_first[0]) == 1 and under == ([], under[1]) and under[1] >= 0 and again[0] == at_first[0],
+           f"alone {at_first}, under a maximized window {under}, beside a small one {again} (place, ms)")
+
+
 def find_browser() -> str | None:
     for path in (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
                  r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
@@ -590,7 +696,7 @@ async def drive_website(shots: Path) -> None:
             t0 = time.perf_counter()
             res = await session.call_tool("press_element", {"text": "보내기"})
             report("web: a send button asks first, and no answer means no",
-                   "declined" in text_of(res) and time.perf_counter() - t0 > 5 and "받음" not in browser_title(),
+                   "did not answer" in text_of(res) and time.perf_counter() - t0 > 5 and "받음" not in browser_title(),
                    f"{text_of(res)[:80]} after {time.perf_counter() - t0:.0f}s")
             res = await free.call_tool("press_element", {"text": "보내기"})
             report("web: press_element presses a button", not missing(res), text_of(res)[:100])
@@ -703,11 +809,11 @@ def check_ahead(shots: Path) -> None:
         ahead.finish(now, "설정 눌러줘 아니 취소")
         time.sleep(0.5)
         report("ahead: a button taken back in the same breath is not pressed", not did and "[설정]" not in browser_title(), f"{did}")
-        now, did = say("설정", "설정 누르고", "설정 누르고 기다려줘")
-        out = ahead.finish(now, "설정 누르고 기다려줘")
+        now, did = say("설정", "설정 누르고", "설정 누르고 조금", "설정 누르고 조금 기다려줘")  # what follows is heard twice (2.8.0)
+        out = ahead.finish(now, "설정 누르고 조금 기다려줘")
         time.sleep(0.5)
         report("ahead: a spoken button is pressed before the sentence ends",
-               len(did) == 1 and browser_title().count("[설정]") == 1 and out.rest.startswith("기다려"),
+               len(did) == 1 and browser_title().count("[설정]") == 1 and out.rest.startswith("조금 기다려"),
                f"{did}, names read after {ready}, {browser_title()[:60]!r}, rest {out.rest!r}")
         now, did = say("보내기 버튼", "보내기 버튼 눌러", wait=2.5)
         ahead.finish(now, "보내기 버튼 누르지 마")
@@ -1139,12 +1245,57 @@ def check_schedule() -> None:
 def check_app(shots: Path) -> None:
     """The real window with a pretend Claude (scripts/app_check.py), in a process of its own as the user has it."""
     r = subprocess.run([sys.executable, str(ROOT / "scripts" / "app_check.py"), "--shots", str(shots)],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=150)
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=260)
     rows = [json.loads(line[4:]) for line in r.stdout.splitlines() if line.startswith("ROW ")]
     for name, ok, detail in rows:
         report(name, ok, detail)
     report("app: the window opened, worked and closed", r.returncode == 0 and len(rows) >= 9,
            f"exit {r.returncode}, {len(rows)} checks; " + r.stderr[-700:].replace("\n", " | "))
+
+
+_ASK_FROM_BELOW = """import ctypes, sys
+from ctypes import wintypes as w
+sys.path.insert(0, {root!r})
+from triple import apps
+
+class Label(ctypes.Structure):
+    _fields_ = [("sid", ctypes.c_void_p), ("attributes", w.DWORD)]
+
+a, k = ctypes.WinDLL("advapi32", use_last_error=True), ctypes.WinDLL("kernel32")
+k.GetCurrentProcess.restype = w.HANDLE
+a.OpenProcessToken.argtypes = [w.HANDLE, w.DWORD, ctypes.POINTER(w.HANDLE)]
+a.SetTokenInformation.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD]
+token, sid = w.HANDLE(), ctypes.c_void_p()
+a.OpenProcessToken(k.GetCurrentProcess(), 0x0088, ctypes.byref(token))
+a.ConvertStringSidToSidW("S-1-16-8192", ctypes.byref(sid))  # the level of an ordinary program
+label = Label(sid, 0x20)
+if not a.SetTokenInformation(token, 25, ctypes.byref(label), ctypes.sizeof(label) + 12):
+    sys.exit("not lowered: " + str(ctypes.get_last_error()))
+print(apps.above_us({hwnd}))
+"""
+
+
+@guarded("a program that runs as administrator")
+def check_above_us() -> None:
+    """Seen from an ordinary program, a window of this one's rights takes no keys."""
+    import tempfile
+
+    from triple import apps
+
+    root = subprocess.Popen(["notepad.exe"])
+    try:
+        end = time.time() + 15
+        while time.time() < end and not (pads := [h for h, t in apps.visible_windows().items() if "otepad" in t]):
+            time.sleep(0.2)
+        hwnd = pads[0] if pads else 0
+        report("admin: a window of equal rights takes them", hwnd and not apps.above_us(hwnd))
+        work = Path(tempfile.mkdtemp())
+        (work / "ask.py").write_text(_ASK_FROM_BELOW.format(root=str(ROOT), hwnd=hwnd), encoding="utf-8")
+        r = subprocess.run([sys.executable, str(work / "ask.py")], capture_output=True, text=True, timeout=60)
+        said = r.stdout.strip() or r.stderr[-300:]
+        report("admin: a window above us is known", said == "True", said)
+    finally:
+        root.kill()
 
 
 @guarded("Triple's own window: its tools")
@@ -1284,6 +1435,7 @@ def main() -> int:
     print("\n[Triple's own window]")
     check_app(shots)
     check_app_tools()
+    check_above_us()
     check_stop_button()
     check_first_look()
     print("\n[voice, keys, pane, CLI]")

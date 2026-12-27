@@ -267,13 +267,21 @@ def test_simple_commands_are_done_without_claude(reflex):
 
 
 @pytest.mark.parametrize("text", [
-    "메모장 열고 오늘 날씨 정리해줘", "그거 눌러줘", "엄마에게 사랑해라고 써줘", "메모장에 안녕하세요라고 써줘", "고양이라고 써줘",
-    "메모장 열고 문 닫고 자라라고 써줘", "시를 써줘", "없는버튼 눌러줘", "받은 메일 정리해줘", "뭐라고 써줘", "두 번째 거 눌러줘", "열어줘", "",
+    "그거 눌러줘", "엄마에게 사랑해라고 써줘", "메모장에 안녕하세요라고 써줘", "고양이라고 써줘",
+    "시를 써줘", "없는버튼 눌러줘", "받은 메일 정리해줘", "뭐라고 써줘", "두 번째 거 눌러줘", "열어줘", "",
 ])
 def test_anything_less_than_certain_goes_to_claude(reflex, text):
     r, t, uia, ex = reflex(E("저장"))
     assert r(text) is None
     assert t.opened == [] and uia.invoked == [] and ex.calls == []
+
+
+@pytest.mark.parametrize("text", ["메모장 열고 오늘 날씨 정리해줘", "메모장 열고 문 닫고 자라라고 써줘"])
+def test_only_the_opening_is_certain(reflex, text):
+    """Since 2.7.2 that much is done at once; nothing is pressed or written, that is Claude's."""
+    r, t, uia, ex = reflex(E("저장"))
+    said = r(text)
+    assert said.startswith(text) and said.note and len(t.opened) == 1 and uia.invoked == [] and ex.calls == []
 
 
 def test_a_command_half_done_is_handed_over_with_what_was_done(reflex, monkeypatch):

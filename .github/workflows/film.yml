@@ -1,0 +1,22 @@
+name: Film recording
+# Records Triple for the film that introduces it. Runs only when asked for by a push.
+on:
+  push:
+    branches: ["claude/funny-gates-xo3gsr"]
+    paths: ["scripts/film_*.py", "scripts/film/**", ".github/workflows/film.yml"]
+permissions:
+  contents: read
+jobs:
+  pc:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: { take: [live, files, docs, mail, care] }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - run: python -m pip install -q -e ".[mcp,voice,windows,edge]" imageio-ffmpeg pywin32
+      - run: python scripts/film_pc.py ${{ matrix.take }}
+        env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }

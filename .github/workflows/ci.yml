@@ -5,12 +5,18 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      only:
+        description: One job alone (its name), for quick rounds
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 jobs:
   test-windows:
+    if: ${{ !inputs.only || inputs.only == 'test-windows' }}
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -31,6 +37,7 @@ jobs:
           triple doctor --json
 
   test-linux:
+    if: ${{ !inputs.only || inputs.only == 'test-linux' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -52,6 +59,7 @@ jobs:
         run: xvfb-run -a python scripts/mcp_check.py
 
   setup-venv:
+    if: ${{ !inputs.only || inputs.only == 'setup-venv' }}
     # Setup-Venv.cmd as a person runs it: it must pick a Python 3.10 or newer that is already there.
     runs-on: windows-latest
     strategy:
@@ -75,6 +83,7 @@ jobs:
           if ($LASTEXITCODE) { throw "Triple is not installed in .venv" }
 
   windows-e2e:
+    if: ${{ !inputs.only || inputs.only == 'windows-e2e' }}
     # Every Windows feature on a real desktop: Claude's tools in LIVE mode really click and type in
     # Notepad, the text is read back through UI Automation, plus overlay, voice, hotkeys, pane bridge, CLI.
     runs-on: windows-latest
@@ -98,6 +107,7 @@ jobs:
           retention-days: 14
 
   windows-scorecard:
+    if: ${{ !inputs.only || inputs.only == 'windows-scorecard' }}
     # The same jobs on the last release and on this code, on one real desktop (scripts/scorecard.py).
     runs-on: windows-latest
     steps:
@@ -119,7 +129,33 @@ jobs:
         shell: bash
         run: python scripts/scorecard.py compare old.json new.json | tee -a "$GITHUB_STEP_SUMMARY"
 
+  where-time-goes:
+    if: ${{ inputs.only == 'where-time-goes' }}
+    # Only when asked for: everyday steps on the last release and on this code, and the functions that take the time.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          ref: v2.8.0
+          path: old
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -e ".[mcp,windows]"
+      - name: The last release
+        shell: bash
+        run: PYTHONPATH="$(cygpath -w "$PWD/old")" python scripts/where_time_goes.py run --out old.json
+      - name: This code
+        run: python scripts/where_time_goes.py run --out new.json
+      - name: Side by side
+        shell: bash
+        run: python scripts/where_time_goes.py compare old.json new.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Where it goes
+        run: python scripts/where_time_goes.py run --out deep.json --deep
+
   windows-tasks:
+    if: ${{ !inputs.only || inputs.only == 'windows-tasks' }}
     # Whole tasks in Triple's own window (scripts/score_tasks.py). Claude is not signed in here, so only those that need
     # none are done; the others are measured on the user's own PC.
     runs-on: windows-latest
@@ -147,7 +183,72 @@ jobs:
         shell: bash
         run: python scripts/scorecard.py compare old.json new.json | tee -a "$GITHUB_STEP_SUMMARY"
 
+  chrome:
+    if: ${{ !inputs.only || inputs.only == 'chrome' }}
+    # Chrome and Edge as people have them: by name, in their own profile, without a switch that helps.
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [chrome, edge, draw, apps, korean]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -e ".[mcp,windows]"
+      - if: matrix.part == 'chrome' || matrix.part == 'edge'
+        run: python scripts/chrome_check.py --test-machine --browser ${{ matrix.part }} --web
+      - if: matrix.part == 'draw'
+        run: python scripts/chrome_check.py --test-machine --browser chrome --draw
+      - if: matrix.part == 'apps'
+        run: python scripts/more_apps_check.py --test-machine
+      - if: matrix.part == 'korean'
+        # Korean browsers, then the Korean keyboard and a desktop kept in OneDrive
+        run: |
+          python scripts/chrome_check.py --test-machine --korean --browser chrome --browser edge
+          if ($LASTEXITCODE) { $bad = 1 }
+          python scripts/korean_pc_check.py --test-machine
+          if ($LASTEXITCODE -or $bad) { exit 1 }
+
+  care:
+    if: ${{ !inputs.only || inputs.only == 'care' }}
+    # What the assistant notices by itself: notifications of other programs, windows that wait or hang, films, idle hands
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -e ".[mcp,windows]"
+      - run: python scripts/care_check.py --test-machine
+
+  reading:
+    if: ${{ !inputs.only || inputs.only == 'reading' }}
+    # All that is written in a window in one go: a long page in Chrome and Edge, a table, a document
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -e ".[mcp,windows]"
+      - run: python scripts/reading_check.py --test-machine
+
+  slow-pc:
+    if: ${{ !inputs.only || inputs.only == 'slow-pc' }}
+    # All of Triple on one processor: does everything still come up, and what does it cost while nothing is going on?
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -e ".[mcp,windows]" psutil
+      - run: python scripts/slow_pc_check.py
+
   edge-voice:
+    if: ${{ !inputs.only || inputs.only == 'edge-voice' }}
     # The opt-in natural voice really speaks: Microsoft's service answers and the MP3 decodes.
     # An outside service, so it reports without blocking (Triple falls back to the Windows voice).
     runs-on: windows-latest
@@ -165,9 +266,10 @@ jobs:
         env:
           PYTHONIOENCODING: utf-8
       - name: Buttons the user takes back in the same breath
-        run: python scripts/changed_mind_check.py --wait 300,600
+        run: python scripts/changed_mind_check.py
 
   korean-user:
+    if: ${{ !inputs.only || inputs.only == 'korean-user' }}
     # A Windows user with a Korean name: all of Triple's folders have Korean letters in them.
     runs-on: windows-latest
     steps:
@@ -181,6 +283,7 @@ jobs:
         run: python scripts/korean_check.py --only lock
 
   build:
+    if: ${{ !inputs.only || inputs.only == 'build' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -198,6 +301,7 @@ jobs:
           path: dist/
 
   msi:
+    if: ${{ !inputs.only || inputs.only == 'msi' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -229,8 +333,19 @@ jobs:
           if (-not (Test-Path "C:\Program Files\Triple\python\pythonw.exe")) { throw "no pythonw.exe for the windowless shortcuts" }
           & $py -I scripts\settings_check.py $py "C:\Program Files\Triple\Triple-Settings.cmd"; if ($LASTEXITCODE) { throw "the settings window" }
           & "C:\Program Files\Triple\bin\triple.cmd" report --no-open --no-bench; if ($LASTEXITCODE) { throw "triple report" }
-          $p = Start-Process msiexec -ArgumentList "/x `"$msi`" /qn" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "uninstall failed: $($p.ExitCode)" }
+          # As it is on a real PC: the window beside the clock, and Triple's tools started by the Claude app.
+          $app = Start-Process "C:\Program Files\Triple\python\pythonw.exe" -ArgumentList "-I -m triple app" -PassThru
+          $psi = New-Object System.Diagnostics.ProcessStartInfo $py, "-I -m triple mcp"
+          $psi.RedirectStandardInput = $true; $psi.UseShellExecute = $false
+          $tools = [System.Diagnostics.Process]::Start($psi)
+          $other = Start-Process python -ArgumentList "-c `"import time; time.sleep(300)`"" -PassThru
+          Start-Sleep 8
+          if ($app.HasExited -or $tools.HasExited) { throw "not running: $($app.HasExited) $($tools.HasExited)" }
+          $p = Start-Process msiexec -ArgumentList "/x `"$msi`" /qn /l*v remove.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content remove.log -Tail 60; throw "uninstall over a running Triple: $($p.ExitCode)" }
+          if (-not ($app.HasExited -and $tools.HasExited)) { throw "Triple still runs" }
+          if ($other.HasExited) { throw "a Python that is not Triple's was ended" }
+          Stop-Process $other
           if (Test-Path "C:\Program Files\Triple\python\python.exe") { throw "uninstall left Python behind" }
           if ([Environment]::GetEnvironmentVariable("TRIPLE_PYTHON", "Machine")) { throw "uninstall left TRIPLE_PYTHON" }
           Write-Host "MSI installs, runs and uninstalls cleanly"
@@ -239,3 +354,81 @@ jobs:
           name: msi
           path: dist/*.msi
           retention-days: 7
+
+  android:
+    if: ${{ !inputs.only || inputs.only == 'android' || inputs.only == 'android-phone' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v5
+        with: { gradle-version: 9.6.0 }
+      - name: Build the phone app
+        working-directory: android
+        run: gradle --no-daemon testDebugUnitTest lintDebug assembleDebug assembleRelease
+      - uses: actions/upload-artifact@v4
+        with: { name: phone-app-debug, path: android/app/build/outputs/apk/debug/app-debug.apk }
+      - uses: actions/upload-artifact@v4
+        with: { name: phone-app-release, path: android/app/build/outputs/apk/release/app-release-unsigned.apk, if-no-files-found: error }
+
+  phone-key:
+    if: ${{ !inputs.only || inputs.only == 'phone-key' }}
+    needs: android
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - uses: actions/download-artifact@v4
+        with: { name: phone-app-release }
+      - name: Make a key as the owner does, and sign with it (it is thrown away)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $out = Join-Path $env:RUNNER_TEMP "key.txt"
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\make-phone-key.ps1 -Out $out; if ($LASTEXITCODE) { throw "no key" }
+          $env:PHONE_KEY = Get-Content $out -Raw
+          python scripts\sign_phone_app.py app-release-unsigned.apk signed.apk; if ($LASTEXITCODE) { throw "not signed" }
+          if (Get-ChildItem Cert:\CurrentUser\My | Where-Object Subject -eq "CN=Triple phone app") { throw "the key is still in Windows" }
+          $before = (Get-FileHash $out).Hash
+          $ErrorActionPreference = "Continue"
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\make-phone-key.ps1 -Out $out 2>&1 | Out-Null
+          if ((Get-FileHash $out).Hash -ne $before) { throw "it wrote over a key" }
+          exit 0
+
+  android-phone:
+    if: ${{ !inputs.only || inputs.only == 'android-phone' }}
+    needs: android
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: { api: ["37.0"] }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - uses: actions/download-artifact@v4
+        with: { name: phone-app-debug }
+      - uses: actions/download-artifact@v4
+        with: { name: phone-app-release }
+      - name: Sign the release as a release does, with a key for this run
+        run: |
+          openssl req -x509 -newkey rsa:3072 -nodes -keyout k.pem -out c.pem -days 9999 -subj "/CN=check" 2>/dev/null
+          openssl pkcs12 -export -inkey k.pem -in c.pem -out k.pfx -passout pass:word
+          PHONE_KEY="word $(base64 -w0 k.pfx)" python scripts/sign_phone_app.py app-release-unsigned.apk release.apk
+      - name: Allow the fast emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Connect to it as the PC does
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          script: pip install -q pillow && python scripts/phone_check.py app-debug.apk release.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "phone-pictures-${{ matrix.api }}", path: phone-*.png }

@@ -42,13 +42,14 @@ def test_what_it_never_does(talk, heard):
 def test_heard_wrongly_whispers_words_are_done(talk):
     talk.b.on_quick_text("계산기 켜고")
     assert talk.did == ["앱 계산기"]
-    talk.b._decide("크롬 들어가서 날씨 찾아줘", called_already=False)
-    assert "크롬 들어가서 날씨 찾아줘" in talk.to_claude[0] and "done too early" in talk.to_claude[0] and "계산기 열기" in talk.to_claude[0]  # closed again where Triple can
+    talk.b._decide("크롬 들어가서 날씨 정리해줘", called_already=False)
+    assert "크롬 들어가서 날씨 정리해줘" in talk.to_claude[0] and "done too early" in talk.to_claude[0] and "계산기 열기" in talk.to_claude[0]  # closed again where Triple can
 
 
 def test_it_does_not_disturb_a_button_whisper_heard(talk):
     """The press waits a moment for "말고"; other words from the faster ears meanwhile do not stop it."""
     talk.b.ahead._sleep = lambda s: talk.b.on_quick_text("노그인 눌러 줘")
+    talk.b.on_partial_text("로그인 누르고 기다려")
     talk.b.on_partial_text("로그인 누르고 기다려줘")
     assert talk.did == ["누름 로그인"]
 

@@ -39,6 +39,8 @@ _VERB = re.compile("|".join(
 _CUT = re.compile(r"\S*지\s?(?:말고|마세요|마요|마|말아\S*|말자|않고)" + _END + r"|(?:^|(?<=\s))\S+(?:\s?버튼)?\s?말고" + _END)
 _TAKES_BACK = re.compile(r"(?:^|(?<=[\s,.]))(?:아니야|아니요|아니|아냐|잠깐만?)" + _END)
 _CANCELS = re.compile(r"^[\s,.]*취소(?:해\S*|할\S*)?[\s.!]*$")
+_FIRST_WORDS_S = 1.5
+_NOTHING_BUT_BACK = re.compile(r"[\s,.!?…~]*(?:(?:아니(?:다|야|요|에요)?|아|어|음|잠깐만?|잠시만|취소(?:해|할게|할래)?|하지\s?마|누르지\s?마|그만|됐어|말고|그거|그건|안\s?돼|(?:줘|요|세요))[\s,.!?…~]*)+")
 _TURNS = re.compile(r"말고|지\s?마|아니|하지|취소|잠깐|안\s?돼|않")
 _LEADS = re.compile(r"^(?:그리고\s?나서|그리고|그런\s?다음에?|그럼|그러면|그\s?다음에?|다음에|일단|우선|먼저|이제|자|음+|어+|저기|좀|빨리|"
                     r"한번|트리플[아,]*|내|제|나|거기서|여기서)(?:[\s,.]+)")
@@ -123,6 +125,11 @@ class Sentence:
     done: list[Done] = field(default_factory=list)
     shown: set = field(default_factory=set)
     begun: float = 0.0
+    heard: int = 0  # how many times the words so far were written down
+    followed: dict = field(default_factory=dict)  # a button: when the user was first heard to go on after it
+    said: str = ""  # all of it, also when it was not for Triple
+    said_times: int = 0
+    spent: bool = False  # it took back the button of the sentence before
 
 
 @dataclass
@@ -133,6 +140,7 @@ class Outcome:
     left: list[str]           # not wanted, and could not be taken back
     stopped: bool = False
     waiting: str = ""
+    taken_back: str = ""  # the button at its end that was not pressed: the user spoke on and took it back
 
     @property
     def note(self) -> str:
@@ -166,6 +174,7 @@ class Ahead:
                  hands: threading.Lock | None = None) -> None:
         self.reflex, self._cfg, self._run_async = reflex, cfg, run_async
         self._on_done, self._sleep, self._clock = on_done, sleep, clock
+        self._held: Sentence | None = None  # its last button waits: the user may be speaking on
         self._lock = threading.Lock()
         self._hands = hands or threading.Lock()  # one thing at a time; the end of the sentence waits for it
         self.now = Sentence(begun=clock())
@@ -206,6 +215,7 @@ class Ahead:
                 now.quick = text
             else:
                 now.text, now.called = text, called or now.called
+                now.heard += 1
             if now.running:
                 return  # it looks at the newest words by itself
             now.running = True
@@ -216,7 +226,7 @@ class Ahead:
         try:
             while True:
                 with self._lock:
-                    text, quick = now.text, now.quick
+                    text, quick, heard = now.text, now.quick, now.heard
                     if now.over or now.stopped:
                         return
                 if self._open_quickly(quick, now):
@@ -233,8 +243,9 @@ class Ahead:
                     continue
                 step = said[len(verbs)] if len(verbs) < len(said) else None
                 todo = self._what(step, now) if step is not None else self._only_named(text, now)
-                if todo is not None and todo["press"] and not self._followed(step, text):
-                    todo = None  # shown, not pressed: "아니 취소" may still come, and the end of the sentence is near
+                if todo is not None and todo["press"] and (not self._followed(step, text) or now.followed.setdefault((step.kind, step.what), heard) == heard):
+                    todo = None  # shown, not pressed: "아니 취소" may still come, and the end of the sentence is near. The word after "누르고" is
+                    # written down wrongly at times while it is being said, so it is heard twice: on a busy PC the clock alone was too short.
                 if todo is not None and self._must_wait(step, todo) and waited != (step.kind, step.what):
                     self._sleep(max(self._cfg().spoken_click_confirm_ms / 1000 - (self._clock() - seen), 0))
                     waited = (step.kind, step.what)
@@ -457,7 +468,7 @@ class Ahead:
         if sort.startswith("key:"):
             keys = sort[4:]
             return (lambda: d.press_key(keys).startswith("OK")) if keys else None
-        if sort == "press" or sys.platform != "win32" or not front:
+        if sort == "press" or sys.platform != "win32" or not windows:  # (the desktop is always one; none: they were not told)
             return None
 
         def back() -> bool:
@@ -470,7 +481,7 @@ class Ahead:
                     d.rt.executor.run("key", {"text": "ctrl+w"})
                     return True
                 if self._clock() >= until:
-                    return sort != "site" and (new == front or apps.bring_forward(front))
+                    return sort != "site" and bool(front) and (new == front or apps.bring_forward(front))
                 time.sleep(0.05)
 
         return back
@@ -497,12 +508,58 @@ class Ahead:
         if todo is not None and todo["press"]:
             self._do(todo, said[-1], now, at_the_end=True)
 
+    def overheard(self, text: str, now: Sentence | None = None) -> None:
+        """All that was heard of a sentence, called by name or not: after "로그인 눌러 줘." nobody says "트리플" before "아니 취소"."""
+        now = now or self.now
+        if now is not None and text.strip():
+            now.said, now.said_times = text.strip(), now.said_times + 1
+
+    def taken_back(self, now: Sentence, text: str) -> str:
+        """"로그인 눌러 줘." and after a breath "아니 취소": two sentences to the ears, one to the user. A press cannot be taken back, so a button
+        at the end waits a moment for the user to speak on, and when they do, for their first words. The button's name when it is not wanted."""
+        said = pieces(text)
+        if not said or said[-1].kind != "press" or now.stopped or not self._acting():
+            return ""
+        self._held = now
+        try:
+            for _ in range(self._cfg().spoken_click_hold_ms // 20):
+                if self.now is not now:
+                    break
+                self._sleep(0.02)
+            newer = self.now
+            for _ in range(0 if newer is now else int(_FIRST_WORDS_S / 0.03)):
+                words, times = (newer.said, newer.said_times) if newer.said else (newer.text, newer.heard)
+                if len(_squash(words)) >= 2:
+                    if _TURNS.search(words[:12]):
+                        newer.spent = True
+                        return said[-1].what
+                    if times > 1 or newer.over:
+                        break  # something else: "저장 눌러 줘. 메모장 열어 줘"
+                self._sleep(0.03)
+            return ""
+        finally:
+            self._held = None
+
+    def _only_takes_back(self, now: Sentence, text: str) -> bool:
+        """"아니 취소" said right after a button: it was about that button, and nothing of it is left for Claude."""
+        self.overheard(text, now)
+        for _ in range(50):
+            if self._held is None or self._held is now:
+                break
+            self._sleep(0.02)
+        return now.spent and _NOTHING_BUT_BACK.fullmatch(text) is not None
+
     def finish(self, now: Sentence, text: str) -> Outcome:
         """The sentence is over and these are its words: what stands, what is taken back, what is left."""
         with self._lock:
             now.over = True
+        if self._only_takes_back(now, text):
+            return Outcome("", [], [], [], stopped=True)
         with self._hands:  # what was being done is done by now
             pass
+        last = self.taken_back(now, text)
+        if last:
+            return Outcome("", [d.label for d in now.done], [], [], taken_back=last)
         self._press_last(now, text)
         if now.stopped:
             return Outcome("", [d.label for d in now.done], [], [], stopped=True)

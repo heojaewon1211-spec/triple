@@ -75,13 +75,43 @@ def compute_scale(width: int, height: int, long_edge: int) -> float:
     return scale
 
 
+class NoPicture(RuntimeError):
+    """Windows gives no picture of the screen now."""
+
+
+def _layout() -> tuple | None:
+    """Changes when a monitor is plugged in or out or its size changes. A few microseconds."""
+    if sys.platform != "win32":
+        return None
+    metric = ctypes.windll.user32.GetSystemMetrics
+    return tuple(metric(n) for n in (0, 1, 76, 77, 78, 79, 80))
+
+
+def _is_locked() -> bool:
+    """The lock screen or an administrator's question (UAC) is up: no program sees or touches the screen then."""
+    if sys.platform != "win32":
+        return False
+    user32 = ctypes.WinDLL("user32")
+    user32.OpenInputDesktop.restype = ctypes.c_void_p
+    user32.CloseDesktop.argtypes = [ctypes.c_void_p]
+    desktop = user32.OpenInputDesktop(0, False, 0x0001)
+    if desktop:
+        user32.CloseDesktop(desktop)
+    return not desktop
+
+
 class Screen:
     def __init__(self, long_edge: int = 1920, monitor_index: int = 1) -> None:
         enable_dpi_awareness()
+        self._seen_layout = _layout()
         self._mss = open_mss()
         count = len(self._mss.monitors) - 1  # index 0 is the union of all displays
-        if not 1 <= monitor_index <= count:
-            raise ValueError(f"monitor {monitor_index} does not exist; this machine has {count} display(s)")
+        if count < 1:
+            raise NoPicture("this PC has no display now")
+        if not 1 <= monitor_index <= count:  # unplugged since it was chosen: better the main one than nothing at all
+            print(f"[triple] monitor {monitor_index} is not there (this PC has {count}): using 1", file=sys.stderr, flush=True)
+            monitor_index = 1
+        self.index = monitor_index
         mon = self._mss.monitors[monitor_index]
         self.monitor = mon
         self.geometry = Geometry(
@@ -98,14 +128,38 @@ class Screen:
         if m is not None:
             m.close()
 
+    @property
+    def changed(self) -> bool:
+        """The monitors are not as they were when this was made."""
+        return _layout() != self._seen_layout
+
     def _grab(self, box: dict) -> Image.Image:
-        raw = self._mss.grab(box)
+        raw = self._grab_raw(box)
         return Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+
+    def _grab_raw(self, box: dict):
+        try:
+            return self._mss.grab(box)
+        except Exception:  # noqa: BLE001 - after sleep, the lock screen or another display its handles are worth nothing
+            self.close()
+            self._mss = open_mss()
+            try:
+                return self._mss.grab(box)
+            except Exception as exc:
+                raise NoPicture("Windows is locked, or it asks for an administrator's OK (UAC): no program can see the screen "
+                                "until the user is done with that. Tell the user." if _is_locked() else
+                                f"Windows gives no picture of the screen ({exc}). Tell the user.") from exc
+
+    def small(self, by: int) -> Image.Image:
+        """The screen in grey, `by` times smaller; at 1920 x 1080 it takes an eighth of the work of making the whole
+        picture first. (Red and blue are exchanged in it: good for comparing, not for looking at.)"""
+        raw = self._grab_raw(self.monitor)
+        return Image.frombuffer("RGBX", tuple(raw.size), raw.raw, "raw", "RGBX", 0, 1).reduce(by).convert("L")
 
     def signature(self) -> bytes:
         """A tiny, coarse picture of the screen: equal while nothing visible changes (a blinking caret or a
         tick of the clock barely moves it), different when a page, menu or window changes."""
-        small = self._grab(self.monitor).convert("L").resize((48, 27), Image.BOX)
+        small = self.small(8).resize((48, 27), Image.BOX)
         return bytes(v // 24 for v in small.tobytes())
 
     def screenshot(self) -> Image.Image:
@@ -154,9 +208,10 @@ def image_block(img: Image.Image) -> dict:
 
 
 def settle(grab, now=time.monotonic, sleep=time.sleep, min_ms: int = 60, quiet_ms: int = 200,
-           max_ms: int = 2000, step_ms: int = 40) -> tuple[bool, float]:
+           max_ms: int = 2000, step_ms: int = 40, still_ms: int = 0) -> tuple[bool, float]:
     """Watch the screen until it stops changing (quiet for quiet_ms), at most max_ms. Like a live view:
-    a page that is still loading is waited for, a still screen is read at once. Returns (changed, seconds)."""
+    a page that is still loading is waited for, a still screen is read at once. Returns (changed, seconds).
+    still_ms: a screen that has not changed at all is given this long to begin."""
     start = now()
     last, changed = grab(), False
     quiet_since = start
@@ -166,7 +221,7 @@ def settle(grab, now=time.monotonic, sleep=time.sleep, min_ms: int = 60, quiet_m
         t = now()
         if current != last:
             last, changed, quiet_since = current, True, t
-        elif t - quiet_since >= quiet_ms / 1000 and t - start >= min_ms / 1000:
+        elif t - quiet_since >= quiet_ms / 1000 and t - start >= (min_ms if changed else max(min_ms, still_ms)) / 1000:
             return changed, t - start
         if t - start >= max_ms / 1000:
             return changed, t - start

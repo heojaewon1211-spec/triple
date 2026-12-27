@@ -100,6 +100,39 @@ def parse_combo(text: str) -> list:
     return [resolve_key(p) for p in parts]
 
 
+def _is_a_letter(keys: list) -> bool:
+    """R, or shift+R: with ctrl or alt Windows does not make 한글 of it."""
+    from pynput.keyboard import Key
+
+    char = getattr(keys[-1], "char", None) or ""
+    return len(char) == 1 and char.isascii() and char.isalpha() and all(k in (Key.shift, Key.shift_l, Key.shift_r) for k in keys[:-1])
+
+
+def _letters_go_as_they_are():
+    """With the Korean keyboard in 한 mode a lone R is ㄱ, and no program takes it as its shortcut. To letters for the
+    press; returns what puts the mode back, None where there is nothing to do."""
+    import ctypes
+
+    user32, imm = ctypes.windll.user32, ctypes.windll.imm32
+    user32.GetForegroundWindow.restype = imm.ImmGetDefaultIMEWnd.restype = ctypes.c_void_p
+    imm.ImmGetDefaultIMEWnd.argtypes = [ctypes.c_void_p]
+    user32.SendMessageTimeoutW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t, ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p]
+    ime = imm.ImmGetDefaultIMEWnd(user32.GetForegroundWindow())
+    if not ime:
+        return None
+
+    def ask(what: int, value: int = 0) -> int:
+        got = ctypes.c_size_t()
+        sent = user32.SendMessageTimeoutW(ime, 0x0283, what, value, 0x0002, 200, ctypes.byref(got))  # WM_IME_CONTROL, SMTO_ABORTIFHUNG
+        return got.value if sent else 0
+
+    mode = ask(0x0001)  # IMC_GETCONVERSIONMODE
+    if not mode & 1 or not ask(0x0005):  # IME_CMODE_NATIVE, IMC_GETOPENSTATUS
+        return None
+    ask(0x0002, mode & ~1)
+    return lambda: ask(0x0002, mode)
+
+
 class Executor:
     """Maps toolset members to real input. `on_inject` lets the takeover guard ignore our own events."""
 
@@ -141,7 +174,7 @@ class Executor:
     def _mark(self) -> None:
         self.on_inject()
 
-    def _move(self, coord, glide: bool = True) -> None:
+    def _move(self, coord, glide: bool = True, rest: float = 0.03) -> None:
         if coord is None:
             return
         if not (isinstance(coord, (list, tuple)) and len(coord) == 2):
@@ -151,7 +184,9 @@ class Executor:
             # Glide like a hand would (ease in and out), so the user can follow it; still stoppable, and
             # the user grabbing the mouse ends it at once.
             sx, sy = self.mouse.position
-            steps = max(4, int(self.move_seconds / 0.01))
+            far = max(abs(target[0] - sx), abs(target[1] - sy))
+            seconds = self.move_seconds * min(1.0, far / 300)  # a short way takes less, and where it is already takes nothing
+            steps = max(4, int(seconds / 0.01)) if far > 2 else 1
             for i in range(1, steps):
                 self._check_stop()
                 if self.should_yield():
@@ -160,10 +195,10 @@ class Executor:
                 ease = t * t * (3 - 2 * t)
                 self._mark()
                 self.mouse.position = (round(sx + (target[0] - sx) * ease), round(sy + (target[1] - sy) * ease))
-                time.sleep(self.move_seconds / steps)
+                time.sleep(seconds / steps)
         self._mark()
         self.mouse.position = target
-        time.sleep(0.03)
+        time.sleep(rest)
 
     def _with_modifiers(self, text: str | None, fn: Callable[[], None]) -> None:
         mods = parse_combo(text) if text else []
@@ -244,7 +279,7 @@ class Executor:
                 steps = 12
                 for i in range(1, steps + 1):
                     self._check_stop()
-                    self._move([sx + (ex - sx) * i / steps, sy + (ey - sy) * i / steps], glide=False)
+                    self._move([sx + (ex - sx) * i / steps, sy + (ey - sy) * i / steps], glide=False, rest=0.03 if i == 1 else 0.012)
                 time.sleep(0.12)  # a busy program takes the last place only now; let go sooner and it falls short
             finally:
                 self._mark()
@@ -360,15 +395,21 @@ class Executor:
         keys = parse_combo(str(p.get("text", "")))
         repeat = int(p.get("repeat", 1) or 1)
         repeat = min(max(repeat, 1), 100)
-        for _ in range(repeat):
-            self._check_stop()
-            for k in keys:
-                self._mark()
-                self.kb.press(k)
-            for k in reversed(keys):
-                self._mark()
-                self.kb.release(k)
-            time.sleep(0.02)
+        back = _letters_go_as_they_are() if self.batch_typing and _is_a_letter(keys) else None
+        try:
+            for _ in range(repeat):
+                self._check_stop()
+                for k in keys:
+                    self._mark()
+                    self.kb.press(k)
+                for k in reversed(keys):
+                    self._mark()
+                    self.kb.release(k)
+                time.sleep(0.02)
+        finally:
+            if back:
+                time.sleep(0.05)  # the program takes the key a moment later
+                back()
 
     def do_hold_key(self, p):
         keys = parse_combo(str(p.get("text", "")))

@@ -38,6 +38,8 @@ _FONT_BOLD = ("Malgun Gothic", 11, "bold")
 _FONT_SMALL = ("Malgun Gothic", 9)
 _FONT_SMALL_BOLD = ("Malgun Gothic", 9, "bold")
 _FONT_LARGE = ("Malgun Gothic", 12)
+_FONT_BODY = ("Malgun Gothic", 10)
+_FONT_TITLE = ("Malgun Gothic", 13, "bold")
 
 _ACTION_WORDS = {
     "left_click": "클릭", "double_click": "더블클릭", "triple_click": "세 번 클릭",
@@ -232,7 +234,12 @@ class BaseOverlay:
     quiet = False  # under Triple's own window: the bar shows only while something is being done
     on_stop: Callable[[], None] | None = None  # what the bar's stop button does
 
+    unanswered = False  # the last card: time ran out before anyone pressed a button
+
     def set_busy(self, on: bool) -> None: ...
+
+    def answer_card(self, ok: bool) -> None:
+        """The card that is up was answered elsewhere: on the user's phone."""
 
     @property
     def can_ask(self) -> bool:
@@ -267,7 +274,8 @@ class BaseOverlay:
     def clear(self) -> None: ...
 
     def confirm(self, message: str, seconds: float, proceed_on_timeout: bool = False) -> bool:
-        if not self.interactive:
+        self.unanswered = not self.interactive  # nobody saw the question: not the same as a no
+        if self.unanswered:
             print(f"[triple] declined (no overlay to ask on): {message}", file=sys.stderr, flush=True)
             return False
         try:
@@ -283,6 +291,12 @@ class BaseOverlay:
             return input("[triple] Task: ").strip() or None
         except EOFError:
             return None
+
+
+def _label_and_words(line: str) -> tuple[str, str]:
+    """"받는 사람: 민수" -> its two columns; a sentence has no label."""
+    label, colon, words = line.partition(": ")
+    return (label, words) if colon and len(label) <= 9 and words.strip() else ("", line)
 
 
 class Overlay(BaseOverlay):
@@ -421,7 +435,7 @@ class Overlay(BaseOverlay):
         if self.state == "thinking" and self._status_items:
             self._angle += 0.22
             self._draw_glyph()
-        self._root.after(60, self._spin)
+        self._root.after(60 if self.state == "thinking" else 200, self._spin)
 
     # status pill -----------------------------------------------------------------
     def set_mode(self, live: bool) -> None:
@@ -444,7 +458,7 @@ class Overlay(BaseOverlay):
             self._draw_companion()
         finally:
             if self._root is not None:
-                self._root.after(50, self._companion)
+                self._root.after(50 if self._companion_items else 150, self._companion)
 
     def _draw_companion(self) -> None:
         c = self._canvas
@@ -711,7 +725,7 @@ class Overlay(BaseOverlay):
     def confirm(self, message: str, seconds: float, proceed_on_timeout: bool = False) -> bool:
         """Countdown card with 취소 / 지금 실행. When time runs out it cancels, or proceeds if asked to."""
         done = threading.Event()
-        result = {"ok": False}
+        result = {"ok": False, "late": False}
 
         def build():
             tk = self._tk
@@ -719,8 +733,22 @@ class Overlay(BaseOverlay):
             win = self._card(460, 64, accent=PALETTE["paused"])
             tk.Label(win, text="확인이 필요해요", fg=PALETTE["paused"], bg=PALETTE["ink"],
                      font=_FONT_SMALL_BOLD, anchor="w").pack(fill="x", padx=20, pady=(14, 4))
-            tk.Label(win, text=message, fg=PALETTE["paper"], bg=PALETTE["ink"], font=_FONT_LARGE,
+            asks, *rest = message.split("\n")
+            tk.Label(win, text=asks, fg=PALETTE["paper"], bg=PALETTE["ink"], font=_FONT_LARGE if len(message) > 300 else _FONT_TITLE,
                      wraplength=420, justify="left", anchor="w").pack(fill="x", padx=20)
+            if rest:  # who gets it and what it says, one under the other, so that a glance is enough
+                told = tk.Frame(win, bg=PALETTE["surface"])
+                told.pack(fill="x", padx=20, pady=(10, 0))
+                told.columnconfigure(1, weight=1)
+                for i, line in enumerate(rest):
+                    label, words = _label_and_words(line)
+                    above, below = (8 if i == 0 else 3), (8 if i == len(rest) - 1 else 3)
+                    colour = PALETTE["paused" if label == "주의" else "paper" if label else "muted"]
+                    if label:
+                        tk.Label(told, text=label, fg=PALETTE["muted"], bg=PALETTE["surface"], font=_FONT_SMALL).grid(
+                            row=i, column=0, sticky="nw", padx=(12, 10), pady=(above + 1, below))
+                    tk.Label(told, text=words, fg=colour, bg=PALETTE["surface"], font=_FONT_BODY, wraplength=300 if label else 390, justify="left").grid(
+                        row=i, column=1 if label else 0, columnspan=1 if label else 2, sticky="w", padx=(0 if label else 12, 12), pady=(above, below))
             bar = tk.Canvas(win, width=420, height=4, bg=PALETTE["line"], highlightthickness=0)
             bar.pack(padx=20, pady=(14, 0))
             fill = bar.create_rectangle(0, 0, 420, 4, fill=PALETTE["paused"], width=0)
@@ -732,6 +760,7 @@ class Overlay(BaseOverlay):
 
             def finish(ok: bool):
                 if not done.is_set():
+                    self._finish_card = None
                     result["ok"] = ok
                     done.set()
                     win.destroy()
@@ -747,6 +776,7 @@ class Overlay(BaseOverlay):
                     return
                 left_s = deadline - time.monotonic()
                 if left_s <= 0:
+                    result["late"] = not proceed_on_timeout
                     finish(proceed_on_timeout)
                     return
                 bar.coords(fill, 0, 0, 420 * left_s / max(seconds, 0.001), 4)
@@ -759,11 +789,23 @@ class Overlay(BaseOverlay):
             if sys.platform == "win32":
                 _no_activate(_toplevel_hwnd(win.winfo_id()))
                 _return_focus(previous, {_toplevel_hwnd(win.winfo_id())})
+            self._finish_card = finish
             tick()
 
-        self._post(build)
-        self._wait(done)
+        from .claims import MAIN, me, one_card
+
+        if me() != MAIN:
+            message = f"[도우미] {message}"
+        with one_card(seconds):  # not on top of the question of another Triple
+            self._post(build)
+            self._wait(done)
+        self.unanswered = result["late"]  # nobody was there: not the same as a no
         return result["ok"]
+
+    _finish_card: Callable[[bool], None] | None = None
+
+    def answer_card(self, ok: bool) -> None:
+        self._post(lambda: self._finish_card and self._finish_card(ok))
 
     def ask_task(self) -> str | None:
         if self._asking:  # one typing box at a time

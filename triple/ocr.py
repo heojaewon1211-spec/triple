@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import re
 import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
@@ -65,6 +66,14 @@ def _recognize(img) -> list[Line]:
                 max(b.x + b.width for b in boxes), max(b.y + b.height for b in boxes))
         lines.append(Line(line.text, tuple(round(v / scale) for v in rect)))
     return lines
+
+
+def warm() -> None:
+    """The first picture of all takes one to four seconds, every later one a third of one: so that is done before it is needed."""
+    if sys.platform == "win32":
+        from PIL import Image
+
+        threading.Thread(target=read, args=(Image.new("RGB", (120, 40), "white"),), name="triple-ocr-warm", daemon=True).start()
 
 
 def read(img) -> list[Line]:

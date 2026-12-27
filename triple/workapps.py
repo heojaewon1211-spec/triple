@@ -7,15 +7,20 @@ import os
 import re
 import shutil
 from dataclasses import dataclass
+
+from .safety import BROWSERS
 from glob import glob
 from pathlib import Path
 
-_BROWSERS = {"chrome.exe", "msedge.exe", "whale.exe", "firefox.exe", "brave.exe", "opera.exe"}
 _JETBRAINS = {"idea64.exe", "pycharm64.exe", "webstorm64.exe", "phpstorm64.exe", "clion64.exe", "goland64.exe",
               "rider64.exe", "rubymine64.exe", "rustrover64.exe", "studio64.exe", "datagrip64.exe"}
 _VSCODE = {"code.exe", "code - insiders.exe", "cursor.exe", "windsurf.exe", "vscodium.exe"}
 # Editors that close brackets and indent by themselves: code typed key by key comes out wrong there.
 CODE = _VSCODE | _JETBRAINS | {"devenv.exe", "notepad++.exe", "sublime_text.exe"}
+
+
+# Programs that draw everything themselves: a key there only takes a tool, and nothing on the screen has to come up.
+CANVAS = {"Figma", "Canva", "PowerPoint", "Photoshop", "Illustrator", "Photopea", "Excalidraw", "tldraw", "Miro", "Google Slides"}
 
 
 @dataclass(frozen=True)
@@ -43,6 +48,24 @@ APPS = [
                  "the layer, ctrl+0 fit on screen, ctrl+f search any tool or command, bracketleft/bracketright brush size"),
     WorkApp("Illustrator", frozenset({"illustrator.exe"}),
             keys="v select, a direct select, p pen, t type, m rectangle, l ellipse, ctrl+g group, ctrl+0 fit on screen"),
+    WorkApp("Photopea", frozenset(), site=r"\bPhotopea\b",
+            keys="v move, t type, b brush, m marquee, c crop, alt+ctrl+t transform (Return ends it), ctrl+j copy the layer. As in Photoshop"),
+    WorkApp("Excalidraw", frozenset(), site=r"\bExcalidraw\b",
+            keys="v select, r rectangle, d diamond, o ellipse, a arrow, l line, p draw, t text (then click and type, Escape ends it), "
+                 "ctrl+d duplicate, ctrl+g group, shift+1 show all"),
+    WorkApp("tldraw", frozenset(), site=r"\btldraw\b",
+            keys="v select, r rectangle, o ellipse, a arrow, l line, d draw, t text (then click and type, Escape ends it), n note, f frame, "
+                 "ctrl+d duplicate, ctrl+g group, shift+1 show all"),
+    WorkApp("Miro", frozenset({"miro.exe"}), site=r"[-–—|] Miro\b",
+            keys="v select, t text, n sticky note, s shape, l line, p pen, f frame, ctrl+d duplicate, ctrl+g group, alt+1 show all"),
+    WorkApp("Google Docs", frozenset(), site=r"[-–—] Google (?:Docs|문서)\b",
+            keys="alt+slash any command by its name, ctrl+alt+1 heading, ctrl+alt+2 smaller heading, ctrl+shift+8 bullets, "
+                 "ctrl+shift+7 numbers, ctrl+k link, ctrl+Return new page. Its page is drawn: click into it and use type_text"),
+    WorkApp("Google Sheets", frozenset(), site=r"[-–—] Google (?:Sheets|스프레드시트)\b",
+            keys="F2 edit the cell, ctrl+Home first cell, alt+slash any command by its name, ctrl+shift+v paste only the values. "
+                 "type_text with tabs and new lines goes from cell to cell"),
+    WorkApp("Google Slides", frozenset(), site=r"[-–—] Google (?:Slides|프레젠테이션)\b",
+            keys="ctrl+m new slide, ctrl+d duplicate, Tab next object, Return edit its text, Escape out, alt+slash any command by its name"),
     WorkApp("VS Code", frozenset(_VSCODE),
             keys="ctrl+shift+p any command by its English name, ctrl+p open a file by name, ctrl+g go to a line, "
                  "ctrl+shift+f search everywhere, ctrl+grave terminal, F5 run, F12 definition, F2 rename, "
@@ -64,7 +87,7 @@ def exe_of(path: str) -> str:
 def which(app: str, title: str = "") -> WorkApp | None:
     exe = exe_of(app)
     for a in APPS:
-        if exe in a.exes or (a.site and exe in _BROWSERS and re.search(a.site, title)):
+        if exe in a.exes or (a.site and exe in BROWSERS and re.search(a.site, title)):
             return a
     return None
 

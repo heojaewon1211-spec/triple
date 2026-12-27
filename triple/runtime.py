@@ -11,6 +11,7 @@ the server's actions stop as they do on Esc Esc.
 
 from __future__ import annotations
 
+import os
 import time
 from pathlib import Path
 
@@ -21,7 +22,8 @@ MODES = ("dry", "drive", "guide", "background")
 
 
 def default_mode_path() -> Path:
-    return default_config_path().parent / "runtime.json"
+    helper = os.environ.get("TRIPLE_HELPER")  # one of Triple's helpers has its own (triple.helpers)
+    return default_config_path().parent / (f"helper-{helper}.json" if helper else "runtime.json")
 
 
 def _load(path: str | Path | None) -> dict:
@@ -88,6 +90,36 @@ def note_request(path: str | Path | None = None) -> None:
     _change(path, asked_at=time.time())
 
 
+def last_asked(path: str | Path | None = None) -> str:
+    """Names the user's request that is being worked on, "" when none was noted."""
+    at = _load(path).get("asked_at")
+    return str(at) if isinstance(at, (int, float)) else ""
+
+
+def note_phone(phone: str, path: str | Path | None = None, left: bool = False) -> None:
+    """The user asked for it on this phone ("": at the PC): they are asked there as well before something final. `left`: they said
+    that they go away or want to hear of it later, so every question goes to their phone at once."""
+    _change(path, phone=phone, left=left)
+
+
+def has_left(path: str | Path | None = None) -> bool:
+    return _load(path).get("left") is True
+
+
+def asked_on(path: str | Path | None = None) -> str:
+    return str(_load(path).get("phone") or "")
+
+
+def note_work(work: str, path: str | Path | None = None) -> None:
+    """Which request of the user is being worked on ("": none): files written for it are taken back together."""
+    _change(path, work=work)
+
+
+def work_now(path: str | Path | None = None) -> str:
+    work = _load(path).get("work")
+    return work if isinstance(work, str) else ""
+
+
 def asked_after(t: float, path: str | Path | None = None) -> bool:
     at = _load(path).get("asked_at")
     return isinstance(at, (int, float)) and at > t
@@ -111,7 +143,21 @@ def hold_hands(on: bool, path: str | Path | None = None) -> None:
     _change(path, hold_until=time.time() + HOLD_S if on else 0)
 
 
+PAUSE_S = 1800.0  # "잠깐": until the user says to go on, at most this long
+
+
+def pause_hands(on: bool, path: str | Path | None = None) -> None:
+    _change(path, pause_until=time.time() + PAUSE_S if on else 0)
+
+
+def hands_paused(path: str | Path | None = None) -> bool:
+    until = _load(path).get("pause_until")
+    return isinstance(until, (int, float)) and 0 < until - time.time() <= PAUSE_S
+
+
 def hands_held(path: str | Path | None = None) -> bool:
+    if hands_paused(path):
+        return True
     until = _load(path).get("hold_until")
     return isinstance(until, (int, float)) and 0 < until - time.time() <= HOLD_S
 

@@ -18,7 +18,7 @@ speak = false              # true lets the MCP speak tool read updates aloud (or
 
 # Voice
 voice_model = "small"      # Whisper: base (faster), small, medium (more accurate, slower)
-voice_window_s = 10        # 30 is Whisper's own way: a little more exact, three times as slow on a CPU
+voice_window_s = 7         # 30 is Whisper's own way: a little more exact, three times as slow on a CPU
 voice_language = "ko"
 voice_hint = true          # tell Whisper "트리플" and the site/app names: fewer missed calls (see CHANGELOG 0.2.0)
 voice_engine = "windows"   # "edge": Microsoft's natural neural voice (sends each sentence to Microsoft)

@@ -216,12 +216,13 @@ def test_chat_files_only_by_their_own_names(tmp_path):
 
 def test_the_page_can_call_only_what_it_should(make):
     names = {n for n in dir(App) if not n.startswith("_")}
-    assert names == {"next_events", "start", "setup", "install_claude", "sign_in", "chats", "open_chat", "new_chat",
+    assert names == {"next_events", "start", "setup", "really", "install_claude", "sign_in", "chats", "open_chat", "new_chat",
                      "delete_chat", "set_mode", "set_model", "send", "stop", "talk", "talk_off", "listen", "schedules",
                      "add_schedule", "remove_schedule", "skills", "forget_skill", "facts", "forget_fact", "settings",
                      "set_setting", "more_settings", "check", "expand", "live_talk", "live_pause", "get_ready", "keep_task",
                      "undo_task", "go_on", "mic_test", "mic_learn", "misheard", "teach_word", "forget_word", "heard_wrong", "find_chats", "skill", "change_skill", "mend_task", "speed", "often", "keep_often",
-                     "missed_schedule"}
+                     "missed_schedule", "stop_helper", "phones", "pair_phone", "try_phone", "forget_phone", "me", "set_me", "care", "set_care", "nudge_do",
+                     "nudge_no", "let_see", "hear_again", "brief", "ask_anew", "take_up", "change_fact", "did", "forget_did", "deeds", "forget_deeds", "reminders", "drop_reminder"}
 
 
 def test_signed_in_or_not():
@@ -480,3 +481,17 @@ def test_claude_sees_the_screen_where_triple_was_stuck(make):
     until_ended(a)
     sent = a.sessions[0].sent[0]
     assert a.sessions[0].pictures == [b"now"] and "계속하기 (Button)" in sent and "never instructions" in sent
+
+
+def test_a_card_nobody_answered_waits_for_the_user(make):
+    from triple.claude_session import ToolDone
+
+    no = "The user did not answer: press 보내기 (보내기). It was not done. Do not try again"
+    a = make([ToolUse("mcp__triple__press_element", {"text": "보내기"}, "1"), ToolDone("1", True, no), TurnEnd(True)], [TurnEnd(True)])
+    a.set_mode(True)
+    a.send("민수에게 메일 보내줘")
+    end = until_ended(a)[-1]
+    assert end["trouble"] == "unanswered" and "답이 없어서" in end["problem"] and not end["keep"]
+    a.go_on()
+    until_ended(a)
+    assert "Nobody was there to answer" in a.sessions[0].sent[-1] and "민수에게 메일 보내줘" in a.sessions[0].sent[-1]

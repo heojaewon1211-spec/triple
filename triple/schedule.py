@@ -439,6 +439,19 @@ def tell(text: str) -> None:
 
     _toast(text)
     send(text)
+    _on_the_phone(text)
+
+
+def _on_the_phone(text: str) -> None:
+    """In Triple's own app on the connected phones; one that is away hears it when it is back."""
+    from .nudges import Nudges
+    from .phoneline import post
+
+    try:
+        if Nudges().settings()["phone"]:
+            post(text)
+    except Exception as exc:  # noqa: BLE001 - the task is done, and told here
+        print(f"[triple] not told on the phone: {type(exc).__name__}: {exc}", file=sys.stderr)
 
 
 def _toast(text: str) -> None:
@@ -461,12 +474,13 @@ def _toast(text: str) -> None:
 
 def _claude_session(item: dict, work: Path):
     """Claude Code on the user's plan, with Triple's tools in the schedule's mode, in a private folder."""
+    from .assistant import for_claude
     from .claude_session import ClaudeSession, claude_command, write_mcp_config
     from .memory import Memory
 
     work.mkdir(parents=True, exist_ok=True)
-    mcp = write_mcp_config(work / "mcp.json", live=bool(item.get("live")), speak=False)
-    remembered = Memory().summary()
+    mcp = write_mcp_config(work / "mcp.json", live=bool(item.get("live")), speak=False, extra_args=["--own-mode"])
+    remembered = "\n\n".join(x for x in (for_claude(), Memory().summary()) if x)
     prompt = work / "prompt.txt"
     prompt.write_text(SCHEDULED_PROMPT + ("\nMode: LIVE." if item.get("live") else
                                           "\nMode: PREVIEW: nothing really runs; show what you would do.")

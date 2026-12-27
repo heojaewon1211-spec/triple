@@ -99,7 +99,7 @@ class Config:
     # already read as a finished sentence (0 turns it off).
     live_early_ms: int = 260
     # How much sound Whisper works on at least, in seconds (30 is its own way: three times as slow on a CPU).
-    voice_window_s: float = 10.0
+    voice_window_s: float = 7.0
     # While speaking: the words so far are transcribed about this often, so a registered site named
     # after "트리플" opens the moment it is heard (`triple voice` only; 0 turns it off).
     live_partial_ms: int = 400
@@ -108,6 +108,10 @@ class Config:
     # 1.5.6: what can be taken back (open, switch, scroll) is done while the user is still speaking, as soon as
     # its verb is heard: "크롬 들어가서 이메일에 들어간 후 ...".
     early_actions: bool = True
+    head_start: bool = True  # 1.7.0: the first steps are done while Claude is still writing the rest
+    live_sees: bool = True  # 1.7.0: in a live talk Claude gets the screen with your words when it changed since the last time
+    phone_asks: bool = True  # the user's own phone, connected with a code, may ask this PC for things
+    keep_repeated: bool = True  # the same words done the same way twice: done at once from then on
     # 1.5.8: a small streaming model (about 133 MB, once) hears "크롬 들어가서" about a second sooner than Whisper. It
     # only opens exactly known names; Whisper's words decide at the end of the sentence.
     fast_ears: bool = True
@@ -115,6 +119,8 @@ class Config:
     # Never early: paying, deleting, sending, two buttons of one name.
     spoken_click: bool = True
     spoken_click_confirm_ms: int = 300
+    # A button at the end of a sentence waits this long for the user to speak on: "로그인 눌러 줘." ... "아니 취소".
+    spoken_click_hold_ms: int = 200
     # The Claude model the voice conversation runs on (a Claude Code alias): fast first.
     voice_claude_model: str = "haiku"
     # Talk while it works: a fast talker (voice_claude_model, no tools) answers at once while a worker
@@ -147,6 +153,8 @@ class Config:
     # 1.5.6: a change of at least this share of the screen (another window, a page that finished loading, a popup) goes
     # along with the next answer to Claude as a new picture, where there would be none. 0: only its words.
     screen_watch_size: float = 0.05
+    # 2.7.1: a slow PC is waited for longer and given less to do at a time. "auto" looks at the PC itself; "yes" or "no".
+    slow_pc: str = "auto"
     # A tray icon while `triple voice` runs (Windows): live listening, settings, check, quit.
     tray: bool = True
     jpeg_quality: int = 80
@@ -156,6 +164,9 @@ class Config:
     # even when Claude forgot to. The card waits this long (confirm_seconds when that is longer).
     confirm_final_presses: bool = True
     confirm_final_seconds: float = 10.0
+    # 2.7: moving money and the pages and programs of banks. "never": Triple presses and types nothing there, the user
+    # does. "ask": like any other press that cannot be taken back.
+    bank_presses: str = "never"
     # Black out password fields in every screenshot Claude gets (Windows UI Automation).
     mask_passwords: bool = True
     # Private mode: when set (e.g. "notepad.exe"), Claude sees only that app's windows; the rest is black.
@@ -202,6 +213,8 @@ def validate(cfg: Config) -> None:
         raise ValueError(f'voice_engine must be "windows" or "edge", got {cfg.voice_engine!r}')
     if cfg.effort not in _VALID_EFFORT:
         raise ValueError(f"effort must be one of {sorted(_VALID_EFFORT)}, got {cfg.effort!r}")
+    if not 0 <= cfg.spoken_click_hold_ms <= 1000:
+        raise ValueError("spoken_click_hold_ms must be between 0 and 1000")
     if not 0 <= cfg.spoken_click_confirm_ms <= 3000:
         raise ValueError("spoken_click_confirm_ms must be between 0 and 3000")
     if not 5 <= cfg.voice_window_s <= 30:
@@ -214,8 +227,12 @@ def validate(cfg: Config) -> None:
         raise ValueError("confirm_seconds must be between 0 and 60")
     if not 0 <= cfg.confirm_final_seconds <= 60:
         raise ValueError("confirm_final_seconds must be between 0 and 60")
+    if cfg.bank_presses not in ("never", "ask"):
+        raise ValueError('bank_presses must be "never" or "ask"')
     if cfg.confirm_timeout_action not in ("cancel", "proceed"):
         raise ValueError('confirm_timeout_action must be "cancel" or "proceed"')
+    if cfg.slow_pc not in ("auto", "yes", "no"):
+        raise ValueError('slow_pc must be "auto", "yes" or "no"')
     if cfg.monitor < 1:
         raise ValueError("monitor must be >= 1 (1 = primary display)")
     if cfg.keep_tool_results < 0:

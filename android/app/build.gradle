@@ -1,0 +1,20 @@
+plugins { id 'com.android.application' }
+
+// The version is Triple's own (triple/__init__.py).
+def triple = (file('../../triple/__init__.py').text =~ /__version__ = "(\d+)\.(\d+)\.(\d+)"/)[0]
+
+android {
+    namespace = 'app.triple.phone'
+    compileSdk = 37
+    defaultConfig {
+        applicationId = 'app.triple.phone'
+        minSdk = 37         // Android 17 only: it is what Triple is made for and checked on
+        targetSdk = 37
+        versionName = "${triple[1]}.${triple[2]}.${triple[3]}"
+        versionCode = triple[1].toInteger() * 10000 + triple[2].toInteger() * 100 + triple[3].toInteger()
+    }
+    buildFeatures { buildConfig = true }
+    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+}
+
+dependencies { testImplementation 'junit:junit:4.13.2' }
