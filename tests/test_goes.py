@@ -145,23 +145,17 @@ def test_several_steps_and_no_questions(desk):  # noqa: F811
     assert [r["what"] for r in Deeds().all()] == ["보내기"], "it was sent, whatever came after it"
 
 
-def test_what_is_deleted_is_looked_for_twice(desk):  # noqa: F811
-    row = F("a.txt", 100, "", "ListItem")
-    t, uia, _, ov = desk(row, Element("삭제", "Button", SEND))
+def test_nothing_chosen_is_not_made_up_and_costs_one_look(desk):  # noqa: F811
+    t, uia, _, ov = desk(F("a.txt", 100, "", "ListItem"), Element("삭제", "Button", SEND))
     looks, real = [], uia.elements_in_foreground
 
     def look(*a, **k):
-        if k.get("states"):
-            looks.append(1)
-            uia.elements[0] = F("a.txt", 100, "chosen" if len(looks) > 1 else "", "ListItem")
+        looks.extend([1] if k.get("states") else [])
         return real(*a, **{x: y for x, y in k.items() if x not in ("states", "budget_s")})
 
     uia.elements_in_foreground = look
-    uia.focused = row
-    assert t.press_element("삭제").startswith("pressed") and "고른 것: a.txt" in ov.confirms[0][0]
-    looks.clear()
-    uia.focused = Element("삭제", "Button", SEND)  # nothing in a list has the focus: no second look
     assert t._goes("삭제", "삭제", None) == [] and len(looks) == 1
+    assert t.press_element("삭제").startswith("pressed") and "고른 것" not in ov.confirms[0][0]
 
 
 def test_a_window_that_cannot_be_read_still_asks(desk):  # noqa: F811
