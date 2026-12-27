@@ -21,7 +21,7 @@ def end(p):
         except psutil.Error: pass
 def triples(): return [p for p in psutil.process_iter(["cmdline"]) if "triple" in " ".join(p.info["cmdline"] or []) and "eval_" not in " ".join(p.info["cmdline"] or []) and "python" in p.name().lower()]
 
-LOAD = """import sys, json
+LOAD = """import sys, json; sys.stdout.reconfigure(encoding="utf-8")
 from triple.memory import Memory; from triple.learn import Skills; from triple.schedule import Schedules; from triple.reminders import Reminders; from triple.deeds import Deeds; from triple.config import load_config
 from triple.app import Chats
 from triple import misheard, nudges, assistant, steps, apps
@@ -70,7 +70,7 @@ def broken():
     def locked():
         import msvcrt
         g = base / "lk"; shutil.copytree(good, g); fs = [open(p, "r+b") for p in (g / "triple").glob("*.json")]; [msvcrt.locking(h.fileno(), msvcrt.LK_NBLCK, 1) for h in fs if os.fstat(h.fileno()).st_size]
-        t = time.time(); got = load(g); [h.close() for h in fs]; return time.time() - t < 60, f"{time.time() - t:.0f} s {got}"
+        t = time.time(); got = load(g); [h.close() for h in fs]; took = time.time() - t; after = load(g); return took < 60 and "start" not in got and all(v == "ok" for v in after.values()), f"{took:.0f} s {got} afterwards {after}"
     guarded("damaged files", "다른 프로그램이 잡고 있는 파일(백신·백업)", locked)
 
 NASTY = {"string": ["", " ", "가" * 5000, "\0", "../../..", "C:\\Windows\\System32", "a\nb\tc", "%s%n{}", "'; DROP TABLE x;--", "🧑‍🚀" * 50, "CON", "0"], "integer": [0, -1, 10**12, 3], "number": [0, -1e9, 1e308, 0.1, 5000], "boolean": [True, False], "array": [[], [{}], [{"action": "nope"}], [1, "x", None], [{"action": "press_element"}], [{"from": "", "to": ""}], [[None]]], "object": [{}, {"a": None}, {"x": [1]}]}
