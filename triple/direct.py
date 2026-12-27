@@ -1113,7 +1113,7 @@ class DirectTools:
 
         return Plan(self._mode_file) if self._mode_file is not None else None
 
-    def _goes(self, what: str, button: str, rect, says: str = "") -> list[tuple[str, str]]:
+    def _goes(self, what: str, button: str, rect, says: str = "", again: bool = True) -> list[tuple[str, str]]:
         """Who gets it and what it says, the sum, or what was chosen: what the user should see before they say yes (triple.goes)."""
         from .goes import DELETES, PAYS, SENDS, goes_with
 
@@ -1128,7 +1128,11 @@ class DirectTools:
             if rect is None:
                 el = self._focused()
                 rect = el.rect if el is not None else None
-            return goes_with(what, page or own, rect, button, self._title(), says, getattr(self.uia, "value_of", None))
+            goes = goes_with(what, page or own, rect, button, self._title(), says, getattr(self.uia, "value_of", None))
+            if goes or not again or what not in DELETES or not self.cfg.confirm_final_presses:
+                return goes
+            time.sleep(0.15)  # seen once on the test PC: Explorer did not tell what was chosen, and did a moment later
+            return self._goes(what, button, rect, says, again=False)
         except Exception:  # noqa: BLE001 - the card asks without it
             return []
 

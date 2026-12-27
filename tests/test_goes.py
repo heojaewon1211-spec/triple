@@ -145,6 +145,21 @@ def test_several_steps_and_no_questions(desk):  # noqa: F811
     assert [r["what"] for r in Deeds().all()] == ["보내기"], "it was sent, whatever came after it"
 
 
+def test_what_is_deleted_is_looked_for_twice(desk):  # noqa: F811
+    row = F("a.txt", 100, "", "ListItem")
+    t, uia, _, ov = desk(row, Element("삭제", "Button", SEND))
+    looks, real = [], uia.elements_in_foreground
+
+    def look(*a, **k):
+        if k.get("states"):
+            looks.append(1)
+            uia.elements[0] = F("a.txt", 100, "chosen" if len(looks) > 1 else "", "ListItem")
+        return real(*a, **{x: y for x, y in k.items() if x not in ("states", "budget_s")})
+
+    uia.elements_in_foreground = look
+    assert t.press_element("삭제").startswith("pressed") and "고른 것: a.txt" in ov.confirms[0][0]
+
+
 def test_a_window_that_cannot_be_read_still_asks(desk):  # noqa: F811
     t, uia, _, ov = desk(*mail())
     t._goes = lambda *a, **k: []
