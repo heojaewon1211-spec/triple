@@ -480,12 +480,14 @@ def film(tools, claude, page, app, window, leave) -> None:
             while time.time() < end and not ({"음성 모델 준비됐어요.", "이제 더 빨리 알아들어요."} <= SAID):
                 time.sleep(0.3)
             print("models:", SAID, flush=True)
-            time.sleep(6)
-            n = size()
-            say("more")  # once for nothing: the first words take longer
-            heard("voice end more", 20, n)
-            time.sleep(6)
+            time.sleep(3)
+            for _ in range(2):  # for nothing: the first words take longer
+                n = size()
+                say("what")
+                print("warm:", heard("voice end what", 20, n), heard("answer end", 30, n), flush=True)
+                time.sleep(3)
             js("$('#b-end').click(); 0")
+            time.sleep(1)
             js("$('#b-new').click(); 0")
         time.sleep(2)
         rec = subprocess.Popen([imageio_ffmpeg.get_ffmpeg_exe(), "-loglevel", "error", "-y", "-f", "gdigrab", "-framerate", "24" if TAKE == "live" else "30", "-draw_mouse", "1", "-i", "desktop",
