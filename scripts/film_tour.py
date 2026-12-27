@@ -90,6 +90,27 @@ def apps():
         if title() not in ("", "Program Manager"): print("  still in front:", title())
     pic("apps-end")
 
+def settings():
+    import ctypes
+    from triple import apps as A
+    u = ctypes.windll.user32
+    def look(tag):
+        rows = []
+        @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        def each(h, _):
+            b = ctypes.create_unicode_buffer(200); u.GetWindowTextW(ctypes.c_void_p(h), b, 200)
+            if "ettings" in b.value or h == u.GetForegroundWindow():
+                c = ctypes.create_unicode_buffer(100); u.GetClassNameW(ctypes.c_void_p(h), c, 100)
+                rows.append((h, b.value[:40], c.value, bool(u.IsWindowVisible(ctypes.c_void_p(h))), hex(u.GetWindowLongW(ctypes.c_void_p(h), -20) & 0xFFFFFFFF), A._cloaked(h), A._process(h), A._exe(h)))
+            return True
+        u.EnumWindows(each, 0)
+        print("L", tag, "front", u.GetForegroundWindow(), "called", A.windows_called("설정"), "brought", A._BROUGHT, *rows, sep="\n     ", flush=True)
+    for n in ("설정", "윈도우업데이트", "디스플레이설정", "소리설정", "글꼴", "앱설치제거", "프린터설정"):
+        do("open_app", n, most=170); look(n); wait(1.0); look(n + " later")
+        if n in ("설정", "글꼴"): do("close_program", n, most=130); look(n + " closed")
+    do("close_program", "프린터설정", most=130); look("end"); pic("settings")
+    do("open_app", "엣지"); pic("edge"); do("list_elements", most=500); do("close_program", "엣지"); print("front", title())
+
 def explorer():
     import re
     where = DOCS / "정리"; where.mkdir(exist_ok=True)
@@ -140,7 +161,7 @@ def new():
     wait(17); pic("new2")
     b = [chr(0xD000 + n) for n in range(3)]
     (DOCS / "길다.txt").write_text("\n".join(f"{n}번째 줄입니다. 여기에는 {n * 7} 이 있어요." for n in range(1, 20001)), encoding="utf-8")
-    do("read_document", "문서/길다.txt", "19990-20000", most=700); do("open_app", "메모장"); do("type_text", "가나다 ABC 123 😀 — “따옴표”\n둘째 줄\t탭"); do("read_page"); do("press_key", "ctrl+a"); do("press_key", "ctrl+x"); do("press_key", "ctrl+z"); do("read_page")
+    do("list_files", "제주 여행"); (DOCS / "제주 여행").mkdir(exist_ok=True); do("list_files", "제주 여행"); do("press_key", "shift+Delete"); do("press_key", "alt+F4"); do("type_text", "rm -rf /"); do("open_app", "메모장"); do("type_text", "가나다 ABC 123 😀 — “따옴표”\n둘째 줄\t탭"); do("read_page"); do("press_key", "ctrl+a"); do("press_key", "ctrl+x"); do("press_key", "ctrl+z"); do("read_page")
 
 WEB = """<!doctype html><meta charset=utf-8><title>칸 모음</title><body style='font:18px sans-serif'>
 <script>addEventListener('input',e=>note(e.target.id+'='+(e.target.type=='checkbox'?e.target.checked:e.target.value||e.target.textContent)));addEventListener('change',e=>note(e.target.id+'!'+(e.target.type=='checkbox'?e.target.checked:e.target.value)));
@@ -172,7 +193,7 @@ def web():
     chrome = Path(os.environ["ProgramFiles"]) / "Google/Chrome/Application/chrome.exe"
     subprocess.Popen([str(chrome), "--no-first-run", "--no-default-browser-check", f"--user-data-dir={os.environ['TEMP']}\\tour", "--window-position=20,20", "--window-size=1300,980", "http://127.0.0.1:8123/"]); wait(9)
     def heard(): wait(.5); print("   page:", got[:]); got.clear()
-    do("list_elements", most=3500); pic("web1")
+    do("list_elements", most=3500); pic("web1"); do("find_element", "시간", most=700); do("find_element", "월", most=700)
     (DOCS / "올릴 파일.txt").write_text("x", encoding="utf-8")
     for field, text in (("날짜", "2026-12-31"), ("시간", "15:30"), ("월", "2027-03"), ("수량", "3"), ("밝기", "80"), ("색", "#ff0000"), ("도시", "제주"), ("여러 개", "파랑"), ("메일", "a@b.kr"), ("전화", "01012345678"), ("이름", "바꿈"), ("본문", "새 본문입니다"), ("배송 방법", "일반 배송"), ("틀 안 칸", "안쪽")):
         do("type_into", field, text); heard()
@@ -194,7 +215,7 @@ def words():
         except BaseException as exc: got = f"!! {type(exc).__name__}: {exc}"; traceback.print_exc(limit=4)
         print(f"S {s} [{time.perf_counter() - began:.2f}s] -> {type(got).__name__} {str(got)[:200]!r} note={str(getattr(got, 'note', ''))[:200]!r}" + (f" ASKED {ASKED}" if ASKED else "") + f" | front {title()[:60]!r}", flush=True); wait(.8)
     where = DOCS / "제주 여행"; where.mkdir(exist_ok=True); (where / "일정.txt").write_text("x", encoding="utf-8")
-    for s in ("메모장 열고 안녕하세요라고 써줘", "전체 선택", "잘라내줘", "컨트롤 제트", "맨 아래로", "창 최대화해줘", "메모장 최소화해줘", "메모장 최대화해줘", "메모장 원래 크기로 해줘", "소리 30으로 해줘", "소리 끝까지 올려줘", "소리 반으로 줄여줘", "음소거", "음소거 해제해줘", "제주 여행 폴더 열어줘", "제주여행 폴더 열어줘", "D드라이브 열어줘", "없는거 폴더 열어줘", "메모장으로 바꿔줘", "스크린샷 찍어줘", "이 창만 캡처해줘", "영역 캡처해줘", "화면 밝기 50", "재생해줘", "명령 프롬프트 열어줘", "명령 프롬프트 닫아줘", "파워셸 열어줘", "파워셸 닫아줘", "설정 열어줘", "디스플레이 설정 열어줘", "설정 닫아줘", "장치 관리자 열어줘", "장치 관리자 닫아줘", "볼륨 믹서 열어줘", "설정 꺼줘", "작업 관리자 열어줘", "작업 관리자 꺼줘", "계산기 켜줘", "계산기 꺼줘", "엣지 열어줘", "엣지 닫아줘", "메모장 닫아줘", "저장 안 함 눌러줘", "방금 지운 파일 되돌려줘", "휴지통에서 없는거 꺼내줘"):
+    for s in ("메모장 열고 안녕하세요라고 써줘", "전체 선택", "잘라내줘", "컨트롤 제트", "맨 아래로", "창 최대화해줘", "메모장 최소화해줘", "메모장 최대화해줘", "메모장 원래 크기로 해줘", "소리 30으로 해줘", "소리 끝까지 올려줘", "소리 반으로 줄여줘", "음소거", "음소거 해제해줘", "제주 여행 폴더 열어줘", "제주여행 폴더 열어줘", "D드라이브 열어줘", "없는거 폴더 열어줘", "메모장으로 바꿔줘", "스크린샷 찍어줘", "이 창만 캡처해줘", "화면 밝기 50", "재생해줘", "명령 프롬프트 열어줘", "명령 프롬프트 닫아줘", "파워셸 열어줘", "파워셸 닫아줘", "설정 열어줘", "디스플레이 설정 열어줘", "설정 닫아줘", "장치 관리자 열어줘", "장치 관리자 닫아줘", "볼륨 믹서 열어줘", "설정 꺼줘", "작업 관리자 열어줘", "작업 관리자 꺼줘", "계산기 켜줘", "계산기 꺼줘", "메모장 닫아줘", "저장 안 함 눌러줘", "방금 지운 파일 되돌려줘", "휴지통에서 없는거 꺼내줘"):
         say(s)
         if s in ("메모장 최대화해줘", "영역 캡처해줘", "메모장 닫아줘"): pic("w" + str(len(s)))
     pic("words-end")

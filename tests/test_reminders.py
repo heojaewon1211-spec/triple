@@ -54,7 +54,7 @@ def test_set_told_and_taken_away():
     assert its.do(understand("30분 뒤에 알려줘", NOW), NOW) == "30분 뒤(오전 10시 50분)에 알려 드릴게요."
     assert [s[3] for s in ring.set_] == [True, False, False]  # a timer rings until it is answered
     later = NOW + dt.timedelta(seconds=60)
-    assert its.do(understand("타이머 얼마나 남았어?"), later) == "라면 타이머 2분 남음이에요."
+    assert its.do(understand("타이머 얼마나 남았어?"), later) == "라면 타이머 2분 남았어요."
     assert its.do(understand("맞춰둔 알림 뭐 있어?"), later).count(",") == 2
     assert its.do(understand("알림 취소해줘"), later).startswith("여러 개예요") and len(its.all()) == 3
     assert its.do(understand("3시 알림 취소해줘"), later) == "취소했어요: 오늘 오후 3시: 약 먹으라고"

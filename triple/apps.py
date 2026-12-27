@@ -119,10 +119,10 @@ _PAGES = {name: page for page, called in {
     "bluetooth": "블루투스 bluetooth", "display": "디스플레이 화면 모니터 해상도 display", "sound": "소리 사운드 볼륨 스피커 마이크 sound", "network-wifi": "와이파이 무선랜 wifi",
     "network-status": "네트워크 인터넷 network", "windowsupdate": "업데이트 update", "powersleep": "전원 절전 power", "batterysaver": "배터리 battery", "personalization": "개인설정 테마 personalization",
     "personalization-background": "배경 배경화면 바탕화면", "notifications": "알림 notifications", "printers": "프린터 printer", "mousetouchpad": "마우스 mouse", "devices-touchpad": "터치패드 touchpad",
-    "typing": "키보드 입력 keyboard", "storagesense": "저장소 저장공간 용량 storage", "defaultapps": "기본앱 기본프로그램", "appsfeatures": "설치된앱 앱및기능", "startupapps": "시작프로그램 시작앱",
+    "typing": "키보드 입력 keyboard", "storagesense": "저장소 저장공간 용량 storage", "defaultapps": "기본앱 기본프로그램", "appsfeatures": "설치된앱 앱및기능 앱설치제거 앱제거 프로그램추가제거 프로그램추가/제거 프로그램제거", "startupapps": "시작프로그램 시작앱",
     "dateandtime": "날짜및시간 날짜와시간", "regionlanguage": "언어 language", "privacy-microphone": "마이크권한", "privacy-webcam": "카메라권한", "nightlight": "야간모드 블루라이트",
     "easeofaccess": "접근성", "about": "컴퓨터정보 시스템정보 pc정보", "taskbar": "작업표시줄", "lockscreen": "잠금화면", "multitasking": "멀티태스킹", "clipboard": "클립보드", "network-vpn": "vpn", "signinoptions": "로그인옵션"}.items() for name in called.split()}
-_PAGES_ALONE = {"윈도우업데이트"}
+_PAGES_ALONE = {"윈도우업데이트", "시작프로그램", "앱설치제거", "프로그램추가제거", "프로그램추가/제거"}
 _MAKERS = ("adobe", "microsoft", "jetbrains", "google", "autodesk")
 _VERSION = re.compile(r"[\d.]*(\(?(x64|x86|64-?bit|32-?bit|64비트)\)?)?")
 _ABOUT = re.compile(r"\bhelp$|도움말$|manuals?\b|설명서|documentation|release notes|website|웹 ?사이트", re.I)  # beside the program
@@ -429,6 +429,12 @@ def windows_called(name: str) -> list[int]:
 _BROUGHT: dict[str, tuple[int, int]] = {}  # what was opened here: (its window, the process that owns it)
 
 
+def _exes(name: str) -> set[str]:
+    """The files of the program people call `name`, as far as they are known here."""
+    want = _KIND.sub("", squash(name)) or squash(name)
+    return {command for key, (others, command) in ALIASES.items() if command.endswith(".exe") and command != "explorer.exe" and (want == key or want in map(squash, others))}
+
+
 def _exe(hwnd: int) -> str:
     return program_of(hwnd).replace("\\", "/").rsplit("/", 1)[-1].lower()
 
@@ -677,6 +683,8 @@ def open_and_wait(target: str, timeout: float = 6.0, should_stop=lambda: False, 
                 time.sleep(0.1)
             return ""  # there, but behind another window: nothing may be typed as if it were in front
         front = front_window()
+        if name and front != first and front not in now and time.monotonic() - deadline + timeout > 0.7 and _exe(front) in _exes(name):
+            return brought(front, name)  # its window has no title: a welcome, a question before it begins
         if front != first and front in now and (
                 front in before and first in now and not _minimized(first) or front in before and front != below
                 or known and front in windows_called(known)):

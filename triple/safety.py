@@ -470,6 +470,22 @@ def normalize_combo(text: str) -> frozenset[str]:
     return frozenset(_key(p) for p in text.split("+") if p.strip())
 
 
+_KEYS_DO = {frozenset(k.split("+")): what for k, what in {
+    "alt+f4": "창을 닫아요. 저장하지 않은 것은 없어질 수 있어요", "ctrl+w": "탭이나 문서를 닫아요", "ctrl+q": "프로그램을 꺼요. 저장하지 않은 것은 없어질 수 있어요",
+    "ctrl+shift+w": "창과 그 안의 탭을 모두 닫아요", "super+r": "윈도우의 실행 창을 열어요", "super+x": "윈도우의 관리 메뉴를 열어요",
+    "shift+delete": "휴지통에 두지 않고 지워요. 되돌릴 수 없어요"}.items()}
+
+
+def card_for(name: str, params: dict, reason: str) -> str:
+    """The question for the user about what the gate stopped, in their words: which key and what it does, or which text."""
+    keys = str(params.get("text", ""))
+    if reason.startswith("press "):
+        does = next((what for combo, what in sorted(_KEYS_DO.items(), key=lambda k: -len(k[0])) if combo <= normalize_combo(keys)), "")
+        return f"“{keys}” 키를 누를까요?" + (f"\n{does}" if does else "")
+    shown = " ".join(keys.split())
+    return f"이 명령을 입력할까요?\n{shown[:140]}{' …' if len(shown) > 140 else ''}\n컴퓨터에 손상을 줄 수 있는 명령일 수 있어요 ({reason.removeprefix('type text that looks like ')})"
+
+
 class SafetyGate:
     def __init__(self, max_type_chars: int = 1000) -> None:
         self.max_type_chars = max_type_chars
