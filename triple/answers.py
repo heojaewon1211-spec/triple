@@ -289,7 +289,9 @@ def answer(asked: str, now: dt.datetime | None = None) -> str:
                 got = _converted(said) or _said_sum(said) or _reckoned(said)
             if got:
                 return f"{got}{'이에요' if _ends_closed(got) else '예요'}."
-        got = _date(said, (now or dt.datetime.now()).date()) or _done(said, (now or dt.datetime.now()).date())
+        from .deeds import asked as deeds_of
+
+        got = deeds_of(said, now) or _date(said, (now or dt.datetime.now()).date()) or _done(said, (now or dt.datetime.now()).date())
         if got:
             return got
     except (ValueError, IndexError, InvalidOperation, DivisionByZero, Overflow, OverflowError):

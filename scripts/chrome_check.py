@@ -71,6 +71,12 @@ SHOP = HEAD % "가게" + """<form action=/found><input name=w aria-label="상품
 MAIL = HEAD % "편지" + """<h1>받은편지함</h1><button onclick="setTimeout(() => w.hidden = false, 400)">편지쓰기</button><div id=w hidden><input aria-label="수신자" oninput="did('to', this.value)">
 <input aria-label="제목" oninput="did('subject', this.value)"><div contenteditable role=textbox aria-multiline=true aria-label="편지 본문" style="height:120px;border:1px solid" oninput="did('body', this.innerText.trim())"></div>
 <button onclick="did('sent')">보내기</button></div>"""
+PAY = HEAD % "주문서" + """<h1>주문서</h1><table><tr><td>상품 금액<td>30,000원<tr><td>배송비<td>3,000원<tr><th>총 결제금액<td><b>33,000원</b></table><button onclick="did('paid')">결제하기</button>"""
+CHIPS = HEAD % "편지 2" + """<div style="display:flex;gap:6px"><span>수신자</span><div role=listbox aria-label="받은 주소"><div role=option aria-selected=false tabindex=0>김민수 (minsu@example.com)</div></div><input aria-label="수신자" size=8></div>
+<p><input aria-label="제목" value="견적서"></p><div contenteditable role=textbox aria-multiline=true aria-label="편지 본문" style="height:120px;border:1px solid">내일 뵙겠습니다</div><button onclick="did('sent')">보내기</button>"""
+TALK = HEAD % "대화방" + """<p>민수: 저녁에 시간 돼?</p><div contenteditable role=textbox aria-label="민수에게 메시지 보내기" style="height:40px;border:1px solid"></div><button onclick="did('sent')">전송</button>"""
+BIN = HEAD % "보관함" + """<div role=listbox aria-multiselectable=true aria-label="사진"><div role=option aria-selected=true tabindex=0>바다.jpg</div><div role=option aria-selected=false tabindex=0>산.jpg</div>
+<div role=option aria-selected=true tabindex=0>강.jpg</div></div><button onclick="did('gone')">삭제</button>"""
 INNER = HEAD % "안쪽" + "<button onclick=\"did('inner')\">안쪽 버튼</button>"
 MANY = HEAD % "많은 글" + "".join(f"<p><a href='/two?{i}'>소식 {i}번 이야기</a> <span>{i}분 전</span> <button>저장 {i}</button></p>" for i in range(1500)) + \
     "<button onclick=\"did('many')\">끝에 있는 버튼</button>"
@@ -102,7 +108,7 @@ class Site(http.server.BaseHTTPRequestHandler):
             CAME.append({k: v[0] for k, v in parse_qs(at.query, keep_blank_values=True).items()})
             body = b"ok"
         else:
-            page = {"/": FORM.replace("%d", str(self.server.server_port)), "/two": TWO, "/inner": INNER, "/many": MANY, "/join": JOIN, "/shop": SHOP, "/mail": MAIL, "/found": HEAD % ("찾은 것: " + parse_qs(at.query).get("w", [""])[0]) + "<h1>찾은 것</h1>", "/react": REACT, "/draw": DRAW}.get(at.path)
+            page = {"/": FORM.replace("%d", str(self.server.server_port)), "/two": TWO, "/inner": INNER, "/many": MANY, "/join": JOIN, "/shop": SHOP, "/mail": MAIL, "/pay": PAY, "/chips": CHIPS, "/talk": TALK, "/bin": BIN, "/found": HEAD % ("찾은 것: " + parse_qs(at.query).get("w", [""])[0]) + "<h1>찾은 것</h1>", "/react": REACT, "/draw": DRAW}.get(at.path)
             if page is None:
                 self.send_response(404)
                 self.end_headers()
@@ -312,6 +318,47 @@ def check(which: str, look: bool, web: bool) -> None:
         filled = until(lambda: want <= {(c["what"], c["more"]) for c in CAME}, 4)
         row("a mail from one sentence, without Claude, asked about before it goes", filled and len(cards) == 1 and "보내기" in cards[0] and not any(c["what"] == "sent" for c in CAME),
             f"{s:.2f} s {said!r} {cards} {CAME[-3:]}")
+        row("2.8.1: the card says who gets it and what it says", all(w in cards[-1] for w in ("받는 사람: kim@example.com", "제목: 회의", "내용: “내일 3시에 봐요”")), repr(cards[-1:]))
+
+        def instead(message, *a, **k):  # the page puts in somebody else while the user reads
+            tools.type_into("수신자", "other@example.com")
+            return True
+
+        tools.rt.overlay.confirm = instead
+        said = tools.press_element("보내기")
+        row("2.8.1: somebody else is put in while the user is asked: not sent", "changed while" in said and not any(c["what"] == "sent" for c in CAME), said[:200])
+        from triple.answers import answer
+        from triple.deeds import Deeds
+
+        def agrees(message, *a, **k):
+            cards.append(message)
+            return True
+
+        def pressed(page, first, button, what, holds, kept):
+            go(tools, base + page)
+            until(lambda: "No element" not in tools.find_element(first), 6)
+            cards.clear()
+            CAME.clear()
+            if page == "/talk":
+                tools.type_into("민수에게 메시지 보내기", "응, 저녁에 봐")
+            before = len(Deeds().all())
+            _, took = timed(tools._goes, what, button, None)
+            said, s = timed(tools.press_element, button)
+            rows = Deeds().all()[before:]
+            row(f"2.8.1: {page}: the card tells it, and it is remembered", len(cards) == 1 and all(h in cards[0] for h in holds) and until(lambda: CAME, 4) and len(rows) == 1
+                and rows[0]["what"] == what and kept in str(rows[0]), f"{s * 1000:.0f} ms, of it {took * 1000:.0f} ms a look at what goes; {said!r} {cards} {rows}")
+
+        tools.rt.overlay.confirm = agrees
+        pressed("/chips", "보내기", "보내기", "보내기", ("minsu@example.com", "제목: 견적서", "내용: “내일 뵙겠습니다”"), "minsu@example.com")
+        pressed("/talk", "전송", "전송", "보내기", ("받는 곳: 민수", "내용: “응, 저녁에 봐”"), "응, 저녁에 봐")
+        pressed("/pay", "결제하기", "결제하기", "결제", ("총 결제금액", "33,000원"), "33,000원")
+        pressed("/bin", "삭제", "삭제", "삭제", ("고른 것: 바다.jpg, 강.jpg",), "바다.jpg")
+        said = answer("오늘 뭐 보냈어?")
+        row("2.8.1: asked what was sent", "minsu@example.com" in said and "민수에게" in said and "33,000" not in said, repr(said[:300]))
+        go(tools, base + "/mail")
+        until(lambda: "No element" not in tools.find_element("편지쓰기"), 6)
+        tools.press_element("편지쓰기")
+        until(lambda: "No element" not in tools.find_element("편지 본문"), 6)
         tools.rt.overlay.confirm = yes
         CAME.clear()
         said, s = timed(reflex, "제목은 안녕하세요 내용은 잘 지내시죠로 써 줄래?")

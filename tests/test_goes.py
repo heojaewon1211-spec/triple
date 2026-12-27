@@ -1,0 +1,239 @@
+"""2.8.1: the card says who gets it and what it says, what was sent is remembered, and a scheduled task is told on the phone."""
+
+import datetime as dt
+from types import SimpleNamespace
+
+import pytest
+from test_fast_paths import desk  # noqa: F401 - fixture
+
+from triple import phoneline, schedule
+from triple.android import PhoneError
+from triple.answers import answer
+from triple.deeds import Deeds, asked, in_words, told
+from triple.goes import goes_with, same
+from triple.uia import Element
+
+
+def F(name, y, state="", kind="Edit", x=100, wide=400, high=24, **kw):
+    return Element(name, kind, (x, y, x + wide, y + high), state=state, **kw)
+
+
+SEND = (100, 600, 180, 630)
+LONG = "안녕하세요. 지난번에 말씀하신 자료를 정리해서 보내 드립니다. 보시고 궁금한 점이 있으면 언제든지 편하게 연락 주세요. 고맙습니다."
+
+
+# who gets it, and what it says ----------------------------------------------------------------------------
+@pytest.mark.parametrize("name, things, title, want", [
+    ("a mail on a page, the address already taken as a chip", [F("검색", 10, "영수증"), F("보낸사람", 70, kind="Text"), F("me@home.kr", 70, kind="Text", x=200), F("수신자", 100, kind="ComboBox"),
+     F("김민수 (minsu@example.com)", 100, kind="ListItem", x=180), F("제목", 130, "견적서"), F("메일 본문", 160, "내일 뵙겠습니다", high=400)], "메일 - Chrome",
+     [("받는 사람", "김민수 (minsu@example.com)"), ("제목", "견적서"), ("내용", "“내일 뵙겠습니다”")]),
+    ("typed, not yet taken, with a copy", [F("To", 100, "a@example.com; b@example.com"), F("Cc", 130, "boss@example.com"), F("Subject", 160, "Plan"), F("Message body", 190, "See you", high=300)], "Untitled - Message",
+     [("받는 사람", "a@example.com; b@example.com"), ("참조", "boss@example.com"), ("제목", "Plan"), ("내용", "“See you”")]),
+    ("chips that take several lines", [F("받는사람", 100, kind="Text", wide=60), *(F(f"p{i}@example.com", 100 + 30 * (i // 2), kind="Button", x=180 + 200 * (i % 2), wide=150) for i in range(5)),
+     F("받는사람", 160, x=400), F("제목", 200, "공지"), F("본문", 240, "회의 있어요", high=200)], "메일", [("받는 사람", "p0@example.com, p1@example.com, p2@example.com 외 2명"), ("제목", "공지"), ("내용", "“회의 있어요”")]),
+    ("a chat program: the window is called like the person", [F("", 500, "저녁에 봐", high=80)], "김민수", [("창", "김민수"), ("내용", "“저녁에 봐”")]),
+    ("a chat on a page: the field says who reads it", [F("민수에게 메시지 보내기", 560, "저녁에 봐")], "Slack", [("받는 곳", "민수"), ("내용", "“저녁에 봐”")]),
+    ("the same in English", [F("Message @minsu", 560, "hi")], "Discord", [("받는 곳", "@minsu"), ("내용", "“hi”")]),
+    ("a form", [F("이름", 100, "홍길동"), F("연락처", 140, "010-1234-5678"), F("주소", 180, "서울시 중구"), F("메모", 220, "문 앞"), F("비밀번호", 260, "abcd1234!")], "신청서",
+     [("이름", "홍길동"), ("연락처", "010-1234-5678"), ("주소", "서울시 중구"), ("그 밖에", "1칸 더")]),
+    ("nothing but a window", [F("보내기", 600, kind="Button")], "제출 확인", [("창", "제출 확인")]),
+])
+def test_a_card_that_says_what_goes_out(name, things, title, want):
+    assert goes_with("보내기", things, SEND, "보내기", title) == want
+
+
+def test_of_two_letters_the_one_the_button_belongs_to():
+    left = [F("받는사람", 100, "a@example.com", x=0, wide=300), F("제목", 130, "하나", x=0, wide=300), F("본문", 160, "왼쪽 글", x=0, wide=300, high=400)]
+    right = [F("받는사람", 100, "b@example.com", x=900, wide=300), F("제목", 130, "둘", x=900, wide=300), F("본문", 160, "오른쪽 글", x=900, wide=300, high=400)]
+    assert dict(goes_with("보내기", left + right, (900, 600, 980, 630)))["받는 사람"] == "b@example.com"
+    assert dict(goes_with("보내기", left + right, (0, 600, 80, 630))) == {"받는 사람": "a@example.com", "제목": "하나", "내용": "“왼쪽 글”"}
+
+
+def test_a_long_letter_a_secret_and_a_field_that_does_not_say():
+    assert goes_with("보내기", [F("본문", 100, LONG)], SEND)[-1][1].endswith(f"…” ({len(LONG)}자)")
+    assert goes_with("보내기", [F("본문", 100, "비밀번호는 abcd1234 예요")], SEND)[-1] == ("내용", "(가려 둔 글)")
+    assert goes_with("보내기", [F("본문", 100)], SEND, read=lambda e: "읽어 온 글")[-1] == ("내용", "“읽어 온 글”")
+    assert goes_with("보내기", [F("", 100)], SEND, title="민수", says="곧 쓸 글") == [("창", "민수"), ("내용", "“곧 쓸 글”")]
+    assert goes_with("보내기", [F("본문", 100, "숨은 글", hidden=True)], SEND) == []
+
+
+@pytest.mark.parametrize("lines, button, want", [
+    ([("상품 금액", "30,000원"), ("배송비", "3,000원"), ("총 결제금액", "33,000원")], "결제하기", "총 결제금액 33,000원"),
+    ([("Subtotal", "$20.00"), ("Shipping", "$5.00"), ("Order total", "$25.00"), ("You save", "$3.00")], "Place your order", "Order total $25.00"),
+    ([("프리미엄", "월 9,900원"), ("언제든 해지할 수 있어요", "")], "구독하기", "프리미엄 월 9,900원"),
+    ([("합계", "12,000원"), ("5만원 이상 무료배송", "")], "주문하기", "합계 12,000원"),
+    ([("총 33,000원", "")], "33,000원 결제하기", None), ([("주문 상품", "3개")], "결제하기", None)])
+def test_how_much(lines, button, want):
+    things = [e for i, (a, b) in enumerate(lines) for e in (F(a, 100 + 30 * i, kind="Text", wide=120), F(b, 100 + 30 * i, kind="Text", x=300, wide=100))]
+    got = goes_with("결제", things, SEND, button)
+    assert (got[0][1] if got else None) == want
+
+
+def test_what_is_deleted():
+    rows = [F(f"{n}.txt", 100 + 20 * i, "chosen" if n != "d" else "", "ListItem") for i, n in enumerate("abcde")]
+    assert goes_with("삭제", rows, SEND) == [("고른 것", "a.txt, b.txt, c.txt 외 1개")]
+    assert goes_with("삭제", [F("광고 메일", 100, "on", "CheckBox"), F("중요 메일", 130, "off", "CheckBox")], SEND) == [("고른 것", "광고 메일")]
+    assert goes_with("설치", rows, SEND) == []
+
+
+def test_still_the_same():
+    was = [("받는 사람", "a@x.kr"), ("내용", "“안녕”")]
+    assert same(was, was) and same(was, was[1:]) and same([("창", "(3) 메일")], [("창", "(4) 메일")])
+    assert not same(was, [("받는 사람", "b@x.kr"), ("내용", "“안녕”")]) and not same(was[1:], was) and not same(was, [*was, ("참조", "c@x.kr")])
+
+
+# on the PC --------------------------------------------------------------------------------------------------
+def mail(to="minsu@example.com", body="내일 뵙겠습니다"):
+    return [F("받는사람", 100, to), F("제목", 130, "견적서"), F("본문", 160, body, high=300), Element("보내기", "Button", SEND)]
+
+
+def test_the_card_and_the_record(desk):  # noqa: F811
+    t, uia, _, ov = desk(*mail())
+    assert t.press_element("보내기").startswith("pressed")
+    card = ov.confirms[0][0]
+    assert "받는 사람: minsu@example.com" in card and "제목: 견적서" in card and "내용: “내일 뵙겠습니다”" in card
+    row, = Deeds().all()
+    assert row["what"] == "보내기" and in_words(row) == "minsu@example.com에게 제목 견적서, “내일 뵙겠습니다” (app)"
+    said = answer("오늘 뭐 보냈어?")
+    assert "보낸 건 1개" in said and "minsu@example.com에게" in said and "minsu@example.com" in told(1)
+
+
+def test_what_was_not_pressed_is_not_in_the_record(desk):  # noqa: F811
+    t, _, _, ov = desk(*mail(), approve=False)
+    assert t.press_element("보내기").startswith("The user declined") and len(ov.confirms) == 1
+    assert Deeds().all() == [] and "보낸 건 없어요" in answer("오늘 뭐 보냈어?")
+
+
+def test_it_was_changed_while_the_user_was_asked(desk):  # noqa: F811
+    t, uia, _, ov = desk(*mail())
+    say_yes = ov.confirm
+
+    def slowly(*a, **k):
+        uia.elements[0] = F("받는사람", 100, "someone@else.example")
+        return say_yes(*a, **k)
+
+    ov.confirm = slowly
+    assert "changed while the user was asked" in t.press_element("보내기")
+    assert uia.invoked == [] and Deeds().all() == []
+
+
+def test_several_steps_and_no_questions(desk):  # noqa: F811
+    t, _, _, ov = desk(*mail(), confirm_final_presses=False)
+    said = t.do_steps([{"action": "press_element", "text": "보내기"}, {"action": "press_element", "text": "없는 버튼"}])
+    assert "1. press_element: pressed" in said and not ov.confirms
+    assert [r["what"] for r in Deeds().all()] == ["보내기"], "it was sent, whatever came after it"
+
+
+def test_a_window_that_cannot_be_read_still_asks(desk):  # noqa: F811
+    t, uia, _, ov = desk(*mail())
+    t._goes = lambda *a, **k: []
+    assert t.press_element("보내기").startswith("pressed") and "보내기" in ov.confirms[0][0]
+
+
+# asking about it --------------------------------------------------------------------------------------------
+NOW = dt.datetime(2026, 12, 27, 15, 0)  # a Sunday
+
+
+@pytest.fixture
+def deeds(tmp_path):
+    d = Deeds(tmp_path / "deeds.jsonl")
+    for days, hour, what, goes in ((0, 9, "보내기", [("받는 곳", "민수"), ("내용", "“네”")]), (0, 14, "보내기", [("창", "가족방"), ("내용", "“저녁 먹고 가요”")]), (1, 10, "결제", [("화면의 금액", "총 결제금액 33,000원")]),
+                                   (6, 10, "삭제", [("고른 것", "a.txt")]), (100, 10, "삭제", [("고른 것", "옛날.txt")])):
+        d.add(what, "버튼", "app.exe", goes, NOW.replace(hour=hour) - dt.timedelta(days=days))
+    return d
+
+
+@pytest.mark.parametrize("said, holds", [
+    ("오늘 뭐 보냈어?", ["2개", "09:00 민수에게 “네” (app)", "14:00 가족방 “저녁 먹고 가요”"]), ("어제 결제한 거 알려줘", ["1개", "총 결제금액 33,000원"]), ("이번 주에 지운 거 뭐야", ["1개", "12월 21일", "a.txt"]),
+    ("방금 뭐 보냈어", ["방금 제가 보낸 건 없어요"]), ("지난주에 뭐 결제했어?", ["없어요"]), ("12월 26일에 뭐 샀어", ["33,000원"]), ("오늘 누구한테 메일 보냈어", ["민수에게"]), ("최근에 뭐 올렸어", ["2개"])])
+def test_what_did_you_send(deeds, said, holds):
+    got = asked(said, NOW, deeds, [])
+    assert all(h in got for h in holds), got
+
+
+def test_what_did_you_do(deeds):
+    got = asked("너 오늘 뭐 했어?", NOW, deeds, [{"at": "2026-12-27 08:30", "request": "메일 정리해줘", "result": ""}, {"at": "2026-12-26 08:30", "request": "어제 일", "result": ""}])
+    assert "한 일은 1개" in got and "08:30 메일 정리해줘" in got and "어제 일" not in got and "되돌릴 수 없는 건 2개" in got
+
+
+@pytest.mark.parametrize("said", ["민수가 오늘 뭐 보냈어?", "방금 보낸 거 취소해줘", "어제 보낸 메일 찾아줘", "오늘 뭐 했어?", "오늘 뭐 보낼까", "오늘 온 메일 알려줘", "오늘 산 정상 날씨", "어제 지운 파일 되살려줘",
+                                  "오늘 메일 보내줘", "오늘 할 일 알려줘", "오늘 결제할 거 있어?", "어제 산 책 읽어줘", "13월 40일에 뭐 샀어 말고"])
+def test_not_a_question_about_it(deeds, said):
+    assert asked(said, NOW, deeds, []) == ""
+
+
+def test_the_record_keeps_no_secret_and_not_for_ever(tmp_path, monkeypatch):
+    d = Deeds(tmp_path / "d.jsonl")
+    d.add("보내기", "보내기", goes=[("내용", "비밀번호는 abcd1234 예요")])
+    assert "abcd1234" not in d.path.read_text(encoding="utf-8")
+    d.path.write_text(d.path.read_text(encoding="utf-8") + "broken\n[]\n", encoding="utf-8")
+    assert len(d.all()) == 1
+    monkeypatch.setattr("triple.deeds.TRIM_AT", 10)
+    monkeypatch.setattr("triple.deeds.KEEP", 3)
+    for i in range(6):
+        d.add("삭제", str(i))
+    assert [r["button"] for r in d.all()] == ["3", "4", "5"]
+    d.clear()
+    assert d.all() == []
+
+
+# on the phone -----------------------------------------------------------------------------------------------
+class There:
+    """A phone that may be away."""
+    here, heard = True, []
+
+    def __init__(self, row, phones):
+        self.row = row
+
+    def ask(self, do, seconds, **what):
+        if not There.here:
+            raise PhoneError("away")
+        There.heard.append((self.row["phone"], do, what["text"]))
+        return {"ok": True}
+
+    def close(self):
+        pass
+
+
+@pytest.fixture
+def phone(monkeypatch):
+    There.here, There.heard = True, []
+    monkeypatch.setattr(schedule, "_toast", lambda text: None)
+    monkeypatch.setattr("triple.phone.send", lambda text: False)
+    return SimpleNamespace(all=lambda: [{"phone": "p1", "token": "t"}])
+
+
+def test_a_scheduled_task_is_told_on_the_phone(phone, monkeypatch):
+    monkeypatch.setattr(phoneline, "Phones", lambda: phone)
+    post = phoneline.post
+    monkeypatch.setattr(phoneline, "post", lambda text: post(text, make=There))
+    schedule.tell("메일 5개를 정리했어요")
+    assert There.heard == [("p1", "tell", "메일 5개를 정리했어요")]
+    from triple.nudges import Nudges
+
+    Nudges().set("phone", False)
+    schedule.tell("또 했어요")
+    assert len(There.heard) == 1, "switched off on the page 비서"
+
+
+def test_a_phone_that_was_away_hears_it_later_and_once(phone):
+    There.here = False
+    assert phoneline.post("하나", phone, There) == 0 and phoneline.post("둘", phone, There) == 0
+    There.here = True
+    assert phoneline.post("셋", phone, There) == 1
+    assert [t for _, _, t in There.heard] == ["하나", "둘", "셋"] and phoneline.kept_for("p1") == []
+
+
+def test_the_window_brings_it_when_the_phone_is_back(phone):
+    There.here = False
+    phoneline.post("예약한 일을 했어요", phone, There)
+    assert phoneline.kept_for("p2") == []
+    news, = phoneline.kept_for("p1")
+    assert news["text"] == "예약한 일을 했어요" and news["news"] and phoneline.kept_for("p1") == []
+
+
+def test_what_was_kept_too_long_is_no_news(phone, monkeypatch):
+    phoneline.keep_for("p1", {"text": "옛 소식"})
+    now = phoneline.time.time()
+    monkeypatch.setattr(phoneline.time, "time", lambda: now + phoneline.NEWS_KEEPS + 1)
+    assert phoneline.kept_for("p1") == []

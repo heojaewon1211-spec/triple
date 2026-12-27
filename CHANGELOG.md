@@ -2,7 +2,13 @@
 
 ## 2.8.1
 
-Two gaps of 2.8.0 in what is asked before it is done.
+You see what goes out before it goes, can ask for it afterwards, and hear on the phone what was done while you were away. And two gaps of 2.8.0 in what is asked before it is done.
+
+- **The card says what goes out**: who gets it, the subject and the first words of a mail or a message, the sum of a payment in the screen's own words, or the names of what is chosen to be deleted. It is found by how
+  windows are built (fields and their names, chosen rows, lines with money), not by a list of programs; what is not found is not said. When it is something else after you said yes, nothing is pressed and you are asked anew.
+- **"오늘 뭐 보냈어?"**, "어제 결제한 거 알려줘", "이번 주에 지운 거 뭐야", "너 오늘 뭐 했어?": answered at once on this PC, without Claude. The record (`deeds.jsonl`, 90 days) holds buttons that Triple pressed after your yes, stays on
+  this PC, keeps no passwords, and can be read and deleted on the page 비서. Whether a mail arrived only the mail program knows, and what you sent yourself is not in it.
+- **Scheduled tasks tell the phone app** how they went, also while Triple's window is closed. A phone that is away hears it when it is back, for a day. Off with 비서 > 폰으로도 알리기. (Their questions already came to the phone when nobody answered on the PC.)
 
 - **An approval does not outlive what was read after it.** When you said yes to sending, paying or deleting and Triple then reads a page or a file it had not read before, that yes no longer counts and the
   card comes again. Words on a page can turn an AI from what you wanted in ways no list knows, so this does not look at the words at all. What Triple wrote itself (the mail you asked for) does not count as new.

@@ -366,7 +366,7 @@ class Care:
         line = self.app._line
         if line is not None:
             for p in line.phones.all():
-                line.tell(p["phone"], state="done", text=assistant.calling(text), problem="")
+                line.tell(p["phone"], state="done", text=assistant.calling(text), problem="", news=True)
         threading.Thread(target=send, args=(assistant.calling(text),), daemon=True).start()
 
     # its buttons -----------------------------------------------------------------------------------------------

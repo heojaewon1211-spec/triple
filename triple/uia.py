@@ -371,6 +371,8 @@ class WindowsUIA:
             if kind in ("CheckBox", "Button"):
                 on = e.GetCachedPropertyValueEx(ids.ToggleToggleStateProperty, True)
                 return ("off", "on", "partly on")[on] if isinstance(on, int) and 0 <= on < 3 else ""
+            if kind in ("ListItem", "DataItem"):
+                return "chosen" if e.GetCachedPropertyValueEx(ids.SelectionItemIsSelectedProperty, True) is True else ""
             if kind in ("RadioButton", "TabItem"):
                 return {True: "on", False: "off"}.get(e.GetCachedPropertyValueEx(ids.SelectionItemIsSelectedProperty, True), "")
             if kind in ("Edit", "ComboBox", "Spinner", "Slider") and not e.CachedIsPassword:

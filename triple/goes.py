@@ -1,0 +1,140 @@
+"""What goes with a press that cannot be taken back (2.8.1): who gets it and what it says, the sum, or what was chosen to be deleted. The card shows
+it before the press and the record keeps it after (triple.deeds). Found by how windows are built (fields and their names, chosen rows, lines with
+money in them), never by which program it is; what is not found is not said."""
+
+from __future__ import annotations
+
+import re
+
+from .memory import looks_secret
+from .reading import lines_of
+from .safety import enters_a_search
+from .uia import looks_like_password
+
+_END = r"(?![가-힣A-Za-z])"
+_TO = re.compile(rf"^\W*(?:받는\s?(?:사람|이|분|곳)|수신(?:인|자|처)?|보낼\s?(?:사람|곳)|to|recipients?|send\s+to)(?:들)?{_END}(?!\s?do\b)", re.I)
+_COPY = re.compile(rf"^\W*(?:숨은\s?참조|참조|b?cc){_END}", re.I)
+_FROM = re.compile(rf"^\W*(?:보낸\s?(?:사람|이)|보내는\s?(?:사람|이)|발신(?:인|자)?|from){_END}", re.I)
+_SUBJECT = re.compile(rf"^\W*(?:메일\s?)?(?:제목|건명|subject|title){_END}", re.I)
+_MAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+# "민수에게 메시지 보내기", "#일반에 메시지 보내기", "Message @minsu": a chat's field says who reads it
+_TALK_WITH = re.compile(r"^\W{0,2}(?P<ko>[^\n]{1,40}?)(?:님)?(?:에게|께|한테|에)\s*(?:메시지|메세지|답장|댓글)|^(?:send\s+a\s+)?(?:message|reply)\s+(?:to\s+)?(?P<en>[@#]?[^\n.…]{1,40})$", re.I)
+_SUM = re.compile(r"(?:[₩￦$€£¥]|US\$|\b(?:KRW|USD|EUR|JPY)\b)\s?\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?\s?(?:만\s?|천\s?)?(?:원|달러|유로|엔|KRW\b|USD\b|EUR\b)(?!\s?(?:이상|미만|부터|할인|쿠폰|적립))")
+_TO_PAY = re.compile(r"최종|결제\s?(?:할|예정|하실)?\s?금액|(?:총|합계)\s?결제|amount\s+due|to\s+pay|due\s+today|grand\s+total|order\s+total", re.I)
+_TOTAL = re.compile(r"총|합계|\btotal\b", re.I)
+SENDS, PAYS, DELETES = ("보내기", "게시"), ("결제", "송금"), ("삭제",)
+MOST = 60
+
+
+def _plain(text: str) -> str:
+    return " ".join(str(text or "").split())
+
+
+def _cut(text: str, quoted: bool = False) -> str:
+    text = _plain(text)
+    if looks_secret(text):
+        return "(가려 둔 글)"
+    short = text if len(text) <= MOST else text[:MOST].rstrip() + "…"
+    return (f"“{short}”" if quoted else short) + (f" ({len(text)}자)" if len(text) > MOST else "")
+
+
+def _away(rect, at) -> float:
+    """How far a thing is from the button."""
+    if at is None:
+        return -float(rect[1])  # the lowest in the window
+    x, y = at
+    return max(rect[0] - x, 0, x - rect[2]) + max(rect[1] - y, 0, y - rect[3])
+
+
+def _names(names: list[str], most: int = 3, of: str = "개") -> str:
+    names = list(dict.fromkeys(n for n in map(_plain, names) if n))
+    shown = ", ".join(n if len(n) <= 40 else n[:40] + "…" for n in names[:most])
+    return shown + (f" 외 {len(names) - most}{of}" if len(names) > most else "")
+
+
+def _to_whom(things: list, label, at) -> str:
+    """What stands in a field like 받는 사람, and the names beside it that were already taken: they belong to it down to the next named field."""
+    marks = sorted((e for e in things if label.match(e.name)), key=lambda e: _away(e.rect, at))
+    if not marks:
+        return ""
+    near = [e for e in marks if abs(e.rect[1] - marks[0].rect[1]) < 200 and abs(e.rect[0] - marks[0].rect[0]) < 700]
+    top, low = min(e.rect[1] for e in near) - 12, max(e.rect[3] for e in near)
+    others = [e.rect[1] for e in things if e.rect[1] >= low - 4 and any(r.match(e.name) for r in (_TO, _COPY, _FROM, _SUBJECT) if r is not label)]
+    end = min([*others, low + 12 if not others else 10 ** 9])
+    found = [e.state for e in near if e.kind in ("Edit", "ComboBox")]
+    for e in things:
+        y = (e.rect[1] + e.rect[3]) / 2
+        if e in near or not top <= y <= end or abs(e.rect[0] - near[0].rect[0]) > 900 or e.kind in ("Edit", "ComboBox", "Document"):
+            continue
+        mail = _MAIL.search(e.name)
+        if mail or e.kind == "ListItem" and not any(r.match(e.name) for r in (_TO, _COPY, _FROM, _SUBJECT)):
+            found.append(mail.group() if mail and len(e.name) > 40 else e.name)
+    kept: list[str] = []
+    for name in map(_plain, found):
+        if name and not any(name in k or k in name for k in kept):
+            kept.append(name)
+    return _names(kept, of="명")
+
+
+def _letter(things: list, at, title: str, says: str, read) -> list[tuple[str, str]]:
+    fields = [e for e in things if e.kind == "Edit" and not looks_like_password(e) and not enters_a_search(e.name)]
+    rows = [("받는 사람", _to_whom(things, _TO, at)), ("참조", _to_whom(things, _COPY, at))]
+    subject = min((e for e in fields if _SUBJECT.match(e.name) and _plain(e.state)), key=lambda e: _away(e.rect, at), default=None)
+    rest = sorted((e for e in fields if not any(r.match(e.name) for r in (_TO, _COPY, _FROM, _SUBJECT))), key=lambda e: _away(e.rect, at))
+    full = [(e, _plain(e.state)) for e in rest if _plain(e.state)]
+    a_letter = any(words for _, words in rows) or subject is not None
+    if not says and not a_letter and len({e.name for e, _ in full if e.name.strip()}) >= 2:  # a form
+        full.sort(key=lambda f: (f[0].rect[1], f[0].rect[0]))
+        named = [(_plain(e.name)[:16], _cut(words)) for e, words in full if e.name.strip()]
+        return named[:3] + ([("그 밖에", f"{len(named) - 3}칸 더")] if len(named) > 3 else [])
+    body, said = (full[0][0] if full else rest[0] if rest else None), says or (full[0][1] if full else "")
+    if not _plain(said) and read is not None:  # a field that does not say what it holds with the others, or a letter written as a document
+        for e in [*rest[:1], *(e for e in things if e.kind == "Document")][:2]:
+            said = _plain(read(e))
+            if said:
+                break
+    if not rows[0][1]:
+        with_whom = _TALK_WITH.match(_plain(body.name)) if body is not None else None
+        rows[0] = ("받는 곳", _plain(with_whom["ko"] or with_whom["en"])) if with_whom else ("창", _cut(title))
+    return [*rows, ("제목", _cut(subject.state) if subject is not None else ""), ("내용", _cut(said, quoted=True) if _plain(said) else "")]
+
+
+def _sums(things: list, button: str) -> list[tuple[str, str]]:
+    """The line on the screen that says how much, in its own words: the sum to pay, else a total, else the last one before the button."""
+    if _SUM.search(button):
+        return []  # it stands on the button
+    lines = [line for line in lines_of([(e.name, "text", e.rect) for e in things if e.name.strip() and len(e.name) <= 200 and e.kind not in ("Document", "Window", "Pane")])
+             if _SUM.search(line)]
+    if not lines:
+        return []
+    line = next((of[-1] for words in (_TO_PAY, _TOTAL) if (of := [x for x in lines if words.search(x)])), lines[-1])
+    if len(line) > MOST:
+        hit = list(_SUM.finditer(line))[-1]
+        line = line[max(0, hit.end() - MOST):hit.end()].split(" ", 1)[-1] if hit.end() > MOST else line[:hit.end()]
+    return [("화면의 금액", line.replace(" | ", " "))]
+
+
+def _chosen(things: list) -> list[tuple[str, str]]:
+    rows = [e.name for e in things if e.kind in ("ListItem", "DataItem") and e.state == "chosen"] or [e.name for e in things if e.kind == "CheckBox" and e.state == "on"]
+    return [("고른 것", _names(rows))]
+
+
+def goes_with(what: str, things: list, rect=None, button: str = "", title: str = "", says: str = "", read=None) -> list[tuple[str, str]]:
+    """[(what it is, the words)] for the card. `things`: what the window shows, with what its fields hold; `rect`: the button or the field;
+    `says`: text that is about to be written and sent; `read`: gives all that a field holds."""
+    things = [e for e in things if not e.hidden and not e.own]
+    at = ((rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2) if rect else None
+    rows: list[tuple[str, str]] = []
+    if what in SENDS:
+        rows = _letter(things, at, title, says, read)
+    elif what in PAYS:
+        rows = [*([("받는 사람", _to_whom(things, _TO, at))] if what == "송금" else []), *_sums(things, button)]
+    elif what in DELETES:
+        rows = _chosen(things)
+    return [(label, words) for label, words in rows if words]
+
+
+def same(before: list, now: list) -> bool:
+    """Is it still what was asked about? Numbers in brackets (3 new mails) come and go in a title."""
+    was, is_now = ({label: re.sub(r"[(\[]\d+\+?[)\]]\s*", "", words) if label == "창" else words for label, words in rows} for rows in (before, now))
+    return all(is_now[k] == was[k] for k in was if k in is_now) and not {"받는 사람", "참조"} & (is_now.keys() - was.keys())

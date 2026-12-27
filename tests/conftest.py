@@ -28,6 +28,16 @@ def _nobodys_assistant(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_record(tmp_path, monkeypatch):
+    """Nor to the record of what was sent, or to a phone that is really connected."""
+    import triple.deeds
+    import triple.phoneline
+
+    monkeypatch.setattr(triple.deeds, "deeds_path", lambda: tmp_path / "own-deeds.jsonl")
+    monkeypatch.setattr(triple.phoneline, "_kept_path", lambda: tmp_path / "phone-news.json")
+
+
+@pytest.fixture(autouse=True)
 def _nobody_elses_windows(monkeypatch):
     """No test closes a real window of the machine it runs on ("창 닫아줘" ended GitHub's own runner)."""
     import triple.apps

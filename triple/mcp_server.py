@@ -547,6 +547,13 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         return direct.steplog.recent(max(1, min(int(limit), 100)))
 
     @server.tool()
+    def what_went_out(days: int = 1) -> str:
+        """What Triple sent, posted, paid or deleted in the last days, to whom and what it said ("민수한테 뭐라고 보냈지?")."""
+        from .deeds import told
+
+        return told(days)
+
+    @server.tool()
     def undo_last():
         """Take back the last step, if it was typed text, a filled field or moved files. Nothing else."""
         return with_screen(direct.undo_last)

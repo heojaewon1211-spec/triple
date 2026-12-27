@@ -224,6 +224,21 @@ def locked_question(phone: Phone) -> None:
     time.sleep(1)
 
 
+def news(phone: Phone) -> None:
+    """2.8.1: a scheduled task is done while Triple's window on the PC is closed: a notification on the phone, and at once what it missed."""
+    from triple.phoneline import keep_for, kept_for, post
+
+    def shown(words: str) -> bool:
+        return words in adb("shell", "dumpsys", "notification", "--noredact")
+
+    adb("shell", "input", "keyevent", "HOME")
+    time.sleep(1)
+    keep_for(phone.row["phone"], {"state": "done", "text": "아까 한 예약: 백업했어요", "problem": "", "news": True, "nr": time.time_ns()})
+    heard = post("예약한 일: 메일 5개를 정리했어요", phone._phones)
+    report("the result of a scheduled task is a notification", heard == 1 and bool(until(lambda: shown("메일 5개를 정리했어요"), 8)), f"heard {heard}")
+    report("what it had missed was told as well, once", kept_for(phone.row["phone"]) == [])
+
+
 def safety(phone: Phone, hands, card: Asks) -> None:
     """멈춤, the card, apps for money and secrets, on the phone itself."""
     time.sleep(11)  # the button of the steps before is gone
@@ -283,6 +298,7 @@ def safety(phone: Phone, hands, card: Asks) -> None:
     said, _ = hands.do([{"type": "milk", "into": "Note"}])
     report("writes into a web page", "[milk]" in said, said[:900])
     locked_question(phone)
+    news(phone)
     for button, expected in (("no", "The user declined"), ("yes", "pressed Delete")):
         card.yes, card.said, got = None, [], []
         adb("logcat", "-c")

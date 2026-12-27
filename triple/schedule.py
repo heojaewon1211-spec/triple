@@ -439,6 +439,19 @@ def tell(text: str) -> None:
 
     _toast(text)
     send(text)
+    _on_the_phone(text)
+
+
+def _on_the_phone(text: str) -> None:
+    """In Triple's own app on the connected phones; one that is away hears it when it is back."""
+    from .nudges import Nudges
+    from .phoneline import post
+
+    try:
+        if Nudges().settings()["phone"]:
+            post(text)
+    except Exception as exc:  # noqa: BLE001 - the task is done, and told here
+        print(f"[triple] not told on the phone: {type(exc).__name__}: {exc}", file=sys.stderr)
 
 
 def _toast(text: str) -> None:

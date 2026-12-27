@@ -162,6 +162,17 @@ def assistant_page(js, app, claude, window, shots, s) -> None:
     row("the timer is told when it is over", until(lambda: "2초 지났어요" in (js("document.body.innerText") or ""), 6), (js("$('#nudges')?.innerText") or "")[:200])
     row("the reminder is on the page", len(app.reminders()) == 1 and "빨래" in app.reminders()[0]["text"], app.reminders())
     app.drop_reminder(app.reminders()[0]["id"])
+    from triple.deeds import Deeds
+
+    Deeds().add("보내기", "보내기", "KakaoTalk.exe", [("창", "김민수"), ("내용", "“저녁에 봐요”")])
+    before = claude.asked
+    window.expand()
+    js("$('#text').value = '오늘 뭐 보냈어?'; $('#ask').requestSubmit(); 0")
+    row("2.8.1: what was sent today, answered here", until(lambda: "저녁에 봐요" in (js("$('#talk').innerText") or ""), 6) and claude.asked == before, (js("$('#talk').innerText") or "")[-160:])
+    js("$('[data-page=assistant]').click(); 0")
+    row("2.8.1: and on the page of the assistant", until(lambda: "김민수 “저녁에 봐요” (KakaoTalk)" in (js("$('#page').innerText") or ""), 8), (js("$('#page').innerText") or "")[-400:])
+    s.screenshot().save(shots / "app-deeds.png")
+    app.forget_deeds()
     paper = Path(shots) / "paper.txt"
     paper.write_text("\n".join(f"{i}번째 문단, 화면 아래쪽까지 이어지는 글입니다." for i in range(1, 201)), encoding="utf-8")
     note = subprocess.Popen(["notepad.exe", str(paper)])

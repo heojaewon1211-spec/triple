@@ -128,7 +128,7 @@ def _recorded(fn):
             return fn(self, *args, **kwargs)
         self._depth.n = 1
         self._undo_next = None
-        self._was_asked = False
+        self._was_asked, self._finals = False, []
         app = "" if self.cfg.private_app else self._front_app().replace("\\", "/").rsplit("/", 1)[-1]
         try:
             if fn.__name__ in _IN_FRONT and self.is_live() and _above_us():
@@ -138,6 +138,7 @@ def _recorded(fn):
                 result += f" ({ADMIN})"
         finally:
             self._depth.n = 0
+        self._keep_finals(result, app)
         if self._was_asked and isinstance(result, str) and result.startswith(("OK", "pressed", "1.")):
             result += ASKED  # triple.hands never keeps such a step to be done by itself
         if not str(result).startswith("Dry run"):
@@ -565,6 +566,7 @@ class DirectTools:
                 result = f"Error: {type(exc).__name__}: {exc}"
             finally:
                 self._ahead = {}  # the window may be another one after it
+            self._keep_finals(result, exe_of(self._front_app()) if self._finals else "")
             lines.append(f"{i}. {name}: {result}")
             if expect and self.is_live() and not str(result).startswith(self._STOP_ANSWERS) and result != STOPPED \
                     and not self._expected(expect):
@@ -1111,6 +1113,37 @@ class DirectTools:
 
         return Plan(self._mode_file) if self._mode_file is not None else None
 
+    def _goes(self, what: str, button: str, rect, says: str = "") -> list[tuple[str, str]]:
+        """Who gets it and what it says, the sum, or what was chosen: what the user should see before they say yes (triple.goes)."""
+        from .goes import DELETES, PAYS, SENDS, goes_with
+
+        if self.uia is None or what not in SENDS + PAYS + DELETES or not self._may_see():
+            return []
+        try:
+            try:
+                found = self.uia.elements_in_foreground(states=True, budget_s=0.8)
+            except TypeError:  # a backend that knows less
+                found = self._with_states()
+            page, own = self._of_the_page(found)
+            if rect is None:
+                el = self._focused()
+                rect = el.rect if el is not None else None
+            return goes_with(what, page or own, rect, button, self._title(), says, getattr(self.uia, "value_of", None))
+        except Exception:  # noqa: BLE001 - the card asks without it
+            return []
+
+    _finals: list[dict] = []  # said yes to in this step, and pressed when it ends well
+
+    def _keep_finals(self, result, app: str = "") -> None:
+        """What was sent, paid or deleted goes into the record (triple.deeds) once the press was made."""
+        done, self._finals = self._finals, []
+        if not done or not isinstance(result, str) or result.startswith(("Error", "Blocked", "The user", "No ", "More than one", "Dry run", STOPPED, UNANSWERED)):
+            return
+        from .deeds import Deeds
+
+        for one in done:
+            Deeds().add(**({"what": one["what"]} if self.cfg.private_app else {**one, "app": one.get("app") or app}))
+
     def _note_final(self, what: str) -> None:
         try:
             if self.plan() is not None:
@@ -1148,7 +1181,7 @@ class DirectTools:
                 self._approvals, self._followed = [], None
                 self._perhaps = {*list(self._perhaps)[-400:], *new}
 
-    def _approve_final(self, name: str, kind: str, what: str | None = None, rect=None) -> str | None:
+    def _approve_final(self, name: str, kind: str, what: str | None = None, rect=None, says: str = "") -> str | None:
         """Paying, deleting, sending, publishing: asked on screen unless the user just approved exactly that.
         None when it may go ahead, else the answer for Claude. Claude forgetting `confirm` changes nothing."""
         about = name
@@ -1160,7 +1193,12 @@ class DirectTools:
         refused = self._bank_refused(what)
         if refused:
             return refused
-        if not self.cfg.confirm_final_presses or what is None:
+        if what is None:
+            return None
+        goes = self._goes(what, name, rect, says)
+        mine = {"what": what, "button": name, "goes": goes}
+        if not self.cfg.confirm_final_presses:
+            self._finals = [*self._finals, mine]
             return None
         now, exe = time.monotonic(), exe_of(self._front_app())
         self._approvals = [a for a in self._approvals if now - a[1] < self.APPROVED_FOR]
@@ -1170,6 +1208,7 @@ class DirectTools:
                 self._note_final(what)
                 del self._approvals[i]  # one approval, one press
                 self._followed = (what, exe, now, said)
+                self._finals = [*self._finals, mine]
                 return None
         before, self._followed = self._followed, None
         if about != name and before and before[:2] == (what, exe) and now - before[2] < 20 and approved_by(what, before[3] + what, about):
@@ -1179,6 +1218,7 @@ class DirectTools:
         again = plan is not None and plan.was_pressed(what)
         app = self._front_app().replace("\\", "/").rsplit("/", 1)[-1]
         card = f"“{name[:40]}” {'키를' if kind == 'Key' else '버튼을'} 누를까요?\n{what}: {WHY.get(what, '되돌릴 수 없어요')}" + (f" ({app})" if app else "")
+        card += "".join(f"\n{label}: {words}" for label, words in goes)
         if about != name:
             card += f"\n창에 적힌 말: {' '.join(about[len(name):].split())[:90]}"
         if again:
@@ -1186,8 +1226,15 @@ class DirectTools:
         if wary:
             card += "\n주의: 화면에 AI에게 시키는 글이 있어요"
         if self._ask_user(card, max(self.cfg.confirm_seconds, self.cfg.confirm_final_seconds), False):
+            from .goes import same
+
+            now_goes = self._goes(what, name, rect, says) if goes else []
+            if now_goes and not same(goes, now_goes):  # the user said yes to something else
+                return (f"Error: what would go with {name} ({what}) changed while the user was asked, so it was not pressed. "
+                        "Look again; when it is right, press it again and the user is asked anew.")
             self._followed = (what, exe, time.monotonic(), about)
             self._note_final(what)
+            self._finals = [*self._finals, mine]
             return None
         name = name if self._may_see() else "that"  # private mode: not even a name from another app
         if getattr(self.rt.overlay, "unanswered", False):
@@ -1231,8 +1278,10 @@ class DirectTools:
             refused = self._bank_refused()
             if refused:
                 return refused
-        if not self.cfg.confirm_final_presses:
-            return None
+        refused = self._what_it_presses(name, params)  # where the user wants no questions it goes into the record all the same
+        return refused if self.cfg.confirm_final_presses else None
+
+    def _what_it_presses(self, name: str, params: dict) -> str | None:
         g = self.rt.screen.geometry
         if name in self._POINTS and self._asked_already:
             return None
@@ -1342,7 +1391,7 @@ class DirectTools:
             return self._by_its_letter(text.casefold(), False, app)
         if "\n" in text and app not in self._OFFICE and enter_sends(app, el.name if el else "", el.kind if el else "", self._title()):
             lines = text.count("\n")
-            return self._approve_final("Enter" + (f" {lines}번" if lines > 1 else ""), "Key", "보내기")
+            return self._approve_final("Enter" + (f" {lines}번" if lines > 1 else ""), "Key", "보내기", says=text.strip())
         if "\n" in text and el is not None and el.kind == "Edit" and app not in self._OFFICE:
             return self._under_a_warning(el)
         return None
@@ -1883,6 +1932,8 @@ class DirectTools:
             if no:
                 return no
             turn_power(kind)
+            if kind == "bin":
+                self._finals = [*self._finals, {"what": "삭제", "button": "휴지통 비우기", "goes": [("고른 것", f"휴지통의 {count}개")]}]
         except (OSError, AttributeError) as exc:
             return f"Error: {exc}"
         return f"{what}: done"

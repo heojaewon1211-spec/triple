@@ -426,7 +426,7 @@ claude mcp add triple -- triple mcp
 ```
 
 Fast tools (1.4): `open_app`, `list_elements`, `press_number`, `use_window`, `list_files`, `move_files`, `undo_files`,
-`read_sheet`, `write_sheet`, `task_steps`, `undo_last`, `set_blank`, `notify_user`; (1.4.3) `read_slides`,
+`read_sheet`, `write_sheet`, `task_steps`, `what_went_out`, `undo_last`, `set_blank`, `notify_user`; (1.4.3) `read_slides`,
 `edit_slides`, `open_code`.
 
 Direct tools (Claude is the brain): `screenshot`, `zoom`, `click`, `move`, `drag`, `scroll`,

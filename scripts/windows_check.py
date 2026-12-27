@@ -218,7 +218,28 @@ def check_fast_paths(shots: Path) -> None:
     report("a spreadsheet written and read without Excel", "이름\t1" in sheets.read(str(book)), said)
     import shutil
 
-    shutil.rmtree(folder)
+    three = folder / "지울 것"
+    three.mkdir()
+    for name in ("하나.txt", "둘.txt", "셋.txt"):
+        (three / name).write_text("x", encoding="utf-8")
+    window = subprocess.Popen(["explorer.exe", str(three)])
+    cards: list[str] = []
+    until = time.monotonic() + 15
+    while time.monotonic() < until and "지울 것" not in tools._title():
+        time.sleep(0.3)
+    time.sleep(1.5)
+    tools.press_key("ctrl+a")
+    time.sleep(0.5)
+    ask, tools.rt.overlay.confirm = tools.rt.overlay.confirm, lambda message, *a, **k: cards.append(message) or False
+    said = tools.press_key("Delete")
+    tools.rt.overlay.confirm = ask
+    report("2.8.1: the card names the files that are chosen in Explorer", bool(cards) and "고른 것" in cards[0] and "하나" in cards[0] and len(list(three.iterdir())) == 3,
+           f"{cards} {said!r} in {tools._title()!r}")
+    if "지울 것" in tools._title():
+        tools.press_key("alt+F4")
+    time.sleep(1)
+    window.poll()
+    shutil.rmtree(folder, ignore_errors=True)
 
 
 # design and code: a canvas, slides, a code editor ------------------------------------------------------

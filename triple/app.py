@@ -77,7 +77,7 @@ _STEPS = {
     "screenshot": "화면 보기", "zoom": "자세히 보기", "click": "클릭", "move": "마우스 옮기기", "drag": "끌어서 옮기기",
     "scroll": "스크롤", "type_text": "입력", "press_key": "키 누르기", "do_steps": "여러 단계 하기", "wait": "기다리기",
     "wait_until": "기다리기", "wait_for_change": "기다리기", "remember": "기억하기", "recall": "기억 찾기",
-    "forget": "기억 지우기", "past_tasks": "지난 일 찾기", "run_skill": "배운 일 하기", "undo_last": "되돌리기",
+    "forget": "기억 지우기", "past_tasks": "지난 일 찾기", "run_skill": "배운 일 하기", "undo_last": "되돌리기", "what_went_out": "보낸 것 찾아보기",
     "undo_files": "파일 되돌리기", "schedule_task": "예약하기", "remind_me": "알림 맞추기", "cancel_schedule": "예약 취소", "list_schedules": "예약 보기",
     "find_element": "버튼 찾기", "read_page": "글 읽기", "plan": "할 일 나누기", "phone_screen": "폰 화면 읽기", "phone_do": "폰 조작", "phone_send_file": "폰으로 파일 보내기", "list_elements": "화면 읽기", "press_element": "누르기", "press_number": "누르기",
     "type_into": "칸에 입력", "open_app": "열기", "use_window": "창 고르기", "list_files": "파일 보기",
@@ -1919,6 +1919,18 @@ class App:
         from .memory import Memory
 
         return [{"at": t["at"], "said": t["request"], "result": t["result"]} for t in Memory().tasks(limit=6)][::-1]
+
+    def deeds(self) -> list[dict]:
+        """What was sent, paid, deleted or posted, the last first."""
+        from .deeds import Deeds, in_words
+
+        return [{"at": r["at"][5:], "what": r["what"], "said": in_words(r)} for r in Deeds().all()[-20:]][::-1]
+
+    def forget_deeds(self) -> list[dict]:
+        from .deeds import Deeds
+
+        Deeds().clear()
+        return self.deeds()
 
     def forget_did(self) -> list[dict]:
         from .memory import Memory

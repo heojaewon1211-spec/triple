@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import json
 import mimetypes
 import os
 import re
@@ -16,7 +17,9 @@ from collections import deque
 from pathlib import Path
 
 from .android import Phone, PhoneError, Phones
+from .filelock import locked
 
+NEWS_KEEPS = 24 * 3600  # what nobody asked for just now (a scheduled task is done) waits for the phone to come home
 KEEPS = 600  # an answer the phone could not hear is said again for so long
 WAITS = 25  # one question "did the user ask for something?" stays open this long
 PIECE = 512 * 1024
@@ -97,6 +100,71 @@ def put(link: Phone, path: Path, task: str = "") -> str:
                 return str(got.get("saved") or name)
 
 
+def _kept_path() -> Path:
+    from .config import default_config_path
+
+    return default_config_path().with_name("phone-news.json")
+
+
+def _kept(change) -> None:
+    """[{phone, at, what}]: news for a phone that was away, for a day."""
+    path = _kept_path()
+    with locked(path):
+        try:
+            rows = [r for r in json.loads(path.read_text(encoding="utf-8")) if time.time() - r["at"] < NEWS_KEEPS]
+        except (OSError, ValueError, TypeError, KeyError):
+            rows = []
+        rows = change(rows)[-30:]
+        if rows:
+            path.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+        else:
+            path.unlink(missing_ok=True)
+
+
+def keep_for(phone: str, what: dict) -> None:
+    try:
+        _kept(lambda rows: [*rows, {"phone": phone, "at": time.time(), "what": what}])
+    except (OSError, RuntimeError):
+        pass
+
+
+def kept_for(phone: str) -> list[dict]:
+    """What this phone has not heard yet; it is not kept any longer."""
+    if not _kept_path().exists():
+        return []
+    mine: list[dict] = []
+
+    def take(rows: list[dict]) -> list[dict]:
+        mine.extend(r["what"] for r in rows if r.get("phone") == phone)
+        return [r for r in rows if r.get("phone") != phone]
+
+    try:
+        _kept(take)
+    except (OSError, RuntimeError):
+        return []
+    return mine
+
+
+def post(text: str, phones: Phones | None = None, make=Phone) -> int:
+    """News on every connected phone, also while Triple's window is closed (a scheduled task). A phone that is away hears it when it is back:
+    from the window, or before the next news. How many heard it now."""
+    phones, heard = phones or Phones(), 0
+    for row in phones.all():
+        link = make(row, phones)
+        news = [*kept_for(row["phone"]), {"state": "done", "text": text[:8000], "problem": "", "news": True, "nr": time.time_ns()}]
+        try:
+            while news:
+                link.ask("tell", 10, **news[0])
+                news.pop(0)
+            heard += 1
+        except PhoneError:
+            for what in news:
+                keep_for(row["phone"], what)
+        finally:
+            link.close()
+    return heard
+
+
 class PhoneLine:
     """`on_ask(phone, text, files, fresh)` and `on_stop(phone)` when the user asks for something on a phone."""
 
@@ -147,6 +215,8 @@ class PhoneLine:
             try:
                 got = link.ask("wait", WAITS + 10, up=WAITS, **({"done": done} if done else {}), **({"first": True} if first else {}))
                 missed, done, first = 0, None, False
+                for news in kept_for(phone):
+                    self.tell(phone, **news)
                 item = got.get("item")
                 if isinstance(item, dict) and self._is_on(phone, link):
                     done = self._take(phone, link, item)
@@ -225,7 +295,10 @@ class PhoneLine:
                 later[phone] = (time.monotonic() + _AGAIN[min(tried, len(_AGAIN) - 1)], tried + 1)
                 with self._lock:
                     line = self._news[phone]
-                    if "step" not in what and time.monotonic() - at < KEEPS and len(line) < (line.maxlen or 0):
+                    again = "step" not in what and time.monotonic() - at < KEEPS and len(line) < (line.maxlen or 0)
+                    if again:
                         line.appendleft((at, what))
+                if not again and what.get("news"):
+                    keep_for(phone, what)
         for link in links.values():
             link.close()
