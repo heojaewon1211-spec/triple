@@ -134,6 +134,28 @@ def test_a_window_that_goes_away_hides_no_other():
     assert windows().password_rects() == []
 
 
+def test_a_window_behind_a_maximized_one_is_looked_through_now_and_then():
+    looks = []
+
+    def look(name, left):
+        return lambda: looks.append(name) or Found([field("", left, True)])
+
+    front, back = look("front", 1), look("back", 2)
+    uia, behind = windows(), [True]
+    element = lambda find: NS(FindAllBuildCache=lambda *a: find())  # noqa: E731
+    place = [(0, 0, 9, 9)]
+    uia._seen_windows = lambda most: [((1, FULL), lambda: element(front), False), ((2, place[0]), lambda: element(back), behind[0])]
+    both = [1, 2]
+    assert [r[0] for r in uia.password_rects()] == both and looks == ["front", "back"]
+    assert [r[0] for r in uia.password_rects()] == both and looks == ["front", "back", "front"]  # what is behind is known from before
+    place[0] = (5, 5, 9, 9)  # it was moved
+    assert [r[0] for r in uia.password_rects()] == both and looks[3:] == ["front", "back"]
+    behind[0] = False  # it can be seen again
+    assert [r[0] for r in uia.password_rects()] == both and looks[5:] == ["front", "back"]
+    behind[0], uia.BEHIND_S = True, 0.0
+    assert [r[0] for r in uia.password_rects()] == both and looks[7:] == ["front", "back"]
+
+
 FULL, HALF = (0, 0, 1920, 1040), (0, 0, 960, 1040)
 
 

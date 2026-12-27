@@ -239,8 +239,8 @@ def _user32():
 _USER32 = None
 
 
-def _top_windows() -> list[tuple[int, Rect, bool]]:
-    """(number, place, hides what is behind it) of every window that Windows shows, the one in front first."""
+def _top_windows() -> list[tuple[int, Rect, bool, bool]]:
+    """(number, place, surely hides what is behind it, very likely does) of every window that Windows shows, the one in front first."""
     import ctypes
     from ctypes import wintypes
 
@@ -266,15 +266,17 @@ def _top_windows() -> list[tuple[int, Rect, bool]]:
         rect = (max(r.left, left), max(r.top, top), min(r.right, left + wide), min(r.bottom, top + high))
         if rect[2] - rect[0] < 8 or rect[3] - rect[1] < 8:
             continue
-        # Only an ordinary maximized window is sure to hide what is behind: others may be seen through, and some do not say so.
-        ordinary = user32.GetWindowLongW(hwnd, -16) & 0x01C00000 == 0x01C00000  # WS_MAXIMIZE and WS_CAPTION
-        see_through = user32.GetWindowLongW(hwnd, -20) & (0x80000 | 0x20 | 0x200000)  # WS_EX_LAYERED, _TRANSPARENT, _NOREDIRECTIONBITMAP
-        out.append((hwnd, rect, bool(ordinary and not see_through and not user32.GetWindowRgnBox(hwnd, ctypes.byref(r)))))
+        # An ordinary maximized window hides what is behind it. One that draws itself with DirectComposition nearly always does (a browser), but
+        # a terminal can be made to let the others shine through, and does not say so.
+        ex = user32.GetWindowLongW(hwnd, -20)
+        likely = (user32.GetWindowLongW(hwnd, -16) & 0x01C00000 == 0x01C00000  # WS_MAXIMIZE and WS_CAPTION
+                  and not ex & (0x80000 | 0x20) and not user32.GetWindowRgnBox(hwnd, ctypes.byref(r)))  # WS_EX_LAYERED, WS_EX_TRANSPARENT
+        out.append((hwnd, rect, likely and not ex & 0x200000, likely))  # WS_EX_NOREDIRECTIONBITMAP
     return out
 
 
 def in_sight(windows: list[tuple[int, Rect, bool]]) -> list[int]:
-    """Of `windows` (see _top_windows) those of which any part can be seen."""
+    """Of `windows` (number, place, hides what is behind it), the front one first, those of which any part can be seen."""
     seen, before = [], []
     for number, rect, hides in windows:
         parts = [rect]
@@ -652,12 +654,19 @@ class WindowsUIA:
         for pid in (auto.PropertyId.NameProperty, auto.PropertyId.ControlTypeProperty, auto.PropertyId.BoundingRectangleProperty,
                     auto.PropertyId.IsPasswordProperty):
             want.AddProperty(pid)
-        rects: list[Rect] = []
-        for window in self._seen_windows(max_windows):
+        everywhere: list[Rect] = []
+        known, self._looked = self._looked, {}
+        for key, window, behind in self._seen_windows(max_windows):
+            now = time.monotonic()
+            if behind and now - known.get(key, (-self.BEHIND_S,))[0] < self.BEHIND_S:
+                self._looked[key] = known[key]
+                everywhere += known[key][1]
+                continue
             try:
                 found = window().FindAllBuildCache(4, cond, want)  # TreeScope_Descendants
             except Exception:  # noqa: BLE001 - a window that went away
                 continue
+            rects: list[Rect] = []
             for i in range(found.Length):
                 e = found.GetElement(i)
                 r = e.CachedBoundingRectangle
@@ -665,19 +674,25 @@ class WindowsUIA:
                 kind = "Edit" if e.CachedControlType == auto.ControlType.EditControl else ""
                 if rect[2] > rect[0] and rect[3] > rect[1] and looks_like_password(Element(e.CachedName or "", kind, rect, bool(e.CachedIsPassword))):
                     rects.append(rect)
-        return rects
+            self._looked[key] = (now, rects)
+            everywhere += rects
+        return everywhere
 
-    def _seen_windows(self, most: int) -> list:
-        """What gives the element of each window that is in sight. Windows itself knows them at once (UI Automation takes 30 ms to list them), and
-        also which are behind a maximized one."""
+    BEHIND_S = 10.0  # a window behind a maximized one is looked through again only after so long
+    _looked: dict = {}
+
+    def _seen_windows(self, most: int) -> list[tuple]:
+        """(which, what gives its element, is it most likely hidden) of each window that may be in sight. Windows itself knows them at once
+        (UI Automation takes 30 ms to list them), and also which are behind a maximized one."""
         if self._on_windows:
-            core = self._core()
-            return [functools.partial(core.ElementFromHandle, number) for number in in_sight(_top_windows())]
+            get, windows = self._core().ElementFromHandle, _top_windows()
+            maybe, likely = ({*in_sight([(w[0], w[1], w[n]) for w in windows])} for n in (2, 3))
+            return [((number, rect), functools.partial(get, number), number not in likely) for number, rect, *_ in windows if number in maybe]
         seen = []
         for win in self.auto.GetRootControl().GetChildren()[:most * 3]:
             try:
                 if not win.IsOffscreen:
-                    seen.append(lambda w=win: w.Element)
+                    seen.append((len(seen), lambda w=win: w.Element, False))
             except Exception:  # noqa: BLE001 - a window that went away
                 continue
         return seen[:most]
