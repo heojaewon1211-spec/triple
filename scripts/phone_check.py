@@ -299,6 +299,9 @@ def safety(phone: Phone, hands, card: Asks) -> None:
     report("writes into a web page", "[milk]" in said, said[:900])
     locked_question(phone)
     news(phone)
+    from triple.deeds import Deeds
+
+    Deeds().clear()
     for button, expected in (("no", "The user declined"), ("yes", "pressed Delete")):
         card.yes, card.said, got = None, [], []
         adb("logcat", "-c")
@@ -315,21 +318,26 @@ def safety(phone: Phone, hands, card: Asks) -> None:
             adb("shell", "input", "tap", *at)
         doing.join(40)
         report(f"answered on the phone: {button}", bool(got) and expected in got[0] and ("Gone" in got[0]) == (button == "yes"), str(got)[:900])
+        kept = Deeds().all()
+        report(f"2.8.1: in the record only when it was pressed ({button})", any(r["what"] == "삭제" and r["button"] == "Delete" for r in kept) == (button == "yes"), str(kept[-2:]))
     adb("shell", "am", "force-stop", "com.android.chrome")
     web.shutdown()
 
 
 def work(phone: Phone) -> None:
     """Android's own apps, as Claude would use them (triple.phonehands), with the PC pretended."""
+    from types import MethodType
     from types import SimpleNamespace as NS
 
     from triple.config import Config
+    from triple.direct import DirectTools
     from triple.phonehands import PhoneHands
     from triple.safety import SafetyGate
 
     card, made = Asks(), []
     pc = NS(cfg=Config(), gate=SafetyGate(), rt=NS(overlay=card), _mode_file=None, _wary_until=0.0, is_live=lambda: True, _stopped=lambda: False,
             _stop_count=lambda: 0, _heed=lambda said: None, plan=lambda: None, _note_final=lambda what: None)
+    pc._finals, pc._keep_finals = [], MethodType(DirectTools._keep_finals, pc)
     hands = PhoneHands(pc, NS(all=lambda: [phone.row]), lambda row, phones: phone if not made else Phone(row, phone._phones))
     made.append(hands._phone())
     took: list[float] = []

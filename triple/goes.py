@@ -18,9 +18,11 @@ _FROM = re.compile(rf"^\W*(?:보낸\s?(?:사람|이)|보내는\s?(?:사람|이)|
 _SUBJECT = re.compile(rf"^\W*(?:메일\s?)?(?:제목|건명|subject|title){_END}", re.I)
 _MAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 # "민수에게 메시지 보내기", "#일반에 메시지 보내기", "Message @minsu": a chat's field says who reads it
-_TALK_WITH = re.compile(r"^\W{0,2}(?P<ko>[^\n]{1,40}?)(?:님)?(?:에게|께|한테|에)\s*(?:메시지|메세지|답장|댓글)|^(?:send\s+a\s+)?(?:message|reply)\s+(?:to\s+)?(?P<en>[@#]?[^\n.…]{1,40})$", re.I)
-_SUM = re.compile(r"(?:[₩￦$€£¥]|US\$|\b(?:KRW|USD|EUR|JPY)\b)\s?\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?\s?(?:만\s?|천\s?)?(?:원|달러|유로|엔|KRW\b|USD\b|EUR\b)(?!\s?(?:이상|미만|부터|할인|쿠폰|적립))")
-_TO_PAY = re.compile(r"최종|결제\s?(?:할|예정|하실)?\s?금액|(?:총|합계)\s?결제|amount\s+due|to\s+pay|due\s+today|grand\s+total|order\s+total", re.I)
+_TALK_WITH = re.compile(r"^\W{0,2}(?P<ko>[^\n]{1,40}?)(?:님)?(?:에게|께|한테|에)\s*(?:새\s*)?(?:메시지|메세지|답장|댓글)|^(?:send\s+a\s+)?(?:message|reply)\s+(?:to\s+)?(?P<en>[@#]?[^\n.…]{1,40})$", re.I)
+_SUM = re.compile(r"(?:[₩￦$€£¥]|US\$|\b(?:KRW|USD|EUR|JPY)\b)\s?\d[\d,]*(?:\.\d+)?|\d[\d.,]*\s?(?:[€£¥₩￦₫₹]|円|元|zł\b|kr\b)|\d[\d,]*(?:\.\d+)?\s?(?:만\s?|천\s?)?(?:원|달러|유로|엔|KRW\b|USD\b|EUR\b)(?!\s?(?:이상|미만|부터|할인|쿠폰|적립))")
+_TO_PAY = re.compile(r"최종|결제\s?(?:할|예정|하실)?\s?금액|(?:총|합계)\s?결제|(?:보낼|보내는|이체(?:할)?|송금(?:할)?)\s?(?:금액|돈)|amount\s+(?:due|to\s+send)|to\s+pay|due\s+today|grand\s+total|order\s+total", re.I)
+# Money that is not what is paid: what is left on the account, what comes off, what may be spent
+_NOT_IT = re.compile(r"잔액|잔고|남은|한도|보유|할인|적립|포인트|쿠폰|수수료|환불|balance|available|limit|\bsaved?\b|discount|cash\s?back|points|refund|\bfee\b", re.I)
 _TOTAL = re.compile(r"총|합계|\btotal\b", re.I)
 SENDS, PAYS, DELETES = ("보내기", "게시"), ("결제", "송금"), ("삭제",)
 MOST = 60
@@ -62,6 +64,7 @@ def _to_whom(things: list, label, at) -> str:
     others = [e.rect[1] for e in things if e.rect[1] >= low - 4 and any(r.match(e.name) for r in (_TO, _COPY, _FROM, _SUBJECT) if r is not label)]
     end = min([*others, low + 12 if not others else 10 ** 9])
     found = [e.state for e in near if e.kind in ("Edit", "ComboBox")]
+    found += [e.name.split(":", 1)[1] for e in near if e.kind not in ("Edit", "ComboBox") and ":" in e.name]  # "받는사람: 김민수"
     for e in things:
         y = (e.rect[1] + e.rect[3]) / 2
         if e in near or not top <= y <= end or abs(e.rect[0] - near[0].rect[0]) > 900 or e.kind in ("Edit", "ComboBox", "Document"):
@@ -69,6 +72,11 @@ def _to_whom(things: list, label, at) -> str:
         mail = _MAIL.search(e.name)
         if mail or e.kind == "ListItem" and not any(r.match(e.name) for r in (_TO, _COPY, _FROM, _SUBJECT)):
             found.append(mail.group() if mail and len(e.name) > 40 else e.name)
+    if not any(map(_plain, found)):  # "받는 분 | 김민수": only told, what stands to the right of it
+        for mark in near:
+            beside = sorted((e for e in things if e.kind == "Text" and e not in near and e.rect[0] >= mark.rect[2] - 4 and abs((e.rect[1] + e.rect[3]) - (mark.rect[1] + mark.rect[3])) < 16
+                             and not any(r.match(e.name) for r in (_TO, _COPY, _FROM, _SUBJECT))), key=lambda e: e.rect[0])
+            found += [e.name for e in beside[:1]]
     kept: list[str] = []
     for name in map(_plain, found):
         if name and not any(name in k or k in name for k in kept):
@@ -96,6 +104,9 @@ def _letter(things: list, at, title: str, says: str, read) -> list[tuple[str, st
     if not rows[0][1]:
         with_whom = _TALK_WITH.match(_plain(body.name)) if body is not None else None
         rows[0] = ("받는 곳", _plain(with_whom["ko"] or with_whom["en"])) if with_whom else ("창", _cut(title))
+        picked = [e.name for e in things if e.kind in ("ListItem", "DataItem") and e.state == "chosen" and _plain(e.name)]
+        if not with_whom and len(picked) == 1:  # the talk that is open, in the list beside it
+            rows.append(("고른 것", _names(picked)))
     return [*rows, ("제목", _cut(subject.state) if subject is not None else ""), ("내용", _cut(said, quoted=True) if _plain(said) else "")]
 
 
@@ -105,13 +116,14 @@ def _sums(things: list, button: str) -> list[tuple[str, str]]:
         return []  # it stands on the button
     lines = [line for line in lines_of([(e.name, "text", e.rect) for e in things if e.name.strip() and len(e.name) <= 200 and e.kind not in ("Document", "Window", "Pane")])
              if _SUM.search(line)]
+    lines = [x for x in lines if _TO_PAY.search(x) or not _NOT_IT.search(x)]  # nothing is better than the balance
     if not lines:
         return []
     line = next((of[-1] for words in (_TO_PAY, _TOTAL) if (of := [x for x in lines if words.search(x)])), lines[-1])
     if len(line) > MOST:
         hit = list(_SUM.finditer(line))[-1]
         line = line[max(0, hit.end() - MOST):hit.end()].split(" ", 1)[-1] if hit.end() > MOST else line[:hit.end()]
-    return [("화면의 금액", line.replace(" | ", " "))]
+    return [("화면의 금액", re.sub(r"(?<=[가-힣])(?=[₩￦$€£¥]|\d[\d,]*\s?원)", " ", line.replace(" | ", " ")))]
 
 
 def _chosen(things: list) -> list[tuple[str, str]]:

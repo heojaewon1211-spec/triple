@@ -218,6 +218,7 @@ def check_fast_paths(shots: Path) -> None:
     report("a spreadsheet written and read without Excel", "이름\t1" in sheets.read(str(book)), said)
     import shutil
 
+    tools = DirectTools(Config(live=True, overlay=False), build_default_runtime)  # the one above still works in the Notepad that is closed
     three = folder / "지울 것"
     three.mkdir()
     for name in ("하나.txt", "둘.txt", "셋.txt"):
@@ -233,7 +234,7 @@ def check_fast_paths(shots: Path) -> None:
     ask, tools.rt.overlay.confirm = tools.rt.overlay.confirm, lambda message, *a, **k: cards.append(message) or False
     said = tools.press_key("Delete")
     tools.rt.overlay.confirm = ask
-    report("2.8.1: the card names the files that are chosen in Explorer", bool(cards) and "고른 것" in cards[0] and "하나" in cards[0] and len(list(three.iterdir())) == 3,
+    report("2.8.1: the card names the files that are chosen in Explorer", bool(cards) and "고른 것" in cards[0] and all(n in cards[0] for n in ("하나", "둘", "셋")) and len(list(three.iterdir())) == 3,
            f"{cards} {said!r} in {tools._title()!r}")
     if "지울 것" in tools._title():
         tools.press_key("alt+F4")

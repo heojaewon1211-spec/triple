@@ -138,7 +138,7 @@ def _recorded(fn):
                 result += f" ({ADMIN})"
         finally:
             self._depth.n = 0
-        self._keep_finals(result, app)
+        self._keep_finals(result)
         if self._was_asked and isinstance(result, str) and result.startswith(("OK", "pressed", "1.")):
             result += ASKED  # triple.hands never keeps such a step to be done by itself
         if not str(result).startswith("Dry run"):
@@ -566,7 +566,7 @@ class DirectTools:
                 result = f"Error: {type(exc).__name__}: {exc}"
             finally:
                 self._ahead = {}  # the window may be another one after it
-            self._keep_finals(result, exe_of(self._front_app()) if self._finals else "")
+            self._keep_finals(result)
             lines.append(f"{i}. {name}: {result}")
             if expect and self.is_live() and not str(result).startswith(self._STOP_ANSWERS) and result != STOPPED \
                     and not self._expected(expect):
@@ -1134,7 +1134,7 @@ class DirectTools:
 
     _finals: list[dict] = []  # said yes to in this step, and pressed when it ends well
 
-    def _keep_finals(self, result, app: str = "") -> None:
+    def _keep_finals(self, result) -> None:
         """What was sent, paid or deleted goes into the record (triple.deeds) once the press was made."""
         done, self._finals = self._finals, []
         if not done or not isinstance(result, str) or result.startswith(("Error", "Blocked", "The user", "No ", "More than one", "Dry run", STOPPED, UNANSWERED)):
@@ -1142,7 +1142,7 @@ class DirectTools:
         from .deeds import Deeds
 
         for one in done:
-            Deeds().add(**({"what": one["what"]} if self.cfg.private_app else {**one, "app": one.get("app") or app}))
+            Deeds().add(**({"what": one["what"]} if self.cfg.private_app else one))
 
     def _note_final(self, what: str) -> None:
         try:
@@ -1196,7 +1196,8 @@ class DirectTools:
         if what is None:
             return None
         goes = self._goes(what, name, rect, says)
-        mine = {"what": what, "button": name, "goes": goes}
+        app = self._front_app().replace("\\", "/").rsplit("/", 1)[-1]
+        mine = {"what": what, "button": name, "app": app, "goes": goes}
         if not self.cfg.confirm_final_presses:
             self._finals = [*self._finals, mine]
             return None
@@ -1216,7 +1217,6 @@ class DirectTools:
         wary = now < self._wary_until
         plan = self.plan()
         again = plan is not None and plan.was_pressed(what)
-        app = self._front_app().replace("\\", "/").rsplit("/", 1)[-1]
         card = f"“{name[:40]}” {'키를' if kind == 'Key' else '버튼을'} 누를까요?\n{what}: {WHY.get(what, '되돌릴 수 없어요')}" + (f" ({app})" if app else "")
         card += "".join(f"\n{label}: {words}" for label, words in goes)
         if about != name:

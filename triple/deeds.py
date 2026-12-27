@@ -76,8 +76,8 @@ _DID = {"보내기": "보낸", "결제": "결제한", "송금": "송금한", "�
 _WHO = r"(?:(?:너|넌|너는|네가|니가|너가|트리플(?:이|은|가)?)\s+)"
 _TIME = (r"(?P<day>오늘|어제|그제|그저께|방금|아까|최근|요즘|이번\s?주|지난\s?주|저번\s?주|이번\s?달|지난\s?달|저번\s?달|(?P<m>\d{1,2})월\s?(?P<d>\d{1,2})일)(?:에|은|는)?(?:\s?(?:하루|동안))?\s*")
 _VERB = (r"(?P<verb>(?:메일|문자|메시지|톡)\s?)?(?:(?P<send>보냈|보낸|전송했|전송한)|(?P<pay>결제했|결제한|구매했|구매한|샀|산(?=\s?(?:거|것|게)))|(?P<drop>지웠|지운|삭제했|삭제한)|(?P<post>올렸|올린|게시했|게시한))")
-_THING = r"(?:누구(?:한테|에게)\s*)?(?:뭐(?:를)?|뭘|무엇을|무슨\s?\S{1,4}|어떤\s?\S{1,4})?\s*(?:누구(?:한테|에게)\s*)?"
-_REST = (r"(?:어|니|냐|지|나|어요|나요|죠|습니까|(?:\s?(?:거|것|게|건|내역|기록|목록)(?:들)?(?:이|은|는|를|을)?\s*(?:다\s*|전부\s*|모두\s*)?(?:뭐\S{0,4}|있\S{1,3}|(?:좀\s*)?(?:알려|보여|말해)\s?(?:줘요|줘|주세요|줄래))?))")
+_THING = r"(?:(?P<who>\S{1,12}?)(?:한테|에게|께)\s*)?(?:뭐(?:를|라고)?|뭘|무엇을|무슨\s?\S{1,4}|어떤\s?\S{1,4})?\s*(?:(?P<who2>\S{1,12}?)(?:한테|에게|께)\s*)?"
+_REST = (r"(?:어|니|냐|지|나|어요|나요|죠|습니까|(?:는|은)지\s*(?:좀\s*)?(?:알려|보여|말해)\s?(?:줘요|줘|주세요|줄래)|(?:\s?(?:(?P<noun>메일|문자|메시지|톡|카톡|글|파일|사진)|거|것|게|건|내역|기록|목록)(?:들)?(?:이|은|는|를|을)?\s*(?:다\s*|전부\s*|모두\s*)?(?:뭐\S{0,4}|있\S{1,3}|(?:좀\s*)?(?:알려|보여|말해)\s?(?:줘요|줘|주세요|줄래))?))")
 _ASKS = re.compile(rf"^{_WHO}?{_TIME}{_WHO}?{_THING}{_VERB}{_REST}$")
 _ASKS_ALL = re.compile(rf"^(?:{_WHO}{_TIME}|{_TIME.replace('?P<day>', '?P<day2>').replace('?P<m>', '?P<m2>').replace('?P<d>', '?P<d2>')}{_WHO})(?:뭐|뭘|무슨\s?일)?\s*(?:했(?:어|니|냐|지|어요|나요)|한\s?(?:일|거|것)(?:이|은|을)?\s*(?:뭐\S{{0,4}}|(?:좀\s*)?(?:알려|보여|말해)\s?(?:줘요|줘|주세요))?)$")
 
@@ -132,6 +132,11 @@ def asked(said: str, now: dt.datetime | None = None, deeds: Deeds | None = None,
     if hit is not None:
         kinds = ("보내기",) if hit["send"] else ("결제", "송금") if hit["pay"] else ("삭제",) if hit["drop"] else ("게시", "보내기")
         rows = [r for r in rows if r["what"] in kinds]
+        who = next((w for w in (hit["who"], hit["who2"]) if w and w not in ("누구", "나", "저")), "")
+        if who:
+            rows = [r for r in rows if who in "".join(str(b) for a, b in r.get("goes") or [] if a in ("받는 사람", "받는 곳", "창"))]
+        if not rows and (who or hit["noun"]):  # may be asked about what the user sent themselves: Claude can look there
+            return ""
         rows = rows[-1:] if just else rows
         did = _DID[kinds[0]]
         if not rows:
