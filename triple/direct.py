@@ -154,6 +154,9 @@ def _recorded(fn):
         return result
     return wrapper
 
+_NOBODY_HERE_S = 15.0  # a card on this PC without an answer for so long goes to the phone as well
+_ON_THE_PHONE_S = 180.0  # it has to be taken out of a pocket first
+
 
 class DirectTools:
     def __init__(self, cfg: Config, runtime_factory=build_default_runtime,
@@ -1563,6 +1566,45 @@ class DirectTools:
         known = self.known_ways(app)
         return f"{self._numbered['window'] or 'window'}\n" + "\n".join(rows) + (f"\n{known}" if known else "")
 
+    def _lines_in_front(self) -> tuple[list[str], str]:
+        """(every line written in the window in front, how it was read)."""
+        from .reading import lines_of, of_a_text
+
+        self._page_awaited()
+        try:
+            found = self.uia.text_in_front() if self.uia is not None else []
+        except Exception:  # noqa: BLE001 - a window that does not tell: its picture then
+            found = []
+        lines = of_a_text(found) if isinstance(found, str) else lines_of(found)
+        if sum(map(len, lines)) >= 40:
+            return lines, ""
+        seen = [ln.text for ln, _ in self._read()]
+        return (seen, " (read from the picture: only what is in sight, letters may be wrong)") if sum(map(len, seen)) > sum(map(len, lines)) else (lines, "")
+
+    def read_page(self, start: int = 1, about: str = "") -> str:
+        """All that is written in the window in front, also further down, as lines."""
+        from .reading import part
+
+        self._sync_target()
+        if not self._may_see():
+            return "Private mode: only the chosen app is shown, and it is not in front."
+        lines, how = self._lines_in_front()
+        if not lines:
+            return "Nothing written that can be read here; use screenshot."
+        self._heed("\n".join(lines))
+        return f"{self.window_in_front() or 'window'}: {len(lines)} lines{how}\n" + part(lines, int(start), str(about or ""))
+
+    def text_ahead(self) -> str:
+        """The text of what is in front for a request about it, "" when there is little, or when it speaks to the AI (then Claude reads it with the tool,
+        which is on its guard afterwards)."""
+        from .reading import AHEAD, part
+
+        if self.uia is None or self.cfg.private_app or not self._may_see():
+            return ""
+        lines, how = self._lines_in_front()
+        text = "\n".join(lines)
+        return "" if how or len(text) < 300 or gives_orders(text) else part(lines, limit=AHEAD)
+
     def _with_states(self) -> list:
         try:
             return self.uia.elements_in_foreground(states=True)
@@ -1770,6 +1812,100 @@ class DirectTools:
             return f"the brightness is {set_brightness(to)}"
         except OSError as exc:
             return f"Error: {exc}"
+
+    @_recorded
+    def switch_radio(self, kind: str, on=None) -> str:
+        from .switches import turn_radio
+
+        name = "와이파이" if kind == "wifi" else "블루투스"
+        no = self._may_open(name) if on is not None else None
+        if no:
+            return no
+        try:
+            now = turn_radio(kind, on)
+        except (OSError, RuntimeError) as exc:
+            return f"Error: {exc}"
+        return f"{name} is {now}"
+
+    @_recorded
+    def dark_mode(self, on: bool) -> str:
+        from .switches import turn_dark
+
+        no = self._may_open("다크 모드" if on else "밝은 모드")
+        if no:
+            return no
+        try:
+            turn_dark(bool(on))
+        except OSError as exc:
+            return f"Error: {exc}"
+        return f"Windows is {'dark' if on else 'light'} now"
+
+    @_recorded
+    def power(self, kind: str) -> str:
+        """The PC off, again, asleep, its screen off, the bin emptied. Off, again and the bin are asked about every time."""
+        from .switches import POWER, in_the_bin, turn_power
+
+        what = POWER[kind]
+        try:
+            if kind in ("sleep", "screen", "lock"):
+                no = self._may_open(what)
+            else:
+                count, size = in_the_bin() if kind == "bin" else (1, 0)
+                if not count:
+                    return "the bin is empty already"
+                card = {"off": "컴퓨터를 끌까요? 저장하지 않은 것이 있으면 먼저 저장해 주세요.", "restart": "컴퓨터를 다시 시작할까요? 저장하지 않은 것이 있으면 먼저 저장해 주세요.",
+                        "bin": f"휴지통을 비울까요? {count}개, {size / 1024 ** 2:,.0f}MB. 되돌릴 수 없어요."}[kind]
+                no = self._ask_for_batch(card, f"[dry run] would do: {what}")
+            if no:
+                return no
+            turn_power(kind)
+        except (OSError, AttributeError) as exc:
+            return f"Error: {exc}"
+        return f"{what}: done"
+
+    @_recorded
+    def side_by_side(self, left: str = "", right: str = "") -> str:
+        """Two open windows on the two halves of the screen; without names the two that were used last."""
+        from . import apps
+        from .switches import put_beside
+
+        if self.cfg.private_app:
+            return "No: a private window may be among them."
+        if left:
+            two = [apps.window_called(left), apps.window_called(right)]
+            if two[0] == two[1] and two[0]:
+                both = apps.windows_called(left)
+                two = both[:2] if len(both) > 1 else [two[0], 0]
+            missing = [n for n, h in zip((left, right), two) if not h]
+            if missing:
+                return f"No window of {' and '.join(map(repr, missing))} is open."
+        else:
+            two = [h for h, t in apps.visible_windows().items() if t != "Program Manager" and not apps.is_own(h)][:2]
+            if len(two) < 2:
+                return "No two windows are open."
+        no = self._may_open("창 나란히 놓기")
+        if no:
+            return no
+        try:
+            put_beside(*two)
+            apps.bring_forward(two[1])
+            apps.bring_forward(two[0])
+        except OSError as exc:
+            return f"Error: {exc}"
+        return "side by side: " + " | ".join(apps.visible_windows().get(h, "?") for h in two)
+
+    @_recorded
+    def make_folder(self, name: str, place: str) -> str:
+        from .switches import make_folder
+
+        no = self._may_open(f"{name} 폴더 만들기")
+        if no:
+            return no
+        try:
+            path, new = make_folder(name, place)
+        except (OSError, ValueError) as exc:
+            return f"Error: {exc}"
+        return f"made the folder {path}" if new else f"it is there already: {path}"
 
     def search_somewhere(self, words: str) -> str:
         """The search field of the window in front, else Google."""
@@ -2691,18 +2827,23 @@ class DirectTools:
         return "shown"
 
     def _ask_user(self, card: str, seconds: float, proceed: bool = False) -> bool:
-        """The card; on the phone as well when the request came from there: the user may not be at this PC."""
-        from .runtime import asked_on, last_asked, request_stop
+        """The card; on the phone as well when the request came from there or the user went away, and otherwise once nobody answered here
+        for a while: a task that waits for one answer should not wait for the user to come back."""
+        from .runtime import asked_on, has_left, last_asked, request_stop
 
-        overlay, phone = self.rt.overlay, asked_on(self._mode_file) if self._mode_file is not None else ""
-        if phone:
+        overlay, path = self.rt.overlay, self._mode_file
+        phone, left = (asked_on(path), has_left(path)) if path is not None else ("", False)
+        if phone or path is not None and not proceed:
             from .android import Phone, Phones, ask_both
+            from .nudges import Nudges
 
             phones = Phones()
-            row = next((r for r in phones.all() if r["phone"] == phone), None)
+            rows = phones.all()
+            row = next((r for r in rows if r["phone"] == phone), None) if phone else rows[0] if rows and Nudges().settings()["phone"] else None
             if row is not None:
                 title, _, body = card.partition("\n")
-                said = ask_both(overlay, None, Phone(row, phones), last_asked(self._mode_file), card, title, body or "PC에서 하는 일이에요", max(seconds, 60.0), False)
+                said = ask_both(overlay, None, Phone(row, phones), last_asked(path), card, title, body or "PC에서 하는 일이에요",
+                                max(seconds, 60.0 if phone else _ON_THE_PHONE_S), False, after=0.0 if phone or left else _NOBODY_HERE_S)
                 overlay.unanswered = said == "late"
                 if said == "stop":
                     self.rt.guard.request_stop()

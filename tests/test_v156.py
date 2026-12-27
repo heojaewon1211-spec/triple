@@ -200,7 +200,7 @@ def test_another_final_sentence_takes_it_back(talk):
 
 def test_what_cannot_be_put_back_is_told(talk):
     t = talk(E("로그인"))
-    t.say("로그인 누르고 기다려줘", final="회원가입 화면 설명해줘")
+    t.say("로그인 누르고 조금 기다려줘", final="회원가입 화면 설명해줘")
     assert "done too early by Triple, not wanted by the user: 로그인 누름" in t.to_claude[0]
 
 
@@ -214,8 +214,21 @@ def test_a_button_waits_for_the_word_that_turns_it(talk):
 
     t.b.ahead._sleep = sleep
     t.b.on_start()
+    t.b.on_partial_text("로그인 누르고 기다")
+    assert waits == [] and t.did == []
     t.b.on_partial_text("로그인 누르고 기다려")
     assert waits == [pytest.approx(0.3, abs=0.05)] and t.did == []
+
+
+def test_the_word_after_a_button_is_heard_twice(talk):
+    """"아니다" was written down as another word while it was being said (measured on Windows with the real ears, 2.8.0)."""
+    t = talk(E("이전"))
+    t.b.on_start()
+    for heard in ("이전 누르고", "이전 누르고, 안이", "이전 누르고, 아니다 취소"):
+        t.b.on_partial_text(heard)
+    assert t.did == []
+    t.b._decide("이전 누르고, 아니다 취소해 줘", called_already=False)
+    assert t.did == []
 
 
 def test_a_preview_only_shows(talk):

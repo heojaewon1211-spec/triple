@@ -190,10 +190,11 @@ def cmd_voice(args) -> int:
 
     from .duplex import worker_prompt
 
+    from .assistant import for_claude
     from .memory import Memory
     from .runtime import default_mode_path
 
-    remembered = Memory().summary()
+    remembered = "\n\n".join(x for x in (for_claude(), Memory().summary()) if x)
     remembered = f"\n\n{remembered}" if remembered else ""
     prompt = prompt_file("prompt.txt", (worker_prompt(cfg.live) if cfg.voice_duplex
                          else VOICE_PROMPT + ("\nMode: LIVE." if cfg.live else "\nMode: DRY RUN: nothing really runs."))
@@ -666,6 +667,13 @@ def cmd_doctor(args) -> int:
     return 0 if ok else 1
 
 
+def cmd_may_look(args) -> int:
+    from .briefing import hook
+
+    print(hook(sys.stdin.buffer.read().decode("utf-8", "replace")))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="triple", description="Claude computer use for Windows.")
     parser.add_argument("--version", action="version", version=f"triple {__version__}")
@@ -744,6 +752,9 @@ def main(argv: list[str] | None = None) -> int:
     p_ph = sub.add_parser("phone", help="results of scheduled tasks on your phone (your own Telegram bot): on, off, test")
     p_ph.add_argument("state", nargs="?", default="on", choices=["on", "off", "test"])
     p_ph.set_defaults(fn=cmd_phone)
+
+    p_look = sub.add_parser("may-look")  # Claude Code asks it before each tool of the morning's look (triple.briefing)
+    p_look.set_defaults(fn=cmd_may_look)
 
     p_run = sub.add_parser("scheduled", help="run schedule N now (Windows Task Scheduler calls this)")
     p_run.add_argument("id", type=int)

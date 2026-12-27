@@ -7,6 +7,7 @@ the same words come. Nothing here asks the user: a press that pays, deletes or s
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 
@@ -17,9 +18,10 @@ from .safety import final_press, is_an_answer, normalize_combo
 # Tools that mean the same the next time: they name what they act on. A point on the screen does not.
 SAME_AGAIN = {"open_app": ("name",), "press_element": ("text",), "type_into": ("field", "text"), "type_text": ("text",),
               "press_key": ("keys",), "open_shortcut": ("name",), "use_window": ("title",), "wait_until": ("text",),
-              "wait": (), "open_folder": ("name",), "search_web": ("site", "words"), "set_volume": ("percent",)}
-ONLY_LOOKS = {"screenshot", "zoom", "list_elements", "find_element", "note_task", "show_status", "task_steps",
-               "recent_changes", "plan", "wait_for_change", "recall", "speak", "list_skills", "past_tasks"}
+              "wait": (), "open_folder": ("name",), "search_web": ("site", "words"), "set_volume": ("percent",),
+              "phone_do": ("steps",)}  # on the phone, one step at a time and only by name
+ONLY_LOOKS = {"screenshot", "zoom", "list_elements", "read_page", "find_element", "note_task", "show_status", "task_steps",
+               "recent_changes", "plan", "wait_for_change", "recall", "speak", "list_skills", "past_tasks", "phone_screen"}
 _FAILED = ("Blocked", "Error", "The user", "Dry run", "Guide mode", "Stopped", "Background mode", "No ", "More than one",
            "Accessibility", "That is a password")
 # These want an answer, not only the doing.
@@ -62,6 +64,16 @@ def may_need_the_screen(text: str) -> bool:
     return wants_the_screen(text) or bool(_OF_A_FORM.search(text))
 
 
+_WHAT_IT_SAYS = re.compile(r"요약|번역|정리해|설명|읽어|무슨\s?(?:내용|말|뜻|얘기|이야기)|뭐라(?:고|는)|핵심|줄거리|(?:한|두|세|몇)\s?줄(?:로|만)|summar|translat|explain", re.I)
+_THIS_ONE = re.compile(r"(?:이|요|여기|지금|현재|보고\s?있는|열려\s?있는|방금\s?연)\s*(?:웹\s?)?(?:페이지|글|기사|뉴스|문서|메일|이메일|사이트|내용|블로그|논문|댓글|후기|리뷰|표|화면|창)|화면|여기|^이거|this\s+(?:page|article|mail|email|text|document)", re.I)
+_ELSEWHERE = re.compile(r"\.\w{2,4}(?:\s|$)|파일|폴더|드래그|선택한|복사한|클립보드|사진|그림|이미지|영상|열어|들어가|검색")
+
+
+def asks_what_it_says(text: str) -> bool:
+    """"이 페이지 요약해줘": about what is written in front, all of it, not about where to press."""
+    return bool(_WHAT_IT_SAYS.search(text) and _THIS_ONE.search(text)) and not _ELSEWHERE.search(text)
+
+
 def plain_words(text: str) -> str:
     """The page's own '배운 일 "보고" 해줘' as the user would say it."""
     named = re.fullmatch(r"배운 일 \"(.+)\" 해줘", text.strip())
@@ -78,7 +90,15 @@ def _name(tool: str) -> str:
 _NEVER_BY_ITSELF = ({"delete"}, {"shift", "delete"}, {"ctrl", "enter"}, {"ctrl", "d"})
 
 
+def _by_name(step: dict) -> bool:
+    """Would this step on the phone find the same thing again?"""
+    named = [step[k] for k in ("press", "into") if k in step]
+    return not {"tap", "swipe"} & set(step) and all(isinstance(n, str) and n.strip() and not n.strip().isdigit() for n in named) and ("type" not in step or "into" in step)
+
+
 def _final_step(tool: str, given: dict) -> bool:
+    if tool == "phone_do":
+        return any(_final_step("press_element", {"text": s["press"]}) for s in given.get("steps", []) if "press" in s) or any(s.get("enter") for s in given.get("steps", []))
     if tool == "press_element":
         name = str(given.get("text"))
         return bool(final_press(name)) or is_an_answer(name) and name.strip().casefold() not in _MAY_BE_ANYTHING
@@ -114,6 +134,12 @@ def steps_to_keep(request: str, calls: list[tuple[str, dict, bool | None, str]])
                 return []
             parts = [({k: v for k, v in s.items() if k not in ("action", "expect")}, str(s.get("action")))
                      for s in given["steps"] if isinstance(s, dict)]
+        elif tool == "phone_do":
+            its = given.get("steps")
+            if failed or "were not done" in said or re.search(r"^\d+\. (?:Error|Blocked|The user|No |More than one|Stopped)", said, re.M) or not isinstance(its, list) \
+                    or not all(isinstance(s, dict) and _by_name(s) for s in its):
+                return []
+            parts = [({"steps": [s]}, tool) for s in its]
         elif tool not in SAME_AGAIN:
             return []
         elif failed:
@@ -174,22 +200,51 @@ _MORE = re.compile(r"\S(?:고|서|면|다음|뒤에)\s|그리고|하고\s|그거
                    r"|(?:편지|글|시|소설|목록|리스트|내용|메일|이메일|문장|인사말|보고서|요약|일기|코드|표|답장|소개|계획|아이디어)\s*$")
 
 
+def typed_in(step: dict) -> tuple[dict, str] | None:
+    """(the part of the step, its key) where the words stand that Triple types or searches for, on the PC or the phone."""
+    given = step.get("given")
+    if step.get("action") != "tool" or not isinstance(given, dict):
+        return None
+    if step["tool"] == "phone_do":
+        given = given["steps"][0]
+    key = {"type_text": "text", "type_into": "text", "search_web": "words", "phone_do": "search" if "search" in given else "type"}.get(step["tool"])
+    return (given, key) if key and isinstance(given.get(key), str) else None
+
+
+def same_with_other_words(before: list[dict], request: str, steps: list[dict]) -> tuple[str, list[dict], dict[str, str]] | None:
+    """Was a request like this done the same way before, but for the words typed? "장보기에 우유 적어줘", then "장보기에 계란 적어줘": (what was said then,
+    its steps with places for the words, the words then). `before`: [{"said", "steps"}], the oldest first."""
+    from .learn import fill
+
+    for row in reversed(before):
+        then = row.get("steps") or []
+        if row.get("said") == request or [s.get("tool") for s in then] != [s.get("tool") for s in steps]:
+            continue
+        open_, blanks = blanks_in(row["said"], then)
+        values = words_for(row["said"], blanks, request) if blanks else None
+        if values and values != blanks and fill({"steps": open_, "blanks": blanks}, values) == steps:
+            return row["said"], open_, blanks
+    return None
+
+
 def blanks_in(request: str, steps: list[dict]) -> tuple[list[dict], dict[str, str]]:
     """The words of the request that Triple typed as they stand may be others the next time:
     "장보기에 우유 적어줘" also does "장보기에 계란 적어줘". (the steps with places for them, {place: the word then})"""
     blanks: dict[str, str] = {}
-    out = [{**s, "given": dict(s["given"])} for s in steps]
+    out = copy.deepcopy(steps)
     for s in out:
-        if s["tool"] not in ("type_text", "type_into"):
+        place = typed_in(s)
+        if place is None:
             continue
-        word = str(s["given"].get("text", "")).strip()
+        part, key = place
+        word = part[key].strip()
         elsewhere = any(word in str(o["given"]) for o in steps if o["given"] != s["given"] or o["tool"] != s["tool"])
         if len(blanks) >= 2 or elsewhere or not word or re.search(r"[{}\n]", word) or word in blanks.values() \
                 or len(re.findall(rf"(?<!\S)[\"'“‘]?{re.escape(word)}", request)) != 1 or request.count(word) != 1:
             continue
         name = "쓸 말" if not blanks else "쓸 말 2"
         blanks[name] = word
-        s["given"]["text"] = s["given"]["text"].replace(word, "{" + name + "}")
+        part[key] = part[key].replace(word, "{" + name + "}")
     return out, blanks
 
 
@@ -353,6 +408,10 @@ class Hands:
     def names(self) -> str:
         """The buttons and fields of the window in front, a line each, "" when there are none."""
         return self._reflex.direct.names_in_front()
+
+    def text(self) -> str:
+        """All that is written there, for a request about it."""
+        return self._reflex.direct.text_ahead()
 
     def close(self) -> None:
         self._reflex.direct.close()

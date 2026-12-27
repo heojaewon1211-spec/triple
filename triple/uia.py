@@ -172,6 +172,23 @@ def _at_once(act, *args):
         return act(*args)
 
 
+def _window_text(control) -> str:
+    """All that stands in an older field (Notepad's), asked of its window."""
+    try:
+        import ctypes
+
+        hwnd, ask = control.NativeWindowHandle, ctypes.windll.user32.SendMessageTimeoutW
+        ask.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p]
+        got = ctypes.c_size_t()
+        if not hwnd or not ask(hwnd, 0x000E, 0, None, 2, 1000, ctypes.byref(got)):  # WM_GETTEXTLENGTH, SMTO_ABORTIFHUNG
+            return ""
+        text = ctypes.create_unicode_buffer(min(got.value, 2_000_000) + 1)
+        ask(hwnd, 0x000D, len(text), ctypes.cast(text, ctypes.c_void_p), 2, 2000, ctypes.byref(got))  # WM_GETTEXT
+        return text.value
+    except Exception:  # noqa: BLE001 - it has no window of its own
+        return ""
+
+
 class _Later:
     """A control made only when it is used: most of a window's elements are only looked at."""
 
@@ -658,6 +675,28 @@ class WindowsUIA:
         return int((control.GetTopLevelControl() or control).NativeWindowHandle)
 
     @_com
+    def text_in_front(self, most: int = 12000) -> list | str:
+        """Everything written in the window in front, also what is further down: a document's own text, else the pieces (name, kind, place)."""
+        root = self._front()
+        papers = [e for e in self._all_at_once(root, 60, kinds=("Document",)) or [] if not e.hidden and not e.is_password]
+        paper = max(papers, key=lambda e: (e.rect[2] - e.rect[0]) * (e.rect[3] - e.rect[1]), default=None)
+        if paper is not None and self._of_a_page(paper.handle):
+            found = self._all_at_once(paper.handle, most, kinds=("Text", "Hyperlink", "ListItem", "DataItem", "HeaderItem")) or []
+        else:
+            fields = [paper] if paper is not None else []
+            if not fields:  # the large field of an editor
+                window = root.BoundingRectangle
+                large = 0.25 * max(1, (window.right - window.left) * (window.bottom - window.top))
+                fields = [e for e in self._all_at_once(root, 200, kinds=("Edit",)) or []
+                          if not e.hidden and not e.is_password and (e.rect[2] - e.rect[0]) * (e.rect[3] - e.rect[1]) > large]
+            for e in fields:
+                text = self.value_of(e)
+                if text and text.strip():
+                    return text
+            found = self._all_at_once(root, most, kinds=("Text", "ListItem", "DataItem", "TreeItem", "HeaderItem")) or []
+        return [(e.name, e.kind, e.rect) for e in found if not e.is_password]
+
+    @_com
     def text_before_caret(self, length: int) -> str | None:
         """The `length` characters before the cursor in the field with the focus (None: selected text, or unknown)."""
         control = self.auto.GetFocusedControl()
@@ -702,6 +741,8 @@ class WindowsUIA:
         c = element.handle
         try:
             value = c.GetPattern(self.auto.PatternId.ValuePattern).Value
+            if len(value or "") >= 4095:  # Windows gives no more of the older fields this way
+                value = max(value, _window_text(c), key=len)
             if value or not self._of_a_page(c):
                 return value
         except Exception:  # noqa: BLE001 - a document: its text instead

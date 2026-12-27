@@ -395,10 +395,11 @@ def voice_prompt(cfg) -> str | None:
     """Whisper's initial prompt: an example call and the names Triple knows, your [shortcuts] included."""
     if not getattr(cfg, "voice_hint", True) or not str(cfg.voice_language).lower().startswith("ko"):
         return None
+    from .assistant import name
     from .misheard import meant_words
 
     names = list(dict.fromkeys([*getattr(cfg, "shortcuts", {}), *meant_words(), *learned_words(), *_VOCABULARY]))
-    return "트리플, 메모장 열어줘. " + ", ".join(names) + "."
+    return f"{name()}, 메모장 열어줘. " + ", ".join(names) + "."
 
 
 def make_transcriber(cfg) -> "Transcriber":

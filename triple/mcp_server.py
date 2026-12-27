@@ -102,9 +102,10 @@ def _suggestion() -> str:
 
 def _memory_summary() -> str:
     try:
+        from .assistant import for_claude
         from .memory import Memory
 
-        return Memory().summary()
+        return "\n\n".join(x for x in (for_claude(), Memory().summary()) if x)
     except Exception:  # noqa: BLE001 - no memory is no reason not to start
         return ""
 
@@ -139,7 +140,7 @@ def _add_phone(server, direct, in_window: bool = False) -> None:
         """Work on the user's Android phone: up to 15 steps in one call, then its screen as phone_screen gives it. Send all the steps you
         already know together. A step is one of:
         {"open": "카카오톡"}; {"press": "name"} or {"press": 12} (a number of the last answer), with "long": true held;
-        {"type": "text", "into": "field name"} writes it in place of what is there ("add": true: after it), "enter": true then presses Enter;
+        {"search": "words"} in the app's own search, its button, its field and Enter in one; {"type": "text", "into": "field name"} writes it in place of what is there ("add": true: after it), "enter": true then presses Enter;
         {"scroll": "down"} (up, left, right); {"key": "back"} (home, recents, notifications); {"wait": "text", "seconds": 15};
         {"tap": [x, y]} and {"swipe": [x0, y0, x1, y1]} only for what has no name. A name is waited for by itself.
         The user is asked by itself before anything is sent, paid or deleted: never call confirm for it. Passwords and apps for
@@ -180,9 +181,10 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         "Fastest ways first: open_app starts a program; list_elements gives the numbered buttons and fields of the "
         "window in front as text (quicker to read than a picture), then press_number or press_element, several in "
         "one do_steps: a step waits by itself until the button it names appears. A whole form goes in one do_steps: type_into "
-        "for each field and drop-down list by its name, press_element for boxes to tick. For many files use list_files and "
+        "for each field and drop-down list by its name, press_element for boxes to tick. read_page gives all the text of a page or "
+        "document at once: do not scroll through it with pictures. For many files use list_files and "
         "move_files, for spreadsheets read_sheet and write_sheet, "
-        "for PowerPoint files read_slides and edit_slides, for Word and Hangul (.hwpx) files read_document (text files too) and edit_document, rather than clicking. In design programs (Figma, Canva) use "
+        "for PowerPoint files read_slides and edit_slides, for Word, Hangul (.hwpx) and PDF files read_document (text files too) and edit_document, rather than clicking. In design programs (Figma, Canva) use "
         "their keys, and zoom then click with in_zoom=true for small things. open_code shows a code file at a line. "
         "Take a screenshot when names are not enough. All coordinates are pixels in the latest screenshot (origin top-left). "
         "Use zoom to read small text. In live mode click, press_key, scroll and drag return the "
@@ -209,6 +211,7 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         "\nLearning: when the user offers to show you a task (\"보여줄게\", \"배워\", \"가르쳐줄게\"), call start_learning "
         "with a short name, tell them to do it once and press Ctrl+Alt+S, then call wait_learning. When they ask for "
         "a learned task by name, run_skill, then look at the screen and fix what differs. list_skills shows them. "
+        "\nReminders: to be told or woken at a time -> remind_me. "
         "\nScheduling: \"매일 9시에 ...\", \"평일 아침마다 ...\", \"내일 오후 3시에 ...\" -> schedule_task (a preview unless "
         "they say to really do it); list_schedules, cancel_schedule. "
         + "\nBefore keeping a habit you only noticed (not said by the user), ask them. When a way of doing something "
@@ -568,6 +571,18 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         return "told on this PC" + (" and sent to their phone" if is_on() else " (no phone set up: `triple phone`)")
 
     @server.tool()
+    def be_my_assistant(name: str | None = None, call_me: str | None = None, tone: str | None = None, manner: str | None = None) -> str:
+        """Only when the user says so: the name you go by ("" = Triple), what you call them, tone (polite, formal, friend), and
+        how they want you to be, in a few of their words. Kept for every later talk; use it from your next sentence on."""
+        from . import assistant
+
+        try:
+            assistant.change(**{k: v for k, v in (("name", name), ("call", call_me), ("tone", tone), ("manner", manner)) if v is not None})
+        except ValueError as exc:
+            return f"Not kept: {exc}"
+        return assistant.for_claude() or "as before: you are Triple"
+
+    @server.tool()
     def list_skills() -> str:
         """The tasks Triple has learned, with their steps."""
         from .learn import Skills, describe_steps
@@ -584,6 +599,25 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         return "forgotten" if Skills().remove(name) else f"No learned task named {name!r}."
 
     # scheduled tasks ---------------------------------------------------------------------------
+    @server.tool()
+    def remind_me(when: str = "", text: str = "", cancel: str = "") -> str:
+        """Tell or wake the user at a time: Windows shows it with a sound, also when Triple is closed; nothing runs and nothing is looked up then (that
+        is schedule_task). when: "30분 뒤", "내일 오후 3시", "평일 오전 7시"; text: what is said then, a short sentence to the user in their language.
+        Without anything: what is set, with ids. cancel: the id of one to take away. Tell the user the time in your answer."""
+        from .reminders import Reminders, set_by_words
+
+        its = Reminders()
+        if cancel.strip():
+            known = [r["id"] for r in its.all() if r["id"] == cancel.strip()]
+            its.drop(known)
+            return "taken away" if known else "No reminder with that id."
+        if not when.strip():
+            return "\n".join(f"{r['id']} {its.told(r)} - {r['text']}" for r in its.all()) or "No reminders."
+        try:
+            return set_by_words(its, when, text)
+        except ValueError as exc:
+            return f"Not set: {exc}"
+
     @server.tool()
     def schedule_task(when: str, task: str, live: bool = False) -> str:
         """Run a task by itself at a time, e.g. when="매일 9시" / "평일 오전 8시 30분" / "월수금 15:00" /
@@ -660,6 +694,13 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         return direct.type_into(field, text)
 
     @server.tool()
+    def read_page(start: int = 1, about: str = "") -> str:
+        """Everything written in the window in front as text, also what is further down: a web page, a mail, a document, a table (its cells
+        between |). For a summary, a translation, a comparison or a fact on the page: one call instead of scrolling through pictures.
+        about: only the lines around these words ("배송비"). start: the line to go on from."""
+        return direct.read_page(start, about)
+
+    @server.tool()
     def list_elements(read_text: bool = False) -> str:
         """The buttons, links, menus and fields of the window in front, numbered, with their places: quicker than
         a picture. read_text=true adds the words drawn on the screen (read on this PC). Press one with
@@ -729,7 +770,8 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
     @server.tool()
     def read_document(file: str, paragraphs: str = "") -> str:
         """Read a Word or Hangul file (.docx, .hwpx) without opening it: every paragraph with its number and style, and the tables;
-        or a text file (.txt, .md, .csv, .log, .json ..) as it is. paragraphs (or lines): "12" or "12-40" (all when empty)."""
+        a PDF page by page, scanned ones too; or a text file (.txt, .md, .csv, .log, .json ..) as it is. paragraphs (pages of a PDF,
+        lines of a text): "12" or "12-40" (all when empty)."""
         return direct.read_document(file, paragraphs)
 
     @server.tool()

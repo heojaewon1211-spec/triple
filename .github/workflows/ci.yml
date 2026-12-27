@@ -186,6 +186,30 @@ jobs:
           python scripts/korean_pc_check.py --test-machine
           if ($LASTEXITCODE -or $bad) { exit 1 }
 
+  care:
+    if: ${{ !inputs.only || inputs.only == 'care' }}
+    # What the assistant notices by itself: notifications of other programs, windows that wait or hang, films, idle hands
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -e ".[mcp,windows]"
+      - run: python scripts/care_check.py --test-machine
+
+  reading:
+    if: ${{ !inputs.only || inputs.only == 'reading' }}
+    # All that is written in a window in one go: a long page in Chrome and Edge, a table, a document
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -e ".[mcp,windows]"
+      - run: python scripts/reading_check.py --test-machine
+
   slow-pc:
     if: ${{ !inputs.only || inputs.only == 'slow-pc' }}
     # All of Triple on one processor: does everything still come up, and what does it cost while nothing is going on?
@@ -217,7 +241,7 @@ jobs:
         env:
           PYTHONIOENCODING: utf-8
       - name: Buttons the user takes back in the same breath
-        run: python scripts/changed_mind_check.py --wait 300,600
+        run: python scripts/changed_mind_check.py
 
   korean-user:
     if: ${{ !inputs.only || inputs.only == 'korean-user' }}
@@ -307,7 +331,7 @@ jobs:
           retention-days: 7
 
   android:
-    if: ${{ !inputs.only || inputs.only == 'android' }}
+    if: ${{ !inputs.only || inputs.only == 'android' || inputs.only == 'android-phone' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5

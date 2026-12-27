@@ -30,6 +30,7 @@ public class Hands extends AccessibilityService {
 
     Link link;
     Talk talk;
+    private volatile boolean elsewhere; // answered on the PC, before the card came up here
     private Eyes eyes, glance; // what the PC was told, and a look in between
     private Shown shown;
     private volatile String task = "", stopped; // the request the PC works on; the one the user stopped here
@@ -74,6 +75,7 @@ public class Hands extends AccessibilityService {
         switch (asked.optString("do")) { // these do not wait for one another
             case "confirm": return confirm(asked);
             case "answered": // on the PC
+                elsewhere = true;
                 shown.answered("elsewhere");
                 return new JSONObject().put("ok", true);
             case "wait": return talk.waitFor(asked.getString("pc"), asked.optLong("done"), asked.optInt("up", 25), asked.optBoolean("first"));
@@ -87,13 +89,23 @@ public class Hands extends AccessibilityService {
     }
 
     private JSONObject confirm(JSONObject asked) throws Exception {
+        long end = SystemClock.elapsedRealtime() + Math.max(1, Math.min(600, asked.optInt("up", 60))) * 1000L;
+        elsewhere = false;
+        if (asked.optBoolean("hold") && isLocked() && talk.asks(asked.optString("title"), asked.optString("body"))) { // the PC's own work: a notification first, the card once the phone is opened
+            try {
+                while (isLocked() && !elsewhere && SystemClock.elapsedRealtime() < end) Thread.sleep(300);
+            } finally {
+                talk.asksNoMore();
+            }
+            if (elsewhere || isLocked()) return new JSONObject().put("ok", true).put("answer", elsewhere ? "elsewhere" : "late");
+        }
         synchronized (this) { // nothing is being pressed while the card comes up, and nothing is until it is gone
             if (isLocked()) throw new Not("locked");
             task = asked.optString("task");
             if (isStopped(task)) return new JSONObject().put("ok", true).put("answer", "stop");
             if (!shown.ask(asked.optString("title"), asked.optString("body"), asked.optString("yes", "하기"))) throw new Not("one is asked already");
         }
-        return new JSONObject().put("ok", true).put("answer", shown.waitFor(Math.max(1, Math.min(600, asked.optInt("up", 60))) * 1000L));
+        return new JSONObject().put("ok", true).put("answer", shown.waitFor(Math.max(1000, end - SystemClock.elapsedRealtime())));
     }
 
     private boolean isLocked() {

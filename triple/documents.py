@@ -33,7 +33,9 @@ def _docx():
 def _file(file: str, home: Path | None) -> Path:
     path = resolve(file, home)
     if path.suffix.lower() not in (".docx", ".hwpx"):
-        raise ValueError(f"{path.name}: only .docx, .hwpx and plain text files (save a .doc or .docm as .docx, a .hwp as .hwpx first)")
+        if path.suffix.lower() == ".pdf":
+            raise ValueError(f"{path.name}: a PDF can be read here, not changed")
+        raise ValueError(f"{path.name}: only .docx, .hwpx, .pdf and plain text files (save a .doc or .docm as .docx, a .hwp as .hwpx first)")
     return path
 
 
@@ -76,8 +78,8 @@ def _text(path: Path) -> str:
 
 def read(file: str, paragraphs: str = "", home: Path | None = None) -> str:
     plain = resolve(file, home)
-    is_text = plain.suffix.lower() in TEXT
-    path = plain if is_text else _file(file, home)
+    is_text, is_pdf = plain.suffix.lower() in TEXT, plain.suffix.lower() == ".pdf"
+    path = plain if is_text or is_pdf else _file(file, home)
     if not path.is_file():
         raise ValueError(f"no such file: {path}")
     m = re.fullmatch(r"\s*(\d+)\s*(?:-\s*(\d*)\s*)?", str(paragraphs)) if str(paragraphs).strip() else None
@@ -85,6 +87,10 @@ def read(file: str, paragraphs: str = "", home: Path | None = None) -> str:
         raise ValueError(f'paragraphs are like "12" or "12-40", not {paragraphs!r}')
     first = int(m.group(1)) if m else 1
     last = (int(m.group(2)) if m.group(2) else 10 ** 9 if m and "-" in str(paragraphs) else first) if m else 10 ** 9
+    if is_pdf:
+        from . import pdfs
+
+        return pdfs.read(path, first, last)
     if is_text:
         lines, out, size = _text(path).splitlines(), [], 0
         for n, line in enumerate(lines[first - 1:last], first):

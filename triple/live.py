@@ -14,6 +14,8 @@ from collections import deque
 from difflib import SequenceMatcher
 from typing import Callable
 
+from .assistant import called, maybe_called, name
+
 _NAME = r"(?:(?:트리플|트리풀|트리블|트리펄|테리플|triple)(?:아|야)?|트리프라)"
 _WAKE = re.compile(r"^\s*" + _NAME + r"(?=$|[\s,.!?~])[\s,.!?~]*(.*)$", re.IGNORECASE | re.DOTALL)
 # Whisper sometimes glues the name to the next word ("트리플스크롤 내려"). That counts too, unless the next
@@ -25,7 +27,7 @@ _GLUED = re.compile(r"^\s*(?:트리플|트리풀|트리블|트리펄|테리플)(
 def wake(text: str) -> str | None:
     """The request after the wake word, "" for a bare call, or None when Triple was not called."""
     m = _WAKE.match(text) or _GLUED.match(text)
-    return None if m is None else m.group(1).strip()
+    return called(text) if m is None else m.group(1).strip()
 
 
 def _plain(text: str) -> str:
@@ -340,7 +342,7 @@ def looks_called(text: str) -> bool:
     if not plain:
         return False
     return (wake(text) is not None or any(k in plain[:8] for k in _CALLED_START)
-            or any(w in plain for w in _STOP_WORDS))
+            or any(w in plain for w in _STOP_WORDS) or maybe_called(plain))
 
 
 class WakeGate:
@@ -412,7 +414,7 @@ def make_wake_gate(cfg, counts_anyway: Callable[[], bool], on_ignored: Callable[
         return None
     from .hearing import Transcriber
 
-    small = Transcriber(cfg.wake_gate_model, cfg.voice_language, prompt="트리플, 메모장 열어줘.")
+    small = Transcriber(cfg.wake_gate_model, cfg.voice_language, prompt=f"{name()}, 메모장 열어줘.")
     loaded = threading.Event()
 
     def load() -> None:

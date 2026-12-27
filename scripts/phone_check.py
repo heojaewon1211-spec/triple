@@ -188,6 +188,42 @@ def placed(what: str, seconds: float = 12) -> list[str] | None:
     return list(got[-1]) if got else None
 
 
+def locked_question(phone: Phone) -> None:
+    """2.8.0: the PC asks while the phone is off: a notification first, the card once it is opened."""
+    adb("shell", "pm", "grant", "app.triple.phone", "android.permission.POST_NOTIFICATIONS")
+
+    def shown() -> bool:
+        return "PC에서 물어봐요" in adb("shell", "dumpsys", "notification", "--noredact")
+
+    for how in ("on the phone", "on the PC"):
+        adb("shell", "input", "keyevent", "SLEEP")
+        time.sleep(1.5)
+        adb("logcat", "-c")
+        got, one = [], Phone(phone.row, phone._phones)
+        asking = threading.Thread(target=lambda: got.append(one.ask("confirm", 60, task="pc", title="메일을 보낼까요?", body="PC에서 하는 일이에요", yes="하기", up=45, hold=True)), daemon=True)
+        asking.start()
+        report(f"locked: the question is a notification first ({how})", bool(until(shown, 10)))
+        if how == "on the PC":
+            phone.ask("answered")
+        else:
+            adb("shell", "input", "keyevent", "WAKEUP")
+            adb("shell", "wm", "dismiss-keyguard")
+            at = placed("yes", 15)
+            report("opened: the card is there", bool(at))
+            time.sleep(1)
+            if at:
+                adb("shell", "input", "tap", *at)
+        asking.join(20)
+        report(f"answered {how}", bool(got) and got[0].get("answer") == ("yes" if how == "on the phone" else "elsewhere"), str(got))
+        report("the notification is gone", bool(until(lambda: not shown(), 5)))
+        one.close()
+    said = refused(lambda: phone.ask("confirm", 20, task="x", title="t", body="", up=5))
+    report("work on the phone itself is not asked about while it is locked", "locked" in said, said)
+    adb("shell", "input", "keyevent", "WAKEUP")
+    adb("shell", "wm", "dismiss-keyguard")
+    time.sleep(1)
+
+
 def safety(phone: Phone, hands, card: Asks) -> None:
     """멈춤, the card, apps for money and secrets, on the phone itself."""
     time.sleep(11)  # the button of the steps before is gone
@@ -246,6 +282,7 @@ def safety(phone: Phone, hands, card: Asks) -> None:
     report("nor written", "password" in said, said)
     said, _ = hands.do([{"type": "milk", "into": "Note"}])
     report("writes into a web page", "[milk]" in said, said[:900])
+    locked_question(phone)
     for button, expected in (("no", "The user declined"), ("yes", "pressed Delete")):
         card.yes, card.said, got = None, [], []
         adb("logcat", "-c")

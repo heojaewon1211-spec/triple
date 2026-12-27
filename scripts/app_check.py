@@ -39,10 +39,11 @@ class Pretend:
     session_id = "pretend"
 
     def __init__(self) -> None:
-        self.asked = 0
+        self.asked, self.words, self.pictures = 0, "", 0
         self.at_work, self.go_on = threading.Event(), threading.Event()
 
     def send(self, text, images=None, **more):
+        self.words, self.pictures = str(text), len(images or [])
         self.asked += 1
         yield TextDelta("메모장을 볼게요.")
         yield ToolUse("mcp__triple__screenshot", {})
@@ -142,6 +143,41 @@ def at_once(js, app, claude, window) -> None:
                 f"{ms:.0f} ms; {title(user32.GetForegroundWindow())}; {said!r}")
 
 
+def assistant_page(js, app, claude, window, shots, s) -> None:
+    """2.8.0: the page 비서, what is answered here, a timer that rings, and the text that goes along with a question about it."""
+    window.expand()
+    js("$('[data-page=assistant]').click(); 0")
+    row("the page of the assistant", until(lambda: "먼저 말 걸기" in (js("$('#page').innerText") or ""), 10))
+    js("[...document.querySelectorAll('#page input[type=checkbox]')].find(b => b.getAttribute('aria-label') === '먼저 말 걸기').click(); 0")
+    row("turned on there", until(lambda: "조용한 시간" in (js("$('#page').innerText") or ""), 8) and app._care._thread is not None)
+    s.screenshot().save(shots / "app-assistant.png")
+    for words, what, told in (("12 곱하기 12는?", "a sum", "144"), ("디스크 용량 얼마나 남았어", "the room on the disk", "GB 남았어요"), ("30분 뒤에 빨래 꺼내라고 알려줘", "a reminder", "알려 드릴게요"),
+                              ("2초 타이머", "a timer", "시작했어요")):
+        before = claude.asked
+        window.expand()
+        t = time.perf_counter()
+        js(f"$('#text').value = '{words}'; $('#ask').requestSubmit(); 0")
+        done = until(lambda: told in (js("$('#talk').innerText") or ""), 6)
+        row(f"{what}, answered here", done and claude.asked == before, f"{(time.perf_counter() - t) * 1000:.0f} ms; {(js('$(`#talk`).innerText') or '')[-90:]!r}")
+    row("the timer is told when it is over", until(lambda: "2초 지났어요" in (js("document.body.innerText") or ""), 6), (js("$('#nudges')?.innerText") or "")[:200])
+    row("the reminder is on the page", len(app.reminders()) == 1 and "빨래" in app.reminders()[0]["text"], app.reminders())
+    app.drop_reminder(app.reminders()[0]["id"])
+    paper = Path(shots) / "paper.txt"
+    paper.write_text("\n".join(f"{i}번째 문단, 화면 아래쪽까지 이어지는 글입니다." for i in range(1, 201)), encoding="utf-8")
+    note = subprocess.Popen(["notepad.exe", str(paper)])
+    until(lambda: "paper" in title(user32.GetForegroundWindow()), 10)
+    window.expand()
+    time.sleep(0.5)
+    claude.go_on.set()
+    before = claude.asked
+    js("$('#text').value = '이 페이지 요약해줘'; $('#ask').requestSubmit(); 0")
+    until(lambda: claude.asked == before + 1, 15)
+    until(lambda: app._running is None, 15)
+    row("the text goes along with a question about it", "200번째 문단" in claude.words and not claude.pictures, f"{len(claude.words)} letters, {claude.pictures} pictures; {claude.words[:200]!r}")
+    note.kill()
+    app.set_care("on", False)
+
+
 def again(js, app, claude, window) -> None:
     """1.5.3: the same sentence with another word, taking it back, on a schedule, and the picture for Claude."""
     from triple.hands import blanks_in
@@ -226,6 +262,9 @@ def drive(shots: Path, claude: Pretend, page, app, window, leave) -> None:
         row("the settings page", until(lambda: "Claude 연결" in (js("$('#page').innerText") or ""), 40))
         s.screenshot().save(shots / "app-settings.png")
         without_claude(js, app, claude, h, window)
+        app.set_mode(True)
+        assistant_page(js, app, claude, window, shots, s)
+        app.set_mode(False)
         js("$('#b-live').click(); 0")
         row("the live talk opens", until(lambda: js("$('#live').hidden") is False, 10))
         s.screenshot().save(shots / "app-live.png")

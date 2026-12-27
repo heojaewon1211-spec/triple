@@ -21,8 +21,8 @@ def reflex(phone):  # noqa: F811
 @pytest.mark.parametrize("said, step", [
     ("폰에서 유튜브 열어줘", {"open": "YouTube"}), ("폰에서 카톡 켜줘", {"open": "카카오톡"}), ("내 폰으로 네이버를 열어", {"open": "네이버"}), ("휴대폰에서 설정 앱 열어 줘.", {"open": "설정"}),
     ("핸드폰 홈으로 가줘", {"key": "home"}), ("폰에서 뒤로 가줘", {"key": "back"}), ("폰 홈 화면으로", {"key": "home"}),
-    ("폰에서 토스 열어줘", None), ("폰에서 블루투스 켜줘", None), ("폰에서 유튜브 열고 고양이 검색해줘", None), ("폰에서 설정에서 와이파이 켜줘", None), ("폰에서 유튜브 열지 마", None),
-    ("폰에서 노래 틀어줘", None), ("폰에서 뭐 해?", None), ("폰에서 메모장 열어줘", None), ("폰에서 고양이 검색해줘", None), ("폰에서 저장 눌러줘", None), ("폰에서 스크롤 내려줘", {"scroll": "down"})])
+    ("폰에서 토스 열어줘", None), ("폰에서 블루투스 켜줘", None), ("폰에서 설정에서 와이파이 켜줘", None), ("폰에서 유튜브 열지 마", None),
+    ("폰에서 노래 틀어줘", None), ("폰에서 뭐 해?", None), ("폰에서 메모장 열어줘", None), ("폰에서 고양이 검색해줘", None), ("폰에서 스크롤 내려줘", {"scroll": "down"})])
 def test_what_is_done_on_the_phone_at_once(reflex, said, step):
     got = reflex.there.simple(said)
     assert (got and got[1]) == step

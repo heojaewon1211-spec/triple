@@ -96,9 +96,14 @@ def last_asked(path: str | Path | None = None) -> str:
     return str(at) if isinstance(at, (int, float)) else ""
 
 
-def note_phone(phone: str, path: str | Path | None = None) -> None:
-    """The user asked for it on this phone ("": at the PC): they are asked there as well before something final."""
-    _change(path, phone=phone)
+def note_phone(phone: str, path: str | Path | None = None, left: bool = False) -> None:
+    """The user asked for it on this phone ("": at the PC): they are asked there as well before something final. `left`: they said
+    that they go away or want to hear of it later, so every question goes to their phone at once."""
+    _change(path, phone=phone, left=left)
+
+
+def has_left(path: str | Path | None = None) -> bool:
+    return _load(path).get("left") is True
 
 
 def asked_on(path: str | Path | None = None) -> str:

@@ -4,7 +4,7 @@ Natural Korean voices (Microsoft's, online) are played to Triple's own ears at t
 full of buttons: what is pressed while the sentence is still going on is compared with what the whole sentence wants.
 No microphone; nothing real is pressed.
 
-    python scripts/changed_mind_check.py [--wait 300,600] [--voices ...]
+    python scripts/changed_mind_check.py [--wait 300,600] [--hold 0,200] [--voices ...]
 """
 
 from __future__ import annotations
@@ -56,6 +56,7 @@ def main() -> int:
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--wait", default="300", help="spoken_click_confirm_ms to try, with commas")
+    ap.add_argument("--hold", default="200", help="spoken_click_hold_ms to try, with commas")
     ap.add_argument("--voices", default="ko-KR-SunHiNeural,ko-KR-InJoonNeural")
     args = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
@@ -71,8 +72,8 @@ def main() -> int:
     ears.load()
     ears.transcribe(clips[0][2].tobytes())
     failed = False
-    for wait in (int(w) for w in args.wait.split(",")):
-        cfg = Config(spoken_click_confirm_ms=wait)
+    for wait, hold in ((int(w), int(h)) for w in args.wait.split(",") for h in args.hold.split(",")):
+        cfg = Config(spoken_click_confirm_ms=wait, spoken_click_hold_ms=hold)
         wrong, later, early, soon, odd = 0, 0, 0, [], []
         for text, wanted, x in clips:
             pressed: list = []
@@ -123,7 +124,7 @@ def main() -> int:
             if bad:
                 odd.append(f"{'after a pause' if after_a_pause else 'WRONG'}: {text}: pressed {names}; heard: {' | '.join(said)}")
         right = sum(bool(w) for _, w, _ in clips)
-        print(f"wait {wait} ms: pressed wrongly {wrong} times in {len(clips)} sentences, taken back too late after a pause {later} times; pressed while speaking in {early} of "
+        print(f"wait {wait} ms, hold {hold} ms: pressed wrongly {wrong} times in {len(clips)} sentences, taken back too late after a pause {later} times; pressed while speaking in {early} of "
               f"{right} that want a button" + (f", {statistics.median(soon):.2f} s after the start" if soon else ""), flush=True)
         for line in odd:
             print("    " + line)
