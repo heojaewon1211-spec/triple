@@ -33,12 +33,12 @@ def ask(said):
 
 ROWS = []
 def case(no, name, fn):
-    ASKED.clear(); YES[0] = False; t = time.perf_counter(); fn_said = ""
+    ASKED.clear(); YES[0] = WHAT == "files"; t = time.perf_counter(); fn_said = ""
     try:
         got = fn(); ok, detail = got if isinstance(got, tuple) else (got, "")
     except BaseException as exc: ok, detail = False, f"!! {type(exc).__name__}: {exc} @ {traceback.extract_tb(exc.__traceback__)[-1].lineno}"
     ROWS.append((no, name, bool(ok)))
-    print(f"CASE|{no}|{WHAT}|{name}|{'PASS' if ok else 'FAIL'}|{time.perf_counter() - t:.2f}|{str(detail)[:330]!r}", flush=True)
+    print(f"CASE|{no}|{WHAT}|{name}|{'PASS' if ok else 'FAIL'}|{time.perf_counter() - t:.2f}|{str(detail)[:330]!r}|cards {len(ASKED)}", flush=True)
     if not ok: pic(f"{WHAT}-{no}")
 def pic(name):
     from PIL import ImageGrab

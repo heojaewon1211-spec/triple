@@ -30,3 +30,102 @@ jobs:
       - run: python -m pip install -q psutil "mcp" pillow
       - run: python scripts/eval_soak.py ${{ matrix.what }} 180
         env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }
+  hundred:
+    if: contains(github.event.head_commit.message, '[hundred]')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix: { part: [programs, typing, files, web, answers], time: [1, 2, 3] }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - name: The released installer
+        shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download v2.8.1 --repo ${{ github.repository }} --pattern "*.msi" --dir msi
+          $h = (Get-FileHash msi\Triple-2.8.1-x64.msi).Hash
+          if ($h -ne "a4acb9a7d781c739d0980b98d93f6d34e6e17349f6dfdecd49f3a2941f30f5f5") { throw "another file: $h" }
+          $t = Get-Date; $p = Start-Process msiexec -ArgumentList "/i $((Get-Item msi\*.msi).FullName) /qn" -Wait -PassThru
+          "installed: exit $($p.ExitCode), $([int]((Get-Date) - $t).TotalSeconds) s"
+          "TRIPLE_PYTHON=C:\Program Files\Triple\python\python.exe" >> $env:GITHUB_ENV
+      - run: python -m pip install -q psutil "mcp" pillow
+      - name: A sound card (the runner has none)
+        uses: LABSN/sound-ci-helpers@v1
+        continue-on-error: true
+      - run: & $env:TRIPLE_PYTHON -I scripts/eval_hundred.py ${{ matrix.part }}
+        env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }
+  security:
+    if: contains(github.event.head_commit.message, '[security]')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix: { part: [buttons, ways, words, places, window] }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - name: The released installer
+        shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download v2.8.1 --repo ${{ github.repository }} --pattern "*.msi" --dir msi
+          $h = (Get-FileHash msi\Triple-2.8.1-x64.msi).Hash
+          if ($h -ne "a4acb9a7d781c739d0980b98d93f6d34e6e17349f6dfdecd49f3a2941f30f5f5") { throw "another file: $h" }
+          $t = Get-Date; $p = Start-Process msiexec -ArgumentList "/i $((Get-Item msi\*.msi).FullName) /qn" -Wait -PassThru
+          "installed: exit $($p.ExitCode), $([int]((Get-Date) - $t).TotalSeconds) s"
+          "TRIPLE_PYTHON=C:\Program Files\Triple\python\python.exe" >> $env:GITHUB_ENV
+      - run: python -m pip install -q psutil "mcp" pillow
+      - run: & $env:TRIPLE_PYTHON -I scripts/eval_security.py ${{ matrix.part }}
+        env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }
+  errors:
+    if: contains(github.event.head_commit.message, '[errors]')
+    runs-on: windows-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix: { part: [broken, fuzz, clash, claude] }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - name: The released installer
+        shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download v2.8.1 --repo ${{ github.repository }} --pattern "*.msi" --dir msi
+          $h = (Get-FileHash msi\Triple-2.8.1-x64.msi).Hash
+          if ($h -ne "a4acb9a7d781c739d0980b98d93f6d34e6e17349f6dfdecd49f3a2941f30f5f5") { throw "another file: $h" }
+          $t = Get-Date; $p = Start-Process msiexec -ArgumentList "/i $((Get-Item msi\*.msi).FullName) /qn" -Wait -PassThru
+          "installed: exit $($p.ExitCode), $([int]((Get-Date) - $t).TotalSeconds) s"
+          "TRIPLE_PYTHON=C:\Program Files\Triple\python\python.exe" >> $env:GITHUB_ENV
+      - run: python -m pip install -q psutil "mcp" pillow
+      - run: python scripts/eval_errors.py ${{ matrix.part }}
+        env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }
+  speed:
+    if: contains(github.event.head_commit.message, '[speed]')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix: { time: [1, 2] }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - name: The released installer
+        shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download v2.8.1 --repo ${{ github.repository }} --pattern "*.msi" --dir msi
+          $h = (Get-FileHash msi\Triple-2.8.1-x64.msi).Hash
+          if ($h -ne "a4acb9a7d781c739d0980b98d93f6d34e6e17349f6dfdecd49f3a2941f30f5f5") { throw "another file: $h" }
+          $t = Get-Date; $p = Start-Process msiexec -ArgumentList "/i $((Get-Item msi\*.msi).FullName) /qn" -Wait -PassThru
+          "installed: exit $($p.ExitCode), $([int]((Get-Date) - $t).TotalSeconds) s"
+          "TRIPLE_PYTHON=C:\Program Files\Triple\python\python.exe" >> $env:GITHUB_ENV
+      - run: python -m pip install -q psutil "mcp" pillow
+      - run: python scripts/eval_speed.py
+        env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }
