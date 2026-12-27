@@ -273,3 +273,12 @@ def test_a_pasted_text_never_holds_it_up(reflex, pasted):  # noqa: F811
     r, _, _, _ = reflex(E("저장"))
     begun = time.perf_counter()
     assert r.plan(pasted) is None and time.perf_counter() - begun < 0.5
+
+
+@pytest.mark.parametrize("said, leaves", [("나 나갔다 올게", True), ("잠깐 나갔다 올게 이거 정리해줘", True), ("맡길게", True), ("자리 비울게요.", True), ("점심 먹고 올게", True), ("퇴근할게", True), ("나가 있을게", True), ("끝나면 폰으로 알려줘", True),
+                                          ("다녀올게!", True), ("나갔다 올게라는 말 영어로 뭐야", False), ("다녀올게를 영어로 번역해줘", False), ("자리 비울 때 자동으로 잠그는 법 알려줘", False), ("고양이 맡길게 있는데 어디가 좋아", False),
+                                          ("다녀올 만한 곳 추천해줘", False), ("제주도 갔다 올 건데 일정 짜줘", False), ("회의 끝나면 연락하라고 민수한테 보내줘", False)])
+def test_who_leaves(said, leaves):
+    from triple.app import _LEAVES
+
+    assert bool(_LEAVES.search(said)) is leaves
