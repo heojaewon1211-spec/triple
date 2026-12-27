@@ -612,7 +612,7 @@ def desktop() -> None:
         for folder in ("Documents", "Pictures"):
             (Path.home() / folder).mkdir(exist_ok=True)
         shutil.copy(ROOT / "scripts/film/cake.png", Path.home() / "Pictures/딸기케이크.png")
-        shutil.copy(ROOT / "scripts/film/poster.png", downloads / "딸기케이크 포스터.png")
+        shutil.copy(ROOT / "scripts/film/poster.png", downloads / "딸기-케이크-겨울에만-구워요.png")
         film_deck.style(Path.home() / "Documents" / "신메뉴 발표.pptx")
         user = Path(os.environ["REAL_APPDATA"]) / "LibreOffice/4/user"
         user.mkdir(parents=True, exist_ok=True)
