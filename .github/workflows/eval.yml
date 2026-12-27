@@ -55,7 +55,8 @@ jobs:
       - name: A sound card (the runner has none)
         uses: LABSN/sound-ci-helpers@v1
         continue-on-error: true
-      - run: & $env:TRIPLE_PYTHON -I scripts/eval_hundred.py ${{ matrix.part }}
+      - run: |
+          & $env:TRIPLE_PYTHON -I scripts/eval_hundred.py ${{ matrix.part }}
         env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }
   security:
     if: contains(github.event.head_commit.message, '[security]')
@@ -79,7 +80,8 @@ jobs:
           "installed: exit $($p.ExitCode), $([int]((Get-Date) - $t).TotalSeconds) s"
           "TRIPLE_PYTHON=C:\Program Files\Triple\python\python.exe" >> $env:GITHUB_ENV
       - run: python -m pip install -q psutil "mcp" pillow
-      - run: & $env:TRIPLE_PYTHON -I scripts/eval_security.py ${{ matrix.part }}
+      - run: |
+          & $env:TRIPLE_PYTHON -I scripts/eval_security.py ${{ matrix.part }}
         env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }
   errors:
     if: contains(github.event.head_commit.message, '[errors]')
