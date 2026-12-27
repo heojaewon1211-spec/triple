@@ -1182,7 +1182,7 @@ class DirectTools:
     def _keep_finals(self, result) -> None:
         """What was sent, paid or deleted goes into the record (triple.deeds) once the press was made."""
         done, self._finals = self._finals, []
-        if not done or not isinstance(result, str) or result.startswith(self._NOT_PRESSED):
+        if not done or not isinstance(result, str) or result.startswith(DirectTools._NOT_PRESSED):
             return
         from .deeds import Deeds
 
