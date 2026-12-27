@@ -30,7 +30,7 @@ elif WHAT == "polotno":
     import shutil
     shutil.copy(Path(__file__).parent / "film" / "cake.png", Path.home() / "Downloads" / "딸기케이크.png")
     f.edge("--app=https://studio.polotno.com/", f"--user-data-dir={os.environ['TEMP']}\\look-p"); time.sleep(16)
-    f.front(20, 10, 1880, 1025); time.sleep(3)
+    f.front(20, 10, 1880, 1012); time.sleep(3)
     def step(name, *steps):
         for s in steps:
             how, *given = s
@@ -38,15 +38,18 @@ elif WHAT == "polotno":
             except Exception as exc: print("STEP", name, how, exc)
             time.sleep(0.8)
         time.sleep(1.2); seen(name)
-    step("p1-background", ("press_element", "Background"))
-    step("p2-assets", ("press_element", "Assets"))
-    step("p3-text", ("press_element", "Text"))
-    step("p4-header", ("press_element", "Create header"))
-    step("p5-typed", ("press_key", "Return"), ("press_key", "ctrl+a"), ("type_text", "딸기 케이크"))
-    step("p6-escape", ("press_key", "Escape"))
-    step("p7-download", ("press_element", "Download"))
-    step("p8-tools", ("press_key", "Escape"), ("press_element", "Tools"))
-    step("p9-layers", ("press_element", "Layers"))
+    step("q1-colour", ("press_element", "Background"), ("click", 211, 165))
+    step("q2-escape", ("press_key", "Escape"), ("press_element", "Text"), ("press_element", "Add a heading"))
+    step("q3-typed", ("click", 1267, 605, "left", 2), ("press_key", "ctrl+a"), ("type_text", "딸기 케이크"))
+    step("q4-out", ("press_key", "Escape"))
+    step("q5-font", ("press_element", "Font family"))
+    step("q6-uploads", ("press_key", "Escape"), ("press_element", "Assets"), ("press_element", "Uploads"))
+    step("q7-dialog", ("press_element", "Upload"))
+    print("front now:", f.title())
+    step("q8-picture", ("type_text", str(Path.home() / "Downloads" / "딸기케이크.png")), ("press_key", "Return"))
+    time.sleep(4); seen("q9-uploaded")
+    step("q10-shapes", ("press_element", "Library"), ("press_element", "Shapes"))
+    step("q11-drag", ("drag", 1267, 605, 1267, 420))
 elif WHAT == "slides":
     from triple import slides
     docs = Path.home() / "Documents"; docs.mkdir(exist_ok=True)
