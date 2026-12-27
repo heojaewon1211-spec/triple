@@ -24,7 +24,7 @@ jobs:
     timeout-minutes: 15
     strategy:
       fail-fast: false
-      matrix: { what: [polotno] }
+      matrix: { what: [terminal] }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -32,7 +32,7 @@ jobs:
       - run: python -m pip install -q -e ".[mcp,voice,windows,edge]" imageio-ffmpeg pywin32 pytest
       - if: matrix.what == 'slides'
         run: choco install libreoffice-fresh -y --no-progress --install-arguments="'UI_LANGS=ko,en_US REGISTER_ALL_MSO_TYPES=1 ISCHECKFORPRODUCTUPDATES=0 QUICKSTART=0'"
-      - if: matrix.what == 'code'
+      - if: matrix.what == 'terminal'
         run: |
           if (-not (Test-Path "C:/Program Files/Microsoft VS Code/Code.exe")) { choco install vscode -y --no-progress --params "/NoDesktopIcon /NoQuicklaunchIcon" }
       - run: python scripts/film_look.py ${{ matrix.what }}
@@ -43,7 +43,7 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      matrix: { take: [slides] }
+      matrix: { take: [live, files, docs, mail, care] }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6

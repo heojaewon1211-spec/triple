@@ -57,6 +57,21 @@ elif WHAT == "slides":
     print("opened:", tools.open_folder("문서/신메뉴.pptx")); time.sleep(25)
     f.front(60, 20, 1800, 1000); time.sleep(3); seen("impress")
     tools.press_key("F5"); time.sleep(6); seen("show", False)
+elif WHAT == "terminal":
+    import film_code
+    where = Path.home() / "Documents" / "빵집 주문"
+    film_code.setup(where)
+    print("folder:", tools.open_code(str(where / "order.py"), 1, "vscode")[:80]); time.sleep(12)
+    def now(what):
+        el = tools._focused(); print("FOCUS", what, None if el is None else (el.name[:120], el.kind, getattr(el, "auto_id", "")), flush=True)
+    now("editor"); time.sleep(1); now("editor again")
+    print(tools.press_key("ctrl+`")); time.sleep(6); now("terminal"); 
+    print(tools.type_text("echo one\n")); time.sleep(2); now("after the first"); pic("t1")
+    print(tools.type_text("echo two\n")); time.sleep(2); now("after the second"); pic("t2")
+    for _ in range(3): time.sleep(1); now("later")
+    print(tools.type_text("echo three\n")); time.sleep(2); pic("t3")
+    print(tools.open_code(str(where / "order.py"), 3, "vscode")[:60]); time.sleep(1.5); now("editor, back")
+    print(tools.press_key("ctrl+`")); time.sleep(1); now("terminal, back")
 else:
     from triple import workapps
     print("editor there:", workapps.find_editor("vscode"))
