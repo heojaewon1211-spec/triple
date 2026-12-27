@@ -276,6 +276,36 @@ def test_new_words(said, want):
     assert [d for d in did(said) if d[0] != "settle"] == [want]
 
 
+def test_what_came_of_it_is_told():
+    from triple.reflex import _with_what_came as told
+
+    assert told("화면 찍기", r"saved C:\Users\a\Pictures\스크린샷\화면 1.png; it is on the clipboard too") == "화면 찍기: 스크린샷 폴더의 ‘화면 1.png’ (바로 붙여넣을 수 있어요)"
+    assert told("방금 지운 것 되돌리기", r"put back 4: C:\a\1.txt; C:\a\2.txt; C:\a\3.txt; C:\a\4.txt") == "되돌렸어요: 1.txt, 2.txt, 3.txt 외 1개"
+    assert told("붙여넣기", "OK") == "붙여넣기"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' windows")
+def test_a_real_window_small_large_and_back():
+    import ctypes
+    import subprocess
+
+    user = ctypes.windll.user32
+    name = f"triple-size-{time.time_ns()}"
+    p = subprocess.Popen([sys.executable, "-c", f"import tkinter as t; r = t.Tk(); r.title('{name}'); r.geometry('300x200'); r.mainloop()"])
+    try:
+        end = time.monotonic() + 20
+        while not (found := [h for h, t in apps.visible_windows().items() if t == name]) and time.monotonic() < end:
+            time.sleep(0.1)
+        for way, is_it in (("min", user.IsIconic), ("max", user.IsZoomed), ("back", lambda h: not user.IsIconic(h) and not user.IsZoomed(h))):
+            apps.show_as(found[0], way)
+            end = time.monotonic() + 5
+            while not is_it(found[0]) and time.monotonic() < end:
+                time.sleep(0.05)
+            assert is_it(found[0]), way
+    finally:
+        p.kill()
+
+
 @pytest.mark.parametrize("said", ["사진 찍어줘", "도장 찍어줘", "사진 크게 해줘", "상위 폴더 열어줘", "이 폴더 열어줘", "스크린샷 찍어서 민수한테 보내줘", "음악 틀어줘", "방금 지운 거 되돌려줘", "받은 파일 폴더 열어줘", "메모장 작게 해줘"])
 def test_what_is_still_claudes(said):
     assert did(said) == []
@@ -366,6 +396,19 @@ def test_one_window_small_or_large(desk, monkeypatch):  # noqa: F811
     assert t.window_state("엑셀", "max").startswith("No one window") and len(shown) == 1
 
 
+def test_a_small_window_made_large_is_brought_forward_only_when_it_is(monkeypatch):
+    import ctypes
+    from types import SimpleNamespace as N
+
+    did, small = [], iter([True, True, False])
+    monkeypatch.setattr(ctypes, "windll", N(user32=N(ShowWindowAsync=lambda h, way: did.append(way))), raising=False)
+    monkeypatch.setattr(apps, "_minimized", lambda h: next(small))
+    monkeypatch.setattr(apps, "bring_forward", lambda h: did.append("front") if next(small, None) is None else did.append("too early"))
+    apps.show_as(5, "max")
+    apps.show_as(5, "min")
+    assert did == [3, "front", 6]
+
+
 def test_a_picture_of_the_screen_is_kept(desk, home, monkeypatch):  # noqa: F811
     from PIL import Image
 
@@ -432,7 +475,13 @@ def test_the_card_of_a_command_shows_it():
 
     given = {"text": "rm -rf /home"}
     said = card_for("type", given, SafetyGate().check("type", given).reason)
-    assert said.startswith("이 명령을 입력할까요?") and "rm -rf /home" in said and "recursive delete" in said
+    assert said.startswith("이 명령을 입력할까요?") and "rm -rf /home" in said and "폴더를 통째로 지우는 명령" in said
+
+
+def test_every_kind_of_command_has_its_words():
+    from triple.safety import _DANGEROUS_TEXT, _IN_KOREAN
+
+    assert {what for _, what in _DANGEROUS_TEXT} <= set(_IN_KOREAN)
 
 
 def test_a_file_that_is_open_elsewhere_is_named_so():

@@ -2332,7 +2332,7 @@ class DirectTools:
                 img = img.crop(box)
             folder = files.resolve("사진") / ("Screenshots" if (files.resolve("사진") / "Screenshots").is_dir() else "스크린샷")
             folder.mkdir(parents=True, exist_ok=True)
-            named = time.strftime("화면 %Y-%m-%d %H%M%S")
+            named = "화면 " + time.strftime("%Y-%m-%d %H%M%S")  # nothing but ASCII in it: Python before 3.12 cannot take more on Windows
             path = next(p for n in range(1, 1000) if not (p := folder / f"{named}{f' ({n})' if n > 1 else ''}.png").exists())
             img.save(path)
         except (OSError, ValueError) as exc:
