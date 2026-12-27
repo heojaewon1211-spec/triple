@@ -1,4 +1,8 @@
 import math
+import os
+import sys
+import threading
+import time
 
 import pytest
 
@@ -125,3 +129,52 @@ def test_the_pill_puts_a_divider_between_its_parts():
     assert a + 40 < layout["divider_x"][0] < b and b + 120 < layout["divider_x"][1] < c
     assert layout["width"] == c + 70 + 18 and layout["glyph_x"] < a
     assert pill_layout([40])["divider_x"] == []  # no status text yet: just the word
+
+
+def test_the_bar_grows_with_the_screens_own_scale():
+    from triple.overlay import pill_layout
+
+    small, large = pill_layout([40, 120, 70]), pill_layout([80, 240, 140], 2.0)
+    assert large == {k: [2 * x for x in v] if isinstance(v, list) else 2 * v for k, v in small.items()}
+
+
+def test_everything_drawn_is_in_the_screens_own_pixels():
+    from triple.overlay import Overlay
+
+    ov = Overlay(0, 0, 1920, 1080)
+    assert ov._px(18) == 18 and ov._px(3.6) == 3.6
+    ov.scale = 1.5
+    assert ov._px(18) == 27 and isinstance(ov._px(18), int) and ov._px(3.6) == pytest.approx(5.4)
+
+
+@pytest.mark.skipif(sys.platform != "win32" and not os.environ.get("DISPLAY"), reason="nowhere to draw")
+def test_a_long_card_keeps_its_buttons_on_a_low_screen():
+    tk = pytest.importorskip("tkinter")
+    from triple.overlay import Overlay
+
+    try:
+        ov = Overlay(0, 0, 1000, 520)
+        ov.start()
+    except (RuntimeError, tk.TclError) as exc:
+        pytest.skip(f"no screen: {exc}")
+    placed = []
+    button = ov._button
+
+    def noted(row, text, *rest):
+        button(row, text, *rest)
+        b = row.winfo_children()[-1]
+        b.after(400, lambda: placed.append(b.winfo_rooty() + b.winfo_height()))
+
+    ov._button = noted
+    try:
+        words = "\n".join(["“보내기” 버튼을 누를까요?", "보내기: 보내면 되돌릴 수 없어요", *(f"내용: {'긴 글이에요 ' * 12}" for _ in range(4))])
+        asking = threading.Thread(target=lambda: ov.confirm(words, 8))
+        asking.start()
+        end = time.monotonic() + 6
+        while len(placed) < 2 and time.monotonic() < end:
+            time.sleep(0.05)
+        ov.answer_card(False)
+        asking.join(5)
+        assert len(placed) == 2 and max(placed) <= 520
+    finally:
+        ov.close()

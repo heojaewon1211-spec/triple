@@ -44,6 +44,7 @@ START, LAST = [0.0], [""]
 FILES = ["회의록_12월.docx", "견적서_최종.pdf", "가족여행_01.jpg", "가족여행_02.jpg", "제품사진.png", "발표영상.mp4", "계약서.pdf", "현장촬영.mp4", "로고시안.png"]
 KIND = {".docx": "문서", ".pdf": "문서", ".jpg": "사진", ".png": "사진", ".mp4": "영상"}
 CARD: dict = {}
+SAID: set = set()
 ONE = threading.Lock()
 
 
@@ -357,7 +358,7 @@ def desktop() -> None:
     print("screen", user32.GetSystemMetrics(0), user32.GetSystemMetrics(1), "dpi", user32.GetDpiForSystem(), flush=True)
     subprocess.run(["powershell", "-NoProfile", "-Command", "(New-Object -ComObject Shell.Application).MinimizeAll()"])
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Notepad") as key:
-        for name, v in (("iPointSize", 240), ("iWindowPosX", 300), ("iWindowPosY", 110), ("iWindowPosDX", 1100), ("iWindowPosDY", 760)):
+        for name, v in (("iPointSize", 240), ("iWindowPosX", 170), ("iWindowPosY", 60), ("iWindowPosDX", 760), ("iWindowPosDY", 540)):
             winreg.SetValueEx(key, name, 0, winreg.REG_DWORD, v)
         winreg.SetValueEx(key, "lfFaceName", 0, winreg.REG_SZ, "Malgun Gothic")
     with winreg.CreateKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Policies\Microsoft\Edge") as key:
@@ -420,7 +421,7 @@ def voices() -> None:
     import imageio_ffmpeg
 
     for f in (ROOT / "scripts" / "film").glob("*.ogg"):
-        subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-loglevel", "error", "-y", "-i", str(f), "-ar", "16000", "-ac", "1", str(FILM / f"{f.stem}.wav")], check=True)
+        subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-loglevel", "error", "-y", "-i", str(f), "-af", "adelay=250", "-ar", "16000", "-ac", "1", str(FILM / f"{f.stem}.wav")], check=True)
 
 
 def say(name: str) -> None:
@@ -458,12 +459,15 @@ def film(tools, claude, page, app, window, leave) -> None:
         user32.SetWindowPos(window._hwnd, 0, *place, 0x40)
         tools.rt  # noqa: B018 - the overlay is up before the camera runs
         window.expand()
+        js("[...document.querySelectorAll('button')].find(b => b.textContent.includes('실제 조작으로 시작'))?.click(); 0")  # asked once, at the very first start
+        print("scale of the overlay:", tools.rt.overlay.scale, flush=True)
         if TAKE == "live":
             real = app._heard
 
             def logged(event):
                 if event.get("event") != "level":
                     at(f"ears: {event}")
+                SAID.add(event.get("message", ""))
                 real(event)
 
             app._heard = logged
@@ -472,11 +476,20 @@ def film(tools, claude, page, app, window, leave) -> None:
             START[0] = time.time()
             js("$('#b-live').click(); 0")  # once before the camera runs, so that the ears are loaded
             print("ready:", heard("microphone open", 240), flush=True)
-            time.sleep(26)
+            end = time.time() + 240
+            while time.time() < end and not ({"음성 모델 준비됐어요.", "이제 더 빨리 알아들어요."} <= SAID):
+                time.sleep(0.3)
+            print("models:", SAID, flush=True)
+            time.sleep(6)
+            n = size()
+            say("more")  # once for nothing: the first words take longer
+            heard("voice end more", 20, n)
+            time.sleep(6)
             js("$('#b-end').click(); 0")
+            js("$('#b-new').click(); 0")
         time.sleep(2)
-        rec = subprocess.Popen([imageio_ffmpeg.get_ffmpeg_exe(), "-loglevel", "error", "-y", "-f", "gdigrab", "-framerate", "30", "-draw_mouse", "1", "-i", "desktop",
-                                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "14", "-pix_fmt", "yuv444p", str(out)], stdin=subprocess.PIPE,
+        rec = subprocess.Popen([imageio_ffmpeg.get_ffmpeg_exe(), "-loglevel", "error", "-y", "-f", "gdigrab", "-framerate", "24" if TAKE == "live" else "30", "-draw_mouse", "1", "-i", "desktop",
+                                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "14", "-pix_fmt", "yuv420p" if TAKE == "live" else "yuv444p", str(out)], stdin=subprocess.PIPE,
                                creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS if TAKE == "live" else 0)
         START[0] = time.time()
         time.sleep(2)
@@ -511,8 +524,8 @@ def film(tools, claude, page, app, window, leave) -> None:
                 time.sleep(look)
                 hand.go(*CARD["at"])
                 at("pressing the card")
-                hand.click(*CARD["at"])
-                CARD.clear()
+                spot = CARD.pop("at")
+                hand.click(*spot)
 
         globals()["take_" + TAKE](hand, js, app, window, ask, card, big)
         time.sleep(1)
@@ -547,6 +560,7 @@ def take_live(hand, js, app, window, ask, card, big) -> None:
     n = size()
     hand.press("#b-live")
     at("live pressed")
+    hand.go(1650, 1000)
     heard("microphone open", 30, n)
     time.sleep(2)
 
@@ -612,6 +626,7 @@ def take_mail(hand, js, app, window, ask, card, big) -> None:
 
 
 def take_care(hand, js, app, window, ask, card, big) -> None:
+    app._care.nudges.set("briefing", False)
     downloads = Path.home() / "Downloads"
     hand.press("[data-page=assistant]")
     time.sleep(1.4)
