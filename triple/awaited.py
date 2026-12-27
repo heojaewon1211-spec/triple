@@ -18,6 +18,8 @@ LONGEST_S = 12 * 3600
 STILL_S = 90
 _TELL = r"\s*(?P<phone>(?:내\s*)?(?:폰|핸드폰|휴대폰)으로\s*)?(?:(?:바로|좀|나한테|나|저|꼭)\s*){0,2}(?:알려|말해|얘기해|불러|알림\s*(?:줘|해|보내))\s*(?:줘요|줘|주세요|줄래|봐)?$"
 _DO = r"\s*(?P<then>\S.{0,70}?(?:줘요|줘|주세요|줄래|해|하자))$"
+# "에러 나면 어떻게 해야 해", "설치 끝나면 재부팅해야 해?", "답장 오면 뭐라고 할지 생각해줘": asked now, nothing to wait for.
+_ASKED_NOW = re.compile(r"(?:어떻게|어떡|왜|뭐|뭘|무엇|언제|어디|무슨|얼마|누구)\S*\s(?:.*\s)?\S*해$|(?:야|면|도|지)\s?(?:해|하지|돼|되지|될까|하나|되나|할까|않아)$|(?:뭐|뭘|무엇을|뭐라고|어떻게|어디로?|언제)\s*(?:해야\s*|답\S*\s*|말\S*\s*)?(?:할지|될지|하는지|되는지|할까)")
 _THIS = r"이거|이것|저거|지금\s?(?:하는|하고\s?있는|도는|돌아가는)\s?(?:거|것|작업)|이\s?(?:작업|창|페이지|화면|프로그램|탭)|화면|여기"
 # What goes on in a computer for a while: kinds of work, not programs.
 _WORK = r"렌더링?|설치|업로드|올리는\s?거|변환|인코딩|빌드|컴파일|테스트|복사|이동|압축(?:\s?풀기)?|백업|업데이트|동기화|검사|분석|처리|로딩|불러오기|학습|저장|전송|인쇄|내보내기|작업|진행|계산|생성|대기열?|스캔"
@@ -32,7 +34,7 @@ _WRONG = re.compile(rf"^(?:(?:{_THIS})(?:에|에서)?\s*)?(?:혹시\s*)?(?:오�
 _WHILE = re.compile(r"(?:(?:이|가|을|를)\s+)?(?P<end>언제\s?(?:다\s?)?(?:끝나|되)는지\s*)?(?:계속\s*|잘\s*)?(?:지켜\s?)?보(?:고)?\s?(?:있)?다가\s*")
 _LOADED = re.compile(rf"^(?:(?:이|지금\s?받는)\s*)?(?:(?:다운로드|다운|내려받기|파일\s?받는\s?거|받는\s?거|받고\s?있는\s?거)\s*(?:이|가)?\s*(?:다\s*)?(?:끝나|완료되|완료|되|받아지)|(?:파일\s*(?:이|을)?\s*)?다\s*(?:다운\s?)?받(?:으|아지))면(?P<rest>.*)$")
 _CAME = re.compile(rf"^(?:(?P<who>\S.{{0,20}}?)(?:한테서?|에게서?|께서?|의)?\s+)?(?P<what>답장|답|연락|문자|메일|이메일|메시지|카톡|톡|전화|알림|댓글)\s*(?:이|가)?\s*(?:오|도착하|들어오)면(?P<rest>.*)$")
-_ENOUGH = re.compile(r"^(?:이제\s*)?(?:그만\s*(?:봐|지켜봐|기다려)|(?:지켜보|기다리)(?:는|던)\s?(?:거|것)\s*(?:은\s*|를\s*|좀\s*)?(?:그만|취소)\S*|안\s?(?:지켜봐|기다려))\s*(?:도\s?(?:돼|되|괜찮아)|줘|주세요)?(?:요)?$")
+_ENOUGH = re.compile(r"^(?:이제\s*)?(?:그만\s*(?:봐|지켜봐|기다려)|감시\s*(?:는\s*|좀\s*)?(?:그만\S*|취소\S*|멈춰)|(?:지켜보|기다리)(?:는|던)\s?(?:거|것)\s*(?:은\s*|를\s*|좀\s*)?(?:그만|취소)\S*|안\s?(?:지켜봐|기다려))\s*(?:도\s?(?:돼|되|괜찮아)|줘|주세요)?(?:요)?$")
 _SAYS_OVER = re.compile(r"완료|끝났|끝남|마쳤|마침|성공|실패|오류|에러|중단(?:됨|되었|됐)|취소됨|\b(?:finished|completed?|done|success(?:ful(?:ly)?)?|succeeded|failed|failure|error|aborted)\b|(?<!\d)100\s?%", re.I)
 _NOT_YET = re.compile(r"완료(?:하려면|되면|까지|할|예정|하기|하지|율|되지)|끝나|남음|남았|남은|예상|remaining|\bleft\b|\bto complete\b|not\s+(?:complete|done|finished)|\b0\s+(?:errors?|failed)", re.I)
 _PERCENT = re.compile(r"(?<![\d.])(\d{1,3})(?:\.\d+)?\s?%")
@@ -51,7 +53,7 @@ def understand(said: str) -> dict | None:
         if hit:
             got = hit.groupdict()
             tell, then = re.fullmatch(_TELL, got["rest"]), re.fullmatch(_DO, got["rest"])
-            if not tell and not then:
+            if not tell and not then or _ASKED_NOW.search(got["rest"].strip()) or then and "?" in said and not re.search(r"(?:줄래|줘|주세요)$", text):
                 return None
             if how == "notice" and re.search(r"\S(?:고|서|면)\s|[을를]\s|^(?:새|다른|또)$", (got["who"] or "") + " ") and got["who"] not in ("새", "다른"):
                 return None

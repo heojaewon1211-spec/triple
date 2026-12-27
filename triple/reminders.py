@@ -21,13 +21,14 @@ AHEAD = 5  # so many times of one that comes again are left with Windows
 _changed = threading.Event()  # something was set or taken away in this program
 _STAMP = "%Y-%m-%d %H:%M:%S"
 _END = r"\s*(?:줘요|줘|주세요|주실래요|줄래요?|봐|요)?$"
-_N = r"(?:\d{1,3}|" + "|".join(_NUMBERS) + r"|스무|서른)"
+_MORE = {"스무": 20, "서른": 30, "이십오": 25, "이십": 20, "십오": 15, "삼십": 30, "사십": 40, "오십": 50, "십": 10, "오": 5}  # "십 분", "삼십 초"
+_N = r"(?:\d{1,3}|" + "|".join(sorted([*_NUMBERS, *_MORE], key=len, reverse=True)) + ")"
 _SPAN = rf"(?=\S)(?:(?P<h>{_N})\s*시간\s*)?(?:(?P<half>반)|(?P<m>{_N})\s*분)?\s*(?:(?P<s>{_N})\s*초)?"
 _TIMER = re.compile(rf"^(?:{_SPAN})\s*(?:짜리\s*)?(?:타이머|알람)(?:를|을)?\s*(?:좀\s*)?(?:맞춰|켜|설정해|시작해|걸어|재|돌려|해)?{_END}")
 _TIMER2 = re.compile(rf"^(?:(?P<name>\S.{{0,20}}?)\s+)?타이머(?:를|을)?\s*(?:{_SPAN})(?:으로|로|만)?\s*(?:맞춰|켜|설정해|시작해|걸어|재|돌려|해)?{_END}")
 _MEASURE = re.compile(rf"^(?:{_SPAN})\s*만\s*(?:좀\s*)?(?:재|잴|잰|세)(?:어)?\s?(?:줘요|줘|주세요|줄래|봐|게|다)?$")
 _LATER = re.compile(rf"^(?:{_SPAN})\s*(?:뒤|후|이?따가?|있다가?)(?:에)?\s+(?P<what>.*\S)$")
-_TELL = re.compile(rf"\s*(?:(?P<wake>깨워)|(?P<sure>(?:알람|알림|리마인더|리마인드)(?:을|를)?\s*(?:맞춰|해|울려|설정해|켜|걸어|보내|띄워|넣어))|알려|말해|얘기해|불러){_END}")
+_TELL = re.compile(rf"\s*(?:(?P<wake>깨워)|(?P<sure>(?:알람|알림|리마인더|리마인드)(?:을|를)?\s*(?:맞춰|해|울려|설정해|켜|걸어|보내|띄워|넣어))|알려|말해|얘기해|불러|(?P<told>(?<=[라다]고)\s*해)){_END}")
 _LEFT = re.compile(r"^(?:지금\s*)?(?:(?P<name>\S.{0,20}?)\s+)?(?:타이머|알람|알림)(?:이|가|은|는)?\s*(?:(?:얼마나|몇\s?분|언제)\s*(?:남았|울려|끝나|울리)\S*(?:\s*(?:알려|말해)" + _END[:-1] + r")?)$")
 _LIST = re.compile(r"^(?:맞춰\s?(?:둔|놓은|논)\s*|예약(?:한|된)\s*|설정(?:한|된)\s*)?(?P<of>타이머|알람|알림|리마인더)\s*(?:들\s*)?(?:목록|뭐\s*(?:있어|있지|있니|맞춰)\S*|몇\s?개\S*)(?:\s*(?:좀\s*)?(?:알려|보여|말해)" + _END[:-1] + r")?$")
 _DROP = re.compile(r"^(?:(?P<which>\S.{0,40}?)\s+)?(?P<of>타이머|알람|알림|리마인더)(?:들)?(?:을|를)?\s*(?P<all>다|전부|모두)?\s*(?P<how>취소해|지워|없애|꺼|삭제해|그만)" + _END)
@@ -41,7 +42,7 @@ def path() -> Path:
 
 
 def _count(word: str | None) -> int:
-    return 0 if not word else int(word) if word.isdigit() else {"스무": 20, "서른": 30}.get(word) or _NUMBERS[word]
+    return 0 if not word else int(word) if word.isdigit() else _MORE.get(word) or _NUMBERS[word]
 
 
 def _span(hit: re.Match) -> int:
@@ -151,6 +152,8 @@ def understand(said: str, now: dt.datetime | None = None) -> dict | None:
     if tell is None or "?" in said:
         return None
     body = text[: tell.start()].strip()
+    if tell["told"] and re.search(r"(?:한테|에게|께|보고|더러)(?:서)?(?:\s|$)", body):
+        return None  # "10분 뒤에 민수한테 오라고 해줘": that is for 민수
     later = _LATER.match(body + " ·")
     if later and _span(later):
         when, what = now + dt.timedelta(seconds=_span(later)), later["what"].strip(" ·")

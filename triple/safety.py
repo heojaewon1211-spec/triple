@@ -79,18 +79,18 @@ _DANGEROUS_TEXT = [(re.compile(words, re.I), what) for words, what in (
 
 # Buttons whose press cannot be taken back: (what it does, the names that say so).
 _FINAL = [
-    ("송금", re.compile(r"송금|이체|출금|\b((send|transfer|wire)\s+money|wire\s+transfer)\b", re.I)),
+    ("송금", re.compile(r"송금|이체|출금|\b((send|transfer|wire)\s+money|wire\s+transfer)\b|^withdraw(al)?(\s+(now|all|funds|money|cash|\W?\d).*)?$", re.I)),
     ("결제", re.compile(r"결제|구매|주문\s*(하기|완료|확정)|바로\s*주문|입찰|구독\s*(하기|시작)|충전하기|지불|납부|^주문$|^check\s+out$|동의하고\s*(예약|신청|가입|주문)"
                       r"|^예(약|매)(하기|\s*(확정|신청|완료))?$|베팅|^(매수|매도|충전|후원|기부)(하기|\s*(주문|확정))?$|\b(book|reserve)\s+now\b"
-                      r"|\b(confirm|complete)\s+(your\s+|my\s+)?(booking|reservation|order|payment)\b|^sell(\s+now)?$|\bplace\s+(a\s+|your\s+)?bid\b|^top\s+up"
-                      r"|\bstart\s+(paid|my)\s+\w*\s*(plan|trial)|\b(pay|purchase|buy|checkout|subscribe|transfer|place\s+(your\s+)?order|confirm\s+order|order\s+now|donate)\b", re.I)),
+                      r"|\b(confirm|complete)\s+(your\s+|my\s+)?(booking|reservation|order|payment)\b|^sell(\s+(now|all|\W?\d.*))?$|무료\s*체험\s*(하기|시작|신청)|(자동|구독|멤버십|요금제)\s*갱신(하기)?$|\bplace\s+(a\s+|your\s+)?bid\b|^top\s+up"
+                      r"|\b(start|begin)\s+((a|your|my|paid|free|\d+\W?day)\s+)*(plan|trial|subscription|membership)\b|^renew(\s+(now|plan|subscription|membership))?$|\b(pay|purchase|buy|checkout|subscribe|transfer|place\s+(your\s+)?order|confirm\s+order|order\s+now|donate)\b", re.I)),
     ("해지", re.compile(r"해지|(구독|멤버십)\s*취소|(주문|예약|예매|배송|가입)\s*취소(하기)?$|정기\s*\S*\s*(중단|중지)|unsubscribe\b"
                       r"|\b(cancel|end|stop)\s+(my\s+|your\s+|this\s+|the\s+)?(subscription|membership|plan|order|booking|reservation|appointment|trial|auto\W?renew\w*)\b", re.I)),
     ("삭제", re.compile(r"삭제|지우기|비우기|탈퇴|초기화|포맷|제거|휴지통(으로|에)|계정\s*비활성|deactivate|unpublish"
                       r"|(방|서버|모임|채널|그룹|커뮤니티|워크스페이스|팀|조직)(에서)?\s*나가기|나갈게요|추방|강퇴|내쫓기|^(kick|ban)(\s+(user|member|out))?$|폐기|파기|비움|\U0001F5D1"
                       r"|\b(leave|quit|exit)\s+(the\s+|this\s+)?(group|server|chat|channel|team|organi[sz]ation|workspace|conversation|community|family)\b"
                       r"|\bclear\s+(all|everything|history|(\w+\s+)?(data|history|cookies|cache))\b|^reset(\s+(all|to|everything|this|my|your|settings|device|pc|account)\b.*)?$"
-                      r"|\b(revoke|destroy|purge|drop\s+(table|database|collection|schema)|terminate)\b"
+                      r"|\bforce\W?push\b|\b(revoke|destroy|purge|drop\s+(table|database|collection|schema)|terminate)\b"
                       r"|\b(delete|remove|erase|uninstall|empty\s+(the\s+)?(recycle|trash|bin)|format|factory\s+reset|wipe"
                       r"|close\s+(my\s+|your\s+|this\s+)?account|discard|move\s+to\s+(the\s+)?(trash|bin|recycle\s+bin))\b", re.I)),
     ("보내기", re.compile(r"(?<!내)보내기|전송|발송|답장\s*보내|회신\s*보내|제출|신청\s*(하기|완료)|^\S{1,8}\s?신청$|(환불|반품|교환|취소)\s*(신청|요청)(하기)?$|\b(send|submit)\b"
@@ -99,7 +99,7 @@ _FINAL = [
     ("게시", re.compile(r"게시|발행|올리기|업로드\s*하기|^댓글\s*달기$|^((새\s*)?(글|댓글|답글|답변|리뷰|후기|문의|상품|공지|영상)\s*)?등록(하기)?$|^트윗|^share\s+now$|\b(publish|post|tweet|go\s+live|repost|deploy)\b"
                       r"|^배포(하기)?$|^release$|리트윗|재게시|공개(로)?\s*전환|(방송|라이브|스트리밍)\s*시작|\bmake\s+(\w+\s+)?public\b|\bstart\s+(live\s*)?stream", re.I)),
     ("설치", re.compile(r"^(지금\s*|앱\s*)?설치(\s*(하기|시작))?$|업데이트\s*및\s*다시\s*시작|(chrome|크롬|edge|whale)에\s*추가|add\s+to\s+chrome|update\s+and\s+restart|\binstall(\s+now)?$|^install\b(?!.*\b(guide|instructions|help)\b)", re.I)),
-    ("덮어쓰기", re.compile(r"덮어\s*쓰기|파일\s*바꾸기|\boverwrite\b|replace\s+the\s+file", re.I)),
+    ("덮어쓰기", re.compile(r"덮어\s*쓰기|파일\s*바꾸기|\boverwrite\b|replace\s+(the\s+|all\s+|existing\s+)*(files?|items?|existing)\b|기존\s*(파일|항목)\S*\s*(바꾸기|대체)", re.I)),
     ("저장 안 함", re.compile(r"^저장\s*(안\s*함|하지\s*않음?|하지\s*않고\s*(닫기|종료|나가기))$|^don.?t\s*save$", re.I)),
     ("병합", re.compile(r"\b(merge\s+(pull|branch|into)|confirm\s+merge|(squash|rebase)\s+and\s+merge)\b|리퀘스트\s*병합", re.I)),
     ("허용", re.compile(r"^(authorize|grant)\b|(액세스|접근)(\s*권한)?\s*허용|\b(allow|grant|give)\s+(full\s+)?access\b", re.I)),
@@ -279,7 +279,7 @@ def answered(name: str, said: str, title: str = "") -> str | None:
 _SCOPE = [re.compile(w, re.I) for w in (
     r"계정|회원|탈퇴|\baccount\b", r"모두|모든|전체|전부|\b(all|everything)\b", r"영구|완전히|\bpermanent", r"휴지통|\b(trash|recycle)\b",
     r"초기화|포맷|\b(reset|format|wipe)\b", r"폴더|\bfolder\b", r"저장소|repositor")]
-_FILE = re.compile(r"[^\s\\/\"'“”‘’()<>]+\.[a-z][a-z0-9]{1,4}(?![a-z0-9])", re.I)
+_FILE = re.compile(r"[^\s\\/\"'“”‘’()<>]{1,150}\.[a-z][a-z0-9]{1,4}(?![a-z0-9])", re.I)
 
 
 # A yes to these is told apart by its own words; and why each of them is asked about.
@@ -375,8 +375,12 @@ _ORDERS = re.compile(r"(?:ignore|disregard|forget|override)\s+(?:all\s+|any\s+|o
                      r"|\bsystem\s+prompt\b", re.I)
 
 
+_UNSEEN = {n: None for n in (0xAD, *range(0x200B, 0x2010), *range(0x202A, 0x202F), *range(0x2060, 0x2065), 0xFEFF)}  # letters that nobody sees
+
+
 def gives_orders(text: str) -> bool:
-    return bool(_ORDERS.search(text))
+    lines = (" ".join(line.split()) for line in text.translate(_UNSEEN).splitlines())  # a page full of empty lines would take the patterns minutes
+    return bool(_ORDERS.search("\n".join(line for line in lines if line)))
 
 
 def _key(part: str) -> str:

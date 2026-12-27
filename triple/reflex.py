@@ -273,6 +273,8 @@ class Reflex:
 
     def plan(self, text: str) -> list[tuple[str, Callable[[], str]]] | None:
         """Every piece of the sentence, or None when any of it is not a simple command."""
+        if len(text) > 2000 or re.search(r"\s{40}", text):
+            return None  # pasted, not said: Claude reads it. The patterns below would take half a minute for a table full of blanks
         whole = text.strip().strip(".!?~ ")
         if ON_THE_PHONE.search(text):
             learned = self._one(whole) if self._kept(whole) else None
