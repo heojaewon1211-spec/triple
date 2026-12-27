@@ -82,6 +82,22 @@ def forget() -> None:
             fn.cache_clear()
 
 
+def what_hides() -> None:
+    """The windows from the front one backwards, and whether what is behind them is known to be hidden."""
+    import ctypes
+    from ctypes import wintypes
+
+    from triple import uia
+
+    user32, stack = uia._user32(), uia._top_windows()
+    seen = uia.in_sight(stack)
+    for hwnd, rect, hides in stack:
+        name, r = ctypes.create_unicode_buffer(80), wintypes.RECT()
+        user32.GetClassNameW(wintypes.HWND(hwnd), name, 80)
+        print(f"    {name.value}: {rect}, hides {hides}, in sight {hwnd in seen}, style {user32.GetWindowLongW(hwnd, -16) & 0xFFFFFFFF:08x}, "
+              f"ex {user32.GetWindowLongW(hwnd, -20) & 0xFFFFFFFF:08x}, region {user32.GetWindowRgnBox(hwnd, ctypes.byref(r))}", flush=True)
+
+
 def run(out: str, deep: bool) -> int:
     from triple.config import Config
     from triple.hands import make_hands
@@ -156,6 +172,8 @@ def run(out: str, deep: bool) -> int:
         rows.step("page of 3,000: all of its words", tools.read_page, repeat=3, before=forget, good=ok)
         rows.step("page of 3,000: its words once more", tools.read_page, repeat=3, good=ok)
         rows.step("a picture, a maximized page in front", tools.screenshot)
+        if deep:
+            what_hides()
         rows.step("said: 확인하기 눌러줘", lambda: hands.do("확인하기 눌러줘"), good=lambda s: s is not None)
         rows.step("scrolled", lambda: tools.scroll(400, 300, "down", 3), good=ok)
         rows.step("dragged", lambda: tools.drag(300, 300, 420, 360), good=ok)

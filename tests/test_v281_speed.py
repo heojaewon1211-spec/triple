@@ -195,3 +195,29 @@ def test_without_windows_the_front_is_what_ui_automation_says():
     uia = windows()
     uia.foreground_app = lambda: ("C:\\app.exe", (0, 0, 1, 1))
     assert uia._front_number() == 0 and uia.front_exe() == "C:\\app.exe"
+
+
+# taken back -----------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("before, now, front, closed", [
+    (({1: "바탕"}, 0), {1: "바탕", 5: "메모장"}, 5, [5]),  # nothing was in front before: what came is closed all the same
+    (({1: "바탕", 2: "글"}, 2), {1: "바탕", 2: "글", 5: "메모장"}, 5, [5]),
+    (({1: "바탕", 5: "메모장"}, 0), {1: "바탕", 5: "메모장"}, 5, []),  # it was there already
+    (({}, 0), {1: "바탕", 5: "메모장"}, 5, None),  # not known what was there: nothing is closed
+])
+def test_what_was_opened_early_is_closed_again(desk, monkeypatch, before, now, front, closed):  # noqa: F811
+    from triple import apps
+    from triple.ahead import Ahead
+    from triple.reflex import Reflex
+
+    t, _, _, _ = desk()
+    gone = []
+    monkeypatch.setattr("triple.ahead.sys", NS(platform="win32"))
+    monkeypatch.setattr(apps, "visible_windows", lambda: dict(now))
+    monkeypatch.setattr(apps, "front_window", lambda: front)
+    monkeypatch.setattr(apps, "close_window", lambda h: gone.append(h) or True)
+    monkeypatch.setattr(apps, "bring_forward", lambda h: True)
+    back = Ahead(Reflex(t, (1, 1)), lambda: t.cfg)._way_back("open", before)
+    if closed is None:
+        assert back is None
+    else:
+        assert back() is bool(closed) and gone == closed

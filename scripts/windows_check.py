@@ -233,9 +233,15 @@ def check_fast_paths(shots: Path) -> None:
         while time.monotonic() < until and three.name not in tools._title():
             time.sleep(0.3)
         time.sleep(1.5)
-        tools.press_key("ctrl+a")
-        time.sleep(wait)
-        truth = chosen_in(three.name) if wait > 1 else "not asked"  # it takes time: the others are about being quick
+        truth = "not asked"  # it takes time: the others are about being quick
+        for _ in range(5):
+            tools.press_key("ctrl+a")
+            time.sleep(wait)
+            if wait < 1:
+                break
+            truth = chosen_in(three.name)
+            if truth.count("txt") == 3 or truth.count(",") == 2:  # a window that has just come up let go of it (seen twice on the test PC)
+                break
         ask, tools.rt.overlay.confirm = tools.rt.overlay.confirm, lambda message, *a, **k: cards.append(message) or False
         real = tools.uia.elements_in_foreground
 
