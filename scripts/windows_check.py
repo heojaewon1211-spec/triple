@@ -231,11 +231,13 @@ def check_fast_paths(shots: Path) -> None:
     time.sleep(1.5)
     tools.press_key("ctrl+a")
     time.sleep(0.5)
+    rows = [(e.name, e.kind, e.state) for e in tools.uia.elements_in_foreground(states=True) if e.kind in ("ListItem", "DataItem")]
+    tools.screenshot().save(shots / "explorer-chosen.png")
     ask, tools.rt.overlay.confirm = tools.rt.overlay.confirm, lambda message, *a, **k: cards.append(message) or False
     said = tools.press_key("Delete")
     tools.rt.overlay.confirm = ask
     report("2.8.1: the card names the files that are chosen in Explorer", bool(cards) and "고른 것" in cards[0] and all(n in cards[0] for n in ("하나", "둘", "셋")) and len(list(three.iterdir())) == 3,
-           f"{cards} {said!r} in {tools._title()!r}")
+           f"{cards} {said!r} in {tools._title()!r}; rows {rows[:6]} {getattr(tools.uia, 'last_quick_error', '')}")
     if "지울 것" in tools._title():
         tools.press_key("alt+F4")
     time.sleep(1)

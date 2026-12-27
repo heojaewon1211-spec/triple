@@ -24,6 +24,7 @@ _TO_PAY = re.compile(r"최종|결제\s?(?:할|예정|하실)?\s?금액|(?:총|�
 # Money that is not what is paid: what is left on the account, what comes off, what may be spent
 _NOT_IT = re.compile(r"잔액|잔고|남은|한도|보유|할인|적립|포인트|쿠폰|수수료|환불|balance|available|limit|\bsaved?\b|discount|cash\s?back|points|refund|\bfee\b", re.I)
 _TOTAL = re.compile(r"총|합계|\btotal\b", re.I)
+_SO_MANY = re.compile(r"(\d[\d,]{0,8})\s?개(?:의)?\s?(?:\S{1,6}\s?)?(?:을|를|이|가)?\s?선택|(\d[\d,]{0,8})\s+(?:\w+\s+)?(?:are\s+)?selected\b", re.I)
 SENDS, PAYS, DELETES = ("보내기", "게시"), ("결제", "송금"), ("삭제",)
 MOST = 60
 
@@ -128,7 +129,9 @@ def _sums(things: list, button: str) -> list[tuple[str, str]]:
 
 def _chosen(things: list) -> list[tuple[str, str]]:
     rows = [e.name for e in things if e.kind in ("ListItem", "DataItem") and e.state == "chosen"] or [e.name for e in things if e.kind == "CheckBox" and e.state == "on"]
-    return [("고른 것", _names(rows))]
+    told = [int((hit[1] or hit[2]).replace(",", "")) for e in things if len(e.name) <= 80 and e.kind != "Document" and (hit := _SO_MANY.search(e.name))]
+    many = max(told, default=0)  # "3개 항목 선택함" at the foot of the window: more than the rows that can be seen
+    return [("고른 것", _names(rows)), ("고른 수", f"{many}개" if many > len(set(rows)) else "")]
 
 
 def goes_with(what: str, things: list, rect=None, button: str = "", title: str = "", says: str = "", read=None) -> list[tuple[str, str]]:
@@ -146,7 +149,17 @@ def goes_with(what: str, things: list, rect=None, button: str = "", title: str =
     return [(label, words) for label, words in rows if words]
 
 
-def same(before: list, now: list) -> bool:
-    """Is it still what was asked about? Numbers in brackets (3 new mails) come and go in a title."""
-    was, is_now = ({label: re.sub(r"[(\[]\d+\+?[)\]]\s*", "", words) if label == "창" else words for label, words in rows} for rows in (before, now))
-    return all(is_now[k] == was[k] for k in was if k in is_now) and not {"받는 사람", "참조"} & (is_now.keys() - was.keys())
+def same(before: list, now: list, page: bool = False) -> bool:
+    """Is it still what was asked about? Of a line about money only the money counts, of a talk in a list only whose it is (its last words and the
+    time change by themselves), and the title of a `page` not at all: it blinks when a message comes."""
+    was, is_now = dict(before), dict(now)
+    a_letter = "내용" in was or "창" in was
+
+    def bare(label: str, words: str):
+        if label == "화면의 금액":
+            return _SUM.findall(words)
+        if label == "고른 것" and a_letter:
+            return words.split()[:1]
+        return re.sub(r"[(\[]\d+\+?[)\]]\s*", "", words) if label == "창" else words
+
+    return all(bare(k, is_now[k]) == bare(k, was[k]) for k in was if k in is_now and not (page and k == "창")) and not {"받는 사람", "참조"} & (is_now.keys() - was.keys())

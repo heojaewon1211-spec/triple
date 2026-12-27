@@ -1229,7 +1229,7 @@ class DirectTools:
             from .goes import same
 
             now_goes = self._goes(what, name, rect, says) if goes else []
-            if now_goes and not same(goes, now_goes):  # the user said yes to something else
+            if now_goes and not same(goes, now_goes, exe in BROWSERS):  # the user said yes to something else
                 return (f"Error: what would go with {name} ({what}) changed while the user was asked, so it was not pressed. "
                         "Look again; when it is right, press it again and the user is asked anew.")
             self._followed = (what, exe, time.monotonic(), about)

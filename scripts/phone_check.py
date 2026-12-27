@@ -226,7 +226,7 @@ def locked_question(phone: Phone) -> None:
 
 def news(phone: Phone) -> None:
     """2.8.1: a scheduled task is done while Triple's window on the PC is closed: a notification on the phone, and at once what it missed."""
-    from triple.phoneline import keep_for, kept_for, post
+    from triple.phoneline import _kept_path, keep_for, kept_for, post
 
     def shown(words: str) -> bool:
         return words in adb("shell", "dumpsys", "notification", "--noredact")
@@ -234,9 +234,10 @@ def news(phone: Phone) -> None:
     adb("shell", "input", "keyevent", "HOME")
     time.sleep(1)
     keep_for(phone.row["phone"], {"state": "done", "text": "아까 한 예약: 백업했어요", "problem": "", "news": True, "nr": time.time_ns()})
+    waits = _kept_path().exists()
     heard = post("예약한 일: 메일 5개를 정리했어요", phone._phones)
     report("the result of a scheduled task is a notification", heard == 1 and bool(until(lambda: shown("메일 5개를 정리했어요"), 8)), f"heard {heard}")
-    report("what it had missed was told as well, once", kept_for(phone.row["phone"]) == [])
+    report("what it had missed was told as well, once", waits and kept_for(phone.row["phone"]) == [])
 
 
 def safety(phone: Phone, hands, card: Asks) -> None:
@@ -298,7 +299,6 @@ def safety(phone: Phone, hands, card: Asks) -> None:
     said, _ = hands.do([{"type": "milk", "into": "Note"}])
     report("writes into a web page", "[milk]" in said, said[:900])
     locked_question(phone)
-    news(phone)
     from triple.deeds import Deeds
 
     Deeds().clear()
@@ -322,6 +322,7 @@ def safety(phone: Phone, hands, card: Asks) -> None:
         report(f"2.8.1: in the record only when it was pressed ({button})", any(r["what"] == "삭제" and r["button"] == "Delete" for r in kept) == (button == "yes"), str(kept[-2:]))
     adb("shell", "am", "force-stop", "com.android.chrome")
     web.shutdown()
+    news(phone)
 
 
 def work(phone: Phone) -> None:

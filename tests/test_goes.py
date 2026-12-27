@@ -87,11 +87,19 @@ def test_what_is_deleted():
     assert goes_with("삭제", rows, SEND) == [("고른 것", "a.txt, b.txt, c.txt 외 1개")]
     assert goes_with("삭제", [F("광고 메일", 100, "on", "CheckBox"), F("중요 메일", 130, "off", "CheckBox")], SEND) == [("고른 것", "광고 메일")]
     assert goes_with("설치", rows, SEND) == []
+    for foot, n in (("3개 항목 선택함 12KB", 3), ("3 items selected", 3), ("12개 선택됨", 12), ("1,024개의 파일을 선택했어요", 1024), ("50 selected", 50)):
+        assert goes_with("삭제", [F(foot, 700, kind="Text")], SEND) == [("고른 수", f"{n}개")], foot
+    assert goes_with("삭제", [*rows, F("4개 항목 선택함", 700, kind="Text")], SEND) == [("고른 것", "a.txt, b.txt, c.txt 외 1개")]
+    assert goes_with("삭제", [F("5개 항목", 700, kind="Text"), F("하나를 선택하세요", 720, kind="Text")], SEND) == []
 
 
 def test_still_the_same():
     was = [("받는 사람", "a@x.kr"), ("내용", "“안녕”")]
     assert same(was, was) and same(was, was[1:]) and same([("창", "(3) 메일")], [("창", "(4) 메일")])
+    assert same([("창", "대화"), ("내용", "“응”")], [("창", "민수님이 메시지를 보냈어요!"), ("내용", "“응”")], page=True) and not same([("창", "민수"), ("내용", "“응”")], [("창", "영희"), ("내용", "“응”")])
+    assert same([("창", "x"), ("고른 것", "민수 저녁에 봐 오후 3:10")], [("창", "x"), ("고른 것", "민수 어디야? 방금")]) and not same([("창", "x"), ("고른 것", "민수 네")], [("창", "x"), ("고른 것", "영희 네")])
+    assert same([("화면의 금액", "오늘 03:12:11 남음 33,000원")], [("화면의 금액", "오늘 03:12:09 남음 33,000원")]) and not same([("화면의 금액", "총 33,000원")], [("화면의 금액", "총 330,000원")])
+    assert not same([("고른 것", "a.txt")], [("고른 것", "a.txt, b.txt")])
     assert not same(was, [("받는 사람", "b@x.kr"), ("내용", "“안녕”")]) and not same(was[1:], was) and not same(was, [*was, ("참조", "c@x.kr")])
 
 

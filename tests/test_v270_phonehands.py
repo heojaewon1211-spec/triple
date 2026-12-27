@@ -394,3 +394,20 @@ def test_the_card_on_the_pc_can_be_answered_elsewhere():
     o._finish_card = got.append
     o.answer_card(False)
     assert got == [False]
+
+
+def test_what_goes_out_on_the_phone_is_on_the_card_and_in_the_record(phone):
+    """2.8.1"""
+    from triple.deeds import Deeds, in_words
+
+    phone.app = "com.google.android.gm"
+    phone.screens[phone.app] = [T("받는사람", "Edit", (0, 0, 600, 50), text="minsu@example.com"), T("제목", "Edit", (0, 60, 600, 110), text="견적서"),
+                                T("이메일 작성", "Edit", (0, 120, 600, 400), text="내일 뵙겠습니다"), T("보내기", at=(0, 420, 100, 470))]
+    phone.overlay.approve = False
+    phone.do({"press": "보내기"})
+    assert Deeds().all() == []
+    phone.overlay.approve = True
+    phone.do({"press": "보내기"})
+    assert "받는 사람: minsu@example.com" in phone.overlay.confirms[-1][0] and "내용: “내일 뵙겠습니다”" in phone.overlay.confirms[-1][0]
+    row, = Deeds().all()
+    assert row["what"] == "보내기" and in_words(row).startswith("minsu@example.com에게 제목 견적서, “내일 뵙겠습니다” (폰의 ")
