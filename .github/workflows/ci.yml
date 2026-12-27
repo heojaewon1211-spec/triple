@@ -129,6 +129,31 @@ jobs:
         shell: bash
         run: python scripts/scorecard.py compare old.json new.json | tee -a "$GITHUB_STEP_SUMMARY"
 
+  where-time-goes:
+    if: ${{ inputs.only == 'where-time-goes' }}
+    # Only when asked for: everyday steps on the last release and on this code, and the functions that take the time.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          ref: v2.8.0
+          path: old
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -e ".[mcp,windows]"
+      - name: The last release
+        shell: bash
+        run: PYTHONPATH="$(cygpath -w "$PWD/old")" python scripts/where_time_goes.py run --out old.json
+      - name: This code
+        run: python scripts/where_time_goes.py run --out new.json
+      - name: Side by side
+        shell: bash
+        run: python scripts/where_time_goes.py compare old.json new.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Where it goes
+        run: python scripts/where_time_goes.py run --out deep.json --deep
+
   windows-tasks:
     if: ${{ !inputs.only || inputs.only == 'windows-tasks' }}
     # Whole tasks in Triple's own window (scripts/score_tasks.py). Claude is not signed in here, so only those that need
