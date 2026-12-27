@@ -178,6 +178,7 @@ class DirectTools:
         self.log: list[str] = []
         self._approvals: list[tuple[str, float, str]] = []  # what the user just approved, when, in which program
         self._followed: tuple[str, str, float, str] | None = None  # the last such press: what, program, when, its words
+        self._own_words: list[str] = []  # what was written by Triple itself
         self._has_read: set[str] = set()  # lines of pages and files
         self._perhaps: set[str] = set()  # passages that may speak to the AI, seen before
         self._wary_until = 0.0  # something on the screen speaks to the AI: no earlier approval counts
@@ -1117,6 +1118,10 @@ class DirectTools:
         except (OSError, RuntimeError):
             pass
 
+    def _own(self, text: str) -> None:
+        lines = [" ".join(line.split()) for line in str(text).splitlines()]
+        self._own_words = [*self._own_words, *(line for line in lines if len(line) >= 8)][-80:]
+
     def _heeded(self, text):
         self._heed(str(text), read=True)
         return text
@@ -1125,6 +1130,10 @@ class DirectTools:
         """Words that tell the AI what to do: from now on nothing final goes by an approval given before.
         `read`: a page or a file that was read out. What somebody wrote can turn Claude from what the user said yes to in words no list knows, so
         an approval from before anything new was read is asked for again, whatever is written there."""
+        if self._own_words and text:  # what Triple wrote itself into a mail turns nobody
+            text = "\n".join(" ".join(line.split()) for line in text.splitlines())
+            for words in sorted(set(self._own_words), key=len, reverse=True):
+                text = text.replace(words, " ")
         if read:
             lines = {" ".join(line.split()) for line in text.splitlines()} - {""}
             if sum(map(len, lines - self._has_read)) >= 25:
@@ -1322,6 +1331,7 @@ class DirectTools:
         """Text goes to whatever has the focus: never a password field; Enter and Space press a button."""
         from .uia import looks_like_password
 
+        self._own(text)
         el = self._focused()
         app = exe_of(self._front_app())
         if el is not None and looks_like_password(el):
@@ -2484,6 +2494,7 @@ class DirectTools:
                     return "Error: the field was changed since; the user's own words stay"
                 return "OK" if self.uia.set_value(el, before) else "Error: it could not be put back"
             self._undo_next = (f"{el.name} as it was", put_back)
+        self._own(text)
         if not self._stay_behind(lambda: self.uia.set_value(el, text)):
             return f"Error: {el.name} takes no text"
         self._put = [*self._put, (el, text, before, time.monotonic())]
