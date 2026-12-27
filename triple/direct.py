@@ -18,6 +18,7 @@ import unicodedata
 import webbrowser
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from .actions import ActionError
 from .config import Config
@@ -553,7 +554,7 @@ class DirectTools:
             appears = bool(target and name in self._STEP_SETTLES and self.uia is not None
                            and not self._there(str(target)))
             monitor = getattr(self.cfg, "monitor", 0)
-            in_order = name == "press_key" and self._only_edits(str(step.get("keys", "")), following)
+            in_order = self._only_edits(str(step.get("keys", "")), following) if name == "press_key" else None
             try:
                 result = fn(**step)
                 # Only when nothing of that name is there. Refused, blocked, a password or several of them: it ends here.
@@ -581,24 +582,46 @@ class DirectTools:
                 if i < len(steps):
                     lines.append(f"steps {i + 1}-{len(steps)} were not done")
                 break
-            if i < len(steps) and name in self._STEP_SETTLES and not appears and not in_order and self.is_live():
+            if i < len(steps) and name in self._STEP_SETTLES and not appears and self.is_live() and not (in_order is not None and in_order()):
                 self.settle(**({"quick": True} if name in ("press_key", "drag") and self._on_a_canvas() else {}))
         return "\n".join(lines)
 
     _MOVES = re.compile(r"(?:(?:ctrl|shift)\+)*(?:home|end|left|right|backspace|delete)|ctrl\+a")
-    _MOVES_IN_LINES = re.compile(r"(?:shift\+)?(?:enter|return|up|down|page_?up|page_?down)")
+    _MOVES_IN_LINES = re.compile(r"(?:shift\+)?(?:up|down|page_?up|page_?down)")
+    _NEW_LINE = re.compile(r"(?:shift\+)?(?:enter|return)")
 
-    def _only_edits(self, keys: str, following: dict) -> bool:
-        """The next step is keys as well, and these only move or edit in the text with the focus. Windows hands keys over one after the other, so
-        nothing has to be waited for. Enter and Down do that in a document; in a field they send it, or choose from what drops down."""
+    def _only_edits(self, keys: str, following: dict) -> Callable[[], bool] | None:
+        """The next step is keys as well, and these only move or edit in the text with the focus: a question that says so after the press. Windows
+        hands keys over one after the other, so nothing has to be waited for. Down does that in a document; in a field it may choose from what drops
+        down. Enter may send it, or it was a new line: the text tells."""
         keys = keys.lower().replace(" ", "")
-        in_lines = bool(self._MOVES_IN_LINES.fullmatch(keys))
-        if self.uia is None or following.get("action") not in ("press_key", "type_text") or not (in_lines or self._MOVES.fullmatch(keys)):
-            return False
+        new_line, in_lines = self._NEW_LINE.fullmatch(keys), self._MOVES_IN_LINES.fullmatch(keys)
+        if self.uia is None or following.get("action") not in ("press_key", "type_text") or not (new_line or in_lines or self._MOVES.fullmatch(keys)):
+            return None
         el = self._focused()
         if el is None or el.kind not in ("Edit", "Document"):
-            return False
-        return not in_lines or el.kind == "Document" and exe_of(self._front_app()) not in BROWSERS | MESSENGERS
+            return None
+        if new_line:
+            before = self._before_caret()
+            return lambda: before is not None and self._came_a_line(before)
+        if in_lines and (el.kind != "Document" or exe_of(self._front_app()) in BROWSERS | MESSENGERS):
+            return None
+        return lambda: True
+
+    def _before_caret(self) -> str | None:
+        try:
+            return self.uia.text_before_caret(2)
+        except Exception:  # noqa: BLE001 - this field does not tell
+            return None
+
+    def _came_a_line(self, before: str) -> bool:
+        for again in range(3):
+            if again:
+                time.sleep(0.02)
+            now = self._before_caret()
+            if now is not None and now != before and now.endswith("\n"):
+                return True
+        return False
 
     _shown: bytes | None = None  # the screen as the last answer showed it, after an action that changed it
 

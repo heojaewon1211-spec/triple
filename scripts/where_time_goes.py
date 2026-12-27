@@ -84,6 +84,7 @@ def what_costs(tools, where: str) -> None:
             "+ toggle": [*base, ids.ToggleToggleStateProperty], "+ selected": [*base, ids.SelectionItemIsSelectedProperty]}
     sets["all"] = [*base, *(x[-1] for x in list(sets.values())[1:])]
     everything, seen = core.CreateTrueCondition(), core.CreatePropertyCondition(ids.IsOffscreenProperty, False)
+    sets = {n: sets[n] for n in ("name, kind, place", "all")}
     looks = {f"{n}, in sight": (p, seen) for n, p in sets.items()}
     looks["name, kind, place, everywhere"] = (base, everything)
     looks["all, everywhere"] = (sets["all"], everything)
@@ -98,6 +99,47 @@ def what_costs(tools, where: str) -> None:
             n = root.FindAllBuildCache(7, which, want).Length
             times.append((time.perf_counter() - t) * 1000)
         print(f"    {where}: {name}: {statistics.median(times):.0f} ms, {n} elements", flush=True)
+    for name, change in (("without handles", lambda w: setattr(w, "AutomationElementMode", 0)), ("raw view", lambda w: setattr(w, "TreeFilter", core.RawViewCondition)),
+                         ("content view", lambda w: setattr(w, "TreeFilter", core.ContentViewCondition))):
+        for which, cond in (("in sight", seen), ("everywhere", everything)):
+            want, times = core.CreateCacheRequest(), []
+            for p in base:
+                want.AddProperty(p)
+            try:
+                change(want)
+                for _ in range(4):
+                    t = time.perf_counter()
+                    n = root.FindAllBuildCache(7, cond, want).Length
+                    times.append((time.perf_counter() - t) * 1000)
+                print(f"    {where}: name, kind, place, {which}, {name}: {statistics.median(times):.0f} ms, {n} elements", flush=True)
+            except Exception as exc:  # noqa: BLE001 - it cannot be asked that way
+                print(f"    {where}: {name}: {type(exc).__name__}: {exc}", flush=True)
+    t = time.perf_counter()
+    at = auto.GetFocusedControl()
+    try:
+        box = at.GetSelectionItemPattern().SelectionContainer
+        rows = box.GetSelectionPattern().GetSelection()
+        print(f"    {where}: the chosen by the list with the focus: {(time.perf_counter() - t) * 1000:.0f} ms, {len(rows)}: {[r.Name for r in rows[:3]]}", flush=True)
+    except Exception as exc:  # noqa: BLE001 - no list
+        print(f"    {where}: the list with the focus: {type(exc).__name__}: {exc}", flush=True)
+    # where the passwords are: window by window
+    t = time.perf_counter()
+    kids = auto.GetRootControl().GetChildren()
+    a = time.perf_counter()
+    kids = [w for w in kids[:30] if not w.IsOffscreen]
+    b = time.perf_counter()
+    print(f"    {where}: windows: {(a - t) * 1000:.0f} ms, which are seen: {(b - a) * 1000:.0f} ms, {len(kids)}", flush=True)
+    cond = core.CreateOrCondition(core.CreatePropertyCondition(ids.IsPasswordProperty, True), core.CreatePropertyCondition(ids.ControlTypeProperty, auto.ControlType.EditControl))
+    want = core.CreateCacheRequest()
+    for p in (*base, ids.IsPasswordProperty):
+        want.AddProperty(p)
+    for w in kids:
+        took = []
+        for look in (lambda: w.Element.FindAll(4, cond), lambda: w.Element.FindAllBuildCache(4, cond, want)):
+            t = time.perf_counter()
+            n = look().Length
+            took.append(round((time.perf_counter() - t) * 1000))
+        print(f"    {where}: passwords in {w.Name[:40]!r} ({w.ClassName}): plain {took[0]} ms, with what is asked {took[1]} ms, {n} fields", flush=True)
 
 
 def run(out: str, deep: bool) -> int:
@@ -125,8 +167,9 @@ def run(out: str, deep: bool) -> int:
     rows.step("Notepad: a key", lambda: tools.press_key("end"), good=ok)
     rows.step("Notepad: a word typed", lambda: tools.type_text("가나다 "), good=ok)
     rows.step("Notepad: the menu File", lambda: tools.press_element("File"), before=lambda: (tools.press_key("esc"), time.sleep(0.4)), good=ok)
-    tools.press_key("esc")
-    time.sleep(0.4)
+    for _ in range(3):  # the list, the menu bar, and once more
+        tools.press_key("esc")
+        time.sleep(0.3)
     rows.step("three steps: End, Enter, a word", lambda: tools.do_steps([{"action": "press_key", "keys": "end"}, {"action": "press_key", "keys": "enter"}, {"action": "type_text", "text": "우유"}]), good=ok)
     rows.step("said: 메모장 열어줘", lambda: hands.do("메모장 열어줘"), repeat=3, good=lambda s: s is not None)
     rows.step("said: 맨 위로", lambda: hands.do("맨 위로 올려줘"), good=lambda s: s is not None)
