@@ -24,7 +24,7 @@ from .actions import ActionError
 from .config import Config
 from .pc import patience
 from .safety import (BROWSERS, TYPED, SafetyGate, Verdict, answered, approved_by, enter_sends, final_press, gives_orders, is_a_bank,
-                     normalize_combo, says_final, may_answer, runs, typed_to_do, enters_a_search, MESSENGERS, WHY, may_give_orders)
+                     card_for, normalize_combo, says_final, may_answer, runs, typed_to_do, enters_a_search, MESSENGERS, WHY, may_give_orders)
 from .speech import MAX_SPEAK_CHARS, make_speaker
 from .workapps import CODE, exe_of, goes_in_whole
 
@@ -1097,7 +1097,9 @@ class DirectTools:
             hits = [e for e in hits if alone.search(e.name) or _plain_name(e) == self._SAME_WORD.get(text.strip().casefold())]
         fitting = [e for e in hits if e.kind in kinds] or hits
         if kinds is self._TYPABLE and fitting is hits:  # a number, a time, a list: the field itself, not the words beside it
-            fitting = [e for e in hits if e.kind in self._SETTABLE] or [e for e in hits if e.kind != "Text"] or hits
+            exactly = lambda some: [e for e in some if e.name.strip().casefold() == text.strip().casefold()]  # noqa: E731
+            numbers, others = [e for e in hits if e.kind in self._SETTABLE], [e for e in hits if e.kind != "Text"]
+            fitting = exactly(numbers) or exactly(others) or numbers or others or hits  # "시간" itself before the "Hours 시간" in it
         exact = [e for e in fitting if e.name.strip().casefold() == text.strip().casefold()]
         pool = exact or fitting
         if len(pool) > 1 and len({e.name for e in pool}) == 1:
@@ -1302,7 +1304,7 @@ class DirectTools:
         wary = now < self._wary_until
         plan = self.plan()
         again = plan is not None and plan.was_pressed(what)
-        card = f"“{name[:40]}” {'키를' if kind == 'Key' else '버튼을'} 누를까요?\n{what}: {WHY.get(what, '되돌릴 수 없어요')}" + (f" ({app})" if app else "")
+        card = f"“{name[:40]}” {'키를' if kind == 'Key' else '버튼을'} 누를까요?\n{what}: {'보통은 휴지통으로 가요' if kind == 'Key' and exe == 'explorer.exe' else WHY.get(what, '되돌릴 수 없어요')}" + (f" ({app})" if app else "")
         card += "".join(f"\n{label}: {words}" for label, words in goes)
         if about != name:
             card += f"\n창에 적힌 말: {' '.join(about[len(name):].split())[:90]}"
@@ -1761,7 +1763,7 @@ class DirectTools:
         except Exception:  # noqa: BLE001 - a window that does not tell: its picture then
             found = []
         lines = of_a_text(found) if isinstance(found, str) else lines_of(found)
-        if sum(map(len, lines)) >= 40:
+        if sum(map(len, lines)) >= 40 or lines and isinstance(found, str):  # a short note in an editor is all there is
             return lines, ""
         seen = [ln.text for ln, _ in self._read()]
         return (seen, " (read from the picture: only what is in sight, letters may be wrong)") if sum(map(len, seen)) > sum(map(len, lines)) else (lines, "")
@@ -2226,7 +2228,8 @@ class DirectTools:
         from . import files
 
         try:
-            return files.listing(folder, pattern)
+            bare = not re.search(r"[\\/:~%]", folder) and files._known(folder.strip()) is None
+            return files.listing(str(files.find_folder(folder)) if bare else folder, pattern)
         except (ValueError, OSError) as exc:
             return f"Error: {_why(exc)}"
 
@@ -2264,7 +2267,7 @@ class DirectTools:
             return f"Error: {_why(exc)}"
         if not todo:
             return "Nothing to move: every file is already there."
-        shown = "\n".join(f"{a.name} → {b.parent.name}/{b.name}" for a, b in todo[:3])
+        shown = "\n".join(f"{a.name} → {b.parent.name or b.parent.as_posix().rstrip('/')}/{b.name}" for a, b in todo[:3])
         more = f"\n외 {len(todo) - 3}개" if len(todo) > 3 else ""
         refused = self._ask_for_batch(f"파일 {len(todo)}개를 옮길까요?\n{shown}{more}",
                                       f"Dry run: would move {len(todo)} file(s); nothing was moved.\n{shown}{more}", [p for pair in todo for p in pair])
@@ -2329,7 +2332,8 @@ class DirectTools:
                 img = img.crop(box)
             folder = files.resolve("사진") / ("Screenshots" if (files.resolve("사진") / "Screenshots").is_dir() else "스크린샷")
             folder.mkdir(parents=True, exist_ok=True)
-            path = folder / time.strftime("화면 %Y-%m-%d %H%M%S.png")
+            named = time.strftime("화면 %Y-%m-%d %H%M%S")
+            path = next(p for n in range(1, 1000) if not (p := folder / f"{named}{f' ({n})' if n > 1 else ''}.png").exists())
             img.save(path)
         except (OSError, ValueError) as exc:
             return f"Error: {_why(exc)}"
@@ -2762,7 +2766,7 @@ class DirectTools:
             return refused
         rt = self.rt
         if decision.verdict is Verdict.CONFIRM:
-            if not self._ask_user(decision.reason, self.cfg.confirm_seconds,
+            if not self._ask_user(card_for("type", {"text": text}, decision.reason), self.cfg.confirm_seconds,
                                       self.cfg.confirm_timeout_action == "proceed" and not decision.grave
                                       and not says_final(decision.reason)):
                 return self._not_agreed(decision.reason)
@@ -2865,7 +2869,7 @@ class DirectTools:
             return f"Blocked by Triple's safety gate: {decision.reason}. Do not try to work around it."
         if decision.verdict is Verdict.CONFIRM:
             proceed = self.cfg.confirm_timeout_action == "proceed" and not decision.grave and not says_final(decision.reason)
-            if self._said_themselves != (name, params.get("text")) and not self._ask_user(decision.reason, self.cfg.confirm_seconds, proceed):
+            if self._said_themselves != (name, params.get("text")) and not self._ask_user(card_for(name, params, decision.reason), self.cfg.confirm_seconds, proceed):
                 return self._not_agreed(decision.reason)
 
         coord = params.get("coordinate") or params.get("start_coordinate")

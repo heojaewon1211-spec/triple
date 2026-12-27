@@ -334,6 +334,8 @@ class Reminders:
         if want["do"] == "left":
             rows = [r for r in rows if r["timer"] or not any(x["timer"] for x in rows)]
             rows = [r for r in rows if want["name"] in r["name"]] or rows
+            if rows and rows[0]["timer"]:
+                return ", ".join(self.told(r, now).removesuffix("남음").rstrip() for r in rows[:4]) + " 남았어요."
             return (", ".join(self.told(r, now) for r in rows[:4]) + "이에요.") if rows else "맞춰 둔 것이 없어요."
         if want["do"] == "list":
             return ("맞춰 둔 것: " + ", ".join(self.told(r, now) for r in rows[:8])) if rows else "맞춰 둔 것이 없어요."

@@ -98,6 +98,8 @@ def busiest(before: dict, after: dict, seconds: float, processors: int) -> tuple
 def _called(exe: str) -> str:
     from .apps import ALIASES
 
+    if exe.lower() in ("svchost.exe", "system", "dwm.exe", "msmpeng.exe", "memcompression", "memory compression", "searchindexer.exe", "tiworker.exe"):
+        return {"dwm.exe": "윈도우 화면", "msmpeng.exe": "윈도우 백신", "searchindexer.exe": "윈도우 검색", "tiworker.exe": "윈도우 업데이트"}.get(exe.lower(), "윈도우")
     return next((key for key, (_, command) in ALIASES.items() if command.casefold() == exe.casefold()), re.sub(r"\.exe$", "", exe, flags=re.I))
 
 
@@ -107,7 +109,7 @@ def _slow() -> str:
     after, spent = _all_running(), time.perf_counter() - at
     load, rows = busiest(before, after, spent, os.cpu_count() or 1)
     whole, free = _memory()
-    top = ", ".join(f"{_called(name)}({f'CPU {cpu}%, ' if cpu >= 1 else ''}메모리 {gb:.1f}GB)" for name, cpu, gb in rows[:3])
+    top = ", ".join(f"{_called(name)}({f'CPU {cpu}%, ' if cpu >= 1 else ''}메모리 {f'{gb:.1f}GB' if gb >= 1 else f'{gb * 1024:.0f}MB'})" for name, cpu, gb in rows[:3])
     used = round(100 * (whole - free) / whole)
     why = "메모리가 거의 찼어요." if used >= 88 else "CPU가 바빠요." if load >= 75 else "지금은 여유가 있어요."
     return f"{why} CPU {load}%, 메모리 {used}% 쓰는 중이고, 많이 쓰는 것은 {top}이에요."
@@ -185,6 +187,8 @@ def told(what: str) -> str:
     """The answer in a sentence, "" when Windows does not say."""
     if sys.platform != "win32":
         return ""
+    from .answers import _ends_closed
+
     try:
         if what == "slow":
             return _slow()
@@ -193,10 +197,10 @@ def told(what: str) -> str:
             return f"메모리 {whole:.0f}GB 중 {whole - free:.1f}GB 쓰고 있고, {free:.1f}GB 남았어요."
         if what == "version":
             name, build = _version()
-            return f"{name}(빌드 {build})예요."
+            return f"{name}{'이에요' if _ends_closed(name) else '예요'}. (빌드 {build})"
         if what == "address":
             own = _own_address()
-            return f"이 PC의 주소는 {own}예요. (집이나 회사 안에서 쓰는 주소)" if own else "인터넷에 연결되어 있지 않아요."
+            return f"이 PC의 주소는 {own}{'이에요' if _ends_closed(own) else '예요'}. (집이나 회사 안에서 쓰는 주소)" if own else "인터넷에 연결되어 있지 않아요."
         if what == "wifi":
             name = _wifi()
             return f"‘{name}’에 연결되어 있어요." if name else "와이파이에 연결되어 있지 않거나, 윈도우가 이름을 알려 주지 않아요."

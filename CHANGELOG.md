@@ -58,6 +58,11 @@ Found by trying every tool by itself on a real Windows, and fixed:
 - Files named on a Mac were not found by their name. A name Windows cannot have ("CON", "a:b") is refused before you are asked. A file that another program has open is called that, not "damaged".
 - A change to a Word, Hangul or PowerPoint file is tried out before the card comes: when the words are not in it, you are not asked first.
 - "엣지 열어줘" took a window of Chrome that came late for Edge's; windows opened as 명령 프롬프트, 파워셸 or 설정 could not be closed by that name; a page of the settings "had not come" when the settings were open already.
+- **A file moved into a folder that is not there yet lost its name**: "D:/사진모음" made a file of that name without its ending. Now the folder is made; in the same place it is a new name, and the ending stays.
+  The card shows the drive too.
+- The card for keys like shift+Delete or alt+F4, and for a command in a terminal, was in English and did not say what they do. The card for Delete in Explorer said it cannot be undone, though it goes to the bin.
+- A short note in Notepad was read from its picture, with mistakes, and not from the editor itself.
+- Edge's first window has no title, so Triple waited 10 s for it and then said it had not come.
 - Reminders say what to do in good Korean ("전화하세요.", "회의예요."), "금요일 9시에" is one time and not every Friday.
 
 ## 2.8.0

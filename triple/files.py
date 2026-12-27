@@ -208,6 +208,8 @@ def plan(moves: list, home: Path | None = None) -> list[tuple[Path, Path]]:
         src, dst = resolve(m["from"], home), resolve(m["to"], home)
         if not src.exists():
             raise ValueError(f"no such file: {src}")
+        if src.is_file() and src.suffix and not re.fullmatch(r"\.[A-Za-z][A-Za-z0-9]{0,9}", dst.suffix) and not dst.exists():  # "사진모음", which is not there yet: a folder; in the same place a new name
+            dst = dst.with_name(dst.name + src.suffix) if dst.parent == src.parent and not str(m["to"]).endswith(("/", "\\")) else dst / src.name
         if dst.is_dir():
             dst = dst / src.name
         if src == dst:

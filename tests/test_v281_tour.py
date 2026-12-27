@@ -31,11 +31,18 @@ def test_a_name_written_by_a_mac_is_found(home):
     assert files.resolve("문서/한글 보고서.txt", home).exists()
 
 
-@pytest.mark.parametrize("name", ["CON.txt", "a:b.txt", "무엇?.txt", "끝에 점."])
+@pytest.mark.parametrize("name", ["CON.txt", "a:b.txt", "무엇?.txt", "aux"])
 def test_names_windows_cannot_have_are_refused_before_the_user_is_asked(home, name):
     (home / "Documents" / "a.txt").write_text("x")
     with pytest.raises(ValueError):
         files.plan([{"from": "문서/a.txt", "to": f"문서/{name}"}], home)
+
+
+def test_where_a_file_goes(home):
+    (home / "Downloads" / "a.jpg").write_text("x")
+    to = lambda where: files.plan([{"from": "다운로드/a.jpg", "to": where}], home)[0][1].relative_to(home.resolve()).as_posix()  # noqa: E731
+    assert to("문서/사진모음") == "Documents/사진모음/a.jpg" and to("문서/2026.12") == "Documents/2026.12/a.jpg"  # a folder that is not there yet
+    assert to("다운로드/새 이름") == "Downloads/새 이름.jpg" and to("다운로드/모음/") == "Downloads/모음/a.jpg" and to("문서/b.jpeg") == "Documents/b.jpeg"
 
 
 def test_a_folder_is_found_by_its_name(home):
@@ -173,9 +180,9 @@ def _thrown_away(own: Path, code: str, was: Path, at: dt.datetime, text="x", fol
     data = own / f"$R{code}"
     if folder:
         data.mkdir()
-        (data / "in.txt").write_text(text)
+        (data / "in.txt").write_text(text, encoding="utf-8")
     else:
-        data.write_text(text)
+        data.write_text(text, encoding="utf-8")
     stamp = int((at.astimezone(dt.timezone.utc) - dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)).total_seconds() * 1e7)
     name = str(was) + "\0"
     (own / f"$I{code}").write_bytes(struct.pack("<QQQI", 2, len(text), stamp, len(name)) + name.encode("utf-16-le"))
@@ -192,13 +199,13 @@ def test_what_was_deleted_comes_back(tmp_path):
     assert [g.path.name for g in trash.last(gone)] == ["메모.txt", "사진"]
     assert trash.told(gone).startswith("휴지통에 3개") and "메모.txt" in trash.table(gone)
     assert trash.restore(trash.last(gone)) == [docs / "메모.txt", docs / "사진"]
-    assert (docs / "메모.txt").read_text() == "새것" and (docs / "사진" / "in.txt").exists()
+    assert (docs / "메모.txt").read_text(encoding="utf-8") == "새것" and (docs / "사진" / "in.txt").exists()
     left = trash.items([own])
     assert [g.path.name for g in trash.named(left, "계약서")] == ["계약서 최종.txt"] and not trash.named(left, "메모")
-    (docs / "계약서 최종.txt").write_text("이미 있음")
+    (docs / "계약서 최종.txt").write_text("이미 있음", encoding="utf-8")
     with pytest.raises(ValueError, match="not written over"):
         trash.restore(left)
-    assert (docs / "계약서 최종.txt").read_text() == "이미 있음" and trash.items([own])
+    assert (docs / "계약서 최종.txt").read_text(encoding="utf-8") == "이미 있음" and trash.items([own])
 
 
 @pytest.mark.parametrize("said, want", [
@@ -218,11 +225,11 @@ def test_the_bin_of_this_windows(tmp_path):
 
     name = f"트리플 시험 {time.time_ns()}.txt"
     path = Path.home() / name
-    path.write_text("돌아와")
+    path.write_text("돌아와", encoding="utf-8")
     assert ctypes.windll.shell32.SHFileOperationW(ctypes.byref(Op(None, 3, f"{path}\0", None, 0x0040 | 0x0010 | 0x0004 | 0x0400))) == 0  # to the bin, without a word
     assert not path.exists()
     try:
-        assert trash.restore(trash.named(trash.items(), name)) == [path] and path.read_text() == "돌아와"
+        assert trash.restore(trash.named(trash.items(), name)) == [path] and path.read_text(encoding="utf-8") == "돌아와"
     finally:
         path.unlink(missing_ok=True)
 
@@ -335,6 +342,19 @@ def test_a_late_window_of_another_program_is_not_the_opened_one(monkeypatch):
     assert apps._another(1, "엣지") and not apps._another(1, "크롬") and not apps._another(1, "아무 프로그램")
 
 
+def test_a_program_that_begins_with_a_window_without_a_title_has_come(monkeypatch):
+    clock = iter(x / 10 for x in range(1000))
+    monkeypatch.setattr(apps.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(apps.time, "sleep", lambda s: None)
+    monkeypatch.setattr(apps, "visible_windows", lambda: {1: "문서"})
+    fronts = iter([1] + [9] * 500)
+    monkeypatch.setattr(apps, "front_window", lambda: next(fronts))
+    monkeypatch.setattr(apps, "_minimized", lambda h: False)
+    monkeypatch.setattr(apps, "_process", lambda h: 5)
+    monkeypatch.setattr(apps, "_exe", lambda h: "msedge.exe" if h == 9 else "x.exe")
+    assert apps.open_and_wait("edge", 6.0, start=lambda t: None, name="엣지") == "엣지"
+
+
 def test_one_window_small_or_large(desk, monkeypatch):  # noqa: F811
     t, *_ = desk()
     shown = []
@@ -355,9 +375,12 @@ def test_a_picture_of_the_screen_is_kept(desk, home, monkeypatch):  # noqa: F811
     monkeypatch.setattr(files.Path, "home", lambda: home)
     monkeypatch.setattr(clipboard, "put_picture", lambda img: (_ for _ in ()).throw(clipboard.Busy("no")))
     t.rt.screen.monitor, t.rt.screen._grab = {}, lambda box: Image.new("RGB", (200, 100), "red")
-    said = t.save_screen()
-    kept = list((home / "Pictures").rglob("*.png"))
-    assert said.startswith("saved ") and len(kept) == 1 and Image.open(kept[0]).size == (200, 100)
+    kept = [Path(t.save_screen().removeprefix("saved ")) for _ in range(2)]  # in the same second: none replaces the other
+    try:
+        assert kept[0] != kept[1] and all(Image.open(p).size == (200, 100) for p in kept)
+    finally:
+        for p in kept:
+            p.unlink()
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows' clipboard")
@@ -381,6 +404,35 @@ def test_a_number_is_set(desk, kind):  # noqa: F811
     uia.set_number = lambda e, n: seen.__setitem__("n", min(n, 10)) or seen["n"]
     assert t.type_into("수량", "3") == "set 수량 to 3" and seen["n"] == 3
     assert "it takes no 50" in t.type_into("수량", "50개")
+
+
+def test_the_whole_field_comes_before_its_parts(desk):  # noqa: F811
+    t, *_ = desk(E("시간", "Text"), E("시간", "Group", rect=(0, 40, 90, 60)), E("Hours 시간", "Spinner", rect=(0, 40, 30, 60)), E("Minutes 시간", "Spinner", rect=(30, 40, 60, 60)))
+    assert t._pick_now("시간", t._TYPABLE)[0].kind == "Group"
+    assert t._pick_now("Hours 시간", t._TYPABLE)[0].kind == "Spinner"
+
+
+def test_a_short_note_is_read_from_the_editor_itself(desk):  # noqa: F811
+    t, uia, *_ = desk()
+    uia.text_in_front = lambda: "우유 사기"
+    t._read = lambda *_: (_ for _ in ()).throw(AssertionError("the picture is not needed"))
+    assert t._lines_in_front() == (["우유 사기"], "")
+
+
+@pytest.mark.parametrize("keys, words", [("shift+Delete", "휴지통에 두지 않고"), ("alt+F4", "창을 닫아요"), ("ctrl+shift+w", "모두 닫아요"), ("super+r", "실행 창")])
+def test_the_card_of_a_key_is_in_the_users_words(keys, words):
+    from triple.safety import SafetyGate, Verdict, card_for
+
+    said = SafetyGate().check("key", {"text": keys})
+    assert said.verdict is Verdict.CONFIRM and words in card_for("key", {"text": keys}, said.reason)
+
+
+def test_the_card_of_a_command_shows_it():
+    from triple.safety import SafetyGate, card_for
+
+    given = {"text": "rm -rf /home"}
+    said = card_for("type", given, SafetyGate().check("type", given).reason)
+    assert said.startswith("이 명령을 입력할까요?") and "rm -rf /home" in said and "recursive delete" in said
 
 
 def test_a_file_that_is_open_elsewhere_is_named_so():

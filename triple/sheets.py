@@ -251,7 +251,7 @@ def read(file: str, cells: str = "", sheet: str = "", home: Path | None = None) 
                 raise ValueError(f"no sheet {sheet!r}; there are {', '.join(book.sheetnames)}")
             ws = book[sheet] if sheet else book.worksheets[0]
             head = f"{path.name} [{ws.title}] (sheets: {', '.join(book.sheetnames)})"
-            rows = [["" if v is None else str(v) for v in r] for r in _rows(ws, cells)]
+            rows = [["" if v is None else str(v).removesuffix(" 00:00:00") if isinstance(v, datetime.datetime) else str(v) for v in r] for r in _rows(ws, cells)]
             title = ws.title
             waiting = _not_worked_out(path, ws._worksheet_path) if any("" in r for r in rows) else set()
         finally:
