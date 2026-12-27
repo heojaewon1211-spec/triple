@@ -163,7 +163,7 @@ class Scripted:
             self.t.status("테스트 돌리는 중")
             time.sleep(1.2)
             yield from self._do("press_key", keys="ctrl+`")
-            time.sleep(2.5)
+            time.sleep(7)
             yield from self._do("type_text", text="python -m pytest\n")
             time.sleep(3.6)
             self.t.status("틀린 줄 고치는 중")
@@ -194,6 +194,7 @@ class Scripted:
         elif "발표 시작" in said:
             yield from self._do("use_window", title="신메뉴 발표")
             time.sleep(0.8)
+            self.t.status("2번 제목 바꾸는 중")
             yield from self._do("click", x=SPOTS["slide 2"][0], y=SPOTS["slide 2"][1])
             time.sleep(1.0)
             yield from self._do("click", x=SPOTS["title 2"][0], y=SPOTS["title 2"][1], clicks=2)
@@ -204,6 +205,7 @@ class Scripted:
             yield from self._do("press_key", keys="Escape")
             yield from self._do("press_key", keys="Escape")
             time.sleep(0.8)
+            self.t.status("발표 중")
             yield from self._do("press_key", keys="F5")
             time.sleep(3.5)
             for _ in range(3):
@@ -215,12 +217,14 @@ class Scripted:
 
             deck = "문서/신메뉴 발표.pptx"
             yield from self._say("빵집 양식에 맞춰 4장으로 만들게요.\n\n")
+            self.t.status("발표자료 만드는 중")
             yield from self._do("read_slides", file=deck)
             time.sleep(0.5)
             yield from self._do("edit_slides", file=deck, changes=film_deck.CHANGES)
             time.sleep(0.8)
             yield from self._do("open_folder", name=deck)
             time.sleep(4)
+            self.t.status("4장을 살펴보는 중")
             for n in (2, 3, 4):
                 yield from self._do("click", x=SPOTS[f"slide {n}"][0], y=SPOTS[f"slide {n}"][1])
                 time.sleep(1.3)
@@ -262,6 +266,7 @@ class Scripted:
             yield from self._do("type_text", text="Black Han")
             time.sleep(0.9)
             yield from self._go(r"Black Han Sans \(Button\)")
+            yield from self._size("58")
             yield from self._go(r"Pick color \(Button\)")
             yield from self._colour("3B2420")
             yield from self._do("click", x=1760, y=800)
@@ -331,10 +336,12 @@ class Scripted:
         yield from self._do("press_key", keys="ctrl+a")
         yield from self._do("type_text", text=text)
         time.sleep(0.4)
-        yield from self._do("press_key", keys="Escape")
-        time.sleep(0.4)
-        yield from self._do("drag", x0=1292, y0=606, x1=1292, y1=y)
-        time.sleep(0.4)
+        yield from self._do("click", x=1760, y=800)  # beside the page: the writing ends
+        time.sleep(0.5)
+        yield from self._do("click", x=1292, y=594)
+        time.sleep(0.7)
+        yield from self._do("drag", x0=1292, y0=594, x1=1292, y1=y)
+        time.sleep(0.5)
 
     def _size(self, n: str):
         up = self._spot(r"Increment \(Button\)")
@@ -364,7 +371,7 @@ class Scripted:
         at("title: " + title())
 
 
-SPOTS = {"slide 1": (150, 270), "slide 2": (150, 420), "slide 3": (150, 570), "slide 4": (150, 720), "title 2": (600, 420)}
+SPOTS = {"slide 1": (150, 270), "slide 2": (150, 398), "slide 3": (150, 522), "slide 4": (150, 646), "title 2": (600, 420)}
 SALES = [["품목", "11월", "12월", "합계"], ["식빵", 820, 1130, "=B2+C2"], ["케이크", 460, 980, "=B3+C3"], ["쿠키", 310, 540, "=B4+C4"],
          ["합계", "=SUM(B2:B4)", "=SUM(C2:C4)", "=SUM(D2:D4)"]]
 SLIDES = [{"add": "title", "title": "12월 매출 보고", "body": ["동네 빵집"]},
@@ -745,7 +752,7 @@ def film(tools, claude, page, app, window, leave) -> None:
             time.sleep(2.5)
 
         def card(look: float = 2.4) -> None:
-            end = time.time() + 25
+            end = time.time() + 90
             while time.time() < end and not CARD.get("at"):
                 time.sleep(0.05)
             if CARD.get("at"):
