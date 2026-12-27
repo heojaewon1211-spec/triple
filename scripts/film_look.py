@@ -1,3 +1,4 @@
+import os
 """What there is on GitHub's Windows for the new scenes: a slide program, a design page, a code editor. Pictures go to the log."""
 import base64, io, os, subprocess, sys, time
 from pathlib import Path
@@ -62,16 +63,19 @@ elif WHAT == "terminal":
     where = Path.home() / "Documents" / "빵집 주문"
     film_code.setup(where)
     print("folder:", tools.open_code(str(where / "order.py"), 1, "vscode")[:80]); time.sleep(12)
-    def now(what):
-        el = tools._focused(); print("FOCUS", what, None if el is None else (el.name[:120], el.kind, getattr(el, "auto_id", "")), flush=True)
-    now("editor"); time.sleep(1); now("editor again")
-    print(tools.press_key("ctrl+`")); time.sleep(6); now("terminal"); 
-    print(tools.type_text("echo one\n")); time.sleep(2); now("after the first"); pic("t1")
-    print(tools.type_text("echo two\n")); time.sleep(2); now("after the second"); pic("t2")
-    for _ in range(3): time.sleep(1); now("later")
-    print(tools.type_text("echo three\n")); time.sleep(2); pic("t3")
-    print(tools.open_code(str(where / "order.py"), 3, "vscode")[:60]); time.sleep(1.5); now("editor, back")
-    print(tools.press_key("ctrl+`")); time.sleep(1); now("terminal, back")
+    print(tools.press_key("ctrl+`")); time.sleep(6)
+    def watch(what, seconds=3.0):
+        began, last = time.perf_counter(), 0
+        while time.perf_counter() - began < seconds:
+            el = tools._focused(); new = None if el is None else (el.name[:40], el.kind)
+            if new != last: print("FOCUS", what, round(time.perf_counter() - began, 2), new, flush=True); last = new
+            time.sleep(.03)
+    watch("terminal, first ask"); watch("terminal, again", 1)
+    import subprocess
+    edge = Path(os.environ.get("ProgramFiles(x86)", "C:/")) / "Microsoft/Edge/Application/msedge.exe"
+    page = Path.home() / "Documents" / "in.html"; page.write_text("<title>in</title><input type=password aria-label=pw autofocus>", encoding="utf-8")
+    subprocess.Popen([str(edge), "--no-first-run", "--app=" + page.as_uri()]); time.sleep(6)
+    watch("password in a page")
 else:
     from triple import workapps
     print("editor there:", workapps.find_editor("vscode"))
