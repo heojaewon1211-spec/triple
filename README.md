@@ -68,7 +68,7 @@ The page **비서** gives Triple a name, a tone and a name for you, and turns on
 - **It keeps an eye on things:** "이거 끝나면 알려줘", "다운로드 끝나면 압축 풀어줘", "민수한테 답장 오면 알려줘", "10분 타이머", "3시에 약 먹으라고 알려줘".
 - **The day at a glance:** "오늘 뭐 있어?", "오늘 뭐 했지?". The calendar and the mail come from the connectors of your Claude account, read only, when you want that.
 - **While you are away:** "나갔다 올게" sends what was done, and every question whether it may, to your connected phone.
-- **What it may never do alone:** send, pay, delete. It asks each time.
+- **What it may never do alone:** send, pay, delete. It asks each time, and since 2.8.1 its card says who gets it, what it says and what it costs. "오늘 뭐 보냈어?" tells it afterwards.
 
 ## The Triple pane inside Claude
 

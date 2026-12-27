@@ -119,11 +119,11 @@ class Scripted:
         elif "메모장" in said or "우유" in said:
             if "notepad" not in title().lower():
                 yield from self._do("open_app", name="메모장")
-            self.t.status("장보기 목록 적는 중")
-            for line in ("장보기 목록", "우유 2개", "달걀", "식빵"):
+            self.t.status("쇼핑 목록 적는 중")
+            for line in ("쇼핑 목록", "우유 2개", "달걀", "식빵"):
                 yield from self._do("type_text", text=line + "\n")
                 time.sleep(0.2)
-            yield from self._say("장보기 목록을 적었어요.")
+            yield from self._say("쇼핑 목록을 적었어요.")
         elif "순신" in said:
             yield from self._find("이순신")
             yield from self._say("이순신으로 다시 찾았어요.")
