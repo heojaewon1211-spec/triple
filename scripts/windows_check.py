@@ -219,29 +219,40 @@ def check_fast_paths(shots: Path) -> None:
     import shutil
 
     tools = DirectTools(Config(live=True, overlay=False), build_default_runtime)  # the one above still works in the Notepad that is closed
-    three = folder / "지울 것"
-    three.mkdir()
-    for name in ("하나.txt", "둘.txt", "셋.txt"):
-        (three / name).write_text("x", encoding="utf-8")
-    window = subprocess.Popen(["explorer.exe", str(three)])
-    cards: list[str] = []
-    until = time.monotonic() + 15
-    while time.monotonic() < until and "지울 것" not in tools._title():
-        time.sleep(0.3)
-    time.sleep(1.5)
-    tools.press_key("ctrl+a")
-    time.sleep(0.5)
-    rows = [(e.name, e.kind, e.state) for e in tools.uia.elements_in_foreground(states=True) if e.kind in ("ListItem", "DataItem")]
-    tools.screenshot().save(shots / "explorer-chosen.png")
-    ask, tools.rt.overlay.confirm = tools.rt.overlay.confirm, lambda message, *a, **k: cards.append(message) or False
-    said = tools.press_key("Delete")
-    tools.rt.overlay.confirm = ask
-    report("2.8.1: the card names the files that are chosen in Explorer", bool(cards) and "고른 것" in cards[0] and all(n in cards[0] for n in ("하나", "둘", "셋")) and len(list(three.iterdir())) == 3,
-           f"{cards} {said!r} in {tools._title()!r}; rows {rows[:6]} {getattr(tools.uia, 'last_quick_error', '')}")
-    if "지울 것" in tools._title():
-        tools.press_key("alt+F4")
-    time.sleep(1)
-    window.poll()
+    for turn, wait in enumerate((1.5, 0.3, 0.0)):  # also when somebody is quick: chosen, and Delete at once
+        three = folder / f"지울 것 {turn}"
+        three.mkdir()
+        for name in ("하나.txt", "둘.txt", "셋.txt"):
+            (three / name).write_text("x", encoding="utf-8")
+        window = subprocess.Popen(["explorer.exe", str(three)])
+        cards: list[str] = []
+        looks: list[tuple] = []
+        until = time.monotonic() + 15
+        while time.monotonic() < until and three.name not in tools._title():
+            time.sleep(0.3)
+        time.sleep(1.5)
+        tools.press_key("ctrl+a")
+        time.sleep(wait)
+        ask, tools.rt.overlay.confirm = tools.rt.overlay.confirm, lambda message, *a, **k: cards.append(message) or False
+        real = tools.uia.elements_in_foreground
+
+        def look(*a, **k):
+            began = time.monotonic()
+            got = real(*a, **k)
+            looks.append((round((time.monotonic() - began) * 1000), len(got), [(e.name, e.state) for e in got if e.kind in ("ListItem", "DataItem")][:4], k))
+            return got
+
+        tools.uia.elements_in_foreground = look
+        said = tools.press_key("Delete")
+        del tools.uia.elements_in_foreground
+        tools.rt.overlay.confirm = ask
+        report(f"2.8.1: the card names the files that are chosen in Explorer ({wait} s after they were)",
+               bool(cards) and "고른 것" in cards[0] and all(n in cards[0] for n in ("하나", "둘", "셋")) and len(list(three.iterdir())) == 3,
+               f"{cards} {said!r} in {tools._title()!r}; looks {looks} {getattr(tools.uia, 'last_quick_error', '')}")
+        if three.name in tools._title():
+            tools.press_key("alt+F4")
+        time.sleep(1)
+        window.poll()
     shutil.rmtree(folder, ignore_errors=True)
 
 
