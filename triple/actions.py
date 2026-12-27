@@ -184,7 +184,9 @@ class Executor:
             # Glide like a hand would (ease in and out), so the user can follow it; still stoppable, and
             # the user grabbing the mouse ends it at once.
             sx, sy = self.mouse.position
-            steps = max(4, int(self.move_seconds / 0.01))
+            far = max(abs(target[0] - sx), abs(target[1] - sy))
+            seconds = self.move_seconds * min(1.0, far / 300)  # a short way takes less, and where it is already takes nothing
+            steps = max(4, int(seconds / 0.01)) if far > 2 else 1
             for i in range(1, steps):
                 self._check_stop()
                 if self.should_yield():
@@ -193,7 +195,7 @@ class Executor:
                 ease = t * t * (3 - 2 * t)
                 self._mark()
                 self.mouse.position = (round(sx + (target[0] - sx) * ease), round(sy + (target[1] - sy) * ease))
-                time.sleep(self.move_seconds / steps)
+                time.sleep(seconds / steps)
         self._mark()
         self.mouse.position = target
         time.sleep(rest)

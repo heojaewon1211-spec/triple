@@ -215,12 +215,33 @@ def _com(fn):
     return wrapper
 
 
+def _user32():
+    """With prototypes of its own: other packages change those of ctypes.windll.user32, which all share."""
+    global _USER32
+    if _USER32 is None:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32")
+        user32.GetForegroundWindow.restype = user32.GetAncestor.restype = wintypes.HWND
+        user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+        user32.IsWindow.argtypes = user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+        user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        _USER32 = user32
+    return _USER32
+
+
+_USER32 = None
+
+
 class _Aside:
     """One thread of its own for a search that must come back in time. Windows has been seen never to answer the very
-    first call of a program (once on the test PC); whoever waits here then goes on, and the stuck thread is left behind."""
+    first call of a program (once on the test PC); whoever waits here then goes on, and the stuck thread is left behind.
+    Several may take their work from the same `jobs`."""
 
-    def __init__(self) -> None:
-        self._jobs: queue.SimpleQueue = queue.SimpleQueue()
+    def __init__(self, jobs: queue.SimpleQueue | None = None) -> None:
+        self._jobs: queue.SimpleQueue = jobs or queue.SimpleQueue()
         threading.Thread(target=self._run, name="triple-uia", daemon=True).start()
 
     def _run(self) -> None:
@@ -254,6 +275,7 @@ class WindowsUIA:
     """The real backend, on Windows with the `uiautomation` package."""
 
     def __init__(self, max_elements: int = 800, max_depth: int = 30, auto=None) -> None:
+        self._on_windows = auto is None and sys.platform == "win32"
         if auto is None:
             import uiautomation as auto
 
@@ -261,6 +283,28 @@ class WindowsUIA:
         self.max_elements, self.max_depth = max_elements, max_depth
 
     target: int = 0  # the window worked in while the user uses another one (background mode)
+
+    def _front_number(self) -> int:
+        """The window of _front() from Windows itself, which takes no time (UI Automation: 2 ms, and some actions ask 15 times); 0: not known."""
+        if not self._on_windows:
+            return 0
+        user32 = _user32()
+        if self.target and not user32.IsWindow(self.target):
+            raise RuntimeError("the window Triple was working in is gone")
+        hwnd = self.target or user32.GetForegroundWindow()
+        return int(user32.GetAncestor(hwnd, 2) or hwnd or 0) if hwnd else 0  # GA_ROOT
+
+    def front_exe(self) -> str:
+        """The program of the window in front."""
+        hwnd = self._front_number()
+        if not hwnd:
+            front = self.foreground_app()
+            return front[0] if front else ""
+        from ctypes import byref, wintypes
+
+        pid = wintypes.DWORD()
+        _user32().GetWindowThreadProcessId(hwnd, byref(pid))
+        return self._process_path(pid.value)
 
     def _front(self):
         """The window in front, or the one chosen to work in behind it."""
@@ -541,37 +585,63 @@ class WindowsUIA:
     @_com
     def _find_passwords(self, max_windows: int = 10) -> list[Rect]:
         """Every password field (flagged, or a text field labelled like one) in the visible windows, found
-        by UI Automation itself (FindAll): no cap on how many elements a window has, unlike a walk."""
+        by UI Automation itself (FindAll): no cap on how many elements a window has, unlike a walk. Each window is
+        another program that answers for itself, so they are asked at the same time."""
         auto = self.auto
         core = self._core()
         cond = core.CreateOrCondition(
             core.CreatePropertyCondition(auto.PropertyId.IsPasswordProperty, True),
             core.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, auto.ControlType.EditControl))
-        descendants = 4  # TreeScope_Descendants
-        rects: list[Rect] = []
-        for win in self.auto.GetRootControl().GetChildren()[:max_windows * 3]:
+        want = core.CreateCacheRequest()
+        for pid in (auto.PropertyId.NameProperty, auto.PropertyId.ControlTypeProperty, auto.PropertyId.BoundingRectangleProperty,
+                    auto.PropertyId.IsPasswordProperty):
+            want.AddProperty(pid)
+        windows = []
+        for win in auto.GetRootControl().GetChildren()[:max_windows * 3]:
             try:
-                if win.IsOffscreen:
-                    continue
-                found = win.Element.FindAll(descendants, cond)
+                if not win.IsOffscreen:
+                    windows.append(win.Element)
             except Exception:  # noqa: BLE001 - a window that went away
                 continue
-            for i in range(found.Length):
-                try:
-                    e = found.GetElement(i)
-                    r = e.CurrentBoundingRectangle
-                    rect = (r.left, r.top, r.right, r.bottom)
-                    if rect[2] <= rect[0] or rect[3] <= rect[1]:
-                        continue
-                    kind = "Edit" if e.CurrentControlType == auto.ControlType.EditControl else ""
-                    if looks_like_password(Element(e.CurrentName or "", kind, rect, bool(e.CurrentIsPassword))):
-                        rects.append(rect)
-                except Exception:  # noqa: BLE001 - an element that vanished meanwhile
-                    continue
-            max_windows -= 1
-            if max_windows <= 0:
+            if len(windows) >= max_windows:
                 break
+
+        def among(window) -> list[Rect]:
+            rects = []
+            try:
+                found = window.FindAllBuildCache(4, cond, want)  # TreeScope_Descendants
+            except Exception:  # noqa: BLE001 - it went away
+                return []
+            for i in range(found.Length):
+                e = found.GetElement(i)
+                r = e.CachedBoundingRectangle
+                rect = (r.left, r.top, r.right, r.bottom)
+                kind = "Edit" if e.CachedControlType == auto.ControlType.EditControl else ""
+                if rect[2] > rect[0] and rect[3] > rect[1] and looks_like_password(Element(e.CachedName or "", kind, rect, bool(e.CachedIsPassword))):
+                    rects.append(rect)
+            return rects
+
+        if self._crew is None and len(windows) > 1:
+            self._crew = queue.SimpleQueue()
+            for _ in range(self._CREW):
+                _Aside(self._crew)
+        crew, answers = self._crew, queue.SimpleQueue()
+        for window in windows[1:]:
+            crew.put((lambda w=window: among(w), answers))
+        rects = among(windows[0]) if windows else []
+        for _ in windows[1:]:
+            try:
+                ok, got = answers.get(timeout=self._CREW_S)
+            except queue.Empty:
+                self._crew = None  # one of them is stuck: others the next time
+                raise TimeoutError("a window did not answer") from None
+            if not ok:
+                raise got
+            rects += got
         return rects
+
+    _crew: queue.SimpleQueue | None = None
+    _CREW, _CREW_S = 4, 4.0
 
     @_com
     def elements_in_windows(self, max_windows: int = 10, per_window: int = 300) -> list[Element]:
@@ -668,11 +738,22 @@ class WindowsUIA:
     @_com
     def foreground_title(self) -> str:
         """The title of the window in front ("" when there is none)."""
+        hwnd = self._front_number()
+        if hwnd:
+            from ctypes import create_unicode_buffer
+
+            text = create_unicode_buffer(_user32().GetWindowTextLengthW(hwnd) + 1)
+            _user32().GetWindowTextW(hwnd, text, len(text))
+            if text.value:
+                return text.value
         control = self._front()
         return ((control.GetTopLevelControl() or control).Name or "") if control else ""
 
     @_com
     def foreground_handle(self) -> int:
+        hwnd = self._front_number()
+        if hwnd:
+            return hwnd
         control = self._front()
         return int((control.GetTopLevelControl() or control).NativeWindowHandle)
 

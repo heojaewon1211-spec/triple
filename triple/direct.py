@@ -553,6 +553,7 @@ class DirectTools:
             appears = bool(target and name in self._STEP_SETTLES and self.uia is not None
                            and not self._there(str(target)))
             monitor = getattr(self.cfg, "monitor", 0)
+            in_order = name == "press_key" and self._only_edits(str(step.get("keys", "")), following)
             try:
                 result = fn(**step)
                 # Only when nothing of that name is there. Refused, blocked, a password or several of them: it ends here.
@@ -580,9 +581,24 @@ class DirectTools:
                 if i < len(steps):
                     lines.append(f"steps {i + 1}-{len(steps)} were not done")
                 break
-            if i < len(steps) and name in self._STEP_SETTLES and not appears and self.is_live():
+            if i < len(steps) and name in self._STEP_SETTLES and not appears and not in_order and self.is_live():
                 self.settle(**({"quick": True} if name in ("press_key", "drag") and self._on_a_canvas() else {}))
         return "\n".join(lines)
+
+    _MOVES = re.compile(r"(?:(?:ctrl|shift)\+)*(?:home|end|left|right|backspace|delete)|ctrl\+a")
+    _MOVES_IN_LINES = re.compile(r"(?:shift\+)?(?:enter|return|up|down|page_?up|page_?down)")
+
+    def _only_edits(self, keys: str, following: dict) -> bool:
+        """The next step is keys as well, and these only move or edit in the text with the focus. Windows hands keys over one after the other, so
+        nothing has to be waited for. Enter and Down do that in a document; in a field they send it, or choose from what drops down."""
+        keys = keys.lower().replace(" ", "")
+        in_lines = bool(self._MOVES_IN_LINES.fullmatch(keys))
+        if self.uia is None or following.get("action") not in ("press_key", "type_text") or not (in_lines or self._MOVES.fullmatch(keys)):
+            return False
+        el = self._focused()
+        if el is None or el.kind not in ("Edit", "Document"):
+            return False
+        return not in_lines or el.kind == "Document" and exe_of(self._front_app()) not in BROWSERS | MESSENGERS
 
     _shown: bytes | None = None  # the screen as the last answer showed it, after an action that changed it
 
@@ -1072,6 +1088,8 @@ class DirectTools:
 
     def _front_app(self) -> str:
         try:
+            if hasattr(self.uia, "front_exe"):
+                return self.uia.front_exe()
             front = self.uia.foreground_app() if self.uia is not None else None
             return front[0] if front else ""
         except Exception:  # noqa: BLE001
@@ -1130,6 +1148,9 @@ class DirectTools:
                 rect = el.rect if el is not None else None
             goes = goes_with(what, page or own, rect, button, self._title(), says, getattr(self.uia, "value_of", None))
             if goes or not again or what not in DELETES or not self.cfg.confirm_final_presses:
+                return goes
+            on = self._focused()
+            if on is None or on.kind not in ("ListItem", "DataItem"):  # nothing of a list has the focus: nothing in it was chosen just now
                 return goes
             time.sleep(0.15)  # seen once on the test PC: Explorer did not tell what was chosen, and did a moment later
             return self._goes(what, button, rect, says, again=False)

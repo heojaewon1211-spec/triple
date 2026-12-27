@@ -73,6 +73,33 @@ def cold() -> dict[str, float]:
                     (round(statistics.median(x), 1) for x in zip(*got))))
 
 
+def what_costs(tools, where: str) -> None:
+    """The same search with fewer things asked of each element."""
+    auto, core = tools.uia.auto, tools.uia._core()
+    ids = auto.PropertyId
+    root = auto.GetForegroundControl().Element
+    base = [ids.NameProperty, ids.ControlTypeProperty, ids.BoundingRectangleProperty]
+    sets = {"name, kind, place": base, "+ password": [*base, ids.IsPasswordProperty], "+ offscreen": [*base, ids.IsOffscreenProperty], "+ enabled": [*base, ids.IsEnabledProperty],
+            "+ focusable": [*base, ids.IsKeyboardFocusableProperty], "+ text edit": [*base, ids.IsTextEditPatternAvailableProperty], "+ value": [*base, ids.ValueValueProperty],
+            "+ toggle": [*base, ids.ToggleToggleStateProperty], "+ selected": [*base, ids.SelectionItemIsSelectedProperty]}
+    sets["all"] = [*base, *(x[-1] for x in list(sets.values())[1:])]
+    everything, seen = core.CreateTrueCondition(), core.CreatePropertyCondition(ids.IsOffscreenProperty, False)
+    looks = {f"{n}, in sight": (p, seen) for n, p in sets.items()}
+    looks["name, kind, place, everywhere"] = (base, everything)
+    looks["all, everywhere"] = (sets["all"], everything)
+    looks["only what is selected"] = (base, core.CreatePropertyCondition(ids.SelectionItemIsSelectedProperty, True))
+    looks["only documents"] = (base, core.CreatePropertyCondition(ids.ControlTypeProperty, auto.ControlType.DocumentControl))
+    for name, (props, which) in looks.items():
+        want, times = core.CreateCacheRequest(), []
+        for p in props:
+            want.AddProperty(p)
+        for _ in range(4):
+            t = time.perf_counter()
+            n = root.FindAllBuildCache(7, which, want).Length
+            times.append((time.perf_counter() - t) * 1000)
+        print(f"    {where}: {name}: {statistics.median(times):.0f} ms, {n} elements", flush=True)
+
+
 def run(out: str, deep: bool) -> int:
     from triple.config import Config
     from triple.hands import make_hands
@@ -101,7 +128,7 @@ def run(out: str, deep: bool) -> int:
     tools.press_key("esc")
     time.sleep(0.4)
     rows.step("three steps: End, Enter, a word", lambda: tools.do_steps([{"action": "press_key", "keys": "end"}, {"action": "press_key", "keys": "enter"}, {"action": "type_text", "text": "우유"}]), good=ok)
-    rows.step("said: 메모장 열어줘 (it is open)", lambda: hands.do("메모장 열어줘"), good=lambda s: s is not None)
+    rows.step("said: 메모장 열어줘", lambda: hands.do("메모장 열어줘"), repeat=3, good=lambda s: s is not None)
     rows.step("said: 맨 위로", lambda: hands.do("맨 위로 올려줘"), good=lambda s: s is not None)
     rows.step("the picture for Claude", hands.look)
     rows.step("the names for Claude", hands.names)
@@ -110,10 +137,16 @@ def run(out: str, deep: bool) -> int:
     time.sleep(2)
     rows.step("Explorer: listed", tools.list_elements, good=ok)
     rows.step("Explorer: a file far below", lambda: tools.find_element("notepad"), good=ok)
-    rows.step("switch: Notepad", lambda: tools.use_window("Notepad"), before=lambda: (tools.use_window("System32"), time.sleep(0.3)), good=ok)
+    if deep:
+        what_costs(tools, "Explorer")
+    rows.step("switch: Notepad", lambda: tools.use_window("Untitled - Notepad"), before=lambda: (tools.use_window("System32"), time.sleep(0.3)), good=ok)
     tools.use_window("System32")
     time.sleep(0.5)
     tools.rt.overlay.confirm = lambda *a, **k: False
+    rows.step("Explorer: Delete, nothing chosen", lambda: tools.press_key("Delete"), good=lambda s: "The user" in s)
+    tools.press_key("home")
+    tools.press_key("shift+down")
+    time.sleep(0.4)
     rows.step("Explorer: Delete, up to the card", lambda: tools.press_key("Delete"), good=lambda s: "The user" in s)
     tools.press_key("alt+F4")
     kill("notepad.exe")
@@ -126,6 +159,8 @@ def run(out: str, deep: bool) -> int:
         show([chrome, "--no-first-run", "--no-default-browser-check", "--start-maximized", f"--user-data-dir={folder / 'chrome'}", (folder / "long.html").as_uri()])
         title("긴 글")
         time.sleep(3)
+        if deep:
+            what_costs(tools, "page")
         rows.step("page of 3,000: listed", tools.list_elements, good=ok)
         rows.step("page of 3,000: a button", lambda: tools.press_element("확인하기"), good=ok)
         rows.step("page of 3,000: a field", lambda: tools.type_into("이름", "김민수"), good=ok)

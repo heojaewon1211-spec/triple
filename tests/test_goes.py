@@ -157,7 +157,13 @@ def test_what_is_deleted_is_looked_for_twice(desk):  # noqa: F811
         return real(*a, **{x: y for x, y in k.items() if x not in ("states", "budget_s")})
 
     uia.elements_in_foreground = look
+    uia.focused = row
     assert t.press_element("삭제").startswith("pressed") and "고른 것: a.txt" in ov.confirms[0][0]
+    looks.clear()
+    uia.focused = Element("삭제", "Button", SEND)  # nothing in a list has the focus: no second look
+    t.cfg = t.cfg.with_overrides()
+    uia.elements[0] = F("a.txt", 100, "", "ListItem")
+    assert t._goes("삭제", "삭제", None, again=False) == [] and len(looks) == 1
 
 
 def test_a_window_that_cannot_be_read_still_asks(desk):  # noqa: F811
