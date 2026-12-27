@@ -75,6 +75,20 @@ def _said_text(raw: str) -> str | None:
     return before_said(text)
 
 
+def _with_what_came(label: str, result: str) -> str:
+    """The step with what the user cannot see by themselves: where the picture is, which files are back."""
+    kind, _, rest = result.partition(" ")
+    if kind == "saved":
+        path, _, also = rest.partition(";")
+        folder, name = re.split(r"[\\/]", path)[-2:]
+        return f"{label}: {folder} 폴더의 ‘{name}’" + (" (바로 붙여넣을 수 있어요)" if also else "")
+    if result.startswith("put back "):
+        names = [re.split(r"[\\/]", p)[-1] for p in result.partition(": ")[2].split("; ")]
+        count = int(result.split()[2].rstrip(":"))
+        return "되돌렸어요: " + ", ".join(names[:3]) + (f" 외 {count - 3}개" if count > 3 else "")
+    return label
+
+
 class Reflex:
     def __init__(self, direct, center: tuple[float, float], skills: Callable[[], object] | None = None) -> None:
         self.direct, self.center = direct, center
@@ -504,6 +518,8 @@ class Reflex:
             stopped = "\nstopped at step" in result  # a learned task that could not go on
             if stopped and (STOPPED in result or "The user declined" in result or "The user did not" in result):  # the user ended it: so it ends
                 return " → ".join([*labels, f"{label}: 멈췄어요"])
+            if result == "Error: the recycle bin is empty":
+                return " → ".join([*labels, "휴지통이 비어 있어요"])
             if isinstance(result, _Left):
                 note = f"\n(Triple already did: {', '.join(labels)}. Left for you: {str(result)!r}. The screen is as it is after that.)"
                 left = Handoff(text + note)
@@ -523,7 +539,7 @@ class Reflex:
                 if at and label.startswith(_LEARNED):
                     left.learned = label.removeprefix(_LEARNED), int(at.group(1))
                 return left
-            labels.append(f"{label} (미리보기)" if result.startswith("Dry run") else label)
+            labels.append(f"{label} (미리보기)" if result.startswith("Dry run") else _with_what_came(label, result))
             if i + 1 < len(steps) and not result.startswith("Dry run"):
                 self.direct.settle()
         return " → ".join(labels)

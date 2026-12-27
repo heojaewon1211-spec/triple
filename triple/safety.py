@@ -476,6 +476,12 @@ _KEYS_DO = {frozenset(k.split("+")): what for k, what in {
     "shift+delete": "휴지통에 두지 않고 지워요. 되돌릴 수 없어요"}.items()}
 
 
+_IN_KOREAN = {"recursive delete": "폴더를 통째로 지우는 명령", "bulk delete": "한꺼번에 지우는 명령", "disk formatting": "디스크를 비우는 명령", "encoded PowerShell": "내용을 감춘 명령",
+              "download-and-run": "내려받아 바로 실행하는 명령", "changing the registry": "레지스트리를 바꾸는 명령", "changing the protection of the computer": "컴퓨터 보호를 바꾸는 명령",
+              "deleting from a database": "데이터베이스에서 지우는 명령", "deleting on a server": "서버에서 지우는 명령", "deleting what a repair needs": "복구에 필요한 것을 지우는 명령",
+              "ending programs or Windows": "프로그램이나 윈도우를 끄는 명령", "publishing": "밖에 공개하는 명령", "throwing work away": "작업한 것을 버리는 명령"}
+
+
 def card_for(name: str, params: dict, reason: str) -> str:
     """The question for the user about what the gate stopped, in their words: which key and what it does, or which text."""
     keys = str(params.get("text", ""))
@@ -483,7 +489,8 @@ def card_for(name: str, params: dict, reason: str) -> str:
         does = next((what for combo, what in sorted(_KEYS_DO.items(), key=lambda k: -len(k[0])) if combo <= normalize_combo(keys)), "")
         return f"“{keys}” 키를 누를까요?" + (f"\n{does}" if does else "")
     shown = " ".join(keys.split())
-    return f"이 명령을 입력할까요?\n{shown[:140]}{' …' if len(shown) > 140 else ''}\n컴퓨터에 손상을 줄 수 있는 명령일 수 있어요 ({reason.removeprefix('type text that looks like ')})"
+    what = reason.removeprefix("type text that looks like ")
+    return f"이 명령을 입력할까요?\n{shown[:140]}{' …' if len(shown) > 140 else ''}\n{_IN_KOREAN.get(what, what)}일 수 있어요"
 
 
 class SafetyGate:
