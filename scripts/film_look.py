@@ -26,6 +26,27 @@ if WHAT == "design":
         f.front(60, 20, 1800, 1000); time.sleep(3); seen(name)
         if name == "tldraw":
             print(tools.do_steps([{"action": "press_key", "keys": "r"}, {"action": "drag", "x0": 600, "y0": 300, "x1": 900, "y1": 600}])); time.sleep(1); seen("tldraw-drawn")
+elif WHAT == "polotno":
+    import shutil
+    shutil.copy(Path(__file__).parent / "film" / "cake.png", Path.home() / "Downloads" / "딸기케이크.png")
+    f.edge("--app=https://studio.polotno.com/", f"--user-data-dir={os.environ['TEMP']}\\look-p"); time.sleep(16)
+    f.front(20, 10, 1880, 1025); time.sleep(3)
+    def step(name, *steps):
+        for s in steps:
+            how, *given = s
+            try: print("STEP", name, how, given, "->", str(getattr(tools, how)(*given))[:200].replace("\n", " / "), flush=True)
+            except Exception as exc: print("STEP", name, how, exc)
+            time.sleep(0.8)
+        time.sleep(1.2); seen(name)
+    step("p1-background", ("press_element", "Background"))
+    step("p2-assets", ("press_element", "Assets"))
+    step("p3-text", ("press_element", "Text"))
+    step("p4-header", ("press_element", "Create header"))
+    step("p5-typed", ("press_key", "Return"), ("press_key", "ctrl+a"), ("type_text", "딸기 케이크"))
+    step("p6-escape", ("press_key", "Escape"))
+    step("p7-download", ("press_element", "Download"))
+    step("p8-tools", ("press_key", "Escape"), ("press_element", "Tools"))
+    step("p9-layers", ("press_element", "Layers"))
 elif WHAT == "slides":
     from triple import slides
     docs = Path.home() / "Documents"; docs.mkdir(exist_ok=True)

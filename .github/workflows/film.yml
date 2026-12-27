@@ -24,7 +24,7 @@ jobs:
     timeout-minutes: 15
     strategy:
       fail-fast: false
-      matrix: { what: [slides, design, code] }
+      matrix: { what: [polotno] }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
