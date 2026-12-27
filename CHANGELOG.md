@@ -18,6 +18,17 @@ You see what goes out before it goes, can ask for it afterwards, and hear on the
 - **More buttons ask first**: "Cash out", "Upgrade now", "Try Premium free", "Yes, replace", "1개월 무료 체험", "환전하기", "현금으로 전환", "지금 업그레이드". "Yes, ..." and "네, ..." count as a yes to the question beside them,
   and "Replace" / "바꾸기" asks where a file of that name is there already. "Upgrade to Pro" only shows what there is to buy and still asks nothing.
 
+Sooner. On GitHub's Windows machine, 2.8.0 and this version one after the other, medians:
+
+- **Several steps in a text** (End, Enter, a word): 0.57 → 0.09 s. After a key that only moves or edits in the text nothing is waited for, as Windows hands keys over in their order. An Enter counts as one only when a new line
+  is really there: one that sends is waited for as before.
+- **A picture of the screen with a maximized browser in front and other windows behind it**: 0.54 → 0.26 s. Password fields are looked for in what can be seen; behind a maximized window that surely hides them not at all, and behind one
+  that very likely does every 10 seconds.
+- **Scrolling** 0.21 → 0.09 s and **dragging** 0.49 → 0.39 s: the pointer takes less time for a short way, and none when it is there already. **A key** 0.028 → 0.023 s, **a typed word** 0.034 → 0.02 s: which window is in front is asked of Windows
+  itself.
+- What takes longer than in 2.8.0 is only the card before something final, because it now looks at what goes out: 0.2 s for a deletion in Explorer, 0.01 to 0.05 s for a letter. Reading a page of 3,000 paragraphs takes 1 to 1.5 s as before.
+- **Fixed: "메모장 열고, 아니 취소" left Notepad open** when there was no window in front before.
+
 ## 2.8.0
 
 An assistant of your own, that also speaks first.
