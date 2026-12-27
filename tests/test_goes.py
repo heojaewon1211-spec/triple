@@ -122,7 +122,7 @@ def test_the_card_and_the_record(desk):  # noqa: F811
 def test_what_was_not_pressed_is_not_in_the_record(desk):  # noqa: F811
     t, _, _, ov = desk(*mail(), approve=False)
     assert t.press_element("보내기").startswith("The user declined") and len(ov.confirms) == 1
-    assert Deeds().all() == [] and "보낸 건 없어요" in answer("오늘 뭐 보냈어?")
+    assert Deeds().all() == [] and "보낸 건 기록에 없어요" in answer("오늘 뭐 보냈어?")
 
 
 def test_it_was_changed_while_the_user_was_asked(desk):  # noqa: F811
@@ -166,8 +166,8 @@ def deeds(tmp_path):
 
 @pytest.mark.parametrize("said, holds", [
     ("오늘 뭐 보냈어?", ["2개", "09:00 민수에게 “네” (app)", "14:00 가족방 “저녁 먹고 가요”"]), ("어제 결제한 거 알려줘", ["1개", "총 결제금액 33,000원"]), ("이번 주에 지운 거 뭐야", ["1개", "12월 21일", "a.txt"]),
-    ("방금 뭐 보냈어", ["방금 제가 보낸 건 없어요"]), ("지난주에 뭐 결제했어?", ["없어요"]), ("12월 26일에 뭐 샀어", ["33,000원"]), ("오늘 누구한테 메일 보냈어", ["민수에게"]), ("최근에 뭐 올렸어", ["2개"]),
-    ("오늘 뭐 보냈는지 알려줘", ["2개"]), ("오늘 민수한테 뭐라고 보냈어?", ["1개", "“네”"]), ("오늘 보낸 메시지 뭐야", ["2개"]), ("이번 주에 삭제한 파일 알려줘", ["a.txt"])])
+    ("방금 뭐 보냈어", ["방금 제가 보낸 건 기록에 없어요"]), ("지난주에 뭐 결제했어?", ["없어요"]), ("12월 26일에 뭐 샀어", ["33,000원"]), ("오늘 누구한테 메일 보냈어", ["민수에게"]), ("최근에 뭐 올렸어", ["2개"]),
+    ("오늘 뭐 보냈는지 알려줘", ["2개"]), ("오늘 민수한테 뭐라고 보냈어?", ["1개", "“네”"]), ("오늘 보낸 메시지 뭐야", ["2개"]), ("9월 18일에 뭐 지웠어", ["90일 동안만", "이제 알 수 없어요"]), ("10월 1일에 뭐 지웠어", ["기록에 없어요"]), ("이번 주에 삭제한 파일 알려줘", ["a.txt"])])
 def test_what_did_you_send(deeds, said, holds):
     got = asked(said, NOW, deeds, [])
     assert all(h in got for h in holds), got

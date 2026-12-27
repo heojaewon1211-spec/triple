@@ -477,7 +477,7 @@ const pages = {
         box.onchange = safely(async () => { try { await call('change_fact', f.id, box.value); note('고쳤어요.') } catch (e) { box.value = f.text } })
         return el('div', { className: 'row' }, box, btn('지우기', async () => { await call('forget_fact', f.id); await again() }))
       }),
-      ...(deeds.length ? [el('h2', { textContent: '보낸 것, 결제, 삭제' }), ...deeds.map((d) => row(d.said, `${d.at} ${d.what}`)), el('p', { textContent: '확인받고 버튼을 누른 기록이에요. 이 PC에만 있어요. "오늘 뭐 보냈어?"라고 물어봐도 돼요.' }),
+      ...(deeds.length ? [el('h2', { textContent: '보낸 것, 결제, 삭제' }), ...deeds.map((d) => row(d.said, `${d.at} ${d.what}`)), el('p', { textContent: '트리플이 버튼을 누른 기록이에요. 이 PC에만 있어요. "오늘 뭐 보냈어?"라고 물어봐도 돼요.' }),
         el('div', { className: 'btns' }, btn('기록 지우기', async () => { if (confirm('보낸 것, 결제, 삭제 기록을 모두 지울까요?')) { await call('forget_deeds'); await again() } }))] : []),
       ...(did.length ? [el('h2', { textContent: '최근에 한 일' }), ...did.map((d) => row(d.said, `${d.at} ${d.result}`)), el('div', { className: 'btns' }, btn('모두 지우기', async () => { if (confirm('최근에 한 일을 모두 지울까요?')) { await call('forget_did'); await again() } }))] : []))
   },
