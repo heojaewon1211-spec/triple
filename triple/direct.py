@@ -178,7 +178,6 @@ class DirectTools:
         self.log: list[str] = []
         self._approvals: list[tuple[str, float, str]] = []  # what the user just approved, when, in which program
         self._followed: tuple[str, str, float, str] | None = None  # the last such press: what, program, when, its words
-        self._own_words: list[str] = []  # what was written by Triple itself
         self._has_read: set[str] = set()  # lines of pages and files
         self._perhaps: set[str] = set()  # passages that may speak to the AI, seen before
         self._wary_until = 0.0  # something on the screen speaks to the AI: no earlier approval counts
@@ -1067,6 +1066,7 @@ class DirectTools:
 
     # the last look before a press that cannot be taken back ------------------------------------------
     APPROVED_FOR = 120.0
+    _own_words: list[str] = []  # what was written by Triple itself (never changed in place)
 
     def _front_app(self) -> str:
         try:
