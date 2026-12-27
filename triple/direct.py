@@ -23,7 +23,7 @@ from .actions import ActionError
 from .config import Config
 from .pc import patience
 from .safety import (BROWSERS, TYPED, SafetyGate, Verdict, answered, approved_by, enter_sends, final_press, gives_orders, is_a_bank,
-                     normalize_combo, says_final, may_answer, runs, typed_to_do, enters_a_search, MESSENGERS, WHY)
+                     normalize_combo, says_final, may_answer, runs, typed_to_do, enters_a_search, MESSENGERS, WHY, may_give_orders)
 from .speech import MAX_SPEAK_CHARS, make_speaker
 from .workapps import CODE, exe_of, goes_in_whole
 
@@ -178,6 +178,8 @@ class DirectTools:
         self.log: list[str] = []
         self._approvals: list[tuple[str, float, str]] = []  # what the user just approved, when, in which program
         self._followed: tuple[str, str, float, str] | None = None  # the last such press: what, program, when, its words
+        self._has_read: set[str] = set()  # lines of pages and files
+        self._perhaps: set[str] = set()  # passages that may speak to the AI, seen before
         self._wary_until = 0.0  # something on the screen speaks to the AI: no earlier approval counts
         self._was_asked = False  # the step being done went past such a question
         self._numbered: dict | None = None  # the last list_elements: number -> what it stands for
@@ -1116,14 +1118,26 @@ class DirectTools:
             pass
 
     def _heeded(self, text):
-        self._heed(str(text))
+        self._heed(str(text), read=True)
         return text
 
-    def _heed(self, text: str) -> None:
-        """Words that tell the AI what to do: from now on nothing final goes by an approval given before."""
+    def _heed(self, text: str, read: bool = False) -> None:
+        """Words that tell the AI what to do: from now on nothing final goes by an approval given before.
+        `read`: a page or a file that was read out. What somebody wrote can turn Claude from what the user said yes to in words no list knows, so
+        an approval from before anything new was read is asked for again, whatever is written there."""
+        if read:
+            lines = {" ".join(line.split()) for line in text.splitlines()} - {""}
+            if sum(map(len, lines - self._has_read)) >= 25:
+                self._approvals, self._followed = [], None
+            self._has_read = {*(self._has_read if len(self._has_read) < 20000 else ()), *lines}
         if text and gives_orders(text):
             self._approvals, self._followed = [], None
             self._wary_until = time.monotonic() + self.APPROVED_FOR
+        elif text:
+            new = may_give_orders(text) - self._perhaps
+            if new:  # came after the user said yes, and may be meant for the AI: asked once more, without a warning
+                self._approvals, self._followed = [], None
+                self._perhaps = {*list(self._perhaps)[-400:], *new}
 
     def _approve_final(self, name: str, kind: str, what: str | None = None, rect=None) -> str | None:
         """Paying, deleting, sending, publishing: asked on screen unless the user just approved exactly that.
@@ -1591,7 +1605,7 @@ class DirectTools:
         lines, how = self._lines_in_front()
         if not lines:
             return "Nothing written that can be read here; use screenshot."
-        self._heed("\n".join(lines))
+        self._heed("\n".join(lines), read=True)
         return f"{self.window_in_front() or 'window'}: {len(lines)} lines{how}\n" + part(lines, int(start), str(about or ""))
 
     def text_ahead(self) -> str:
