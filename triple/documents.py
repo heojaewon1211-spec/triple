@@ -1,6 +1,6 @@
 """Word and Hangul files without clicking: read what is in them, change the words, fill tables, add paragraphs.
 
-Only .docx and .hwpx (triple.hangul) files inside the user's own folders. One card asks before a file is changed, and a copy of the file as it
+An old .hwp (triple.hwp) is only read. Changed are only .docx and .hwpx (triple.hangul) files inside the user's own folders. One card asks before a file is changed, and a copy of the file as it
 was stays beside it, so it can be taken back like a written sheet.
 """
 
@@ -32,16 +32,20 @@ def _docx():
 
 def _file(file: str, home: Path | None) -> Path:
     path = resolve(file, home)
+    if path.suffix.lower() == ".hwp":
+        raise ValueError(f"{path.name}: an old .hwp can be read here, not changed (save it as .hwpx in Hangul first)")
     if path.suffix.lower() not in (".docx", ".hwpx"):
         if path.suffix.lower() == ".pdf":
             raise ValueError(f"{path.name}: a PDF can be read here, not changed")
-        raise ValueError(f"{path.name}: only .docx, .hwpx, .pdf and plain text files (save a .doc or .docm as .docx, a .hwp as .hwpx first)")
+        raise ValueError(f"{path.name}: only .docx, .hwpx, .hwp, .pdf and plain text files (save a .doc or .docm as .docx first)")
     return path
 
 
 def _open(path: Path):
     try:
         return _docx().Document(str(path))
+    except PermissionError:
+        raise
     except ValueError as exc:
         raise ValueError(f"{path.name} cannot be read: {exc}") from None
     except Exception as exc:  # noqa: BLE001 - damaged, protected with a password, or not Word at all
@@ -78,8 +82,8 @@ def _text(path: Path) -> str:
 
 def read(file: str, paragraphs: str = "", home: Path | None = None) -> str:
     plain = resolve(file, home)
-    is_text, is_pdf = plain.suffix.lower() in TEXT, plain.suffix.lower() == ".pdf"
-    path = plain if is_text or is_pdf else _file(file, home)
+    is_text, is_pdf, is_old = plain.suffix.lower() in TEXT, plain.suffix.lower() == ".pdf", plain.suffix.lower() == ".hwp"
+    path = plain if is_text or is_pdf or is_old else _file(file, home)
     if not path.is_file():
         raise ValueError(f"no such file: {path}")
     m = re.fullmatch(r"\s*(\d+)\s*(?:-\s*(\d*)\s*)?", str(paragraphs)) if str(paragraphs).strip() else None
@@ -101,10 +105,16 @@ def read(file: str, paragraphs: str = "", home: Path | None = None) -> str:
             out.append(line)
         return "\n".join([f"{path.name}: {len(lines)} line(s)" + (f", from {first}" if first > 1 else ""), *out])
     hangul = path.suffix.lower() == ".hwpx"
-    doc = _hangul(path) if hangul else _open(path)
-    texts, tables = (doc.paragraphs, doc.tables) if hangul else _blocks(doc)
+    if is_old:
+        from .hwp import blocks
+
+        old = blocks(path)
+        texts, tables = [b for b in old if hasattr(b, "text")], [b for b in old if hasattr(b, "rows")]
+    else:
+        doc = _hangul(path) if hangul else _open(path)
+        texts, tables = (doc.paragraphs, doc.tables) if hangul else _blocks(doc)
     out, size, p, t = [f"{path.name}: {len(texts)} paragraph(s), {len(tables)} table(s)"], 0, 0, 0
-    for block in _hangul_lines(doc) if hangul else doc.iter_inner_content():
+    for block in old if is_old else _hangul_lines(doc) if hangul else doc.iter_inner_content():
         if hasattr(block, "rows"):
             t += 1
             if not first <= p + 1 <= last + 1:
@@ -180,6 +190,8 @@ def plan(file: str, changes: list, home: Path | None = None) -> Job:
     if path.suffix.lower() == ".hwpx" and not path.exists():
         raise ValueError(f"{path.name} is not there: a new document is made as .docx (Hangul opens it too)")
     gone = sum(_kind(c) == "delete" for c in changes)
+    if path.exists() and not in_office(path):
+        _made(path, changes)  # what cannot be done is said now, before the user is asked
     said = ", ".join(x for x in (f"{len(changes) - gone}곳 수정" if len(changes) > gone else "", f"문단 {gone}개 지우기" if gone else "") if x)
     return Job(path, changes, f"{path.name}{'' if path.exists() else ' (새 파일)'}\n{said}: 저장할까요?")
 
@@ -329,21 +341,28 @@ def _apply(doc, change: dict, paragraphs: list, tables: list, last: dict) -> int
     return 1
 
 
-def write(job: Job) -> str:
-    path = job.path
-    if in_office(path):
-        raise ValueError(f"{path.name} is open in {'Hangul' if path.suffix.lower() == '.hwpx' else 'Word'}: ask the user to save and close it there, then call this again")
+def _made(path: Path, changes: list):
+    """(the document with the changes in it, how many there were); nothing is saved."""
     there, hangul = path.exists(), path.suffix.lower() == ".hwpx"
     doc = _hangul(path) if hangul else _open(path) if there else _docx().Document()
     if hangul and doc.signed:
         raise ValueError(f"{path.name} has a digital signature, which a change would break; nothing was changed")
     paragraphs, tables = ([], []) if hangul else _blocks(doc)  # the numbers stay those of `read` whatever is added or deleted on the way
     done, last = 0, {}
-    for i, change in enumerate(job.changes, 1):
+    for i, change in enumerate(changes, 1):
         try:
             done += doc.apply(change, _kind(change)) if hangul else _apply(doc, change, paragraphs, tables, last)
         except (ValueError, TypeError, KeyError) as exc:
             raise ValueError(f"change {i}: {exc}; nothing was saved") from None
+    return doc, done
+
+
+def write(job: Job) -> str:
+    path = job.path
+    if in_office(path):
+        raise ValueError(f"{path.name} is open in {'Hangul' if path.suffix.lower() == '.hwpx' else 'Word'}: ask the user to save and close it there, then call this again")
+    there, hangul = path.exists(), path.suffix.lower() == ".hwpx"
+    doc, done = _made(path, job.changes)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"~{path.stem}.triple{path.suffix}")
     try:

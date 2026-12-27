@@ -1,4 +1,4 @@
-"""Spreadsheets without clicking: reading and writing cells of .xlsx and .csv files in one step.
+"""Spreadsheets without clicking: reading and writing cells of .xlsx and .csv files in one step (old .xls files are only read).
 
 A file open in Excel is written through Excel itself (the user sees it at once and saves it themselves).
 Otherwise the file is written directly and a copy of how it was stays beside it. A file with things that
@@ -8,6 +8,7 @@ direct writing would lose (charts, pictures, macros) is left alone: open it in E
 from __future__ import annotations
 
 import csv
+import datetime
 import io
 import re
 import shutil
@@ -40,10 +41,16 @@ def _openpyxl():
     return openpyxl
 
 
-def _sheet_file(file: str, home: Path | None) -> Path:
+_PLAIN = (".csv", ".tsv")
+
+
+def _sheet_file(file: str, home: Path | None, write: bool = False) -> Path:
     path = resolve(file, home)
-    if path.suffix.lower() not in (".xlsx", ".xlsm", ".csv"):
-        raise ValueError(f"{path.name}: only .xlsx, .xlsm and .csv files")
+    kind = path.suffix.lower()
+    if write and kind == ".xls":
+        raise ValueError(f"{path.name}: an old .xls file can be read here, not written (save it as .xlsx first)")
+    if kind not in (".xlsx", ".xlsm", ".xls", *_PLAIN):
+        raise ValueError(f"{path.name}: only .xlsx, .xlsm, .xls, .csv and .tsv files")
     return path
 
 
@@ -76,7 +83,8 @@ def _corners(cells: str) -> tuple[int | None, ...]:
 def _csv_kind(path: Path) -> tuple[str, str, str]:
     """(text, encoding, what stands between the columns): Korean Excel saves cp949, some programs ; or tabs."""
     raw = path.read_bytes()
-    for enc in ("utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8", "cp949"):
+    known = "utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8"
+    for enc in (known, "cp949"):
         try:
             text = raw.decode(enc)
         except UnicodeDecodeError:
@@ -93,14 +101,100 @@ def _between(text: str) -> str:
         most = max((many.count(n) for n in many), default=0)
         return most if most * 2 > len(rows) else 0
 
-    if same(","):
-        return ","
-    return max(",;\t", key=lambda c: (same(c), c == ","))
+    return max(",;\t", key=lambda c: (same(c), c == ","))  # "이바다;3,400": more rows are alike with ; than with the commas in the numbers
 
 
 def _read_csv(path: Path) -> list[list[str]]:
     text, _, between = _csv_kind(path)
     return [list(r) for r in csv.reader(io.StringIO(text, newline=""), delimiter=between)]
+
+
+def _read_xls(path: Path, sheet: str) -> tuple[str, list[list[str]]]:
+    """An .xls: Excel before 2007, or what banks and offices give out under that name, a web page with a table in it."""
+    with path.open("rb") as f:
+        begins = f.read(2000)
+    if begins[:4] == b"PK\x03\x04":
+        raise ValueError(f"{path.name} is a new Excel file with an old name: rename it to .xlsx")
+    if begins[:4] != b"\xd0\xcf\x11\xe0":
+        if re.search(rb"<(?:html|table|meta|!doctype)", begins, re.I):
+            return path.name + " (a web page's table)", _tables_of_a_page(path)
+        if b"\0" in begins and begins[:2] not in (b"\xff\xfe", b"\xfe\xff") or not begins.strip():
+            raise ValueError(f"{path.name} is not an Excel file (damaged?)")
+        return path.name, _read_csv(path)
+    try:
+        import xlrd
+    except ImportError:
+        raise ValueError(f"{path.name}: old .xls files need xlrd: pip install xlrd (or save it as .xlsx)") from None
+    try:
+        book = xlrd.open_workbook(str(path), on_demand=True, logfile=io.StringIO())
+    except PermissionError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - damaged, or it has a password
+        raise ValueError(f"{path.name} cannot be read (damaged, or protected with a password?): {exc}") from None
+    names = book.sheet_names()
+    if sheet and sheet not in names:
+        raise ValueError(f"no sheet {sheet!r}; there are {', '.join(names)}")
+    ws = book.sheet_by_name(sheet) if sheet else book.sheet_by_index(0)
+
+    def words(cell) -> str:
+        if cell.ctype == 2:  # a number
+            return str(int(cell.value)) if cell.value == int(cell.value) else repr(cell.value)
+        if cell.ctype == 3:
+            try:
+                return str(xlrd.xldate_as_datetime(cell.value, book.datemode)).removesuffix(" 00:00:00")
+            except (ValueError, OverflowError):
+                return str(cell.value)
+        return str(bool(cell.value)) if cell.ctype == 4 else xlrd.error_text_from_code.get(cell.value, "") if cell.ctype == 5 else str(cell.value)
+
+    return f"{path.name} [{ws.name}] (sheets: {', '.join(names)})", [[words(c) for c in ws.row(y)] for y in range(ws.nrows)]
+
+
+def _tables_of_a_page(path: Path) -> list[list[str]]:
+    from html.parser import HTMLParser
+
+    raw = path.read_bytes()
+    said = re.search(rb"charset=[\"']?([\w-]+)", raw[:4000])
+    for enc in dict.fromkeys(((said[1].decode("ascii") if said else "utf-8"), "utf-8", "cp949")):
+        try:
+            text = raw.decode(enc)
+            break
+        except (UnicodeDecodeError, LookupError):
+            continue
+    else:
+        text = raw.decode("cp949", "replace")
+
+    class Rows(HTMLParser):
+        rows: list[list[str]] = []
+        inside, quiet = False, 0
+
+        def handle_starttag(self, tag, attrs):
+            if tag == "tr":
+                self.rows.append([])
+            elif tag in ("td", "th") and self.rows:
+                self.rows[-1].append("")
+                self.inside = True
+            elif tag == "br" and self.inside:
+                self.rows[-1][-1] += " "
+            elif tag in ("style", "script"):
+                self.quiet += 1
+
+        def handle_endtag(self, tag):
+            if tag in ("td", "th", "tr"):
+                self.inside = False
+            elif tag in ("style", "script"):
+                self.quiet = max(0, self.quiet - 1)
+
+        def handle_data(self, data):
+            if self.inside and not self.quiet:
+                self.rows[-1][-1] += data
+
+    page = Rows()
+    page.rows = []
+    page.feed(text)
+    rows = [[" ".join(c.split()) for c in r] for r in page.rows]
+    if not any(map(any, rows)):
+        raise ValueError(f"{path.name} is a web page without a table")
+    return rows
 
 
 def _not_worked_out(path: Path, part: str) -> set[str]:
@@ -142,8 +236,8 @@ def read(file: str, cells: str = "", sheet: str = "", home: Path | None = None) 
     path = _sheet_file(file, home)
     if not path.is_file():
         raise ValueError(f"no such file: {path}")
-    if path.suffix.lower() == ".csv":
-        head, rows = path.name, _read_csv(path)
+    if path.suffix.lower() in (*_PLAIN, ".xls"):
+        head, rows = (path.name, _read_csv(path)) if path.suffix.lower() in _PLAIN else _read_xls(path, sheet)
         if cells:
             x0, y0, x1, y1 = _corners(cells)
             rows = [r[(x0 or 1) - 1:x1] for r in rows[(y0 or 1) - 1:y1]]
@@ -206,7 +300,7 @@ def _would_lose(path: Path) -> str:
 
 
 def plan(file: str, start: str, rows: list, sheet: str = "", home: Path | None = None) -> Job:
-    path = _sheet_file(file, home)
+    path = _sheet_file(file, home, write=True)
     if not _START.match(str(start)):
         raise ValueError(f"start must be a cell like B2, not {start!r}")
     if not isinstance(rows, list) or not rows or not all(isinstance(r, list) for r in rows):
@@ -218,7 +312,7 @@ def plan(file: str, start: str, rows: list, sheet: str = "", home: Path | None =
     cells = sum(len(r) for r in rows)
     if not 0 < cells <= MAX_CELLS:
         raise ValueError(f"from 1 to {MAX_CELLS} cells at once")
-    where = f"{path.name}" + ("" if path.suffix.lower() == ".csv" else f" [{sheet or '첫 번째 시트'}]")
+    where = f"{path.name}" + ("" if path.suffix.lower() in _PLAIN else f" [{sheet or '첫 번째 시트'}]")
     new = "" if path.exists() else " (새 파일)"
     return Job(path, start.upper(), rows, sheet, cells, f"{where}{new}\n{start.upper()}부터 {cells}칸을 쓸까요?")
 
@@ -278,7 +372,7 @@ def _copy_beside(path: Path) -> Path:
 
 def write(job: Job) -> str:
     path = job.path
-    if path.suffix.lower() == ".csv":
+    if path.suffix.lower() in _PLAIN:
         return _write_csv(job)
     book = _open_in_excel(path) if path.exists() else None
     if book is not None:
@@ -303,7 +397,7 @@ def write(job: Job) -> str:
     first = ws[job.start]
     for i, r in enumerate(job.rows):
         for j, v in enumerate(r):
-            ws.cell(row=first.row + i, column=first.column + j).value = v
+            _put(ws.cell(row=first.row + i, column=first.column + j), v)
     if path.exists():
         copy = _copy_beside(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -318,10 +412,29 @@ def write(job: Job) -> str:
         "; formulas are worked out when Excel opens it")
 
 
+def _put(cell, v) -> None:
+    """As Excel itself takes what is typed: a day is a day (it can be sorted and counted with), and after a ' it is only text."""
+    if isinstance(v, str) and re.fullmatch(r"\d{4}-\d\d-\d\d", v):
+        try:
+            v = datetime.date.fromisoformat(v)
+        except ValueError:
+            pass
+        else:
+            usual = cell.number_format
+            cell.value = v
+            cell.number_format = "yyyy-mm-dd" if usual in ("General", "@") else usual
+            return
+    if isinstance(v, str) and len(v) > 1 and v[0] == "'":
+        cell.value = v[1:]
+        cell.data_type, cell.quotePrefix = "s", True
+        return
+    cell.value = v
+
+
 def _write_csv(job: Job) -> str:
     path = job.path
     rows = _read_csv(path) if path.exists() else []
-    text, enc, between = _csv_kind(path) if path.exists() and path.stat().st_size else ("", "utf-8-sig", ",")
+    text, enc, between = _csv_kind(path) if path.exists() and path.stat().st_size else ("", "utf-8-sig", "\t" if path.suffix.lower() == ".tsv" else ",")
     if enc == "utf-8" and text.isascii():
         enc = "utf-8-sig"  # nothing says it is UTF-8 yet, and Korean Excel needs to be told
     letters, number = re.match(r"([A-Z]+)(\d+)", job.start).groups()
@@ -334,7 +447,7 @@ def _write_csv(job: Job) -> str:
             rows.append([])
         line = rows[top + i]
         line.extend([""] * (column + len(r) - len(line)))
-        line[column:column + len(r)] = ["" if v is None else str(v) for v in r]
+        line[column:column + len(r)] = ["" if v is None else str(v)[1:] if re.match(r"'[\d=+-]", str(v)) else str(v) for v in r]
     copy = _copy_beside(path) if path.exists() else None
     path.parent.mkdir(parents=True, exist_ok=True)
     out = io.StringIO(newline="")

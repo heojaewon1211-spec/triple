@@ -89,6 +89,21 @@ class Clipboard:
             raise Busy("the clipboard did not take the text")
 
 
+def put_picture(img) -> None:
+    """A picture on the clipboard, to be put into a chat, a document or a mail with ctrl+v."""
+    import io
+
+    raw = io.BytesIO()
+    img.convert("RGB").save(raw, "BMP")
+    board = Clipboard()
+    board._open()
+    try:
+        board._user.EmptyClipboard()
+        board._set(8, raw.getvalue()[14:])  # CF_DIB: a .bmp without the head of the file
+    finally:
+        board._user.CloseClipboard()
+
+
 def paste(text: str, press, clipboard=None, wait_s: float = 0.35) -> None:
     """Put `text` where the cursor is with ctrl+v (`press`), then give the user their own text back."""
     if clipboard is None:

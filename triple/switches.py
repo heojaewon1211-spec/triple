@@ -55,6 +55,18 @@ def power(said: str) -> str:
     return next((kind for kind, way in _POWER.items() if way.match(said)), "") if not re.fullmatch(r"\S{1,3}", said) else ""
 
 
+_SHOT = re.compile(r"^(?:(?:지금|현재|이|전체|모니터)\s*)*(?P<what>화면|창|스크린)?(?:을|를|만)?\s*(?:전체를?\s*)?(?:스크린\s?샷|캡[처쳐]|스샷|찍어)(?:을|를)?\s*(?:(?:하나|한\s?장|한\s?번)\s*)?(?:찍어|해|저장해|떠|남겨)?(?:서\s*저장해)?" + _DONE)
+_ONLY_WINDOW = re.compile(r"(?:^|\s)(?:이\s*)?창(?:만|을|\s)")
+
+
+def picture(said: str) -> bool | None:
+    """"스크린샷 찍어줘": is only the window in front meant? None when no picture of the screen is."""
+    hit = _SHOT.match(said)
+    if hit is None or said.endswith("찍어줘") and not re.search(r"캡|샷", said) and not hit["what"]:  # "찍어줘" alone
+        return None
+    return bool(_ONLY_WINDOW.search(said))
+
+
 def in_the_bin() -> tuple[int, int]:
     """(how many, how many bytes) lie in the bin of all drives."""
     class Info(ctypes.Structure):

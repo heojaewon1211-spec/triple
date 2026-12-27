@@ -106,7 +106,7 @@ def read(file: str, slides: str = "", home: Path | None = None) -> str:
 def _open(path: Path):
     try:
         return _pptx().Presentation(str(path))
-    except ValueError:
+    except (ValueError, PermissionError):
         raise
     except Exception as exc:  # noqa: BLE001 - damaged, protected with a password, or not PowerPoint at all
         raise ValueError(f"{path.name} cannot be read (damaged, or protected with a password?): {type(exc).__name__}") from None
@@ -155,6 +155,8 @@ def plan(file: str, changes: list, home: Path | None = None) -> Job:
     said = ", ".join(t for t in (f"슬라이드 {added}장 추가" if added else "",
                                  f"{len(changes) - added}곳 수정" if len(changes) > added else "") if t)
     new = "" if path.exists() else " (새 파일)"
+    if path.exists():
+        _made(path, changes, home)  # what cannot be done is said now, before the user is asked
     return Job(path, changes, f"{path.name}{new}\n{said}: 저장할까요?", home)
 
 
@@ -337,18 +339,23 @@ def _apply(deck, change: dict, home: Path | None) -> int:
     return 1
 
 
+def _made(path: Path, changes: list, home: Path | None):
+    """(the slides with the changes in them, how many there were); nothing is saved."""
+    deck, done = _open(path) if path.exists() else _new_deck(), 0
+    for i, change in enumerate(changes, 1):
+        try:
+            done += _apply(deck, change, home)
+        except (ValueError, TypeError, KeyError) as exc:
+            raise ValueError(f"change {i}: {exc}; nothing was saved") from None
+    return deck, done
+
+
 def write(job: Job) -> str:
     path = job.path
     if path.with_name("~$" + path.name).exists():
         raise ValueError(f"{path.name} is open in PowerPoint: ask the user to save and close it there, then call this again")
     there = path.exists()
-    deck = _open(path) if there else _new_deck()
-    done = 0
-    for i, change in enumerate(job.changes, 1):
-        try:
-            done += _apply(deck, change, job.home)
-        except (ValueError, TypeError, KeyError) as exc:
-            raise ValueError(f"change {i}: {exc}; nothing was saved") from None
+    deck, done = _made(path, job.changes, job.home)
     copy = _copy_beside(path) if there else None
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"~{path.stem}.triple{path.suffix}")

@@ -97,7 +97,7 @@ KEY = "키 누름 "  # what is made of a named key: "키 누름 ctrl+s 1"
 def named_key(said: str) -> str | None:
     """"컨트롤 에스 눌러줘", "F5 눌러줘", "백스페이스 세 번": the key itself, not a button of that name."""
     hit = _KEY_SAID.match(said)
-    if hit is None or not (said.endswith("줘") or hit["n"]):
+    if hit is None:
         return None
     parts = re.sub(r"(?<=\S)\+(?=\S)", " ", hit["keys"].casefold()).split()
     if len(parts) > 1 and parts[-1] in ("키", "버튼"):
@@ -112,6 +112,8 @@ def named_key(said: str) -> str | None:
     if not key or held and key in ("Return", "Delete"):  # they send or delete: with the card, by the button's name
         return None
     n = hit["n"]
+    if not (said.endswith("줘") or n or held or re.fullmatch(r"F\d+|space|Escape|BackSpace", key)):  # "엔터", "홈": said alone they may be anything
+        return None
     return f"{KEY}{'+'.join([*held, key])} {_TIMES.get(n) or min(int(n), 30) if n else 1}"
 
 

@@ -31,15 +31,14 @@ _COMMANDS: dict[str, tuple[str, dict, str]] = {
     "확대": ("key", {"keys": "ctrl+equal"}, "확대"), "축소": ("key", {"keys": "ctrl+minus"}, "축소"),
     "맨위로": ("key", {"keys": "ctrl+Home"}, "맨 위로"), "맨아래로": ("key", {"keys": "ctrl+End"}, "맨 아래로"),
     "바탕화면보여": ("key", {"keys": "super+d"}, "바탕 화면"), "창최대화": ("key", {"keys": "super+Up"}, "창 최대화"),
-    "화면캡처": ("key", {"keys": "super+shift+s"}, "화면 캡처"), "화면캡쳐": ("key", {"keys": "super+shift+s"}, "화면 캡처"),
+    "영역캡처": ("key", {"keys": "super+shift+s"}, "영역 캡처"),
     "소리키워": ("key", {"keys": "audiovolumeup", "repeat": 5}, "소리 크게"),
     "볼륨올려": ("key", {"keys": "audiovolumeup", "repeat": 5}, "소리 크게"),
     "소리줄여": ("key", {"keys": "audiovolumedown", "repeat": 5}, "소리 작게"),
     "볼륨내려": ("key", {"keys": "audiovolumedown", "repeat": 5}, "소리 작게"),
-    "음소거": ("key", {"keys": "audiomute"}, "음소거"), "소리꺼": ("key", {"keys": "audiomute"}, "음소거"),
     "엔터": ("key", {"keys": "Return"}, "엔터"), "엔터쳐": ("key", {"keys": "Return"}, "엔터"),
     "저장": ("key", {"keys": "ctrl+s"}, "저장"), "일시정지": ("key", {"keys": "playpause"}, "재생/일시정지"),
-    "잘라내기": ("key", {"keys": "ctrl+x"}, "잘라내기"), "다시실행": ("key", {"keys": "ctrl+y"}, "다시 실행"),
+    "잘라내": ("key", {"keys": "ctrl+x"}, "잘라내기"), "오려두기": ("key", {"keys": "ctrl+x"}, "잘라내기"), "잘라내기": ("key", {"keys": "ctrl+x"}, "잘라내기"), "다시실행": ("key", {"keys": "ctrl+y"}, "다시 실행"),
     "인쇄": ("key", {"keys": "ctrl+p"}, "인쇄"), "전체화면": ("key", {"keys": "F11"}, "전체 화면"),
     "창최소화": ("key", {"keys": "super+Down", "repeat": 2}, "창 최소화"), "창바꿔": ("key", {"keys": "alt+Tab"}, "창 바꾸기"),
     "찾기": ("key", {"keys": "ctrl+f"}, "찾기"), "원래크기로": ("key", {"keys": "ctrl+0"}, "원래 크기"), "새창": ("key", {"keys": "ctrl+n"}, "새 창"),
@@ -55,10 +54,10 @@ for _same, _words in {  # other everyday words for the same
         "소리키워": "소리올려 소리높여 소리크게 볼륨키워 볼륨높여 볼륨크게", "뒤로": "뒤로가기 이전페이지로 이전페이지로가",
         "소리줄여": "소리내려 소리낮춰 소리작게 볼륨줄여 볼륨낮춰 볼륨작게", "다음탭": "다음탭으로 다음탭으로가",
         "이전탭": "이전탭으로 이전탭으로가", "다음곡": "다음노래 다음곡틀어 다음노래틀어", "이전곡": "이전노래 이전곡틀어 이전노래틀어",
-        "바탕화면보여": "창다내려 창모두내려 모든창내려 모든창최소화 창전부내려 창다최소화 바탕화면으로가 바탕화면으로", "화면캡처": "캡처 캡쳐", "창최대화": "창크게", "전체선택": "모두선택", "음소거": "소리음소거",
+        "바탕화면보여": "창다내려 창모두내려 모든창내려 모든창최소화 창전부내려 창다최소화 바탕화면으로가 바탕화면으로", "영역캡처": "영역캡쳐 부분캡처 부분캡쳐 영역만캡처 영역만캡쳐 일부만캡처 화면일부캡처 캡처도구로캡처", "창최대화": "창크게", "전체선택": "모두선택",
         "되돌리기": "되돌려", "닫은탭다시열어": "방금닫은탭다시열어 방금닫은탭열어 닫은탭열어", "인쇄": "프린트 출력",
         "전체화면": "전체화면으로 전체화면으로바꿔", "창바꿔": "다른창으로 다른창으로바꿔 다른창으로가 이전창으로 이전창으로가 창전환",
-        "창최소화": "창내려 창작게", "화면캡쳐": "스크린샷 스크린샷찍어 화면캡처찍어",
+        "창최소화": "창내려 창작게",
         "내려": "아래로내려 더내려 아래로 밑으로 밑으로내려 더아래로 더아래로내려 한아래로 스크롤더내려", "올려": "위로올려 더올려 위로 더위로 더위로올려 한위로 스크롤더올려",
         "붙여넣기": "붙여넣어 붙여", "찾기": "찾기열어 찾기창열어 찾기창띄워 찾기창", "원래크기로": "원래크기 원래크기로바꿔 원래크기로돌려 100퍼센트로 원래대로확대",
         "새창": "새창열어 새창띄워 새창만들어", "시크릿창": "시크릿창열어 시크릿모드로열어 시크릿모드열어 비공개창열어 인코그니토창열어",
@@ -106,20 +105,22 @@ _BY = re.compile(r"(?:줄여|낮춰|내려|올려|높여|키워)")
 
 def volume_in(text: str) -> int | None:
     """30 in "소리 30으로 줄여줘". "소리 30 줄여줘" may be by 30 or to 30: not here."""
-    plain = re.sub(r"최대(?:치|한)?(?:으로|로)", "100으로", _squash(text).replace("좀", ""))
+    plain = re.sub(r"(?:최대(?:치|한)?|제일크게|가장크게|끝)(?:으로|로|까지)?(?=해|맞춰|올려|높여|키워|$|줘)", "100으로", _squash(text).replace("좀", ""))
+    plain = re.sub(r"(?:절반|반)(?:만큼|정도)?(?:으로|로|만)", "50으로", plain)
     hit = None if re.search(r"\d[.,]\d", text) else _LOUD.match(plain)
     if hit is None or (_BY.search(plain) and not hit.group(2)):
         return None
     return int(hit.group(1)) if int(hit.group(1)) <= 100 else None
 
 
-_MUSIC = re.compile(r"^(?:노래|음악|영상|동영상)(?:을|를)?(?:(다시)(?:틀어|재생해|켜)|(?:멈춰|정지해?|일시정지해?|꺼|중지해?))(?:줘요|줘|주세요|요)?$")
+_MUSIC = re.compile(r"^(?:(?:노래|음악|영상|동영상)(?:을|를)?(?:(다시(?:틀어|재생해?|켜)|이어서(?:틀어|재생해?)|재생해?)|(?:멈춰|정지해?|일시정지해?|꺼|중지해?))"
+                    r"|(다시재생해?|이어서재생해?|재생해?))(?:줘요|줘|주세요|요)?$")
 
 
 def music_in(text: str) -> bool | None:
     """False: pause what plays, True: go on. (What to play is Claude's.)"""
     hit = _MUSIC.match(_squash(text).replace("좀", ""))
-    return None if hit is None else bool(hit.group(1))
+    return None if hit is None else bool(hit.group(1) or hit.group(2))
 
 
 _FOLDER = re.compile(r"^(다운로드|문서|내문서|바탕화면|사진|음악|동영상|비디오)폴더(?:를|을|로)?(?:열어|켜|보여|가|띄워)(?:줘요|줘|주세요|요)?$")
