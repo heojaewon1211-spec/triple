@@ -25,11 +25,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "scripts")]
-os.environ["APPDATA"] = tempfile.mkdtemp()
+os.environ["REAL_APPDATA"] = os.environ["APPDATA"]
+if sys.argv[1] != "code":  # the editor keeps its settings there too
+    os.environ["APPDATA"] = tempfile.mkdtemp()
 os.environ["TRIPLE_APP"] = "1"
 FILM = Path(tempfile.mkdtemp())
 os.environ["TRIPLE_FILM"] = str(FILM)
-(Path(os.environ["APPDATA"]) / "triple").mkdir()
+(Path(os.environ["APPDATA"]) / "triple").mkdir(exist_ok=True)
 (Path(os.environ["APPDATA"]) / "triple" / "config.toml").write_text(
     '[shortcuts]\n"위키백과" = "https://ko.wikipedia.org/wiki/위키백과:대문"\n', encoding="utf-8")
 
@@ -154,6 +156,75 @@ class Scripted:
             yield from self._do("edit_document", file="문서/12월 보고서.docx", changes=REPORT)
             time.sleep(3)
             yield from self._say("보고서를 고쳤어요. 표와 발표자료는 도우미가 만들고 있어요.")
+        elif "테스트" in said:
+            code = "문서/빵집 주문/order.py"
+            yield from self._say("코드를 열고 테스트부터 돌려 볼게요.\n\n")
+            yield from self._do("open_code", file=code, line=1)
+            self.t.status("테스트 돌리는 중")
+            time.sleep(1.2)
+            yield from self._do("press_key", keys="ctrl+`")
+            time.sleep(2.5)
+            yield from self._do("type_text", text="python -m pytest\n")
+            time.sleep(3.6)
+            self.t.status("틀린 줄 고치는 중")
+            for line, right in ((10, "        won += PRICE[name] * count\n"), (16, "    if won >= 30000:\n")):
+                yield from self._do("open_code", file=code, line=line)
+                time.sleep(1.2)
+                yield from self._do("press_key", keys="ctrl+l")
+                time.sleep(0.5)
+                yield from self._do("type_text", text=right)
+                time.sleep(0.9)
+            yield from self._do("press_key", keys="ctrl+s")
+            time.sleep(0.6)
+            self.t.status("테스트 다시 돌리는 중")
+            yield from self._do("press_key", keys="ctrl+`")
+            time.sleep(0.5)
+            yield from self._do("type_text", text="python -m pytest\n")
+            time.sleep(3.6)
+            yield from self._do("type_text", text='git commit -qam "수량을 곱하고, 3만 원부터 무료 배달"\n')
+            time.sleep(1.2)
+            self.t.status("올리는 중")
+            yield from self._do("press_key", keys="ctrl+shift+p")
+            time.sleep(0.7)
+            yield from self._do("type_text", text="Git: Push")
+            time.sleep(1.2)
+            yield from self._do("press_key", keys="Return")
+            time.sleep(3)
+            yield from self._say("두 줄이 틀려 있었어요.\n\n- 빵값에 수량을 안 곱했어요\n- 딱 3만 원이면 배달비가 붙었어요\n\n고쳤고, 테스트 4개가 모두 통과해서 올렸어요.")
+        elif "발표 시작" in said:
+            yield from self._do("use_window", title="신메뉴 발표")
+            time.sleep(0.8)
+            yield from self._do("click", x=SPOTS["slide 2"][0], y=SPOTS["slide 2"][1])
+            time.sleep(1.0)
+            yield from self._do("click", x=SPOTS["title 2"][0], y=SPOTS["title 2"][1], clicks=2)
+            time.sleep(0.8)
+            yield from self._do("press_key", keys="ctrl+a")
+            yield from self._do("type_text", text="딸기 듬뿍 케이크")
+            time.sleep(1.0)
+            yield from self._do("press_key", keys="Escape")
+            yield from self._do("press_key", keys="Escape")
+            time.sleep(0.8)
+            yield from self._do("press_key", keys="F5")
+            time.sleep(3.5)
+            for _ in range(3):
+                yield from self._do("press_key", keys="Right")
+                time.sleep(1.9)
+            yield from self._say("제목을 바꾸고 발표를 시작했어요.")
+        elif "발표자료" in said:
+            import film_deck
+
+            deck = "문서/신메뉴 발표.pptx"
+            yield from self._say("빵집 양식에 맞춰 4장으로 만들게요.\n\n")
+            yield from self._do("read_slides", file=deck)
+            time.sleep(0.5)
+            yield from self._do("edit_slides", file=deck, changes=film_deck.CHANGES)
+            time.sleep(0.8)
+            yield from self._do("open_folder", name=deck)
+            time.sleep(4)
+            for n in (2, 3, 4):
+                yield from self._do("click", x=SPOTS[f"slide {n}"][0], y=SPOTS[f"slide {n}"][1])
+                time.sleep(1.3)
+            yield from self._say("신메뉴 발표 4장을 만들었어요. 포스터는 2번에 넣었어요.")
         elif "메일" in said:
             yield from self._say("메일 창에 써 볼게요.\n\n")
             yield from self._do("use_window", title="메일 쓰기")
@@ -191,6 +262,7 @@ class Scripted:
         at("title: " + title())
 
 
+SPOTS = {"slide 1": (150, 270), "slide 2": (150, 420), "slide 3": (150, 570), "slide 4": (150, 720), "title 2": (600, 420)}
 SALES = [["품목", "11월", "12월", "합계"], ["식빵", 820, 1130, "=B2+C2"], ["케이크", 460, 980, "=B3+C3"], ["쿠키", 310, 540, "=B4+C4"],
          ["합계", "=SUM(B2:B4)", "=SUM(C2:C4)", "=SUM(D2:D4)"]]
 SLIDES = [{"add": "title", "title": "12월 매출 보고", "body": ["동네 빵집"]},
@@ -402,6 +474,49 @@ def desktop() -> None:
         front(330, 110, 1260, 860)
         time.sleep(1)
         user32.ShowWindow(user32.GetForegroundWindow(), 6)
+    if TAKE == "code":
+        import film_code
+
+        film_code.setup(Path.home() / "Documents" / "빵집 주문")
+        from triple import workapps
+
+        subprocess.Popen([workapps.find_editor("vscode")[1], str(Path.home() / "Documents" / "빵집 주문")])
+        time.sleep(14)
+        front(60, 20, 1800, 1000)
+        time.sleep(1)
+        user32.ShowWindow(user32.GetForegroundWindow(), 6)
+    if TAKE == "slides":
+        import shutil
+
+        import film_deck
+
+        for folder in ("Documents", "Pictures"):
+            (Path.home() / folder).mkdir(exist_ok=True)
+        shutil.copy(ROOT / "scripts/film/cake.png", Path.home() / "Pictures/딸기케이크.png")
+        shutil.copy(ROOT / "scripts/film/poster.png", downloads / "딸기케이크 포스터.png")
+        film_deck.style(Path.home() / "Documents" / "신메뉴 발표.pptx")
+        user = Path(os.environ["REAL_APPDATA"]) / "LibreOffice/4/user"
+        user.mkdir(parents=True, exist_ok=True)
+        item = '<item oor:path="/org.openoffice.{}"><prop oor:name="{}" oor:op="fuse"><value>{}</value></prop></item>'
+        (user / "registrymodifications.xcu").write_text('<?xml version="1.0" encoding="UTF-8"?><oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
+                                                        + "".join(item.format(*x) for x in (("Office.Linguistic/General", "UILocale", "ko"), ("Setup/L10N", "ooLocale", "ko"), ("Office.Common/Misc", "FirstRun", "false"), ("Office.Common/Misc", "ShowTipOfTheDay", "false"),
+                                                                                            ("Office.Common/Misc", "ShowDonation", "false"), ("Setup/Office", "ooSetupInstCompleted", "true"))) + "</oor:items>", encoding="utf-8")
+        shutil.copy(ROOT / "scripts/film/cake.png", FILM / "x.png")
+        film_deck.style(FILM / "first.pptx")
+        os.startfile(FILM / "first.pptx")  # the very first start asks how it should look
+        time.sleep(26)
+        from triple import apps
+
+        for _ in range(4):
+            for h, name in apps.visible_windows().items():
+                print("window:", h, name, flush=True)
+                if "LibreOffice" in name:
+                    if "first" in name:
+                        front(0, 0, 1920, 1032, h)
+                        user32.ShowWindow(h, 3)
+                        time.sleep(1)
+                    user32.PostMessageW(h, 0x10, 0, 0)
+                    time.sleep(1.5)
     if TAKE == "docs":
         import triple.documents as documents
         from triple import files as _files  # noqa: F401
@@ -610,6 +725,29 @@ def take_docs(hand, js, app, window, ask, card, big) -> None:
     time.sleep(3)
     for f in sorted((Path.home() / "Documents").glob("12월*")):
         print("FILE", f.name, base64.b64encode(f.read_bytes()).decode(), flush=True)
+
+
+def take_code(hand, js, app, window, ask, card, big) -> None:
+    window.expand()
+    time.sleep(1)
+    ask("주문 코드 테스트가 왜 실패하는지 보고 고쳐서 올려 줘", lambda: card(2.6))
+    big()
+    time.sleep(3)
+    where = Path.home() / "Documents" / "빵집 주문"
+    print("CODE", (where / "order.py").read_text(encoding="utf-8"))
+    print("LOG", subprocess.run(["git", "log", "--oneline", "origin/main"], cwd=where, capture_output=True, text=True, encoding="utf-8").stdout, flush=True)
+
+
+def take_slides(hand, js, app, window, ask, card, big) -> None:
+    window.expand()
+    time.sleep(1)
+    ask("신메뉴 발표자료 만들어 줘. 포스터도 넣고", lambda: card(2.6))
+    big()
+    time.sleep(1)
+    ask("2번 제목을 '딸기 듬뿍 케이크'로 바꾸고 발표 시작해 줘")
+    time.sleep(2)
+    f = Path.home() / "Documents" / "신메뉴 발표.pptx"
+    print("FILE", f.name, base64.b64encode(f.read_bytes()).decode(), flush=True)
 
 
 def take_mail(hand, js, app, window, ask, card, big) -> None:

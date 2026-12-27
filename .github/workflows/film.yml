@@ -43,12 +43,14 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      matrix: { take: [live, files, docs, mail, care] }
+      matrix: { take: [code] }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with: { python-version: "3.12" }
-      - run: python -m pip install -q -e ".[mcp,voice,windows,edge]" imageio-ffmpeg pywin32
+      - run: python -m pip install -q -e ".[mcp,voice,windows,edge]" imageio-ffmpeg pywin32 pytest
+      - if: matrix.take == 'slides'
+        run: choco install libreoffice-fresh -y --no-progress --install-arguments="'UI_LANGS=ko,en_US REGISTER_ALL_MSO_TYPES=1 ISCHECKFORPRODUCTUPDATES=0 QUICKSTART=0'"
       - run: python scripts/film_pc.py ${{ matrix.take }}
         env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }
   phone:
