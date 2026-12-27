@@ -9,7 +9,7 @@ HEAD = """<!doctype html><meta charset=utf-8><title>%s</title><style>body{font:2
 <script>const did=(k,v='1')=>fetch('/did?'+new URLSearchParams({k,v}))</script>"""
 SOAK = HEAD % "신청서" + """<h1>신청서</h1><p><label>이름 <input id=n oninput="did('name',value)"></label> <label>메모 <textarea oninput="did('memo',value)"></textarea></label></p>
 <p><button onclick="did('saved',n.value)">저장</button> <button onclick="did('sent')">보내기</button> <label><input type=checkbox onchange="did('agree',checked)">약관 동의</label></p>
-<ul id=l></ul><script>for(let i=1;i<=200;i++)l.insertAdjacentHTML('beforeend','<li><a href=# onclick="did(\\'item\\','+i+');return false">소식 '+i+'번</a></li>')</script>"""
+<div id=l></div><script>for(let i=1;i<=200;i++)l.insertAdjacentHTML('beforeend','<p><a href=# onclick="did(\\'item\\','+i+');return false">소식 '+i+'번</a></p>')</script>"""
 PAGES = {"/": SOAK}
 
 class Site(http.server.BaseHTTPRequestHandler):
@@ -70,6 +70,26 @@ def uses(pid):
             rows["handles"] += p.num_handles(); rows["threads"] += p.num_threads(); rows["cpu"] += t.user + t.system
         except psutil.Error: pass
     return {k: round(v, 1) for k, v in rows.items()}
+
+class Finger(threading.Thread):
+    """A user who presses 지금 실행 on Triple's card with the mouse, when `yes`; else leaves it alone."""
+    def __init__(self): super().__init__(daemon=True); self.yes, self.cards, self.seen = True, 0, 0
+    def run(self):
+        from ctypes import wintypes as w
+        u = ctypes.windll.user32
+        while True:
+            time.sleep(0.25); cards = []
+            @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+            def each(h, _):
+                if u.IsWindowVisible(ctypes.c_void_p(h)):
+                    c = ctypes.create_unicode_buffer(60); u.GetClassNameW(ctypes.c_void_p(h), c, 60); r = w.RECT(); u.GetWindowRect(ctypes.c_void_p(h), ctypes.byref(r))
+                    if c.value == "TkTopLevel" and 440 <= r.right - r.left <= 480 and r.bottom - r.top > 110: cards.append(r)
+                return True
+            u.EnumWindows(each, 0)
+            if cards:
+                self.seen += 1
+                if self.yes:
+                    r = cards[0]; time.sleep(0.3); u.SetCursorPos(r.right - 60, r.bottom - 32); time.sleep(0.05); u.mouse_event(2, 0, 0, 0, 0); u.mouse_event(4, 0, 0, 0, 0); self.cards += 1; time.sleep(0.6)
 
 def slope(points):
     """Growth an hour, by least squares over the last three quarters (the first is for warming up)."""

@@ -28,5 +28,5 @@ jobs:
           "installed: exit $($p.ExitCode), $([int]((Get-Date) - $t).TotalSeconds) s"
           "TRIPLE_PYTHON=C:\Program Files\Triple\python\python.exe" >> $env:GITHUB_ENV
       - run: python -m pip install -q psutil "mcp" pillow
-      - run: python scripts/eval_soak.py ${{ matrix.what }} 4
+      - run: python scripts/eval_soak.py ${{ matrix.what }} 180
         env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }

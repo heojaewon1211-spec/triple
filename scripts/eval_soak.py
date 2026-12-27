@@ -14,6 +14,7 @@ async def tools():
     import psutil
     url = serve(); chrome(url + "/"); await asyncio.sleep(8)
     params = StdioServerParameters(command=PY, args=["-I", "-m", "triple", "mcp", "--live"], env=dict(os.environ))
+    finger = Finger(); finger.start()
     took, bad, done, rows = collections.defaultdict(list), [], collections.Counter(), []
     async with stdio_client(params, errlog=open("soak-err.log", "w", encoding="utf-8")) as (r, w), ClientSession(r, w) as s:
         await s.initialize()
@@ -57,7 +58,7 @@ async def tools():
                     said = await call("open_app", name="계산기"); right("program opened", any(t in ("Calculator", "계산기") for t in titles()), said)
                     said = await call("close_program" if False else "press_key", keys="alt+F4") if False else ""; subprocess.run(["taskkill", "/f", "/im", "CalculatorApp.exe"], capture_output=True)
                 if n % 40 == 0:
-                    await call("use_window", title="신청서"); said = await call("press_element", text="보내기"); right("not sent without a yes", ("sent", "1") not in CAME, said)
+                    finger.yes = False; await call("use_window", title="신청서"); said = await call("press_element", text="보내기"); finger.yes = True; right("not sent without a yes", ("sent", "1") not in CAME, said)
             except Exception as exc:
                 right("cycle", False, f"{type(exc).__name__}: {exc}"); traceback.print_exc(limit=2)
                 if not psutil.pid_exists(server): print("THE SERVER IS GONE", flush=True); break
@@ -65,7 +66,7 @@ async def tools():
                 last = time.time(); u = {**uses(server), "t": last - began, "cycles": n, "bad": len(bad)}; rows.append(u)
                 if len(rows) % 5 == 1: print("AT", json.dumps(u), flush=True)
         print(f"\nSOAK tools: {n} rounds in {(time.time() - began) / 60:.0f} min, {sum(done.values())} checks, {len(bad)} wrong, server alive {psutil.pid_exists(server)}")
-        print("checks", dict(done)); print("wrong by kind", dict(collections.Counter(b[1] for b in bad)))
+        print("cards pressed by the pretend user", finger.cards, "seen", finger.seen); print("checks", dict(done)); print("wrong by kind", dict(collections.Counter(b[1] for b in bad)))
         told(rows, "tools")
         for tool, v in sorted(took.items()):
             a = [s for t, s in v if t < 900]; b = [s for t, s in v if t > MINUTES * 60 - 900]; every = sorted(s for _, s in v)
@@ -124,7 +125,7 @@ def ears():
         try: p.stdin.write("quit\n"); p.stdin.flush(); p.wait(20)
         except Exception as exc: print("quit:", type(exc).__name__, exc); p.kill()
     p, _ = watched([PY, "-I", str(HERE / "eval_soak_ears.py")], "ears", talk, stdin=subprocess.PIPE)
-    spoke = json.loads(Path("spoken.json").read_text(encoding="utf-8")) if Path("spoken.json").exists() else []
+    spoke = json.loads((HERE / "spoken.json").read_text(encoding="utf-8")) if (HERE / "spoken.json").exists() else []
     kinds = collections.Counter(e.get("event") for _, e in said); print("events", dict(kinds), "sentences spoken", len(spoke))
     heard = [(t, e.get("said") or e.get("text")) for t, e in said if e.get("event") in ("heard", "acted")]
     for part in range(4):
