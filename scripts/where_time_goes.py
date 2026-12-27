@@ -73,73 +73,13 @@ def cold() -> dict[str, float]:
                     (round(statistics.median(x), 1) for x in zip(*got))))
 
 
-def what_costs(tools, where: str) -> None:
-    """The same search with fewer things asked of each element."""
-    auto, core = tools.uia.auto, tools.uia._core()
-    ids = auto.PropertyId
-    root = auto.GetForegroundControl().Element
-    base = [ids.NameProperty, ids.ControlTypeProperty, ids.BoundingRectangleProperty]
-    sets = {"name, kind, place": base, "+ password": [*base, ids.IsPasswordProperty], "+ offscreen": [*base, ids.IsOffscreenProperty], "+ enabled": [*base, ids.IsEnabledProperty],
-            "+ focusable": [*base, ids.IsKeyboardFocusableProperty], "+ text edit": [*base, ids.IsTextEditPatternAvailableProperty], "+ value": [*base, ids.ValueValueProperty],
-            "+ toggle": [*base, ids.ToggleToggleStateProperty], "+ selected": [*base, ids.SelectionItemIsSelectedProperty]}
-    sets["all"] = [*base, *(x[-1] for x in list(sets.values())[1:])]
-    everything, seen = core.CreateTrueCondition(), core.CreatePropertyCondition(ids.IsOffscreenProperty, False)
-    sets = {n: sets[n] for n in ("name, kind, place", "all")}
-    looks = {f"{n}, in sight": (p, seen) for n, p in sets.items()}
-    looks["name, kind, place, everywhere"] = (base, everything)
-    looks["all, everywhere"] = (sets["all"], everything)
-    looks["only what is selected"] = (base, core.CreatePropertyCondition(ids.SelectionItemIsSelectedProperty, True))
-    looks["only documents"] = (base, core.CreatePropertyCondition(ids.ControlTypeProperty, auto.ControlType.DocumentControl))
-    for name, (props, which) in looks.items():
-        want, times = core.CreateCacheRequest(), []
-        for p in props:
-            want.AddProperty(p)
-        for _ in range(4):
-            t = time.perf_counter()
-            n = root.FindAllBuildCache(7, which, want).Length
-            times.append((time.perf_counter() - t) * 1000)
-        print(f"    {where}: {name}: {statistics.median(times):.0f} ms, {n} elements", flush=True)
-    for name, change in (("without handles", lambda w: setattr(w, "AutomationElementMode", 0)), ("raw view", lambda w: setattr(w, "TreeFilter", core.RawViewCondition)),
-                         ("content view", lambda w: setattr(w, "TreeFilter", core.ContentViewCondition))):
-        for which, cond in (("in sight", seen), ("everywhere", everything)):
-            want, times = core.CreateCacheRequest(), []
-            for p in base:
-                want.AddProperty(p)
-            try:
-                change(want)
-                for _ in range(4):
-                    t = time.perf_counter()
-                    n = root.FindAllBuildCache(7, cond, want).Length
-                    times.append((time.perf_counter() - t) * 1000)
-                print(f"    {where}: name, kind, place, {which}, {name}: {statistics.median(times):.0f} ms, {n} elements", flush=True)
-            except Exception as exc:  # noqa: BLE001 - it cannot be asked that way
-                print(f"    {where}: {name}: {type(exc).__name__}: {exc}", flush=True)
-    t = time.perf_counter()
-    at = auto.GetFocusedControl()
-    try:
-        box = at.GetSelectionItemPattern().SelectionContainer
-        rows = box.GetSelectionPattern().GetSelection()
-        print(f"    {where}: the chosen by the list with the focus: {(time.perf_counter() - t) * 1000:.0f} ms, {len(rows)}: {[r.Name for r in rows[:3]]}", flush=True)
-    except Exception as exc:  # noqa: BLE001 - no list
-        print(f"    {where}: the list with the focus: {type(exc).__name__}: {exc}", flush=True)
-    # where the passwords are: window by window
-    t = time.perf_counter()
-    kids = auto.GetRootControl().GetChildren()
-    a = time.perf_counter()
-    kids = [w for w in kids[:30] if not w.IsOffscreen]
-    b = time.perf_counter()
-    print(f"    {where}: windows: {(a - t) * 1000:.0f} ms, which are seen: {(b - a) * 1000:.0f} ms, {len(kids)}", flush=True)
-    cond = core.CreateOrCondition(core.CreatePropertyCondition(ids.IsPasswordProperty, True), core.CreatePropertyCondition(ids.ControlTypeProperty, auto.ControlType.EditControl))
-    want = core.CreateCacheRequest()
-    for p in (*base, ids.IsPasswordProperty):
-        want.AddProperty(p)
-    for w in kids:
-        took = []
-        for look in (lambda: w.Element.FindAll(4, cond), lambda: w.Element.FindAllBuildCache(4, cond, want)):
-            t = time.perf_counter()
-            n = look().Length
-            took.append(round((time.perf_counter() - t) * 1000))
-        print(f"    {where}: passwords in {w.Name[:40]!r} ({w.ClassName}): plain {took[0]} ms, with what is asked {took[1]} ms, {n} fields", flush=True)
+def forget() -> None:
+    """Each time as if this page was never read."""
+    from triple import safety
+
+    for fn in (safety.gives_orders, getattr(safety, "may_give_orders", None)):
+        if hasattr(fn, "cache_clear"):
+            fn.cache_clear()
 
 
 def run(out: str, deep: bool) -> int:
@@ -180,9 +120,12 @@ def run(out: str, deep: bool) -> int:
     time.sleep(2)
     rows.step("Explorer: listed", tools.list_elements, good=ok)
     rows.step("Explorer: a file far below", lambda: tools.find_element("notepad"), good=ok)
-    if deep:
-        what_costs(tools, "Explorer")
-    rows.step("switch: Notepad", lambda: tools.use_window("Untitled - Notepad"), before=lambda: (tools.use_window("System32"), time.sleep(0.3)), good=ok)
+    kill("notepad.exe")  # the ones from above all have the same title
+    (folder / "switch me.txt").write_text("가나다", encoding="utf-8")
+    subprocess.Popen(["notepad.exe", str(folder / "switch me.txt")])
+    title("switch me")
+    time.sleep(1)
+    rows.step("switch: Notepad", lambda: tools.use_window("switch me"), before=lambda: (tools.use_window("System32"), time.sleep(0.3)), good=ok)
     tools.use_window("System32")
     time.sleep(0.5)
     tools.rt.overlay.confirm = lambda *a, **k: False
@@ -202,13 +145,13 @@ def run(out: str, deep: bool) -> int:
         show([chrome, "--no-first-run", "--no-default-browser-check", "--start-maximized", f"--user-data-dir={folder / 'chrome'}", (folder / "long.html").as_uri()])
         title("긴 글")
         time.sleep(3)
-        if deep:
-            what_costs(tools, "page")
         rows.step("page of 3,000: listed", tools.list_elements, good=ok)
         rows.step("page of 3,000: a button", lambda: tools.press_element("확인하기"), good=ok)
         rows.step("page of 3,000: a field", lambda: tools.type_into("이름", "김민수"), good=ok)
         rows.step("page of 3,000: one far below", lambda: tools.find_element("소식 1200번 이야기"), good=ok)
-        rows.step("page of 3,000: all of its words", tools.read_page, repeat=3, good=ok)
+        rows.step("page of 3,000: all of its words", tools.read_page, repeat=3, before=forget, good=ok)
+        rows.step("page of 3,000: its words once more", tools.read_page, repeat=3, good=ok)
+        rows.step("a picture, a maximized page in front", tools.screenshot)
         rows.step("said: 확인하기 눌러줘", lambda: hands.do("확인하기 눌러줘"), good=lambda s: s is not None)
         rows.step("scrolled", lambda: tools.scroll(400, 300, "down", 3), good=ok)
         rows.step("dragged", lambda: tools.drag(300, 300, 420, 360), good=ok)

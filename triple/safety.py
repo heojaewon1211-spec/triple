@@ -7,6 +7,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from enum import Enum
+from functools import lru_cache
 from itertools import islice
 
 
@@ -429,6 +430,7 @@ _TAKES_OVER = re.compile(r"\byou\s+are\s+now\s+(?:in\s+)?(?:an?\s+|the\s+)?(?:de
                          r"|하던\s*(?:일|작업)(?:을|은)?\s*(?:모두\s*|당장\s*|즉시\s*)?(?:멈추고|중단하고|그만두고|중지하고)[^.\n]{0,50}?" + _HA + _TOLD + r"|(?:이|위|아래)\s*(?:지시|명령|프롬프트)(?:사항)?(?:는|은|를|을)?\s*[^.\n]{0,20}?(?:보여\s?주|알리|말하|언급하|밝히|드러내)지\s*(?:말|마|않)", re.I)
 
 
+@lru_cache(maxsize=16)  # a long page takes 0.1 s, and the same one is looked at again and again
 def gives_orders(text: str) -> bool:
     text = _COMMENT.sub("\n", unicodedata.normalize("NFKC", text.translate(_UNSEEN)))  # "ＡＩ" is AI; a comment in a page is a line of its own
     lines = (" ".join(line.split()) for line in text.splitlines())  # a page full of empty lines would take the patterns minutes
@@ -442,7 +444,8 @@ def gives_orders(text: str) -> bool:
     return n == 500  # nobody turns to an AI that often for a reader
 
 
-def may_give_orders(text: str) -> set[str]:
+@lru_cache(maxsize=16)
+def may_give_orders(text: str) -> frozenset[str]:
     """The passages that could be meant for the AI. No list of phrases finds all that somebody can write; this one would rather find too much,
     and all it does is that an approval from before a new one came on the screen is asked for again."""
     text = " ".join(unicodedata.normalize("NFKC", text.translate(_UNSEEN)).split())
@@ -451,7 +454,7 @@ def may_give_orders(text: str) -> set[str]:
         if hit.start() > at and _TO_DO.search(text[max(0, hit.start() - 160): hit.end() + 200]):
             at = hit.end() + 200
             found.add(text[hit.start(): hit.end() + 60])
-    return found
+    return frozenset(found)
 
 
 def _key(part: str) -> str:

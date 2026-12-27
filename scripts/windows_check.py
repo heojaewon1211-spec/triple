@@ -202,6 +202,8 @@ def check_fast_paths(shots: Path) -> None:
     browser.kill()
     report("words that come up on the screen are noticed", bool(came), f"after {time.perf_counter() - t:.0f}s")
 
+    behind_another(shots)
+
     folder = files.resolve("다운로드") / "triple-check"
     folder.mkdir(parents=True, exist_ok=True)
     for i in range(100):
@@ -233,6 +235,7 @@ def check_fast_paths(shots: Path) -> None:
         time.sleep(1.5)
         tools.press_key("ctrl+a")
         time.sleep(wait)
+        truth = chosen_in(three.name) if wait > 1 else "not asked"  # it takes time: the others are about being quick
         ask, tools.rt.overlay.confirm = tools.rt.overlay.confirm, lambda message, *a, **k: cards.append(message) or False
         real = tools.uia.elements_in_foreground
 
@@ -248,7 +251,7 @@ def check_fast_paths(shots: Path) -> None:
         tools.rt.overlay.confirm = ask
         report(f"2.8.1: the card names the files that are chosen in Explorer ({wait} s after they were)",
                bool(cards) and "고른 것" in cards[0] and all(n in cards[0] for n in ("하나", "둘", "셋")) and len(list(three.iterdir())) == 3,
-               f"{cards} {said!r} in {tools._title()!r}; looks {looks} {getattr(tools.uia, 'last_quick_error', '')}")
+               f"{cards} {said!r} in {tools._title()!r}; Explorer itself: {truth}, now {chosen_in(three.name)}; looks {looks} {getattr(tools.uia, 'last_quick_error', '')}")
         if three.name in tools._title():
             tools.press_key("alt+F4")
         time.sleep(1)
@@ -584,6 +587,63 @@ def browser_title() -> str:
         if win.Exists(3):
             return win.Name
     return ""
+
+
+def chosen_in(folder: str) -> str:
+    """What Explorer itself says is chosen in the window of this folder."""
+    try:
+        import comtypes.client
+
+        for window in comtypes.client.CreateObject("Shell.Application", dynamic=True).Windows():
+            if window.LocationName == folder:
+                return ", ".join(item.Name for item in window.Document.SelectedItems()) or "nothing"
+        return "no such window"
+    except Exception as exc:  # noqa: BLE001 - only told beside a failure
+        return f"{type(exc).__name__}: {exc}"
+
+
+def behind_another(shots: Path) -> None:
+    """A password in sight is found, also after a maximized window went over it and away again; under it nobody looks for it."""
+    import ctypes
+
+    from triple.uia import WindowsUIA
+
+    page = shots / "password.html"
+    page.write_text("<meta charset=utf-8><title>암호 창</title><p style='margin-top:300px'><input type=password value=secret aria-label=암호>", encoding="utf-8")
+    uia, user32 = WindowsUIA(), ctypes.windll.user32
+
+    def look(want: bool, seconds: float = 20) -> tuple[list, int]:
+        until = time.monotonic() + seconds
+        while True:
+            began = time.perf_counter()
+            found = uia.password_rects()
+            took = round((time.perf_counter() - began) * 1000)
+            if bool(found) == want or time.monotonic() > until:
+                return found, took
+            time.sleep(0.3)
+
+    def front(words: str) -> int:
+        until = time.monotonic() + 15
+        while words not in uia.foreground_title() and time.monotonic() < until:
+            time.sleep(0.2)
+        return uia.foreground_handle() if words in uia.foreground_title() else 0
+
+    browser = subprocess.Popen([find_browser(), "--no-first-run", "--new-window", "--start-maximized", "--force-renderer-accessibility",
+                                f"--user-data-dir={shots / 'password-profile'}", page.resolve().as_uri()])
+    at_first = look(True)
+    before = uia.foreground_handle()
+    note = subprocess.Popen(["notepad.exe"])
+    over = front("Notepad")
+    user32.ShowWindow(over, 3)
+    time.sleep(1)
+    under = look(False, 5) if over and over != before else ([], -1)
+    user32.ShowWindow(over, 9)  # its size from before: the page looks out at the sides
+    time.sleep(1)
+    again = look(True, 5)
+    note.kill()
+    browser.kill()
+    report("2.8.1: a password is found wherever its window can be seen", len(at_first[0]) == 1 and under == ([], under[1]) and under[1] >= 0 and again[0] == at_first[0],
+           f"alone {at_first}, under a maximized window {under}, beside a small one {again} (place, ms)")
 
 
 def find_browser() -> str | None:

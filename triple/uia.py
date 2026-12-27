@@ -228,6 +228,10 @@ def _user32():
         user32.IsWindow.argtypes = user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
         user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
         user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        user32.IsWindowVisible.argtypes = user32.IsIconic.argtypes = [wintypes.HWND]
+        user32.GetWindowRect.argtypes = user32.GetWindowRgnBox.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.EnumWindows.argtypes = [ctypes.c_void_p, wintypes.LPARAM]
         _USER32 = user32
     return _USER32
 
@@ -235,13 +239,64 @@ def _user32():
 _USER32 = None
 
 
+def _top_windows() -> list[tuple[int, Rect, bool]]:
+    """(number, place, hides what is behind it) of every window that Windows shows, the one in front first."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32, dwm = _user32(), ctypes.WinDLL("dwmapi")
+    dwm.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+    left, top, wide, high = (user32.GetSystemMetrics(n) for n in (76, 77, 78, 79))  # all monitors together
+    numbers: list[int] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(hwnd, _):
+        numbers.append(int(hwnd or 0))
+        return True
+
+    user32.EnumWindows(each, 0)
+    out = []
+    for hwnd in numbers:
+        cloaked, r = wintypes.DWORD(), wintypes.RECT()
+        if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+            continue
+        dwm.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloaked), 4)  # on another desktop, or a Store app that sleeps
+        if cloaked.value or dwm.DwmGetWindowAttribute(hwnd, 9, ctypes.byref(r), ctypes.sizeof(r)) and not user32.GetWindowRect(hwnd, ctypes.byref(r)):
+            continue
+        rect = (max(r.left, left), max(r.top, top), min(r.right, left + wide), min(r.bottom, top + high))
+        if rect[2] - rect[0] < 8 or rect[3] - rect[1] < 8:
+            continue
+        # Only an ordinary maximized window is sure to hide what is behind: others may be seen through, and some do not say so.
+        ordinary = user32.GetWindowLongW(hwnd, -16) & 0x01C00000 == 0x01C00000  # WS_MAXIMIZE and WS_CAPTION
+        see_through = user32.GetWindowLongW(hwnd, -20) & (0x80000 | 0x20 | 0x200000)  # WS_EX_LAYERED, _TRANSPARENT, _NOREDIRECTIONBITMAP
+        out.append((hwnd, rect, bool(ordinary and not see_through and not user32.GetWindowRgnBox(hwnd, ctypes.byref(r)))))
+    return out
+
+
+def in_sight(windows: list[tuple[int, Rect, bool]]) -> list[int]:
+    """Of `windows` (see _top_windows) those of which any part can be seen."""
+    seen, before = [], []
+    for number, rect, hides in windows:
+        parts = [rect]
+        for x0, y0, x1, y1 in before:
+            left = []
+            for a, b, c, d in parts:
+                t, u, v, w = max(a, x0), max(b, y0), min(c, x1), min(d, y1)
+                left += [(a, b, c, u), (a, w, c, d), (a, u, t, w), (v, u, c, w)] if t < v and u < w else [(a, b, c, d)]
+            parts = [p for p in left if p[0] < p[2] and p[1] < p[3]]
+        if parts:
+            seen.append(number)
+        if hides:
+            before.append(rect)
+    return seen
+
+
 class _Aside:
     """One thread of its own for a search that must come back in time. Windows has been seen never to answer the very
-    first call of a program (once on the test PC); whoever waits here then goes on, and the stuck thread is left behind.
-    Several may take their work from the same `jobs`."""
+    first call of a program (once on the test PC); whoever waits here then goes on, and the stuck thread is left behind."""
 
-    def __init__(self, jobs: queue.SimpleQueue | None = None) -> None:
-        self._jobs: queue.SimpleQueue = jobs or queue.SimpleQueue()
+    def __init__(self) -> None:
+        self._jobs: queue.SimpleQueue = queue.SimpleQueue()
         threading.Thread(target=self._run, name="triple-uia", daemon=True).start()
 
     def _run(self) -> None:
@@ -359,7 +414,7 @@ class WindowsUIA:
         return self._all_at_once(root, limit, texts) if root is not None else None
 
     def _all_at_once(self, root, limit: int, named: tuple[str, ...] = (), states: bool = False,
-                     kinds: tuple[str, ...] = (), in_sight: bool = False) -> list[Element] | None:
+                     kinds: tuple[str, ...] = (), in_sight: bool = False, words: bool = False) -> list[Element] | None:
         """Every element under `root` with its name, kind and place in ONE call to the app (a walk asks the app
         five times per element). None when this Windows or this app cannot."""
         try:
@@ -371,6 +426,8 @@ class WindowsUIA:
                       ids.IsOffscreenProperty, ids.IsEnabledProperty, ids.IsKeyboardFocusableProperty]
             edits = getattr(ids, "IsTextEditPatternAvailableProperty", 0)
             wanted += [edits] if edits else []
+            if words:  # to be read only: a long page has thousands of them
+                wanted, edits = wanted[:4], 0
             if states:
                 wanted += [ids.ValueValueProperty, ids.ToggleToggleStateProperty, ids.SelectionItemIsSelectedProperty]
             for pid in wanted:
@@ -399,7 +456,7 @@ class WindowsUIA:
                 if kind == "Group" and edits and e.CachedIsKeyboardFocusable and e.GetCachedPropertyValue(edits):
                     kind = "Edit"  # a part of a page that is written in (mail, notes) and does not call itself a field
                 out.append(Element(e.CachedName or "", kind, rect, bool(e.CachedIsPassword), _Later(auto, e),
-                                   hidden=bool(e.CachedIsOffscreen), enabled=bool(e.CachedIsEnabled),
+                                   hidden=not words and bool(e.CachedIsOffscreen), enabled=words or bool(e.CachedIsEnabled),
                                    state=self._state(e, kind, ids) if states else ""))
                 if len(out) >= limit:
                     break
@@ -585,8 +642,7 @@ class WindowsUIA:
     @_com
     def _find_passwords(self, max_windows: int = 10) -> list[Rect]:
         """Every password field (flagged, or a text field labelled like one) in the visible windows, found
-        by UI Automation itself (FindAll): no cap on how many elements a window has, unlike a walk. Each window is
-        another program that answers for itself, so they are asked at the same time."""
+        by UI Automation itself (FindAll): no cap on how many elements a window has, unlike a walk."""
         auto = self.auto
         core = self._core()
         cond = core.CreateOrCondition(
@@ -596,22 +652,12 @@ class WindowsUIA:
         for pid in (auto.PropertyId.NameProperty, auto.PropertyId.ControlTypeProperty, auto.PropertyId.BoundingRectangleProperty,
                     auto.PropertyId.IsPasswordProperty):
             want.AddProperty(pid)
-        windows = []
-        for win in auto.GetRootControl().GetChildren()[:max_windows * 3]:
+        rects: list[Rect] = []
+        for window in self._seen_windows(max_windows):
             try:
-                if not win.IsOffscreen:
-                    windows.append(win.Element)
+                found = window().FindAllBuildCache(4, cond, want)  # TreeScope_Descendants
             except Exception:  # noqa: BLE001 - a window that went away
                 continue
-            if len(windows) >= max_windows:
-                break
-
-        def among(window) -> list[Rect]:
-            rects = []
-            try:
-                found = window.FindAllBuildCache(4, cond, want)  # TreeScope_Descendants
-            except Exception:  # noqa: BLE001 - it went away
-                return []
             for i in range(found.Length):
                 e = found.GetElement(i)
                 r = e.CachedBoundingRectangle
@@ -619,29 +665,22 @@ class WindowsUIA:
                 kind = "Edit" if e.CachedControlType == auto.ControlType.EditControl else ""
                 if rect[2] > rect[0] and rect[3] > rect[1] and looks_like_password(Element(e.CachedName or "", kind, rect, bool(e.CachedIsPassword))):
                     rects.append(rect)
-            return rects
-
-        if self._crew is None and len(windows) > 1:
-            self._crew = queue.SimpleQueue()
-            for _ in range(self._CREW):
-                _Aside(self._crew)
-        crew, answers = self._crew, queue.SimpleQueue()
-        for window in windows[1:]:
-            crew.put((lambda w=window: among(w), answers))
-        rects = among(windows[0]) if windows else []
-        for _ in windows[1:]:
-            try:
-                ok, got = answers.get(timeout=self._CREW_S)
-            except queue.Empty:
-                self._crew = None  # one of them is stuck: others the next time
-                raise TimeoutError("a window did not answer") from None
-            if not ok:
-                raise got
-            rects += got
         return rects
 
-    _crew: queue.SimpleQueue | None = None
-    _CREW, _CREW_S = 4, 4.0
+    def _seen_windows(self, most: int) -> list:
+        """What gives the element of each window that is in sight. Windows itself knows them at once (UI Automation takes 30 ms to list them), and
+        also which are behind a maximized one."""
+        if self._on_windows:
+            core = self._core()
+            return [functools.partial(core.ElementFromHandle, number) for number in in_sight(_top_windows())]
+        seen = []
+        for win in self.auto.GetRootControl().GetChildren()[:most * 3]:
+            try:
+                if not win.IsOffscreen:
+                    seen.append(lambda w=win: w.Element)
+            except Exception:  # noqa: BLE001 - a window that went away
+                continue
+        return seen[:most]
 
     @_com
     def elements_in_windows(self, max_windows: int = 10, per_window: int = 300) -> list[Element]:
@@ -761,10 +800,9 @@ class WindowsUIA:
     def text_in_front(self, most: int = 12000) -> list | str:
         """Everything written in the window in front, also what is further down: a document's own text, else the pieces (name, kind, place)."""
         root = self._front()
-        papers = [e for e in self._all_at_once(root, 60, kinds=("Document",)) or [] if not e.hidden and not e.is_password]
-        paper = max(papers, key=lambda e: (e.rect[2] - e.rect[0]) * (e.rect[3] - e.rect[1]), default=None)
+        paper = self._paper(root)
         if paper is not None and self._of_a_page(paper.handle):
-            found = self._all_at_once(paper.handle, most, kinds=("Text", "Hyperlink", "ListItem", "DataItem", "HeaderItem")) or []
+            found = self._all_at_once(paper.handle, most, kinds=("Text", "Hyperlink", "ListItem", "DataItem", "HeaderItem"), words=True) or []
         else:
             fields = [paper] if paper is not None else []
             if not fields:  # the large field of an editor
@@ -776,8 +814,26 @@ class WindowsUIA:
                 text = self.value_of(e)
                 if text and text.strip():
                     return text
-            found = self._all_at_once(root, most, kinds=("Text", "ListItem", "DataItem", "TreeItem", "HeaderItem")) or []
+            found = self._all_at_once(root, most, kinds=("Text", "ListItem", "DataItem", "TreeItem", "HeaderItem"), words=True) or []
         return [(e.name, e.kind, e.rect) for e in found if not e.is_password]
+
+    def _paper(self, root) -> Element | None:
+        """The largest document in sight. The first one that comes is it when it fills more than half of the window; looking for all of them takes as
+        long as a page is long."""
+        def size(r) -> int:
+            return (r[2] - r[0]) * (r[3] - r[1])
+
+        try:
+            core, auto = self._core(), self.auto
+            e = root.Element.FindFirst(4, core.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, auto.ControlType.DocumentControl))
+            r, w = e.CurrentBoundingRectangle, root.BoundingRectangle
+            rect = (r.left, r.top, r.right, r.bottom)
+            if 2 * size(rect) > size((w.left, w.top, w.right, w.bottom)) and not e.CurrentIsOffscreen and not e.CurrentIsPassword:
+                return Element(e.CurrentName or "", "Document", rect, handle=_Later(auto, e))
+        except Exception:  # noqa: BLE001 - there is none, or it does not tell: all of them
+            pass
+        papers = [e for e in self._all_at_once(root, 60, kinds=("Document",)) or [] if not e.hidden and not e.is_password]
+        return max(papers, key=lambda e: size(e.rect), default=None)
 
     @_com
     def text_before_caret(self, length: int) -> str | None:
