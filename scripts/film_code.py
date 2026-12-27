@@ -65,7 +65,7 @@ def setup(where: Path) -> None:
         "security.workspace.trust.enabled": False, "workbench.startupEditor": "none", "telemetry.telemetryLevel": "off", "update.mode": "none", "chat.disableAIFeatures": True,
         "workbench.secondarySideBar.defaultVisibility": "hidden", "extensions.ignoreRecommendations": True, "editor.minimap.enabled": False, "breadcrumbs.enabled": False, "editor.stickyScroll.enabled": False,
         "editor.fontSize": 21, "editor.lineHeight": 1.5, "editor.fontFamily": "Consolas, 'Malgun Gothic', monospace", "editor.scrollBeyondLastLine": False, "terminal.integrated.fontSize": 18,
-        "terminal.integrated.fontFamily": "Consolas, 'Malgun Gothic', monospace", "git.openRepositoryInParentFolders": "never", "git.confirmSync": False, "git.autofetch": False, "window.commandCenter": False,
+        "terminal.integrated.fontFamily": "Consolas, 'Malgun Gothic', monospace", "git.openRepositoryInParentFolders": "never", "git.confirmSync": False, "git.autofetch": True, "window.commandCenter": False,
         "files.exclude": {"**/__pycache__": True, "**/.git": True, ".gitignore": True, "pytest.ini": True}, "files.eol": "\n", "outline.showFiles": False,
         "terminal.integrated.profiles.windows": {"빵집": {"path": "pwsh.exe", "args": ["-NoLogo", "-NoProfile", "-NoExit", "-Command", "function prompt { '빵집 주문> ' }; Set-PSReadLineOption -PredictionSource None"]}},
         "terminal.integrated.defaultProfile.windows": "빵집"}, ensure_ascii=False), encoding="utf-8")

@@ -338,6 +338,7 @@ class WindowsUIA:
 
         self.auto = auto
         self.max_elements, self.max_depth = max_elements, max_depth
+        self._nameless: set[int] = set()  # windows whose names never came
 
     target: int = 0  # the window worked in while the user uses another one (background mode)
 
@@ -774,8 +775,29 @@ class WindowsUIA:
 
     @_com
     def describe_focused(self) -> Element | None:
-        """The element that has the keyboard focus, with the title of its window."""
-        return self._described(self.auto.GetFocusedControl())
+        """The element that has the keyboard focus, with the title of its window.
+
+        Browsers and the programs built like them (VS Code, chat programs) make their names only once somebody asks:
+        the first answer is a pane without a name, and the field itself comes up to 0.1 s later. Taken as it is, a
+        password field would pass for no field at all. A window that has no names to give is waited for only once."""
+        el, window = self._described(self.auto.GetFocusedControl()), self._front_number()
+        if self._says_what(el) or window in self._nameless:
+            return el
+        until = time.monotonic() + self.NAMES_COME
+        while time.monotonic() < until:
+            time.sleep(.03)
+            now = self._described(self.auto.GetFocusedControl())
+            if self._says_what(now):
+                return now
+            el = now or el
+        self._nameless.add(window)
+        return el
+
+    NAMES_COME = .6
+
+    @staticmethod
+    def _says_what(el: Element | None) -> bool:
+        return el is not None and (bool(el.name.strip()) or el.kind not in ("Pane", "Window", "Custom", "Group", "Document"))
 
     def _described(self, control) -> Element | None:
         import os

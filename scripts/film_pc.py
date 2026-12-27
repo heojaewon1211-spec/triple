@@ -166,9 +166,9 @@ class Scripted:
             time.sleep(7)
             yield from self._do("type_text", text="python -m pytest\n")
             time.sleep(3.6)
-            self.t.status("틀린 줄 고치는 중")
             for line, right in ((10, "        won += PRICE[name] * count\n"), (16, "    if won >= 30000:\n")):
                 yield from self._do("open_code", file=code, line=line)
+                self.t.status("틀린 줄 고치는 중")
                 time.sleep(1.2)
                 yield from self._do("press_key", keys="ctrl+l")
                 time.sleep(0.5)
