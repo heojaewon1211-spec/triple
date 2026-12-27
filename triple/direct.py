@@ -52,6 +52,14 @@ def _bare(words) -> str:
     return re.sub(r"[\W_]+", "", str(words or "")).casefold()
 
 
+def _why(exc: Exception) -> str:
+    """An error of a file as it helps: Windows only says that "another process" has it."""
+    if isinstance(exc, PermissionError) or getattr(exc, "winerror", 0) in (32, 33):
+        name = Path(str(getattr(exc, "filename", None) or "")).name or "the file"
+        return f"{name} is open in another program, or Windows does not let it be changed: ask the user to close it there, then call this again"
+    return str(exc)
+
+
 def _within(inner, outer) -> bool:
     return (outer[0] <= inner[0] and outer[1] <= inner[1] and inner[2] <= outer[2] and inner[3] <= outer[3])
 
@@ -934,6 +942,33 @@ class DirectTools:
 
         return not self.cfg.private_app or same_app(self._front_app(), self.cfg.private_app)
 
+    def hangs(self, name: str = "", params: dict | None = None) -> str:
+        """What to say when the program that would be asked or pressed does not answer Windows any more ("응답 없음"), after a
+        moment for it to come back; "" when it does. What is typed into it would all happen later, when nobody expects it."""
+        ask = getattr(self.uia, "not_responding", None) if self.uia is not None else None
+        if ask is None:
+            return ""
+        at = (params or {}).get("coordinate") or (params or {}).get("start_coordinate")
+        point = self.rt.screen.geometry.to_screen(*at) if at else None
+        if name == "key":
+            keys = normalize_combo(str((params or {}).get("text", "")))
+            if "super" in keys or keys in self._WINDOWS_OWN:  # Windows takes these itself
+                return ""
+        end = time.monotonic() + 2.0 * self._patience
+        while True:
+            try:
+                title = ask(point) if point else ask()
+            except Exception:  # noqa: BLE001 - not known: it is tried
+                return ""
+            if not isinstance(title, str) or not title or self._stopped():
+                return ""
+            if time.monotonic() > end:
+                return (f"{title!r} is not responding (응답 없음): it may come back by itself (wait), and closing it loses what is not saved, "
+                        "which the user decides.")
+            time.sleep(0.1)
+
+    _WINDOWS_OWN = {normalize_combo(k) for k in ("alt+Tab", "alt+F4", "ctrl+shift+Escape", "Print")}
+
     def _sync_target(self) -> None:
         """The window worked in behind the user's counts only in background mode."""
         uia = None if getattr(self, "_uia", "auto") == "auto" else self.uia
@@ -1033,6 +1068,7 @@ class DirectTools:
     _PRESSABLE = {"Button", "MenuItem", "Hyperlink", "CheckBox", "RadioButton", "TabItem", "ListItem",
                   "TreeItem", "SplitButton", "ComboBox", "MenuBar"}
     _TYPABLE = {"Edit", "Document", "ComboBox"}
+    _SETTABLE = {"Spinner", "Slider"}  # a number field, a bar with a knob
 
     def _pick(self, text: str, kinds: set[str], wait_s: float = 0.0):
         """_pick_now, again and again for `wait_s` while nothing of that name is there yet."""
@@ -1060,6 +1096,8 @@ class DirectTools:
             alone = re.compile(rf"(?<![^\W\d_]){re.escape(text.strip())}(?![^\W\d_])", re.I)
             hits = [e for e in hits if alone.search(e.name) or _plain_name(e) == self._SAME_WORD.get(text.strip().casefold())]
         fitting = [e for e in hits if e.kind in kinds] or hits
+        if kinds is self._TYPABLE and fitting is hits:  # a number, a time, a list: the field itself, not the words beside it
+            fitting = [e for e in hits if e.kind in self._SETTABLE] or [e for e in hits if e.kind != "Text"] or hits
         exact = [e for e in fitting if e.name.strip().casefold() == text.strip().casefold()]
         pool = exact or fitting
         if len(pool) > 1 and len({e.name for e in pool}) == 1:
@@ -1092,6 +1130,8 @@ class DirectTools:
         if self.uia is None:
             return "Accessibility is not available here (Windows with the windows extra only); use screenshot."
         g = self.rt.screen.geometry
+        if hangs := self.hangs():
+            return "Error: " + hangs
         self._page_awaited()
         hits = self._matches(text)[:10]
         if not hits:
@@ -1474,19 +1514,35 @@ class DirectTools:
 
     # the words on the picture ------------------------------------------------------------------------
     def _read(self, want: str | None = None) -> list:
-        """[(line, its centre in screenshot pixels)] read from the masked picture of the screen."""
+        """[(line, its centre in screenshot pixels)] read from the masked picture of the window in front, and of what it
+        opened beside itself; of the whole screen when it is not known where that is."""
         from . import ocr
 
         try:
-            w, h = self.rt.screen.geometry.shot_size
-            img = self.zoom(0, 0, w, h)
+            g = self.rt.screen.geometry
+            w, h = g.shot_size
+            places = [(*g.to_shot(r[0], r[1]), *g.to_shot(r[2], r[3])) for r in self._front_places()] or [(0, 0, w, h)]
+            left, top = max(0, min(p[0] for p in places)), max(0, min(p[1] for p in places))
+            right, bottom = min(w, max(p[2] for p in places)), min(h, max(p[3] for p in places))
+            if right - left < 8 or bottom - top < 8:  # on another monitor
+                left, top, right, bottom = 0, 0, w, h
+                places = [(0, 0, w, h)]
+            img = self.zoom(left, top, right, bottom)
             lines = ocr.read(img)
         except Exception:  # noqa: BLE001 - no picture, nothing read
             return []
         self._heed("\n".join(ln.text for ln in lines))
         if want is not None:
             lines = ocr.matching(lines, want)
-        return [(ln, (round(ln.center[0] * w / img.width), round(ln.center[1] * h / img.height))) for ln in lines]
+        found = [(ln, (round(left + ln.center[0] * (right - left) / img.width), round(top + ln.center[1] * (bottom - top) / img.height)))
+                 for ln in lines]
+        return [(ln, (x, y)) for ln, (x, y) in found if any(a <= x <= c and b <= y <= d for a, b, c, d in places)]
+
+    def _front_places(self) -> list:
+        try:
+            return list(self.uia.front_places())
+        except Exception:  # noqa: BLE001 - not known
+            return []
 
     MAX_NUMBERED = 120
     _opened_at = float("-inf")  # when a program's window last came up
@@ -1640,6 +1696,8 @@ class DirectTools:
         if not self._may_see():
             return "Private mode: only the chosen app is shown, and it is not in front."
         app = self._front_app()
+        if hangs := self.hangs():
+            return "Error: " + hangs
         if self.uia is not None:
             try:
                 self._page_awaited()
@@ -1662,7 +1720,13 @@ class DirectTools:
             if said:
                 rows.append(said)
             for e in found:
-                if e.kind not in self._PRESSABLE | self._TYPABLE or getattr(e, "hidden", False):
+                if e.kind in self._SETTABLE:  # but not the year, month and day inside a date field
+                    if not e.name.strip() or any(o is not e and o.kind in ("Edit", "Group", "ComboBox") and o.name.strip() and
+                                                 e.name != o.name and _within(e.rect, o.rect) for o in found):
+                        continue
+                elif e.kind not in self._PRESSABLE | self._TYPABLE:
+                    continue
+                if getattr(e, "hidden", False):
                     continue
                 x, y = g.to_shot(*e.center)
                 if not (0 <= x < w and 0 <= y < h) or not (e.name.strip() or e.kind in self._TYPABLE):
@@ -1709,6 +1773,8 @@ class DirectTools:
         self._sync_target()
         if not self._may_see():
             return "Private mode: only the chosen app is shown, and it is not in front."
+        if hangs := self.hangs():
+            return "Error: " + hangs
         lines, how = self._lines_in_front()
         if not lines:
             return "Nothing written that can be read here; use screenshot."
@@ -1865,9 +1931,15 @@ class DirectTools:
 
         places = {"내pc": "shell:MyComputerFolder", "내컴퓨터": "shell:MyComputerFolder", "휴지통": "shell:RecycleBinFolder"}
         target = places.get(name.replace(" ", "").casefold())
+        disk = re.fullmatch(r"([a-z])\s?(?:드라이브|drive|:\\?/?)", name.strip(), re.I)
+        if disk:  # only shown: nothing on it is touched
+            target = f"{disk[1].upper()}:\\"
+            if not os.path.isdir(target):
+                return f"No drive {target}"
         if target is None:
             try:
-                path = files.resolve("문서" if name == "내문서" else name)
+                bare = not re.search(r"[\\/:~%]", name) and files._known("문서" if name == "내문서" else name) is None
+                path = files.find_folder(name) if bare and not Path(name).suffix else files.resolve("문서" if name == "내문서" else name)
             except ValueError as exc:
                 return f"Error: {exc}"
             if path.is_file():
@@ -2073,6 +2145,19 @@ class DirectTools:
         self._undo_next = ("the volume", lambda: f"OK, {before}" if sound.set_volume(before) >= 0 else "")
         return f"the volume is {percent} (it was {before})"
 
+    def mute(self, on: bool) -> str:
+        """The sound off, or back: said twice it does not come back by itself, as with the key."""
+        from . import sound
+
+        no = self._may_open("소리 끄기" if on else "소리 다시 켜기")
+        if no:
+            return no
+        try:
+            sound.set_mute(on)
+        except OSError as exc:
+            return f"Error: {exc}"
+        return f"the sound is {'off' if on else 'on'}"
+
     def play_music(self, play: bool) -> str:
         """Pause the player that plays, or go on with the one that was paused: never the other way round."""
         from . import sound
@@ -2143,7 +2228,7 @@ class DirectTools:
         try:
             return files.listing(folder, pattern)
         except (ValueError, OSError) as exc:
-            return f"Error: {exc}"
+            return f"Error: {_why(exc)}"
 
     def _ask_for_batch(self, card: str, dry: str, files=()) -> str | None:
         """The common road of a job done without clicking: stop, mode, one card, the user's own input."""
@@ -2159,7 +2244,7 @@ class DirectTools:
         try:
             taken = claim(files)
         except (OSError, RuntimeError) as exc:
-            return f"Error: {exc}"
+            return f"Error: {_why(exc)}"
         if taken:
             return f"Error: another Triple is working on {taken} just now. Leave it, do the rest, and say so."
         rt = self.rt
@@ -2176,7 +2261,7 @@ class DirectTools:
         try:
             todo = files.plan(moves)
         except (ValueError, OSError) as exc:
-            return f"Error: {exc}"
+            return f"Error: {_why(exc)}"
         if not todo:
             return "Nothing to move: every file is already there."
         shown = "\n".join(f"{a.name} → {b.parent.name}/{b.name}" for a, b in todo[:3])
@@ -2195,6 +2280,80 @@ class DirectTools:
             self._undo_next = ("the moved files", lambda: files.undo(batch))
         return said
 
+    @_recorded
+    def recycle_bin(self, restore: str = "") -> str:
+        """What is in the recycle bin; `restore`: one of its things by its name, or "last" for what was deleted last."""
+        from . import trash
+
+        try:
+            gone = trash.items()
+            if not restore.strip():
+                return trash.table(gone)
+            these = trash.last(gone) if restore.strip().casefold() == "last" else trash.named(gone, restore)
+            if not these:
+                return f"Error: nothing called {restore!r} is in the recycle bin" if gone else "Error: the recycle bin is empty"
+            if len(these) > 1 and restore.strip().casefold() != "last":
+                return "Error: more than one it may be: " + "; ".join(str(g.path) for g in these[:8])
+            shown = ", ".join(g.path.name for g in these[:3]) + (f" 외 {len(these) - 3}개" if len(these) > 3 else "")
+            no = self._may_open(f"휴지통에서 되돌리기: {shown}")
+            if no:
+                return no
+            self.log.append("recycle_bin")
+            back = trash.restore(these)
+            return f"put back {len(back)}: " + "; ".join(map(str, back[:8]))
+        except (ValueError, OSError) as exc:
+            return f"Error: {_why(exc)}"
+
+    @_recorded
+    def save_screen(self, window: bool = False) -> str:
+        """A picture of the screen (or only of the window in front) as a file in the user's pictures, and on the clipboard. It is for the
+        user, whole: Claude does not see it."""
+        from . import files
+        from .clipboard import put_picture
+
+        no = self._may_open("화면 찍기")
+        if no:
+            return no
+        rt = self.rt
+        try:
+            self.fit_the_screen()
+            img = rt.screen._grab(rt.screen.monitor)
+            place = next(iter(self._front_places()[-1:]), None) if window else None  # the window itself comes last
+            if window:
+                if place is None:
+                    return "Error: it is not known where the window is"
+                g = rt.screen.geometry
+                box = (max(0, place[0] - g.left), max(0, place[1] - g.top), min(img.width, place[2] - g.left), min(img.height, place[3] - g.top))
+                if box[2] - box[0] < 8 or box[3] - box[1] < 8:
+                    return "Error: the window is not on this monitor"
+                img = img.crop(box)
+            folder = files.resolve("사진") / ("Screenshots" if (files.resolve("사진") / "Screenshots").is_dir() else "스크린샷")
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / time.strftime("화면 %Y-%m-%d %H%M%S.png")
+            img.save(path)
+        except (OSError, ValueError) as exc:
+            return f"Error: {_why(exc)}"
+        self.log.append("save_screen")
+        try:
+            put_picture(img)
+        except Exception:  # noqa: BLE001 - another program has the clipboard: the file is there
+            return f"saved {path}"
+        return f"saved {path}; it is on the clipboard too"
+
+    @_recorded
+    def window_state(self, name: str, way: str) -> str:
+        """The window of a program small ("min"), over the whole screen ("max") or as it was ("back")."""
+        from . import apps
+
+        windows = [h for h in apps.windows_called(name) if not apps.is_own(h)]
+        if len(windows) != 1 or self.cfg.private_app:
+            return f"No one window of {name!r}: {len(windows)}."
+        no = self._may_open({"min": "창 최소화", "max": "창 최대화"}.get(way, "창 되돌리기"))
+        if no:
+            return no
+        apps.show_as(windows[0], way)
+        return f"{apps.visible_windows().get(windows[0], name)!r}: {way}"
+
     def undo_files(self) -> str:
         from . import files
 
@@ -2209,7 +2368,7 @@ class DirectTools:
         try:
             return self._heeded(sheets.read(file, cells, sheet))
         except (ValueError, OSError, KeyError) as exc:
-            return f"Error: {exc}"
+            return f"Error: {_why(exc)}"
 
     @_recorded
     def write_sheet(self, file: str, start: str, rows: list, sheet: str = "") -> str:
@@ -2218,7 +2377,7 @@ class DirectTools:
         try:
             job = sheets.plan(file, start, rows, sheet)
         except (ValueError, OSError, KeyError) as exc:
-            return f"Error: {exc}"
+            return f"Error: {_why(exc)}"
         refused = self._ask_for_batch(job.card, f"Dry run: would write {job.cells} cell(s); nothing was written.", [job.path])
         if refused:
             return refused
@@ -2226,7 +2385,7 @@ class DirectTools:
         try:
             return self._wrote(lambda: sheets.write(job))
         except (ValueError, OSError, KeyError) as exc:
-            return f"Error: {exc}"
+            return f"Error: {_why(exc)}"
 
     def _wrote(self, write) -> str:
         from . import files
@@ -2245,7 +2404,7 @@ class DirectTools:
         try:
             return self._heeded(deck.read(file, slides))
         except (ValueError, OSError, KeyError) as exc:
-            return f"Error: {exc}"
+            return f"Error: {_why(exc)}"
 
     @_recorded
     def edit_slides(self, file: str, changes: list) -> str:
@@ -2254,7 +2413,7 @@ class DirectTools:
         try:
             job = deck.plan(file, changes)
         except (ValueError, OSError, KeyError) as exc:
-            return f"Error: {exc}"
+            return f"Error: {_why(exc)}"
         refused = self._ask_for_batch(job.card, f"Dry run: would make {len(changes)} change(s); nothing was saved.", [job.path])
         if refused:
             return refused
@@ -2262,7 +2421,7 @@ class DirectTools:
         try:
             return self._wrote(lambda: deck.write(job))
         except (ValueError, OSError, KeyError) as exc:
-            return f"Error: {exc}"
+            return f"Error: {_why(exc)}"
 
     # Word files, without clicking ---------------------------------------------------------------------
     def read_document(self, file: str, paragraphs: str = "") -> str:
@@ -2271,7 +2430,7 @@ class DirectTools:
         try:
             return self._heeded(documents.read(file, paragraphs))
         except (ValueError, OSError, KeyError) as exc:
-            return f"Error: {exc}"
+            return f"Error: {_why(exc)}"
 
     @_recorded
     def edit_document(self, file: str, changes: list) -> str:
@@ -2280,7 +2439,7 @@ class DirectTools:
         try:
             job = documents.plan(file, changes)
         except (ValueError, OSError, KeyError) as exc:
-            return f"Error: {exc}"
+            return f"Error: {_why(exc)}"
         refused = self._ask_for_batch(job.card, f"Dry run: would make {len(changes)} change(s); nothing was saved.", [job.path])
         if refused:
             return refused
@@ -2288,7 +2447,7 @@ class DirectTools:
         try:
             return self._wrote(lambda: documents.write(job))
         except (ValueError, OSError, KeyError) as exc:
-            return f"Error: {exc}"
+            return f"Error: {_why(exc)}"
 
     @_recorded
     def press_element(self, text: str, wait_s: float = 0.0) -> str:
@@ -2300,6 +2459,8 @@ class DirectTools:
         mode = self.mode()
         if mode == "guide":
             return "Guide mode: point at it with highlight or arrow instead of pressing it."
+        if hangs := self.hangs():
+            return f"Error: nothing was pressed: {hangs}"
         el, others = self._pick(text, self._PRESSABLE, wait_s)
         if self._stopped():  # while it waited for it
             return STOPPED
@@ -2450,6 +2611,9 @@ class DirectTools:
         date = self._DATE.search(text)
         clock = self._TIME.search(text[date.end():] if date else text)
         left = dict(zip(("year", "month", "day"), (int(n) for n in date.groups()))) if date else {}
+        month = None if date or clock else re.search(r"(\d{4})\D{1,3}(\d{1,2})", text)
+        if month:  # a field for a month alone
+            left = {"year": int(month[1]), "month": int(month[2])}
         left.update(zip(("hour", "minute", "second"), (int(n or 0) for n in clock.groups())) if clock else ())
         if not left:
             return f"Error: {el.name} takes a date or a time like 2026-12-31 or 09:30"
@@ -2469,6 +2633,30 @@ class DirectTools:
             if said != "OK":
                 return said
         return f"typed into {el.name}"
+
+    def _set_there(self, el, text: str) -> str:
+        """What is filled in, but not with words: a number, a bar with a knob, a time in its parts, a list to mark several in."""
+        if el.kind == "List":
+            wanted = [w.strip() for w in re.split(r"[,\n]", text) if w.strip()]
+            missing = self.uia.mark_in_list(el, wanted)
+            if missing is None:
+                return f"Error: {el.name} takes no text; press what is in it"
+            return f"Error: {el.name} has nothing like {', '.join(missing)}" if missing else f"chose {', '.join(wanted)} in {el.name}"
+        parts = self.uia.parts(el) if el.kind != "Slider" and self.mode() == "drive" else []
+        if parts and el.kind != "Spinner":
+            return self._type_parts(el, text, parts)
+        number = re.search(r"-?\d+(?:\.\d+)?", text.replace(",", ""))
+        if el.kind in self._SETTABLE and number:
+            before = self.uia.number_of(el)
+            now = self.uia.set_number(el, float(number[0]))
+            if now is not None:
+                self._undo_next = None if before is None else (
+                    f"{el.name} as it was", lambda: "OK" if self.uia.set_number(el, before) is not None else "Error: it could not be put back")
+                shown = f"{now:g}"
+                return f"set {el.name} to {shown}" + ("" if abs(now - float(number[0])) < 1e-6 else f": it takes no {number[0]}")
+        if el.kind == "Spinner" and number and self.mode() == "drive":
+            return self._type_there(el, number[0], replace=True)
+        return f"Error: {el.name} ({el.kind}) takes no text; press it, or click it and look"
 
     _CHOICES = ("ListItem", "MenuItem", "TreeItem", "DataItem", "RadioButton")
 
@@ -2557,6 +2745,8 @@ class DirectTools:
         mode = self.mode()
         if mode == "guide":
             return "Guide mode: point at the field instead of filling it."
+        if hangs := self.hangs():
+            return f"Error: nothing was typed: {hangs}"
         el, others = self._pick(field, self._TYPABLE, wait_s)
         if self._stopped():  # while it waited for it
             return STOPPED
@@ -2585,6 +2775,8 @@ class DirectTools:
             return self._choose(el, text)
         if hasattr(self.uia, "only_typed") and self.uia.only_typed(el):
             return self._type_there(el, text)
+        if el.kind not in self._TYPABLE:
+            return self._set_there(el, text)
         before = self.uia.value_of(el) if hasattr(self.uia, "value_of") else None
         if before is not None:
             def put_back() -> str:
@@ -2686,6 +2878,8 @@ class DirectTools:
                     "Continue planning the next steps.")
         if self._wait_then_stopped(rt, started):
             return STOPPED
+        if mode == "drive" and name not in ("wait", "mouse_move") and (hangs := self.hangs(name, params)):
+            return f"Error: nothing was done: {hangs}"
         if mode == "drive" and name in ("type", "key"):
             refused = self._palette_refused(name, str(params.get("text", "")))
             if refused:

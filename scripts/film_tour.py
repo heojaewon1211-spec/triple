@@ -91,24 +91,56 @@ def apps():
     pic("apps-end")
 
 def explorer():
-    where = DOCS / "정리"; where.mkdir(exist_ok=True)
-    for n in range(1, 6): (where / f"파일 {n}.txt").write_text(str(n), encoding="utf-8")
-    (where / "보관").mkdir(exist_ok=True)
-    do("open_folder", str(where)); wait(2); do("list_elements", most=1500); pic("ex1")
-    do("press_element", "파일 1"); do("press_key", "F2"); do("type_text", "새 이름"); do("press_key", "Return"); wait(1); print(sorted(p.name for p in where.iterdir()))
-    do("press_key", "ctrl+shift+n"); wait(1); do("type_text", "새로 만든 폴더"); do("press_key", "Return"); wait(1); print(sorted(p.name for p in where.iterdir()))
-    do("press_element", "파일 2"); do("press_key", "Delete"); wait(1); print(sorted(p.name for p in where.iterdir()))
-    ANSWER[0] = True; do("press_element", "파일 2"); do("press_key", "Delete"); wait(1.5); print(sorted(p.name for p in where.iterdir())); pic("ex2")
-    do("press_key", "ctrl+z"); wait(1.5); print(sorted(p.name for p in where.iterdir()))
-    do("press_element", "파일 3"); do("press_key", "shift+Delete"); wait(1.5); pic("ex3"); print("title", title()); do("list_elements", most=500); do("press_element", "예"); do("press_element", "Yes"); wait(1); print(sorted(p.name for p in where.iterdir()))
-    a, b = tools.find_element("파일 4"), tools.find_element("보관"); print(a[:200], "|", b[:200])
     import re
-    pa, pb = (re.search(r"\((\d+), (\d+)\)", s) for s in (a, b))
-    if pa and pb:
-        do("drag", int(pa[1]), int(pa[2]), int(pb[1]), int(pb[2])); wait(1.5); print(sorted(p.name for p in where.iterdir()), [p.name for p in (where / "보관").iterdir()])
-        do("click", int(pb[1]), int(pb[2]), "right"); wait(1.2); pic("ex4"); do("list_elements", most=900); do("press_key", "Escape")
-    do("press_key", "ctrl+a"); wait(.4); do("press_key", "ctrl+c"); do("press_element", "보관"); do("press_key", "Return"); wait(1.5); do("press_key", "ctrl+v"); wait(2); pic("ex5"); print([p.name for p in (where / "보관").iterdir()])
-    do("press_key", "alt+Up"); wait(1); do("close_program", ""); wait(1); print("front", title())
+    where = DOCS / "정리"; where.mkdir(exist_ok=True)
+    for n in range(1, 8): (where / f"파일 {n}.txt").write_text(str(n), encoding="utf-8")
+    (where / "보관").mkdir(exist_ok=True)
+    there = lambda: print("   there:", sorted(p.name for p in where.iterdir()), "| in 보관:", sorted(p.name for p in (where / "보관").iterdir()) if (where / "보관").exists() else "-", flush=True)
+    def at(name):
+        said = tools.find_element(name); hit = re.search(r"\((\d+), (\d+)\)", said)
+        if not hit: print("   not found:", name, said[:300], flush=True); return (5, 5)
+        return int(hit[1]), int(hit[2])
+    do("open_folder", str(where)); wait(2); do("list_elements", most=1200); pic("ex1")
+    do("click", *at("파일 1")); do("press_key", "F2"); do("type_text", "새 이름"); do("press_key", "Return"); wait(1); there()
+    do("press_key", "ctrl+shift+n"); wait(1); do("type_text", "새로 만든 폴더"); do("press_key", "Return"); wait(1); there()
+    do("click", *at("파일 2")); do("press_key", "Delete"); wait(1); there()
+    ANSWER[0] = True; do("click", *at("파일 2")); do("press_key", "Delete"); wait(1.5); there()
+    do("recycle_bin", most=500); do("recycle_bin", "last"); wait(1); there(); pic("ex2")
+    do("click", *at("파일 5")); do("press_key", "Delete"); wait(1.5); do("press_key", "ctrl+z"); wait(1.5); there()
+    do("click", *at("파일 3")); do("press_key", "shift+Delete"); wait(1.5); pic("ex3"); print("title", title()); do("list_elements", most=500); do("press_element", "Yes"); wait(1); there()
+    pa, pb = at("파일 4"), at("보관")
+    do("drag", *pa, *pb); wait(1.5); there()
+    do("click", *pb, "right"); wait(1.2); pic("ex4"); do("list_elements", most=900); do("press_key", "Escape")
+    do("click", *at("파일 6")); do("click", *at("파일 7"), "left", "ctrl") if False else do("press_key", "shift+Down"); do("press_key", "ctrl+c"); do("press_element", "보관"); wait(1.5); print("in", title()); do("press_key", "ctrl+v"); wait(2); pic("ex5"); there()
+    do("press_key", "alt+Up"); wait(1); do("press_element", "파일 7"); wait(2.5); print("opened", title()); do("read_page"); do("close_program", ""); wait(1); do("close_program", ""); wait(1); print("front", title())
+    do("open_folder", "정리"); wait(1.5); do("window_state", "정리", "max"); wait(.7); pic("ex6"); do("window_state", "정리", "back"); do("window_state", "정리", "min"); wait(.7); print("front", title())
+
+def new():
+    from triple import answers, this_pc, trash
+    for s in ("컴퓨터 왜 이렇게 느려?", "메모리 얼마나 써", "윈도우 버전 뭐야", "내 아이피 주소 뭐야", "와이파이 이름 뭐야", "컴퓨터 켠 지 얼마나 됐어", "컴퓨터 사양 알려줘", "배터리 얼마나 남았어", "디스크 얼마나 남았어", "휴지통에 뭐 있어?", "인터넷 돼?"):
+        began = time.perf_counter(); said = answers.answer(s); print(f"S {s} [{time.perf_counter() - began:.2f}s] -> {said!r}", flush=True)
+    do("save_screen"); do("save_screen", True)
+    from triple.clipboard import Clipboard
+    do("open_app", "메모장"); do("save_screen", True); do("open_app", "그림판"); wait(2); do("press_key", "ctrl+v"); wait(1.5); pic("new1")
+    for p in sorted((HOME / "Pictures").rglob("화면*.png")):
+        from PIL import Image; print("   ", p.relative_to(HOME), Image.open(p).size)
+    do("mute", True); do("mute", False); do("set_volume", 35)
+    from triple.sound import _volume
+    try: v = _volume(); print("volume", v.GetMasterVolumeLevelScalar(), v.GetMute())
+    except Exception as exc: print("no speaker:", exc)
+    from triple.reminders import Reminders, understand
+    import inspect
+    its = Reminders(); print([n for n, _ in inspect.getmembers(its, callable) if not n.startswith("__")])
+    for s in ("20초 타이머", "1분 뒤에 물 마시라고 알려줘", "타이머 얼마나 남았어?", "알람 5분 미뤄줘", "내일 오전 7시에 깨워줘", "7시 알람 8시로 바꿔줘", "알림 목록 보여줘", "알람 다 취소해줘"):
+        want = understand(s)
+        try: said = its.do(want) if hasattr(its, "do") else its.answer(want)
+        except Exception as exc: said = f"!! {type(exc).__name__}: {exc}"
+        print("S", s, "->", want and want.get("do"), repr(said), flush=True)
+    its.do({**understand("15초 타이머")}) if hasattr(its, "do") else None
+    wait(17); pic("new2")
+    b = [chr(0xD000 + n) for n in range(3)]
+    (DOCS / "길다.txt").write_text("\n".join(f"{n}번째 줄입니다. 여기에는 {n * 7} 이 있어요." for n in range(1, 20001)), encoding="utf-8")
+    do("read_document", "문서/길다.txt", "19990-20000", most=700); do("open_app", "메모장"); do("type_text", "가나다 ABC 123 😀 — “따옴표”\n둘째 줄\t탭"); do("read_page"); do("press_key", "ctrl+a"); do("press_key", "ctrl+x"); do("press_key", "ctrl+z"); do("read_page")
 
 WEB = """<!doctype html><meta charset=utf-8><title>칸 모음</title><body style='font:18px sans-serif'>
 <script>addEventListener('input',e=>note(e.target.id+'='+(e.target.type=='checkbox'?e.target.checked:e.target.value||e.target.textContent)));addEventListener('change',e=>note(e.target.id+'!'+(e.target.type=='checkbox'?e.target.checked:e.target.value)));
@@ -161,9 +193,10 @@ def words():
         try: got = r(s)
         except BaseException as exc: got = f"!! {type(exc).__name__}: {exc}"; traceback.print_exc(limit=4)
         print(f"S {s} [{time.perf_counter() - began:.2f}s] -> {type(got).__name__} {str(got)[:200]!r} note={str(getattr(got, 'note', ''))[:200]!r}" + (f" ASKED {ASKED}" if ASKED else "") + f" | front {title()[:60]!r}", flush=True); wait(.8)
-    for s in ("메모장 열고 안녕하세요라고 써줘", "전체 선택해줘", "복사해줘", "맨 아래로", "엔터 눌러줘", "붙여넣어줘", "되돌려줘", "창 최대화해줘", "소리 30으로 해줘", "소리 좀 줄여줄래", "음소거", "마이크 꺼줘", "메뉴 닫아줘", "파일 닫아줘", "다운로드 폴더 열어줘", "바탕화면에 여행 폴더 만들어줘", "바탕화면에 여행 폴더 만들어줘", "여행 폴더 열어줘", "메모장으로 바꿔줘", "메모장이랑 파일 탐색기 나란히 놔줘", "창 다 내려줘", "계산기 켜줘", "다크 모드로 바꿔줘", "밝은 모드로 바꿔줘", "화면 밝기 올려줘", "와이파이 꺼줘", "블루투스 켜져 있어?", "7시 알람 8시로 바꿔줘", "방금 받은 파일 열어줘", "스크린샷 찍어줘", "작업 관리자 열어줘", "작업 관리자 꺼줘", "메모장 닫아줘", "저장 안 함 눌러줘", "휴지통 열어줘", "휴지통 비워줘", "설정 열어줘", "설정 닫아줘"):
+    where = DOCS / "제주 여행"; where.mkdir(exist_ok=True); (where / "일정.txt").write_text("x", encoding="utf-8")
+    for s in ("메모장 열고 안녕하세요라고 써줘", "전체 선택", "잘라내줘", "컨트롤 제트", "맨 아래로", "창 최대화해줘", "메모장 최소화해줘", "메모장 최대화해줘", "메모장 원래 크기로 해줘", "소리 30으로 해줘", "소리 끝까지 올려줘", "소리 반으로 줄여줘", "음소거", "음소거 해제해줘", "제주 여행 폴더 열어줘", "제주여행 폴더 열어줘", "D드라이브 열어줘", "없는거 폴더 열어줘", "메모장으로 바꿔줘", "스크린샷 찍어줘", "이 창만 캡처해줘", "영역 캡처해줘", "화면 밝기 50", "재생해줘", "명령 프롬프트 열어줘", "명령 프롬프트 닫아줘", "파워셸 열어줘", "파워셸 닫아줘", "설정 열어줘", "디스플레이 설정 열어줘", "설정 닫아줘", "장치 관리자 열어줘", "장치 관리자 닫아줘", "볼륨 믹서 열어줘", "설정 꺼줘", "작업 관리자 열어줘", "작업 관리자 꺼줘", "계산기 켜줘", "계산기 꺼줘", "엣지 열어줘", "엣지 닫아줘", "메모장 닫아줘", "저장 안 함 눌러줘", "방금 지운 파일 되돌려줘", "휴지통에서 없는거 꺼내줘"):
         say(s)
-        if s in ("메모장이랑 파일 탐색기 나란히 놔줘", "스크린샷 찍어줘", "메모장 닫아줘"): pic("w" + str(len(s)))
+        if s in ("메모장 최대화해줘", "영역 캡처해줘", "메모장 닫아줘"): pic("w" + str(len(s)))
     pic("words-end")
 
 try: globals()[WHAT]()

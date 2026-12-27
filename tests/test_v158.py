@@ -146,7 +146,7 @@ def test_open_in_word_or_not_word_is_refused(home):
     with pytest.raises(ValueError, match="open in Word"):
         change(home, {"add": "x"})
     with pytest.raises(ValueError, match="only .docx"):
-        documents.plan("문서/a.hwp", [{"add": "x"}], home)
+        documents.plan("문서/a.doc", [{"add": "x"}], home)
     assert files.in_office(home / "Documents" / "보고서초안입니다.docx") is False
     (home / "Documents" / "~$서초안입니다.docx").write_text("")  # Word leaves out the first two letters
     assert files.in_office(home / "Documents" / "보고서초안입니다.docx")

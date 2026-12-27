@@ -78,7 +78,7 @@ _STEPS = {
     "scroll": "스크롤", "type_text": "입력", "press_key": "키 누르기", "do_steps": "여러 단계 하기", "wait": "기다리기",
     "wait_until": "기다리기", "wait_for_change": "기다리기", "remember": "기억하기", "recall": "기억 찾기",
     "forget": "기억 지우기", "past_tasks": "지난 일 찾기", "run_skill": "배운 일 하기", "undo_last": "되돌리기", "what_went_out": "보낸 것 찾아보기",
-    "undo_files": "파일 되돌리기", "schedule_task": "예약하기", "remind_me": "알림 맞추기", "cancel_schedule": "예약 취소", "list_schedules": "예약 보기",
+    "undo_files": "파일 되돌리기", "recycle_bin": "휴지통", "save_screen": "화면 찍기", "about_this_pc": "컴퓨터 살펴보기", "schedule_task": "예약하기", "remind_me": "알림 맞추기", "cancel_schedule": "예약 취소", "list_schedules": "예약 보기",
     "find_element": "버튼 찾기", "read_page": "글 읽기", "plan": "할 일 나누기", "phone_screen": "폰 화면 읽기", "phone_do": "폰 조작", "phone_send_file": "폰으로 파일 보내기", "list_elements": "화면 읽기", "press_element": "누르기", "press_number": "누르기",
     "type_into": "칸에 입력", "open_app": "열기", "use_window": "창 고르기", "list_files": "파일 보기",
     "move_files": "파일 옮기기", "read_sheet": "표 읽기", "write_sheet": "표에 쓰기", "read_slides": "슬라이드 읽기",
@@ -92,7 +92,7 @@ _NAMED_BY = {"open_app": "name", "press_element": "text", "find_element": "text"
              "open_code": "file", "schedule_task": "when", "remind_me": "when", "confirm": "action", "list_files": "folder", "open_folder": "name", "search_web": "words", "give_to_helper": "name"}
 _SILENT = {"note_task", "show_status", "speak", "task_steps", "recent_changes"}  # nothing the user needs to read
 # These neither look at the screen nor act on it: the window can stay where it is.
-_OFF_SCREEN = _SILENT | {"remind_me", "remember", "recall", "forget", "past_tasks", "schedule_task", "cancel_schedule",
+_OFF_SCREEN = _SILENT | {"about_this_pc", "recycle_bin", "remind_me", "remember", "recall", "forget", "past_tasks", "schedule_task", "cancel_schedule",
                          "list_schedules", "list_skills", "forget_skill", "set_blank", "list_files", "read_sheet",
                          "read_slides", "read_document", "notify_user", "be_my_assistant", "give_to_helper", "plan", "phone_screen", "phone_do", "phone_send_file"}
 

@@ -345,8 +345,12 @@ rows, tables and paragraphs. One card, a copy beside it, closed in Word, `.docx`
 then on (settings: 두 번 한 일은 바로 하기).
 
 **Hangul files, without clicking (1.6.0).** The same two tools read and change `.hwpx`: words, cells, one more row, paragraphs.
-No new tables and no new files (a new document is a `.docx`), and an old `.hwp` has to be saved as `.hwpx` in Hangul first. The
+No new tables and no new files (a new document is a `.docx`). An old `.hwp` is read (2.8.1), but to be changed it has to be saved as `.hwpx` in Hangul first. The
 result was checked with another program's reader, not yet in Hangul itself: open it and look.
+
+**A picture, the bin and this PC (2.8.1).** "스크린샷 찍어줘" keeps a picture of the screen in 사진 and on the clipboard. "방금 지운 파일 되돌려줘" brings back
+what was deleted last. "컴퓨터 왜 이렇게 느려?" says what uses the processor and the memory now. All three at once, without Claude; for Claude they are
+the tools `save_screen`, `recycle_bin` and `about_this_pc`.
 
 **Figma, Canva and other canvases.** What is drawn there has no names Windows could tell. So Triple tells Claude the
 program's keys (`t` for text, `r` for a rectangle ...), and for small things Claude zooms in and clicks in the enlarged
@@ -427,7 +431,7 @@ claude mcp add triple -- triple mcp
 
 Fast tools (1.4): `open_app`, `list_elements`, `press_number`, `use_window`, `list_files`, `move_files`, `undo_files`,
 `read_sheet`, `write_sheet`, `task_steps`, `what_went_out`, `undo_last`, `set_blank`, `notify_user`; (1.4.3) `read_slides`,
-`edit_slides`, `open_code`.
+`edit_slides`, `open_code`; (2.8.1) `recycle_bin`, `save_screen`, `about_this_pc`.
 
 Direct tools (Claude is the brain): `screenshot`, `zoom`, `click`, `move`, `drag`, `scroll`,
 `type_text`, `press_key`, `wait`, `wait_for_change`, `do_steps` (several actions in one call), `recent_changes` (what changed, with key frames), `wait_until` (until something appears), `annotate`, `highlight`, `arrow`, `confirm`, `show_status`, `speak`,

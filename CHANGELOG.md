@@ -38,6 +38,28 @@ Sooner. On GitHub's Windows machine, 2.8.0 and this version one after the other,
 - What takes longer than in 2.8.0 is only the card before something final, because it now looks at what goes out: 0.2 s for a deletion in Explorer, 0.01 to 0.05 s for a letter. Reading a page of 3,000 paragraphs takes 1 to 1.5 s as before.
 - **Fixed: "메모장 열고, 아니 취소" left Notepad open** when there was no window in front before.
 
+New, at once and without Claude:
+
+- **"스크린샷 찍어줘"** keeps a picture in 사진 (Screenshots) and on the clipboard, ready for ctrl+v; "이 창만 캡처해줘" takes the window in front only. "영역 캡처" opens Windows' own tool as before. A
+  picture is never replaced.
+- **The recycle bin**: "휴지통에 뭐 있어?", "방금 지운 파일 되돌려줘", "휴지통에서 계약서 꺼내줘". What was there goes back to where it was; where something of that name is by now, nothing is moved.
+- **Questions about this PC**: "컴퓨터 왜 이렇게 느려?" (what uses the processor and the memory now), "메모리 얼마나 써?", "윈도우 버전 뭐야?", "내 IP 뭐야?", "무슨 와이파이 쓰고 있어?", "컴퓨터 켠 지 얼마나 됐어?",
+  "컴퓨터 사양 알려줘". Read from Windows itself, nothing is sent.
+- "크롬 최소화해줘", "엑셀 최대화해줘", "여행 폴더 열어줘" (any folder of that name in the usual places), "D드라이브 열어줘", "음소거 해제해줘", "소리 반으로", "소리 끝까지", "화면 밝기 50", "음악 재생해줘", "잘라내줘",
+  "컨트롤 제트", and Windows' own tools: 장치 관리자, 디스크 관리, 이벤트 뷰어, 서비스, 볼륨 믹서, 돋보기, 화면 키보드.
+- **More files are read**: old `.hwp` (Hangul 5), old `.xls` (also the web pages that banks give that name), `.tsv`, `.csv` with semicolons or in UTF-16, and files on other drives and USB sticks.
+- An alarm can be moved: "7시 알람 8시로 바꿔줘", "알람 5분 미뤄줘".
+
+Found by trying every tool by itself on a real Windows, and fixed:
+
+- **A program that does not respond any more** held Triple up: a picture took 15 s, the list of buttons 47 s. Triple now says that it hangs and presses nothing in it.
+- A date, a number, a slider or a list to mark several in could not be filled in by its name when its label had the same name. They are now set by their value.
+- What is read from the picture of a window no longer has words of the windows beside it.
+- Files named on a Mac were not found by their name. A name Windows cannot have ("CON", "a:b") is refused before you are asked. A file that another program has open is called that, not "damaged".
+- A change to a Word, Hangul or PowerPoint file is tried out before the card comes: when the words are not in it, you are not asked first.
+- "엣지 열어줘" took a window of Chrome that came late for Edge's; windows opened as 명령 프롬프트, 파워셸 or 설정 could not be closed by that name; a page of the settings "had not come" when the settings were open already.
+- Reminders say what to do in good Korean ("전화하세요.", "회의예요."), "금요일 9시에" is one time and not every Friday.
+
 ## 2.8.0
 
 An assistant of your own, that also speaks first.

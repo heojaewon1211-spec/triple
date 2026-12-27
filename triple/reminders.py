@@ -31,7 +31,13 @@ _LATER = re.compile(rf"^(?:{_SPAN})\s*(?:뒤|후|이?따가?|있다가?)(?:에)?
 _TELL = re.compile(rf"\s*(?:(?P<wake>깨워)|(?P<sure>(?:알람|알림|리마인더|리마인드)(?:을|를)?\s*(?:맞춰|해|울려|설정해|켜|걸어|보내|띄워|넣어))|알려|말해|얘기해|불러|(?P<told>(?<=[라다]고)\s*해)){_END}")
 _LEFT = re.compile(r"^(?:지금\s*)?(?:(?P<name>\S.{0,20}?)\s+)?(?:타이머|알람|알림)(?:이|가|은|는)?\s*(?:(?:얼마나|몇\s?분|언제)\s*(?:남았|울려|끝나|울리)\S*(?:\s*(?:알려|말해)" + _END[:-1] + r")?)$")
 _LIST = re.compile(r"^(?:맞춰\s?(?:둔|놓은|논)\s*|예약(?:한|된)\s*|설정(?:한|된)\s*)?(?P<of>타이머|알람|알림|리마인더)\s*(?:들\s*)?(?:목록|뭐\s*(?:있어|있지|있니|맞춰)\S*|몇\s?개\S*)(?:\s*(?:좀\s*)?(?:알려|보여|말해)" + _END[:-1] + r")?$")
-_DROP = re.compile(r"^(?:(?P<which>\S.{0,40}?)\s+)?(?P<of>타이머|알람|알림|리마인더)(?:들)?(?:을|를)?\s*(?P<all>다|전부|모두)?\s*(?P<how>취소해|지워|없애|꺼|삭제해|그만)" + _END)
+_DROP = re.compile(r"^(?:(?P<which>\S.{0,40}?)\s+)?(?P<of>타이머|알람|알림|리마인더)(?:들)?(?:을|를)?\s*(?P<all>다|전부|모두)?\s*(?P<how>취소(?:해)?|지워|없애|꺼|삭제(?:해)?|해제(?:해)?|멈춰|중지(?:해)?|정지(?:해)?|종료(?:해)?|그만)" + _END)
+# "7시 알람 8시로 바꿔줘", "알람 10분 미뤄줘"
+_MOVE = re.compile(r"^(?:(?P<which>\S.{0,40}?)\s+)?(?P<of>타이머|알람|알림|리마인더)(?:을|를|은|는)?\s+(?P<to>\S.{0,30}?)(?:으로|로)\s*(?:좀\s*)?(?:바꿔|변경(?:해)?|옮겨|수정(?:해)?|미뤄|늦춰|당겨|앞당겨)" + _END)
+_SHIFT = re.compile(rf"^(?:(?P<which>\S.{{0,40}}?)\s+)?(?P<of>타이머|알람|알림|리마인더)(?:을|를|은|는)?\s+{_SPAN}\s*(?:만\s*)?(?:더\s*)?(?:(?P<later>(?:뒤로\s*)?(?:미뤄|늦춰|늘려|연장(?:해)?))|(?:앞으로\s*)?(?:당겨|앞당겨|줄여)){_END}")
+_ALARM = re.compile(r"^(?P<when>\S.*(?:시|분|반))(?:에)?\s*(?P<of>알람|리마인더)$")  # "5시 30분 알람"
+_REACHED = re.compile(r"(?<=[시분반])(?:이|가)?\s*(?:되면|되거든|되는\s?대로)(?=\s|$)")  # "5시 되면"
+_DAY = re.compile(r"(?:올해\s*|내년\s*)?(?:\d{1,2}\s*월\s*)?\d{1,2}\s*일|내일|모레|(?:이번\s?주|다음\s?주)?\s*[월화수목금토일]요일")  # and no hour
 # What was told to be said, and no question that has to be answered then.
 _QUOTED = re.compile(r"(?:라고|다고|자고|냐고|시간|할\s?거|하는\s?거|할\s?것|하는\s?것|해야\s?(?:돼|해|된다고|한다고))$")
 _BEFORE = re.compile(r"전에?(?:\s|$)|되면|끝나면|오면|나오면|때(?:마다)?(?:\s|$)")
@@ -62,6 +68,27 @@ def _clock(at: dt.datetime, now: dt.datetime) -> str:
     return f"{day} {'오전' if at.hour < 12 else '오후'} {at.hour % 12 or 12}시" + (f" {at.minute}분" if at.minute else "")
 
 
+# Words of doing by their last syllable, and what stands before it there: 내려가, 나오, 챙기. Else 가, 오, 기 ... end a thing: 휴가, 비디오, 일기.
+_DOES = {"가": "나아어와러라려해져녀겨여워가", "오": "나아어와러라려해져녀겨여", "보": "아어해러라려여와워펴", "주": "아어해러라려여와워춰켜", "두": "아어해러라려여와워춰켜",
+         "내": "보끝꺼혼", "놓": "아어해러라려여와워춰켜", "시": "마모하계주가오보으", "이": "먹보붙줄울들높녹죽끓속기", "키": "시지삼일", "치": "고마외합펼다겹뭉망그",
+         "지": "만던빠떨터", "나": "어떠만끝지태살", "타": "아어", "서": "어나", "자": "잠", "리": "돌올빌말틀알살늘날팔버내그뿌때드흐기놀걸"}
+_DOES_ALONE = "가오내보주사타자끄쓰켜서떼매베세쉬뛰따파두대재"
+_DOES_ALWAYS = "하우꾸르끄쓰뜨크"
+_THINGS = re.compile(r"(?:일기|[이저다]번\s?주|다음\s?주|매주|소주|맥주|우주|공주|양주|전주|제주|광주)$")
+
+
+def _does(stem: str) -> bool:
+    """Is it something to do (전화하, 우유 사, 밖에 나가), not a thing (회의, 휴가)? For words whose last syllable is open."""
+    word = stem.split()[-1]
+    last, before = word[-1], word[-2:-1]
+    if _THINGS.search(stem):
+        return False
+    if not before:
+        return last in _DOES_ALONE
+    closed = "가" <= before <= "힣" and (ord(before) - 0xAC00) % 28 != 0
+    return last in _DOES_ALWAYS or before in _DOES.get(last, "") or last in "기추" and closed
+
+
 def _sentence(what: str) -> str:
     """"약 먹으라고" as it is said then: "약 먹으세요."."""
     what = what.strip(" ,\"'“”‘’")
@@ -78,7 +105,7 @@ def _sentence(what: str) -> str:
             if final == 8:  # 만들라고: 만드세요
                 return f"{stem[:-1]}{chr(ord(stem[-1]) - 8)}세요."
             if final == 0:
-                return f"{stem}세요."
+                return f"{stem}세요." if _does(stem) else f"{stem}예요."
         return f"{stem}."
     return f"{what} 알려 달라고 하셨어요."
 
@@ -96,7 +123,7 @@ def _when(text: str, now: dt.datetime) -> dict | None:
     again = bool(re.search(r"매일|날마다|매주|매달|매월|평일|주말|주중|마다", said))
     try:
         if not plain:
-            when = parse_when(said, now)
+            when = _one_day(parse_when(said, now), again, now)
             if when["kind"] != "daily" or again:
                 return when
             hhmm = dt.time.fromisoformat(when["time"])
@@ -113,9 +140,17 @@ def _when(text: str, now: dt.datetime) -> dict | None:
                     if t > now and (h >= 6 or t - now < dt.timedelta(hours=1)):
                         return {"kind": "once", "at": t.strftime("%Y-%m-%d %H:%M")}
         part = "오후" if hour < 6 else "오전"  # 12시 is noon
-        return parse_when(said[: at.start()] + f"{part} " + said[at.start():], now)
+        return _one_day(parse_when(said[: at.start()] + f"{part} " + said[at.start():], now), again, now)
     except ValueError:
         return None
+
+
+def _one_day(when: dict, again: bool, now: dt.datetime) -> dict:
+    """"금요일 9시" is the next Friday; every Friday only when that is said (매주, 마다)."""
+    if when["kind"] != "weekly" or again or len(when["days"]) != 1:
+        return when
+    at = _next(when, now)
+    return {"kind": "once", "at": at.strftime("%Y-%m-%d %H:%M")} if at else when
 
 
 def _parts(body: str, now: dt.datetime) -> tuple[dict, str] | None:
@@ -126,6 +161,13 @@ def _parts(body: str, now: dt.datetime) -> tuple[dict, str] | None:
             when = _when(" ".join(time_), now) if re.search(r"[시분마다뒤후:]", " ".join(time_)) else None
             if when is not None and not re.search(r"\d\s*(?:시|분)(?!\S*고$)", " ".join(rest)):
                 return when, " ".join(rest)
+    for k in range(min(len(words), 4), 0, -1):  # a day without an hour: in the morning
+        for time_, rest in ((words[:k], words[k:]), (words[-k:], words[:-k])):
+            day = re.sub(r"에$", "", " ".join(time_))
+            if _DAY.fullmatch(day) and not re.search(r"\d\s*(?:시|분)", " ".join(rest)):
+                when = _when(day + " 오전 9시", now)
+                if when is not None and when["kind"] == "once" and dt.datetime.strptime(when["at"], "%Y-%m-%d %H:%M") > now:
+                    return when, " ".join(rest)
     return None
 
 
@@ -145,13 +187,26 @@ def understand(said: str, now: dt.datetime | None = None) -> dict | None:
         return {"do": "list", "of": _LIST.match(text)["of"]}
     if _LEFT.match(text):
         return {"do": "left", "name": _LEFT.match(text)["name"] or ""}
+    shift = _SHIFT.match(text)
+    if shift and _span(shift):
+        return {"do": "move", "of": shift["of"], "which": shift["which"] or "", "by": _span(shift) * (1 if shift["later"] else -1)}
+    hit = _MOVE.match(text)
+    if hit:
+        to = _when(hit["to"], now)
+        if to is not None and to["kind"] == "once":
+            return {"do": "move", "of": hit["of"], "which": hit["which"] or "", "to": dt.datetime.strptime(to["at"], "%Y-%m-%d %H:%M"),
+                    "day": bool(re.search(r"내일|모레|요일|\d\s*일", hit["to"])),
+                    "half": bool(re.search(r"오전|오후|아침|저녁|밤|새벽|낮|정오|자정|1[3-9]\s?[:시]|2[0-3]\s?[:시]", hit["to"]))}
+    hit = _ALARM.match(text)
+    if hit and _when(hit["when"], now):
+        text += " 맞춰줘"
     hit = _DROP.match(text)
-    if hit and not (hit["of"] == "알림" and hit["how"] == "꺼"):  # that is about Windows' own notifications
+    if hit and not (hit["of"] == "알림" and hit["how"].startswith(("꺼", "해제", "중지", "정지"))):  # that is about Windows' own notifications
         return {"do": "drop", "of": hit["of"], "which": hit["which"] or "", "all": bool(hit["all"]) or hit["which"] in ("모든", "전체")}
     tell = _TELL.search(text)
     if tell is None or "?" in said:
         return None
-    body = text[: tell.start()].strip()
+    body = _REACHED.sub("에", text[: tell.start()].strip())
     if tell["told"] and re.search(r"(?:한테|에게|께|보고|더러)(?:서)?(?:\s|$)", body):
         return None  # "10분 뒤에 민수한테 오라고 해줘": that is for 민수
     later = _LATER.match(body + " ·")
@@ -284,6 +339,7 @@ class Reminders:
             return ("맞춰 둔 것: " + ", ".join(self.told(r, now) for r in rows[:8])) if rows else "맞춰 둔 것이 없어요."
         kind = [r for r in rows if r["timer"]] if want["of"] == "타이머" else [r for r in rows if not r["timer"]] or rows if want["of"] == "알람" else rows
         chosen = kind
+        want = {"all": False, **want}
         if want["which"] and not want["all"]:
             bare = re.sub(r"\s+|에$", "", want["which"])
             chosen = [r for r in kind if bare in re.sub(r"\s+", "", f"{r['name']} {r['text']} {self.told(r, now)}") or bare == _bare_time(r["at"])]
@@ -291,9 +347,34 @@ class Reminders:
             return "그런 알림은 없어요." if want["which"] else "맞춰 둔 것이 없어요."
         if len(chosen) > 1 and not want["all"]:
             return "여러 개예요. 어느 것인지 말해 주세요: " + ", ".join(self.told(r, now) for r in chosen[:6])
+        if want["do"] == "move":
+            return self._move(chosen[0], want, now)
         said = self.told(chosen[0], now) if len(chosen) == 1 else f"{len(chosen)}개"
         self.drop([r["id"] for r in chosen])
         return f"취소했어요: {said}"
+
+
+    def _move(self, row: dict, want: dict, now: dt.datetime) -> str:
+        """The same one at another time. One that comes again keeps its days."""
+        was = dt.datetime.strptime(row["at"], _STAMP)
+        at, every = was + dt.timedelta(seconds=want["by"]) if "by" in want else want["to"], row.get("every")
+        if "to" in want and not want["half"] and (at.hour < 12) != (was.hour < 12):  # "7시 알람 8시로": of the morning, both
+            at += dt.timedelta(hours=12) if at.hour < 12 else dt.timedelta(hours=-12)
+            if at <= now and not want["day"]:
+                at += dt.timedelta(days=1)
+        if "to" in want and not want["day"] and not every and was.date() > now.date():
+            at = dt.datetime.combine(was.date(), at.time())  # "7시 알람" of tomorrow stays tomorrow
+        if every:
+            if "time" not in every or "to" in want and want["day"]:
+                return "되풀이되는 알림이라, 취소하고 새로 말해 주세요."
+            every = {**every, "time": at.strftime("%H:%M")}
+            at = _next(every, now)
+        if at is None or at <= now:
+            return "이미 지난 시간이에요."
+        self.drop([row["id"]])
+        text = f"{row['name']} 타이머가 끝났어요!".strip() if row["timer"] else row["text"]
+        new = self.add(at, text, every, row["timer"], row["name"], row.get("wake", False))
+        return f"바꿨어요: {self.told(new, now)}"
 
 
 def _bare_time(at: str) -> str:

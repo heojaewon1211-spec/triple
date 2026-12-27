@@ -232,11 +232,36 @@ def _user32():
         user32.GetWindowRect.argtypes = user32.GetWindowRgnBox.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
         user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
         user32.EnumWindows.argtypes = [ctypes.c_void_p, wintypes.LPARAM]
+        user32.IsHungAppWindow.argtypes = [wintypes.HWND]
+        user32.WindowFromPoint.argtypes, user32.WindowFromPoint.restype = [wintypes.POINT], wintypes.HWND
+        user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
         _USER32 = user32
     return _USER32
 
 
 _USER32 = None
+
+
+def _hangs(hwnd: int) -> bool:
+    """Its program has not looked at what Windows tells it for 5 s ("응답 없음"), or Windows shows a stand-in for it."""
+    import ctypes
+
+    user32, kind = _user32(), ctypes.create_unicode_buffer(16)
+    return bool(user32.IsHungAppWindow(hwnd)) or bool(user32.GetClassNameW(hwnd, kind, 16)) and kind.value == "Ghost"
+
+
+def _wait_less(auto) -> None:
+    """UI Automation waits 20 s for each answer of a program that hangs. The newer client of Windows can be told to give up sooner."""
+    try:
+        import comtypes.client
+
+        inner = getattr(auto, "uiautomation", auto)
+        client = getattr(inner, "_AutomationClient").instance()
+        newer = comtypes.client.CreateObject("{e22ad333-b25f-460c-83d0-0581107395c9}", interface=client.UIAutomationCore.IUIAutomation2)
+        newer.TransactionTimeout = 8000
+        client.IUIAutomation = newer
+    except Exception:  # noqa: BLE001 - an older Windows: it waits as long as before
+        pass
 
 
 def _top_windows() -> list[tuple[int, Rect, bool, bool]]:
@@ -337,6 +362,8 @@ class WindowsUIA:
             import uiautomation as auto
 
         self.auto = auto
+        if self._on_windows:
+            _wait_less(auto)
         self.max_elements, self.max_depth = max_elements, max_depth
         self._nameless: set[int] = set()  # windows whose names never came
         self._named: set[int] = set()  # windows whose names came only when asked for
@@ -352,6 +379,43 @@ class WindowsUIA:
             raise RuntimeError("the window Triple was working in is gone")
         hwnd = self.target or user32.GetForegroundWindow()
         return int(user32.GetAncestor(hwnd, 2) or hwnd or 0) if hwnd else 0  # GA_ROOT
+
+    def not_responding(self, point: tuple[int, int] | None = None) -> str:
+        """The title of the window in front (or at `point` of the screen) when its program hangs, else "". It takes no time."""
+        if not self._on_windows:
+            return ""
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = _user32()
+        hwnd = int(user32.WindowFromPoint(wintypes.POINT(*map(int, point))) or 0) if point else self._front_number()
+        hwnd = int(user32.GetAncestor(hwnd, 2) or hwnd) if hwnd else 0
+        if not hwnd or not _hangs(hwnd):
+            return ""
+        title = ctypes.create_unicode_buffer(200)
+        user32.GetWindowTextW(hwnd, title, 200)
+        return re.sub(r"\s*\((?:응답 없음|Not Responding)\)$", "", title.value) or "the program"
+
+    def front_places(self) -> list[Rect]:
+        """Where the program in front is on the screen: its window, and what it opened outside of it (a menu, a small window)."""
+        front = self._front_number()
+        if not front:
+            return []
+        from ctypes import byref, wintypes
+
+        def owner(hwnd: int) -> int:
+            pid = wintypes.DWORD()
+            _user32().GetWindowThreadProcessId(hwnd, byref(pid))
+            return pid.value
+
+        mine = owner(front)
+        found = []
+        for hwnd, rect, *_ in _top_windows():
+            if hwnd == front or owner(hwnd) == mine:
+                found.append(rect)
+            if hwnd == front:
+                return found
+        return []
 
     def front_exe(self) -> str:
         """The program of the window in front."""
@@ -663,6 +727,10 @@ class WindowsUIA:
             if behind and now - known.get(key, (-self.BEHIND_S,))[0] < self.BEHIND_S:
                 self._looked[key] = known[key]
                 everywhere += known[key][1]
+                continue
+            if self._on_windows and _hangs(key[0]):  # it cannot say where they are: where they were, else nothing of it is shown
+                self._looked[key] = known.get(key) or (now - self.BEHIND_S, [key[1]])
+                everywhere += self._looked[key][1]
                 continue
             try:
                 found = window().FindAllBuildCache(4, cond, want)  # TreeScope_Descendants
@@ -1057,6 +1125,51 @@ class WindowsUIA:
             return True
         except Exception:  # noqa: BLE001 - it is gone: it was pressed
             return False
+
+    def _range(self, element: Element):
+        return element.handle.GetPattern(self.auto.PatternId.RangeValuePattern)
+
+    @_com
+    def number_of(self, element: Element) -> float | None:
+        try:
+            return float(self._range(element).Value)
+        except Exception:  # noqa: BLE001 - it has none
+            return None
+
+    @_com
+    def set_number(self, element: Element, number: float) -> float | None:
+        """A number field or a bar with a knob, set at once. What it stands at then; None when it does not take one this way."""
+        try:
+            p = self._range(element)
+            was = float(p.Value)
+            if p.IsReadOnly:
+                return None
+            number = min(max(number, p.Minimum), p.Maximum) if p.Maximum > p.Minimum else number
+            _at_once(p.SetValue, number)
+            end = time.monotonic() + 0.4
+            while (now := float(self._range(element).Value)) == was != number and time.monotonic() < end:
+                threading.Event().wait(0.02)
+            return None if now == was != number else now
+        except Exception:  # noqa: BLE001 - not that kind of field
+            return None
+
+    @_com
+    def mark_in_list(self, element: Element, wanted: list[str]) -> list[str] | None:
+        """Exactly these of a list are marked. What is not in it (then nothing is changed); None when it is no such list."""
+        try:
+            there = {" ".join((c.Name or "").split()).casefold(): c for c, _ in self.auto.WalkControl(element.handle, maxDepth=3)
+                     if c.ControlTypeName == "ListItemControl"}
+            if not there:
+                return None
+            missing = [w for w in wanted if " ".join(w.split()).casefold() not in there]
+            if missing:
+                return missing
+            for i, w in enumerate(wanted):
+                p = there[" ".join(w.split()).casefold()].GetSelectionItemPattern()
+                _at_once(p.AddToSelection if i else p.Select)
+            return []
+        except Exception:  # noqa: BLE001 - not to be marked this way
+            return None
 
     @_com
     def only_chooses(self, element: Element) -> bool:
