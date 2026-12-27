@@ -85,7 +85,13 @@ def programs():
     case(6, "디스플레이 설정 열어줘", display)
     case(7, "제어판 열어줘", said_front("제어판 열어줘", "Control Panel", "제어판"))
     case(8, "크롬 열어줘", said_front("크롬 열어줘", "Chrome"))
-    case(9, "엣지 열어줘", said_front("엣지 열어줘", "Edge"))
+    def edge():  # Edge's very first window has no title: the program in front counts
+        import ctypes
+        how, said = ask("엣지 열어줘")
+        def exe():
+            u, k = ctypes.windll.user32, ctypes.windll.kernel32; pid = ctypes.c_ulong(); u.GetWindowThreadProcessId(ctypes.c_void_p(u.GetForegroundWindow()), ctypes.byref(pid)); h = k.OpenProcess(0x1000, False, pid.value); b = ctypes.create_unicode_buffer(500); n = ctypes.c_ulong(500); k.QueryFullProcessImageNameW(ctypes.c_void_p(h), 0, b, ctypes.byref(n)); k.CloseHandle(ctypes.c_void_p(h)); return b.value.lower()
+        ok = until(lambda: "msedge" in exe(), 8); return how == "here" and bool(ok), f"{how}: {said} | in front {exe()} {title()}"
+    case(9, "엣지 열어줘", edge)
     def size(sentence, right):
         def go():
             how, said = ask(sentence); h = hwnd_of("- Notepad", "메모장"); ok = h and until(lambda: right(h), 4); return how == "here" and bool(ok), f"{how}: {said}"
@@ -282,7 +288,7 @@ def answers():
     case(82, "12 곱하기 12 더하기 6은?", tells("12 곱하기 12 더하기 6은?", "150"))
     case(83, "10마일은 몇 킬로야?", tells("10마일은 몇 킬로미터야?", "16.09"))
     case(84, "오늘 며칠이야?", tells("오늘 며칠이야?", f"{now.month}월 {now.day}일"))
-    x = dt.date(now.year, 12, 31); case(85, "크리스마스까지 며칠", tells("다음 달 1일은 무슨 요일이야?", "월화수목금토일"[(dt.date(now.year + now.month // 12, now.month % 12 + 1, 1)).weekday()] + "요일"))
+    x = dt.date(now.year, 12, 31); case(85, "다음 달 1일은 무슨 요일이야?", tells("다음 달 1일은 무슨 요일이야?", "월화수목금토일"[(dt.date(now.year + now.month // 12, now.month % 12 + 1, 1)).weekday()] + "요일"))
     def disk(): how, got = ask("C드라이브 얼마나 남았어?"); free = shutil.disk_usage("C:\\").free / 2**30; n = [float(x.replace(",", "")) for x in re.findall(r"[\d,.]*\d", got)]; return how == "here" and any(abs(a - free) < 2 for a in n), f"{got} real {free:.1f}"
     case(86, "C드라이브 얼마나 남았어?", disk)
     def ram(): how, got = ask("컴퓨터 사양 알려줘"); gb = float(real("(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory")) / 2**30; cpu = real("(Get-CimInstance Win32_Processor).Name").split("@")[0].strip(); return how == "here" and any(abs(float(a) - gb) < 1.1 for a in re.findall(r"(\d+(?:\.\d+)?)\s*GB", got)), f"{got} real {gb:.1f} {cpu}"

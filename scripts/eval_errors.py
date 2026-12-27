@@ -85,7 +85,7 @@ async def fuzz():
             await s.initialize(); all_tools = (await s.list_tools()).tools; print("tools", len(all_tools))
             for t in all_tools:
                 if t.name in skip: continue
-                props = t.inputSchema.get("properties", {}); need = t.inputSchema.get("required", [])
+                schema = getattr(t, "inputSchema", None) or t.input_schema; props = schema.get("properties", {}); need = schema.get("required", [])
                 for i in range(rounds):
                     given = {}
                     for k, p in props.items():
