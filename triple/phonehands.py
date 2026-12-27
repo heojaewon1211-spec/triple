@@ -545,7 +545,7 @@ class PhoneHands:
         if ok:
             if what not in ("허용", _MAYBE):
                 d._note_final(what)
-                d._finals = [*d._finals, {"what": what, "button": name.strip("“”을를 버튼키"), "app": f"폰의 {self._now.get('label') or self._now.get('app', '')}", "goes": goes}]
+                d._finals = [*d._finals, {"what": what, "button": quoted[1] if (quoted := re.search("“(.*)”", name)) else name, "app": f"폰의 {self._now.get('label') or self._now.get('app', '')}", "goes": goes}]
             return None
         if late:
             from .direct import UNANSWERED

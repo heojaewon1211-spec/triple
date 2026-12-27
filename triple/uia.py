@@ -928,6 +928,11 @@ class WindowsUIA:
             return False
 
     @_com
+    def is_a_page(self, element: Element) -> bool:
+        """A web page, in a browser or in a program made as one."""
+        return self._of_a_page(element.handle)
+
+    @_com
     def only_typed(self, element: Element) -> bool:
         """A part of a page that is edited in place (mail, chat, notes): words put there any other way are shown,
         but its page never hears of them, and the mail goes out empty."""

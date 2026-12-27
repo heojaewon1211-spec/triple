@@ -601,10 +601,13 @@ class DirectTools:
         el = self._focused()
         if el is None or el.kind not in ("Edit", "Document"):
             return None
+        page = getattr(self.uia, "is_a_page", None)
+        if el.kind == "Document" and (exe_of(self._front_app()) in BROWSERS or page is not None and page(el)):
+            return None  # the page itself, no field in it: Left may be its next picture
         if new_line:
             before = self._before_caret()
             return lambda: before is not None and self._came_a_line(before)
-        if in_lines and (el.kind != "Document" or exe_of(self._front_app()) in BROWSERS | MESSENGERS):
+        if in_lines and (el.kind != "Document" or exe_of(self._front_app()) in MESSENGERS):
             return None
         return lambda: True
 
@@ -1174,11 +1177,12 @@ class DirectTools:
             return []
 
     _finals: list[dict] = []  # said yes to in this step, and pressed when it ends well
+    _NOT_PRESSED = ("Error", "Blocked", "The user", "No ", "More than one", "Dry run", "Guide mode", "Background mode", "Accessibility", "That is a password", STOPPED, UNANSWERED)
 
     def _keep_finals(self, result) -> None:
         """What was sent, paid or deleted goes into the record (triple.deeds) once the press was made."""
         done, self._finals = self._finals, []
-        if not done or not isinstance(result, str) or result.startswith(("Error", "Blocked", "The user", "No ", "More than one", "Dry run", STOPPED, UNANSWERED)):
+        if not done or not isinstance(result, str) or result.startswith(self._NOT_PRESSED):
             return
         from .deeds import Deeds
 
@@ -1270,7 +1274,10 @@ class DirectTools:
             from .goes import same
 
             now_goes = self._goes(what, name, rect, says) if goes else []
-            if now_goes and not same(goes, now_goes, exe in BROWSERS):  # the user said yes to something else
+            if goes and not same(goes, now_goes, exe in BROWSERS):  # the card has just gone: the window may need a moment
+                time.sleep(0.2)
+                now_goes = self._goes(what, name, rect, says)
+            if goes and not same(goes, now_goes, exe in BROWSERS):  # the user said yes to something else
                 return (f"Error: what would go with {name} ({what}) changed while the user was asked, so it was not pressed. "
                         "Look again; when it is right, press it again and the user is asked anew.")
             self._followed = (what, exe, time.monotonic(), about)

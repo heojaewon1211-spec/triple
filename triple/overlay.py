@@ -38,6 +38,8 @@ _FONT_BOLD = ("Malgun Gothic", 11, "bold")
 _FONT_SMALL = ("Malgun Gothic", 9)
 _FONT_SMALL_BOLD = ("Malgun Gothic", 9, "bold")
 _FONT_LARGE = ("Malgun Gothic", 12)
+_FONT_BODY = ("Malgun Gothic", 10)
+_FONT_TITLE = ("Malgun Gothic", 13, "bold")
 
 _ACTION_WORDS = {
     "left_click": "클릭", "double_click": "더블클릭", "triple_click": "세 번 클릭",
@@ -289,6 +291,12 @@ class BaseOverlay:
             return input("[triple] Task: ").strip() or None
         except EOFError:
             return None
+
+
+def _label_and_words(line: str) -> tuple[str, str]:
+    """"받는 사람: 민수" -> its two columns; a sentence has no label."""
+    label, colon, words = line.partition(": ")
+    return (label, words) if colon and len(label) <= 9 and words.strip() else ("", line)
 
 
 class Overlay(BaseOverlay):
@@ -725,8 +733,22 @@ class Overlay(BaseOverlay):
             win = self._card(460, 64, accent=PALETTE["paused"])
             tk.Label(win, text="확인이 필요해요", fg=PALETTE["paused"], bg=PALETTE["ink"],
                      font=_FONT_SMALL_BOLD, anchor="w").pack(fill="x", padx=20, pady=(14, 4))
-            tk.Label(win, text=message, fg=PALETTE["paper"], bg=PALETTE["ink"], font=_FONT_LARGE,
+            asks, *rest = message.split("\n")
+            tk.Label(win, text=asks, fg=PALETTE["paper"], bg=PALETTE["ink"], font=_FONT_LARGE if len(message) > 300 else _FONT_TITLE,
                      wraplength=420, justify="left", anchor="w").pack(fill="x", padx=20)
+            if rest:  # who gets it and what it says, one under the other, so that a glance is enough
+                told = tk.Frame(win, bg=PALETTE["surface"])
+                told.pack(fill="x", padx=20, pady=(10, 0))
+                told.columnconfigure(1, weight=1)
+                for i, line in enumerate(rest):
+                    label, words = _label_and_words(line)
+                    above, below = (8 if i == 0 else 3), (8 if i == len(rest) - 1 else 3)
+                    colour = PALETTE["paused" if label == "주의" else "paper" if label else "muted"]
+                    if label:
+                        tk.Label(told, text=label, fg=PALETTE["muted"], bg=PALETTE["surface"], font=_FONT_SMALL).grid(
+                            row=i, column=0, sticky="nw", padx=(12, 10), pady=(above + 1, below))
+                    tk.Label(told, text=words, fg=colour, bg=PALETTE["surface"], font=_FONT_BODY, wraplength=300 if label else 390, justify="left").grid(
+                        row=i, column=1 if label else 0, columnspan=1 if label else 2, sticky="w", padx=(0 if label else 12, 12), pady=(above, below))
             bar = tk.Canvas(win, width=420, height=4, bg=PALETTE["line"], highlightthickness=0)
             bar.pack(padx=20, pady=(14, 0))
             fill = bar.create_rectangle(0, 0, 420, 4, fill=PALETTE["paused"], width=0)

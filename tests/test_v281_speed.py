@@ -62,7 +62,12 @@ def test_a_page_and_a_button_after_it_are_waited_for(desk):  # noqa: F811
     uia.focused = Element("글", "Document", (0, 0, 600, 400))
     uia.app = "C:\\chrome.exe"
     uia.front_exe = lambda: "C:\\chrome.exe"
-    assert settles(t, "Down", WORD) == 1 and settles(t, "End", WORD) == 0
+    assert settles(t, "Down", WORD) == 1 and settles(t, "End", WORD) == 1  # the page itself: Left may be its next picture
+    uia.front_exe = lambda: "C:\\slides.exe"
+    uia.is_a_page = lambda el: True  # a program made as a page
+    assert settles(t, "Left", WORD) == 1
+    uia.is_a_page = lambda el: False
+    assert settles(t, "Left", WORD) == 0
     uia.front_exe = lambda: "C:\\notepad.exe"
     assert settles(t, "End", {"action": "scroll", "x": 1, "y": 1}) == 1
 

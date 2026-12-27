@@ -18,13 +18,20 @@ _FROM = re.compile(rf"^\W*(?:보낸\s?(?:사람|이)|보내는\s?(?:사람|이)|
 _SUBJECT = re.compile(rf"^\W*(?:메일\s?)?(?:제목|건명|subject|title){_END}", re.I)
 _MAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 # "민수에게 메시지 보내기", "#일반에 메시지 보내기", "Message @minsu": a chat's field says who reads it
-_TALK_WITH = re.compile(r"^\W{0,2}(?P<ko>[^\n]{1,40}?)(?:님)?(?:에게|께|한테|에)\s*(?:새\s*)?(?:메시지|메세지|답장|댓글)|^(?:send\s+a\s+)?(?:message|reply)\s+(?:to\s+)?(?P<en>[@#]?[^\n.…]{1,40})$", re.I)
+_TALK_WITH = re.compile(r"^[^\w#@]{0,2}(?P<ko>[^\n]{1,40}?)\s?(?:님)?(?:에게|께|한테|에)\s*(?:새\s*)?(?:메시지|메세지|답장|댓글)|^(?:send\s+a\s+)?(?:message|reply)\s+(?:to\s+)?(?P<en>[@#]?[^\n.…]{1,40})$", re.I)
+# "여기에 메시지 입력", "Message Body": the field is spoken about, nobody is named
+_NOBODY = re.compile(r"^(?:여기|이\s?곳|아래|위|이\s?칸|(?:이\s?)?(?:채팅|대화|글|게시물|게시글|사진|메시지|메일)(?:방|창)?|(?:새\s?)(?:메시지|메일|대화|채팅)|받는\s?(?:사람|분|이)|상대(?:방)?"
+                     r"|\W*(?:your\s+)?(?:message|body|text|content|contents|subject|input|here|field|box|area|all|optional|required|below|editor|compose|composer|thread|this)\b.*)$", re.I)
 _SUM = re.compile(r"(?:[₩￦$€£¥]|US\$|\b(?:KRW|USD|EUR|JPY)\b)\s?\d[\d,]*(?:\.\d+)?|\d[\d.,]*\s?(?:[€£¥₩￦₫₹]|円|元|zł\b|kr\b)|\d[\d,]*(?:\.\d+)?\s?(?:만\s?|천\s?)?(?:원|달러|유로|엔|KRW\b|USD\b|EUR\b)(?!\s?(?:이상|미만|부터|할인|쿠폰|적립))")
 _TO_PAY = re.compile(r"최종|결제\s?(?:할|예정|하실)?\s?금액|(?:총|합계)\s?결제|(?:보낼|보내는|이체(?:할)?|송금(?:할)?)\s?(?:금액|돈)|amount\s+(?:due|to\s+send)|to\s+pay|due\s+today|grand\s+total|order\s+total", re.I)
 # Money that is not what is paid: what is left on the account, what comes off, what may be spent
 _NOT_IT = re.compile(r"잔액|잔고|남은|한도|보유|할인|적립|포인트|쿠폰|수수료|환불|balance|available|limit|\bsaved?\b|discount|cash\s?back|points|refund|\bfee\b", re.I)
 _TOTAL = re.compile(r"총|합계|\btotal\b", re.I)
-_SO_MANY = re.compile(r"(\d[\d,]{0,8})\s?개(?:의)?\s?(?:\S{1,6}\s?)?(?:을|를|이|가)?\s?선택|(\d[\d,]{0,8})\s+(?:\w+\s+)?(?:are\s+)?selected\b", re.I)
+_N, _OF = r"(\d[\d,]{0,8})", r"(?:개|건|통|장|명|편|곡|줄|행)"
+_SO_MANY = re.compile(rf"{_N}\s?(?:/|of|out\s+of)\s?\d[\d,]*\s?{_OF}?\s?(?:\w+\s+)?(?:선택|selected\b)"  # "3 of 100 selected", "3/100개 선택"
+                      rf"|{_N}\s?{_OF}(?:의)?\s?(?:\S{{1,6}}\s?)?(?:을|를|이|가)?\s?선택|{_N}\s+(?:\w+\s+)?(?:are\s+)?selected\b"
+                      rf"|(?:선택(?:한|된|됨|함)?\s?(?:\S{{1,6}}\s?)?|\bselected(?:\s\w+)?\s?)[:(]\s?{_N}|선택(?:한|된|됨|함)\s?(?:\S{{1,6}}\s?)?{_N}\s?{_OF}", re.I)
+_A_BOX = re.compile(r"^\W*(?:(?:이\s?)?(?:항목|행|줄|메일|파일|대화|메시지)?(?:을|를)?\s?(?:선택|체크)(?:하기|함|됨|박스|\s?안\s?함)?|체크\s?박스|(?:select|check|choose)(?:ed|box)?(?:\s+(?:this|row|item|file|message|email|conversation|\d+))*)?\W*\d*$", re.I)
 SENDS, PAYS, DELETES = ("보내기", "게시"), ("결제", "송금"), ("삭제",)
 MOST = 60
 
@@ -104,6 +111,7 @@ def _letter(things: list, at, title: str, says: str, read) -> list[tuple[str, st
                 break
     if not rows[0][1]:
         with_whom = _TALK_WITH.match(_plain(body.name)) if body is not None else None
+        with_whom = None if with_whom and _NOBODY.match(_plain(with_whom["ko"] or with_whom["en"])) else with_whom
         rows[0] = ("받는 곳", _plain(with_whom["ko"] or with_whom["en"])) if with_whom else ("창", _cut(title))
         picked = [e.name for e in things if e.kind in ("ListItem", "DataItem") and e.state == "chosen" and _plain(e.name)]
         if not with_whom and len(picked) == 1:  # the talk that is open, in the list beside it
@@ -127,11 +135,23 @@ def _sums(things: list, button: str) -> list[tuple[str, str]]:
     return [("화면의 금액", re.sub(r"(?<=[가-힣])(?=[₩￦$€£¥]|\d[\d,]*\s?원)", " ", line.replace(" | ", " ")))]
 
 
+def _of_the_row(box, things: list) -> str:
+    """What a box to tick stands for: its name, or when it is only called "선택" what stands beside it."""
+    if not _A_BOX.match(box.name):
+        return box.name
+    y = (box.rect[1] + box.rect[3]) / 2
+    beside = [e for e in things if e.kind in ("Text", "Hyperlink", "DataItem", "ListItem") and not _A_BOX.match(e.name) and e.rect[1] <= y <= e.rect[3] and e.rect[2] > box.rect[2]
+              and e.rect[3] - e.rect[1] < 200]
+    first = min(beside, key=lambda e: (max(e.rect[0], box.rect[2]), e.rect[2] - e.rect[0]), default=None)
+    return first.name if first is not None else ""
+
+
 def _chosen(things: list) -> list[tuple[str, str]]:
-    rows = [e.name for e in things if e.kind in ("ListItem", "DataItem") and e.state == "chosen"] or [e.name for e in things if e.kind == "CheckBox" and e.state == "on"]
-    told = [int((hit[1] or hit[2]).replace(",", "")) for e in things if len(e.name) <= 80 and e.kind != "Document" and (hit := _SO_MANY.search(e.name))]
+    rows = [e.name for e in things if e.kind in ("ListItem", "DataItem") and e.state == "chosen"]
+    ticked = [] if rows else [e for e in things if e.kind == "CheckBox" and e.state == "on"]
+    told = [int(next(n for n in hit.groups() if n).replace(",", "")) for e in things if len(e.name) <= 80 and e.kind != "Document" and (hit := _SO_MANY.search(e.name))]
     many = max(told, default=0)  # "3개 항목 선택함" at the foot of the window: more than the rows that can be seen
-    return [("고른 것", _names(rows)), ("고른 수", f"{many}개" if many > len(set(rows)) else "")]
+    return [("고른 것", _names(rows)), ("체크한 것", _names([_of_the_row(e, things) for e in ticked])), ("고른 수", f"{many}개" if many > max(len(set(rows)), len(ticked)) else "")]
 
 
 def goes_with(what: str, things: list, rect=None, button: str = "", title: str = "", says: str = "", read=None) -> list[tuple[str, str]]:
@@ -153,6 +173,8 @@ def same(before: list, now: list, page: bool = False) -> bool:
     """Is it still what was asked about? Of a line about money only the money counts, of a talk in a list only whose it is (its last words and the
     time change by themselves), and the title of a `page` not at all: it blinks when a message comes."""
     was, is_now = dict(before), dict(now)
+    if {"받는 사람", "참조", "받는 곳", "고른 것", "체크한 것", "화면의 금액"} & (was.keys() - is_now.keys()):
+        return False  # what the user said yes to is not there any more
     a_letter = "내용" in was or "창" in was
 
     def bare(label: str, words: str):

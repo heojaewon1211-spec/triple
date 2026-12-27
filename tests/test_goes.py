@@ -85,7 +85,7 @@ def test_who_gets_the_money():
 def test_what_is_deleted():
     rows = [F(f"{n}.txt", 100 + 20 * i, "chosen" if n != "d" else "", "ListItem") for i, n in enumerate("abcde")]
     assert goes_with("삭제", rows, SEND) == [("고른 것", "a.txt, b.txt, c.txt 외 1개")]
-    assert goes_with("삭제", [F("광고 메일", 100, "on", "CheckBox"), F("중요 메일", 130, "off", "CheckBox")], SEND) == [("고른 것", "광고 메일")]
+    assert goes_with("삭제", [F("광고 메일", 100, "on", "CheckBox"), F("중요 메일", 130, "off", "CheckBox")], SEND) == [("체크한 것", "광고 메일")]
     assert goes_with("설치", rows, SEND) == []
     for foot, n in (("3개 항목 선택함 12KB", 3), ("3 items selected", 3), ("12개 선택됨", 12), ("1,024개의 파일을 선택했어요", 1024), ("50 selected", 50)):
         assert goes_with("삭제", [F(foot, 700, kind="Text")], SEND) == [("고른 수", f"{n}개")], foot
@@ -95,7 +95,7 @@ def test_what_is_deleted():
 
 def test_still_the_same():
     was = [("받는 사람", "a@x.kr"), ("내용", "“안녕”")]
-    assert same(was, was) and same(was, was[1:]) and same([("창", "(3) 메일")], [("창", "(4) 메일")])
+    assert same(was, was) and not same(was, was[1:]) and same(was, was[:1]) and same([("창", "(3) 메일")], [("창", "(4) 메일")])
     assert same([("창", "대화"), ("내용", "“응”")], [("창", "민수님이 메시지를 보냈어요!"), ("내용", "“응”")], page=True) and not same([("창", "민수"), ("내용", "“응”")], [("창", "영희"), ("내용", "“응”")])
     assert same([("창", "x"), ("고른 것", "민수 저녁에 봐 오후 3:10")], [("창", "x"), ("고른 것", "민수 어디야? 방금")]) and not same([("창", "x"), ("고른 것", "민수 네")], [("창", "x"), ("고른 것", "영희 네")])
     assert same([("화면의 금액", "오늘 03:12:11 남음 33,000원")], [("화면의 금액", "오늘 03:12:09 남음 33,000원")]) and not same([("화면의 금액", "총 33,000원")], [("화면의 금액", "총 330,000원")])
@@ -273,3 +273,58 @@ def test_what_was_kept_too_long_is_no_news(phone, monkeypatch):
     now = phoneline.time.time()
     monkeypatch.setattr(phoneline.time, "time", lambda: now + phoneline.NEWS_KEEPS + 1)
     assert phoneline.kept_for("p1") == []
+
+
+# 2.8.1, looked at once more --------------------------------------------------------------------------------------
+@pytest.mark.parametrize("name", ["Message Body", "Message here", "Message (optional)", "Message input", "Reply all", "여기에 메시지를 입력하세요", "아래에 댓글 입력", "이 대화에 메시지 보내기",
+                                  "새 메시지에 답장", "채팅방에 메시지 입력", "받는 사람에게 메시지"])
+def test_a_field_that_only_speaks_of_itself_names_nobody(name):
+    rows = dict(goes_with("보내기", [F(name, 100, "안녕")], SEND, title="점심 모임"))
+    assert "받는 곳" not in rows and rows["창"] == "점심 모임" and rows["내용"] == "“안녕”"
+
+
+@pytest.mark.parametrize("name, whom", [("Message #general", "#general"), ("Reply to Kim", "Kim"), ("Message Bodhi", "Bodhi"), ("#일반에 메시지 보내기", "#일반"), ("김민수 님에게 메시지 보내기", "김민수"),
+                                        ("모두에게 메시지 보내기", "모두"), ("위민수에게 메시지 보내기", "위민수")])
+def test_a_field_that_names_somebody(name, whom):
+    assert dict(goes_with("보내기", [F(name, 100, "안녕")], SEND))["받는 곳"] == whom
+
+
+@pytest.mark.parametrize("told, many", [("3 of 100 selected", 3), ("3/100개 선택", 3), ("100개 중 3개 선택됨", 3), ("3건 선택", 3), ("5통 선택됨", 5), ("사진 4장 선택됨", 4), ("선택한 파일 3개", 3),
+                                        ("선택됨 3개", 3), ("선택 항목 (3)", 3), ("Selected: 4", 4), ("4 out of 90 messages selected", 4), ("1,204개 선택됨", 1204), ("7 items selected", 7)])
+def test_how_many_are_chosen(told, many):
+    assert goes_with("삭제", [F(told, 100, "", "Text")], SEND) == [("고른 수", f"{many}개")]
+
+
+@pytest.mark.parametrize("told", ["0개 선택", "선택하세요 (필수)", "3개월 전", "옵션 선택", "파일 3개"])
+def test_nothing_is_counted_where_nothing_was_chosen(told):
+    assert goes_with("삭제", [F(told, 100, "", "Text")], SEND) == []
+
+
+def test_boxes_that_are_only_called_choose_stand_for_their_row():
+    def table(box):
+        return [e for i in range(4) for e in (Element(box, "CheckBox", (10, 100 + 40 * i, 30, 120 + 40 * i), state="on" if i in (1, 2) else "off"),
+                                              Element(f"주문서 {i}.pdf", "Hyperlink", (50, 100 + 40 * i, 200, 120 + 40 * i)), Element("12월 3일", "Text", (400, 100 + 40 * i, 460, 120 + 40 * i)))]
+
+    for box in ("", "선택", "이 항목 선택", "Select item 3", "Select row"):
+        assert goes_with("삭제", table(box), SEND) == [("체크한 것", "주문서 1.pdf, 주문서 2.pdf")], box
+    assert goes_with("삭제", table("광고 받기"), SEND) == [("체크한 것", "광고 받기")]
+
+
+def test_what_was_agreed_to_and_is_gone_is_not_done(desk):  # noqa: F811
+    t, uia, _, ov = desk(*mail())
+    ask = ov.confirm
+
+    def gone(*a, **k):
+        uia.elements[:] = [e for e in uia.elements if e.kind == "Button"]
+        return ask(*a, **k)
+
+    ov.confirm = gone
+    assert "changed while the user was asked" in t.press_element("보내기") and uia.invoked == []
+
+
+@pytest.mark.parametrize("line, two", [("받는 사람: 민수", ("받는 사람", "민수")), ("내용: “10:30에 봐요”", ("내용", "“10:30에 봐요”")), ("이미 한 번 했어요. 두 번 하게 될 수 있어요", ("", "이미 한 번 했어요. 두 번 하게 될 수 있어요")),
+                                       ("창에 적힌 말이 아주 길어요: 네", ("", "창에 적힌 말이 아주 길어요: 네")), ("제목: ", ("", "제목: "))])
+def test_the_card_has_two_columns(line, two):
+    from triple.overlay import _label_and_words
+
+    assert _label_and_words(line) == two
