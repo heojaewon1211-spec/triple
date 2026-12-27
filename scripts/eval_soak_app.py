@@ -44,7 +44,7 @@ def drive(claude, page, app, window, leave):
                 for r in app.reminders(): app.drop_reminder(r["id"])
             if asked % 7 == 0:
                 for name in ("assistant", "settings", "skills", "schedules"): js(f"document.querySelector('[data-page={name}]')?.click(); 0"); time.sleep(0.3)
-            if asked % 30 == 0: app.new_chat(); time.sleep(0.5)
+            if asked % 30 == 0: js("$('#b-new').click(); 0"); until(lambda: not (js("$('#talk').innerText") or "").strip(), 5); time.sleep(0.3)
             if asked % 10 == 0: window.step_aside(); time.sleep(0.4); window.come_back(); time.sleep(0.4)
             time.sleep(random.uniform(1.0, 4.0))
         print(f"\nSOAK window: {asked} questions in {(time.time() - began) / 60:.0f} min, {len(bad)} wrong; chats kept {len(app.chats())}; threads {threading.active_count()}")
