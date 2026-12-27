@@ -120,21 +120,25 @@ def run(out: str, deep: bool) -> int:
     time.sleep(2)
     rows.step("Explorer: listed", tools.list_elements, good=ok)
     rows.step("Explorer: a file far below", lambda: tools.find_element("notepad"), good=ok)
+    def explorer() -> None:
+        said = tools.use_window("System32")
+        if not ok(said):
+            print("  ! no way back to Explorer:", said, "|", tools.use_window(), flush=True)
+        time.sleep(0.3)
+
     kill("notepad.exe")  # the ones from above all have the same title
     (folder / "switch me.txt").write_text("가나다", encoding="utf-8")
     subprocess.Popen(["notepad.exe", str(folder / "switch me.txt")])
     title("switch me")
     time.sleep(1)
-    rows.step("switch: Notepad", lambda: tools.use_window("switch me"), before=lambda: (tools.use_window("System32"), time.sleep(0.3)), good=ok)
-    tools.use_window("System32")
-    time.sleep(0.5)
+    rows.step("switch: Notepad", lambda: tools.use_window("switch me"), before=explorer, good=ok)
+    explorer()
     tools.rt.overlay.confirm = lambda *a, **k: False
     rows.step("Explorer: Delete, nothing chosen", lambda: tools.press_key("Delete"), good=lambda s: "The user" in s)
     tools.press_key("home")
     tools.press_key("shift+down")
     time.sleep(0.4)
     rows.step("Explorer: Delete, up to the card", lambda: tools.press_key("Delete"), good=lambda s: "The user" in s)
-    tools.press_key("alt+F4")
     kill("notepad.exe")
 
     chrome = next((p for p in (r"C:\Program Files\Google\Chrome\Application\chrome.exe",) if Path(p).exists()), None)
@@ -162,6 +166,10 @@ def run(out: str, deep: bool) -> int:
         tools.rt.overlay.confirm = lambda *a, **k: True
         rows.step("a letter: 보내기, allowed", lambda: tools.press_element("보내기"), good=ok)
         kill("chrome.exe")
+    explorer()  # it stayed open behind the page, as somebody's windows do
+    tools.press_key("alt+F4")
+    time.sleep(1)
+    print("  left open:", tools.use_window(), flush=True)
     hands.close()
     tools.close()
     Path(out).write_text(json.dumps(rows.rows, ensure_ascii=False, indent=1), encoding="utf-8")
