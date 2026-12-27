@@ -77,8 +77,6 @@ def run(out: str, deep: bool) -> int:
     from triple.config import Config
     from triple.hands import make_hands
 
-    for stream in (sys.stdout, sys.stderr):
-        stream.reconfigure(encoding="utf-8", errors="replace")
     import triple
 
     print("triple from", triple.__file__, flush=True)
@@ -111,7 +109,7 @@ def run(out: str, deep: bool) -> int:
     title("System32")
     time.sleep(2)
     rows.step("Explorer: listed", tools.list_elements, good=ok)
-    rows.step("Explorer: a file far below", lambda: tools.list_elements("notepad"), good=ok)
+    rows.step("Explorer: a file far below", lambda: tools.find_element("notepad"), good=ok)
     rows.step("switch: Notepad", lambda: tools.use_window("Notepad"), before=lambda: (tools.use_window("System32"), time.sleep(0.3)), good=ok)
     tools.use_window("System32")
     time.sleep(0.5)
@@ -131,7 +129,7 @@ def run(out: str, deep: bool) -> int:
         rows.step("page of 3,000: listed", tools.list_elements, good=ok)
         rows.step("page of 3,000: a button", lambda: tools.press_element("확인하기"), good=ok)
         rows.step("page of 3,000: a field", lambda: tools.type_into("이름", "김민수"), good=ok)
-        rows.step("page of 3,000: one far below", lambda: tools.list_elements("소식 1200번 이야기"), good=ok)
+        rows.step("page of 3,000: one far below", lambda: tools.find_element("소식 1200번 이야기"), good=ok)
         rows.step("page of 3,000: all of its words", tools.read_page, repeat=3, good=ok)
         rows.step("said: 확인하기 눌러줘", lambda: hands.do("확인하기 눌러줘"), good=lambda s: s is not None)
         rows.step("scrolled", lambda: tools.scroll(400, 300, "down", 3), good=ok)
@@ -173,4 +171,6 @@ if __name__ == "__main__":
     c.add_argument("old")
     c.add_argument("new")
     args = ap.parse_args()
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(run(args.out, args.deep) if args.what == "run" else compare(args.old, args.new))
