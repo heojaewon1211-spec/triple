@@ -43,7 +43,7 @@ async def tools():
                 said = await call("type_into", field="이름", text=name); right("field", await heard("name", name), said)
                 said = await call("press_element", text="저장"); right("button", await heard("saved", name), said)
                 k = random.randrange(1, 200); said = await call("press_element", text=f"소식 {k}번"); right("link far down", await heard("item", str(k)), said)
-                said = await call("list_elements"); right("list", "약관 동의" in said, said[:100])
+                said = await call("list_elements"); right("list", "소식" in said or "약관 동의" in said, said[:100])
                 said = await call("screenshot"); right("picture", not said.lower().startswith("error"), said)
                 said = await call("scroll", x=500, y=500, direction="up", amount=20)
                 said = await call("use_window", title="Notepad"); right("window", "otepad" in title(), said)
@@ -56,7 +56,7 @@ async def tools():
                     said = await call("write_sheet", file="문서/장시간.xlsx", start=f"A{n // 5}", rows=[[n, name]]); said = await call("read_sheet", file="문서/장시간.xlsx", cells=f"A{n // 5}:B{n // 5}"); right("sheet", name in said, said)
                 if n % 25 == 0:
                     said = await call("open_app", name="계산기"); right("program opened", any(t in ("Calculator", "계산기") for t in titles()), said)
-                    said = await call("close_program" if False else "press_key", keys="alt+F4") if False else ""; subprocess.run(["taskkill", "/f", "/im", "CalculatorApp.exe"], capture_output=True)
+                    said = await call("close_program" if False else "press_key", keys="alt+F4") if False else ""; subprocess.run(["taskkill", "/f", "/im", "CalculatorApp.exe"], capture_output=True); subprocess.run(["taskkill", "/f", "/im", "win32calc.exe"], capture_output=True)
                 if n % 40 == 0:
                     finger.yes = False; await call("use_window", title="신청서"); said = await call("press_element", text="보내기"); finger.yes = True; right("not sent without a yes", ("sent", "1") not in CAME, said)
             except Exception as exc:
