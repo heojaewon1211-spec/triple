@@ -17,6 +17,7 @@ from triple.reflex import Reflex  # noqa: E402
 def home(tmp_path, monkeypatch):
     monkeypatch.setenv("APPDATA", str(tmp_path / "app"))
     monkeypatch.setattr("pathlib.Path.home", lambda: tmp_path)
+    monkeypatch.setattr(files, "_known", lambda n: tmp_path / files._KOREAN.get(n, n) if n in files._KOREAN or n in files._KOREAN.values() else None)
     (tmp_path / "Documents").mkdir()
 
     def pdf(name, *widths):

@@ -18,12 +18,27 @@ def row(name, ok, more=""):
 
 
 def ask(code, **kw):
-    r = subprocess.run([PY, "-I", "-c", code], capture_output=True, text=True, encoding="utf-8", timeout=600, **kw)
+    r = subprocess.run([PY, "-I", "-X", "utf8", "-c", code], capture_output=True, text=True, encoding="utf-8", timeout=600, **kw)
     return (r.stdout + r.stderr[-1500:]).strip()
 
 
 def version():
     return ask("import triple; print(triple.__version__)") if Path(PY).exists() else "none"
+
+
+def listed():
+    """Asked of the registry: a Python out of the folder that is being exchanged would be in the way."""
+    import winreg
+    out = []
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Uninstall") as key:
+        for n in range(winreg.QueryInfoKey(key)[0]):
+            with winreg.OpenKey(key, winreg.EnumKey(key, n)) as one:
+                try:
+                    if winreg.QueryValueEx(one, "DisplayName")[0] == "Triple":
+                        out.append(winreg.QueryValueEx(one, "DisplayVersion")[0])
+                except OSError:
+                    pass
+    return out
 
 
 def apps():
@@ -68,16 +83,24 @@ def go(msi, sum_):
                       f"from pathlib import Path; from triple.updates import install, folder; import shutil, time; folder().mkdir(parents=True, exist_ok=True); p=folder()/'Triple-2.9.0-x64.msi'; shutil.copy(r'{msi}', p); install(p, '{sum_}', '2.9.0'); time.sleep(2)"])
 
 
+(Path(os.environ["LOCALAPPDATA"], "triple", "update") / "code.txt").unlink(missing_ok=True)
 go(new, "0" * 64)  # changed after it was compared
 row("a file changed afterwards is not installed; Triple opens again", bool(until(apps, 90)) and version() == "2.8.9", (version(), apps()))
 time.sleep(3)
 subprocess.run(["taskkill", "/f", "/im", "pythonw.exe"], capture_output=True)
+(Path(os.environ["LOCALAPPDATA"], "triple", "update") / "code.txt").unlink(missing_ok=True)
 t = time.time()
 go(new, sha)
-until(lambda: version() == "2.9.0", 300)
+until(lambda: Path(os.environ["LOCALAPPDATA"], "triple", "update", "code.txt").exists(), 400)
+place = Path(os.environ["LOCALAPPDATA"], "triple", "update")
+print("code", (place / "code.txt").read_text() if (place / "code.txt").exists() else "none", [p.name for p in place.iterdir()], listed(), flush=True)
+log = place / "install.log"
+if log.exists():
+    text = log.read_bytes(); text = text.decode("utf-16" if text[:2] == b"\xff\xfe" else "mbcs", "replace")
+    print("\n".join([line for line in text.splitlines() if line.strip()][-45:]), flush=True)
 row("2.9.0 is there", version() == "2.9.0", (version(), f"{time.time() - t:.0f} s"))
 row("its window is open again", bool(until(apps, 60)), (apps(), f"{time.time() - t:.0f} s"))
 row("the downloaded file is gone", bool(until(lambda: not list(Path(os.environ["LOCALAPPDATA"], "triple", "update").glob("*.msi")), 30)))
 row("what the user had is there", config.read_bytes() == before)
-row("only one is listed", subprocess.run(["powershell", "-NoProfile", "-Command", "(Get-ItemProperty HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\* | Where-Object DisplayName -eq Triple).DisplayVersion"], capture_output=True, text=True).stdout.split() == ["2.9.0"])
+row("only one is listed", listed() == ["2.9.0"], listed())
 sys.exit(bool(bad))

@@ -64,6 +64,10 @@ def test_what_is_left_with_windows(tmp_path):
     (args, _), = did
     assert args[0].endswith("powershell.exe") and "Triple''s.msi" in args[-1] and "AB" * 32 in args[-1] and "/passive /norestart" in args[-1]
     assert "끝나지 않아서" in updates.came_of_it(tmp_path, "2.9.0") and updates.came_of_it(tmp_path, "2.9.0") == ""
+    for code, words in (("1602", "허락하지 않아서"), ("1603", "코드 1603"), ("changed", "바뀌어서")):
+        updates.install(msi, "ab" * 32, "9.1.0", popen=lambda *a, **k: None)
+        (tmp_path / "code.txt").write_text(code + "\n")
+        assert words in updates.came_of_it(tmp_path, "2.9.0")
     updates.install(msi, "ab" * 32, "9.1.0", popen=lambda *a, **k: None)
     assert "9.1.0(으)로 바꿨어요" in updates.came_of_it(tmp_path, "9.1.0")
 

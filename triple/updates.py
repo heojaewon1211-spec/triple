@@ -173,9 +173,11 @@ def _quoted(text) -> str:
 
 def script(msi: Path, sha: str, pid: int, start: str) -> str:
     """What is done after Triple has closed: compare again, let Windows Installer do it (it asks for the administrator), open Triple again."""
-    return (f"$m={_quoted(msi)}; Wait-Process -Id {int(pid)} -Timeout 60 -ErrorAction SilentlyContinue; "
+    code = _quoted(msi.with_name("code.txt"))
+    return (f"$m={_quoted(msi)}; $c='changed'; Wait-Process -Id {int(pid)} -Timeout 60 -ErrorAction SilentlyContinue; "
             f"if ((Get-FileHash -LiteralPath $m -Algorithm SHA256).Hash -eq {_quoted(sha.upper())}) {{ "
-            "$p = Start-Process msiexec.exe -ArgumentList ('/i \"' + $m + '\" /passive /norestart') -PassThru -Wait }; "
+            f"$p = Start-Process msiexec.exe -ArgumentList ('/i \"' + $m + '\" /passive /norestart /l \"' + {_quoted(msi.with_name('install.log'))} + '\"') -PassThru -Wait; $c = $p.ExitCode }}; "
+            f"Set-Content -LiteralPath {code} -Value $c -Encoding ascii; "
             "Remove-Item -LiteralPath $m -Force -ErrorAction SilentlyContinue; "
             f"Start-Process -FilePath {_quoted(start)} -ArgumentList '-I -m triple app'")
 
@@ -198,6 +200,12 @@ def came_of_it(place: Path | None = None, current: str = __version__) -> str:
         note.unlink()
     except (OSError, ValueError, LookupError, TypeError):
         return ""
+    try:
+        code = note.with_name("code.txt").read_text(encoding="ascii").strip()
+        note.with_name("code.txt").unlink()
+    except (OSError, ValueError):
+        code = ""
     if newer(wanted, current):
-        return f"{wanted} 설치가 끝나지 않아서 {current} 그대로예요. 다시 하려면 알림의 '지금 설치'를 눌러 주세요."
+        why = {"1602": "허락하지 않아서", "1618": "윈도우가 다른 프로그램을 설치하고 있어서", "changed": "받은 파일이 그 사이에 바뀌어서"}.get(code, "끝나지 않아서" + (f"(윈도우 코드 {code})" if code else ""))
+        return f"{wanted} 설치가 {why} {current} 그대로예요. 다시 하려면 알림의 '지금 설치'를 눌러 주세요."
     return f"{current}(으)로 바꿨어요. 설정, 기억, 배운 일은 그대로예요."
