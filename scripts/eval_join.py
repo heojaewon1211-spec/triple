@@ -17,15 +17,20 @@ for part in ("이름 김민수로 채워줘", "휴대폰 번호 010-1234-5678로
 subprocess.Popen([str(Path(os.environ["ProgramFiles"]) / "Google/Chrome/Application/chrome.exe"), f"--user-data-dir={os.environ['TEMP']}\\eval", url + "/web"]); front("칸 모음"); time.sleep(2)
 el = [e for e in tools._matches("날짜")][0]
 print(el.kind, el.rect, [(e.name, e.kind, m) for e, m in tools.uia.parts(el)], repr(tools.uia.value_of(el)))
-real = tools._act
-def act(kind, params, *a, **k):
-    f = [(e.name, e.handle.HasKeyboardFocus) for e, m in tools.uia.parts(el)]; r = real(kind, params, *a, **k); time.sleep(.02)
-    LOG.append((params.get("text"), [n for n, x in f if x], r, tools.uia.value_of(el))); return r
-tools._act = act
-for n in range(8):
-    LOG = []; day = f"20{20 + n % 9}-1{n % 3}-{10 + n % 19}"; CAME.clear(); t = time.time(); said = tools.type_into("날짜", day); took = time.time() - t; time.sleep(.5)
-    print(n, day, said, f"{took:.2f}", LOG, CAME, "value", repr(tools.uia.value_of(el)))
-tools._act = real; bad = 0
+LOG = []
+def spy(o, n):
+    f = getattr(o, n)
+    def w(*a, **k):
+        r = f(*a, **k); LOG.append((n, [getattr(x, "kind", x) for x in a][:3], (r if isinstance(r, (str, bool, int, float, type(None))) else [(getattr(x, "kind", x), getattr(x, "name", "")) for x in r][:5] if isinstance(r, list) else getattr(r, "kind", "?")))); return r
+    setattr(o, n, w)
+for n in ("set_value", "parts", "focus", "set_number", "invoke", "after_set", "value_of"):
+    if hasattr(tools.uia, n): spy(tools.uia, n)
+for n in ("_pick", "_type_there", "_set_there", "_type_parts", "_choose"): 
+    if hasattr(tools, n): spy(tools, n)
+for n in range(4):
+    LOG.clear(); day = f"20{20 + n % 9}-1{n % 3}-{10 + n % 19}"; CAME.clear(); said = tools.type_into("날짜", day); time.sleep(.5)
+    print(n, day, said, LOG)
+bad = 0
 for n in range(40):
     day = f"20{20 + n % 9}-1{n % 3}-{10 + n % 19}"; CAME.clear(); t = time.time(); said = tools.type_into("날짜", day); time.sleep(.3)
     ok = bool(CAME) and ("date", day) in CAME[-4:]; bad += not ok

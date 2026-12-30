@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   msi:
-    if: ${{ !contains(github.event.head_commit.message, '[join]') }}
+    if: ${{ !startsWith(github.event.head_commit.message, 'A closer look') }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
