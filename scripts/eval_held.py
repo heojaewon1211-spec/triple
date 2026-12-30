@@ -31,7 +31,7 @@ if WHAT == "keys":
         # two at once: the one that lives keeps its key
         p = child("print('go',flush=True)\ntools.rt.executor.run('hold_key',{'text':'ctrl','duration':12})\n"); p.stdout.readline(); time.sleep(1)
         q = child("print('go',flush=True)\ntime.sleep(5)\n"); q.stdout.readline(); mid = down(); p.wait(); time.sleep(.3); row("a living one keeps its key", mid == ["0x11"] and not down(), f"{mid} then {down()}"); q.kill()
-    p = child("e=tools.rt.executor\nr=[]\nfor i in range(100):\n t=time.perf_counter(); e.run('key',{'text':'ctrl+shift'}); r.append(time.perf_counter()-t)\nprint('median %.1f ms, slowest %.1f ms'%(sorted(r)[50]*1000,max(r)*1000),flush=True)\n"); row("a shortcut takes", True, p.communicate(timeout=60)[0].decode()[-200:].strip())
+    p = child("e=tools.rt.executor\nr=[]\nfor i in range(100):\n t=time.perf_counter(); e.run('key',{'text':'ctrl+shift'}); r.append(time.perf_counter()-t)\nprint('median %.1f ms, slowest %.1f ms'%(sorted(r)[50]*1000,max(r)*1000),flush=True)\n"); row("a shortcut takes", True, [x for x in p.communicate(timeout=60)[0].decode('utf-8','replace').splitlines() if 'median' in x])
     import psutil
     left = [q.info for q in psutil.process_iter(["pid", "cmdline"]) if any("held.py" in str(a) and "eval_held" not in str(a) for a in q.info["cmdline"] or [])]; row("no small process is left", not left, left)
 else:
@@ -49,10 +49,38 @@ else:
     t = time.time(); got = apps.open_and_wait("x", timeout=3.0, name="메모장", start=lambda _: subprocess.Popen([str(exe), "-c", "import time;time.sleep(40)"], creationflags=0x08000000))
     row("never a window: the wait ends", got == "" and time.time() - t < 11, f"{got!r} {time.time() - t:.1f} s")
     tools = DirectTools(Config(live=True, overlay=False), build_default_runtime); tools.rt.overlay.confirm = lambda *a, **k: False
-    burn = [subprocess.Popen([sys.executable, "-c", "while True: pass"], creationflags=0) for _ in range(2 * (os.cpu_count() or 2))]  # HIGH_PRIORITY_CLASS
-    for i in range(4):
-        tools.rt.guard.reset(); t = time.time(); said = Reflex(tools, (0, 0))("크롬 열어줘"); took = time.time() - t
-        front = apps.visible_windows().get(apps.front_window(), "")
-        row(f"크롬 열어줘, the PC very busy ({i + 1})", "Chrome" in front and said == "크롬 열기" or "아직 안 떴어요" in str(said), f"{took:.1f} s {said!r} front {front!r}")
-        subprocess.run(["taskkill", "/f", "/im", "chrome.exe"], capture_output=True); time.sleep(2)
-    [p.kill() for p in burn]
+    import psutil, threading
+    log, on = [], [True]
+    def look():
+        last = None; t0 = time.time()
+        while on[0]:
+            ps = []
+            for q in psutil.process_iter(["name", "pid", "create_time", "cmdline"]):
+                if q.info["name"] in ("chrome.exe", "setup.exe", "updater.exe") : ps.append((q.info["name"], q.info["pid"], round(q.info["create_time"] - t0, 1), next((a for a in q.info["cmdline"] or [] if a.startswith("--type")), " ".join((q.info["cmdline"] or ["?"])[1:])[:150])))
+            ws = [w for w in all_windows() if "hrome" in w[1] or "Chrome" in w[2]]
+            now = ([p for p in ps if "--type" not in p[3]], len(ps), ws)
+            if now != last: log.append((round(time.time() - t0, 1), now)); last = now
+            time.sleep(.15)
+    def all_windows():
+        out = []
+        @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        def each(h, _):
+            b = ctypes.create_unicode_buffer(200); u.GetWindowTextW(ctypes.c_void_p(h), b, 200); c = ctypes.create_unicode_buffer(100); u.GetClassNameW(ctypes.c_void_p(h), c, 100)
+            if u.IsWindowVisible(ctypes.c_void_p(h)): out.append((h, b.value, c.value))
+            return True
+        u.EnumWindows(each, 0); return out
+    print("TARGET", tools.apps.find("크롬"), flush=True)
+    for busy in (False, True):
+        burn = [subprocess.Popen([sys.executable, "-c", "while True: pass"]) for _ in range(2 * (os.cpu_count() or 2) if busy else 0)]
+        for i in range(4):
+            tools.rt.guard.reset(); log.clear(); on[0] = True; th = threading.Thread(target=look); th.start(); t = time.time(); said = Reflex(tools, (0, 0))("크롬 열어줘"); took = time.time() - t
+            front = apps.visible_windows().get(apps.front_window(), ""); time.sleep(6 if "아직" in str(said) else 0); on[0] = False; th.join()
+            how = ("killed", "closed")[i % 2]
+            row(f"크롬 열어줘, busy {busy} ({i + 1})", "Chrome" in front and said == "크롬 열기", f"{took:.1f} s {said!r} front {front!r}; ends {how}")
+            if "아직" in str(said):
+                for l in log: print("LOG|", l, flush=True)
+            if how == "closed":
+                for h in apps.windows_called("크롬"): u.PostMessageW(ctypes.c_void_p(h), 0x10, 0, 0)
+                time.sleep(4)
+            else: subprocess.run(["taskkill", "/f", "/im", "chrome.exe"], capture_output=True); time.sleep(2)
+        [p.kill() for p in burn]
