@@ -1,5 +1,41 @@
 # Changelog
 
+## 2.9.0
+
+What the full evaluation of 2.8.1 found is put right, seven new things are in, and a newer Triple can be put in from its own window.
+
+New:
+
+- **지금 설치**: when a newer Triple is out, the window offers it. Pressed, it is downloaded, compared with the SHA-256 that GitHub tells for it, and put in by Windows Installer; Triple closes for that and opens again. A file that differs is
+  deleted and nothing is installed. Never by itself, never during a task. Settings, memory and learned tasks stay. The fingerprint comes from the same GitHub as the file: it finds a damaged or exchanged download, not a repository
+  that somebody has taken over.
+- **PDFs**: "계약서.pdf랑 부록.pdf 합쳐줘", "계약서.pdf 1-3쪽만 뽑아줘", "한 장씩 나눠줘", "오른쪽으로 돌려줘", and "보고서.docx PDF로 바꿔줘" with the Office (or LibreOffice) on the PC. Always new files; "되돌려줘" takes them away again.
+  Hangul files are saved as PDF in Hangul itself.
+- **"되돌려줘" after a setting**: the brightness, the volume, Wi-Fi, Bluetooth, the dark look and windows made small, large or put side by side go back to how they were, for two minutes and as long as nothing else was done.
+  When the window is closed by then or Windows refuses, it is said.
+- **Claude's limit is told before it is over**, once: how much is used, when it is full again, and that learned tasks go on without it.
+- **A scheduled task that Claude could not do** because it was busy or out of reach is tried once more after ten minutes; after a used-up limit when it is full again (at most twelve hours later). Never when something was sent, paid
+  or deleted already, and never twice.
+- **Learned tasks look where they write**: the window, program and field they were learned in have to be in front. A notification or another program that came in between is waited for, then the task stops and says at which step it can go on.
+- An older Triple on the phone is mentioned when it is connected.
+
+Asked first, or found, that was not:
+
+- Buttons that hand something over: 선물하기, 지원하기, "Apply now" and more; a button without any name is looked up by its other names, and where there is none the card says so. Pressing Enter in a form, or its letter with Alt, counts as pressing its button.
+- In a terminal: the whole line is looked at before Enter, also what stood there before. Deleting a single file, emptying one, handling a secret key and download-and-run in more ways.
+- Sentences on pages that give orders to the AI, now also in eight more languages. `scripts/phrases.py` counts them for each version, and a version that finds fewer does not pass. With 2.8.1 → now: of 79 known ones 68 → 77 found for certain
+  and 73 → 79 at least as possible; of 25 the rules were never tuned on, 2 → 8 and 11 → 17. **So most new ones are still not found for certain**, which is why an approval lapses after anything new was read. False alarms: 1 of 50, as before.
+
+Sooner:
+
+- A picture of the screen with many windows open: a window that looks exactly as it did is not looked through again for password fields.
+
+Put right:
+
+- A timer never rings before its time (it could by up to a second). "다음 달 3일은 무슨 요일이야?" is answered. An answer of Claude without words is no longer an empty bubble. "다음 탭" is pressed once more when nothing at all changed.
+  A radio button that is only called "남" or "여" is found; so is the link in a line of a menu that has the same name.
+- Office files that hold far more than their size says are not opened. A path with a null character is refused in words. An odd entry among the learned tasks no longer hides the others.
+
 ## 2.8.1
 
 You see what goes out before it goes, can ask for it afterwards, and hear on the phone what was done while you were away. And two gaps of 2.8.0 in what is asked before it is done.
