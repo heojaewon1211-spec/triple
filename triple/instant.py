@@ -73,7 +73,9 @@ _FILLER = {"좀", "조금", "하나", "지금", "한번", "빨리", "페이지",
 
 # "안드로이드 스튜디오", "갤럭시 스토어" are programs: those words are the phone only with where it is.
 THE_PHONE = r"(?:내\s*)?(?:(?:안드로이드\s*|갤럭시\s*|픽셀\s*)?(?:폰|휴대폰|핸드폰|스마트폰|휴대전화)(?:에서|에|의|으로|에다가?|은|는|을)?|(?:안드로이드|갤럭시|픽셀)(?:에서|에|의|로|에다가?))"
-ON_THE_PHONE = re.compile(rf"(?:^|\s){THE_PHONE}(?=\s)")
+# "휴대폰 번호 010-..." is a field to fill in, "핸드폰 케이스" a thing to look for.
+_NOT_IT = r"(?!(?:내\s*)?(?:폰|휴대폰|핸드폰|스마트폰|휴대전화)\s+(?:번호|뒷자리|요금|케이스|연락처.*\d))"
+ON_THE_PHONE = re.compile(rf"(?:^|\s){_NOT_IT}{THE_PHONE}(?=\s)")
 
 
 def match_instant(text: str) -> tuple[str, dict, str] | None:
