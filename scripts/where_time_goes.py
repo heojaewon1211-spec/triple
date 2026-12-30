@@ -91,7 +91,7 @@ def what_hides() -> None:
 
     user32, stack = uia._user32(), uia._top_windows()
     seen = uia.in_sight([(w[0], w[1], w[3]) for w in stack])
-    for hwnd, rect, hides, likely in stack:
+    for hwnd, rect, hides, likely, *_ in stack:
         name, r = ctypes.create_unicode_buffer(80), wintypes.RECT()
         user32.GetClassNameW(wintypes.HWND(hwnd), name, 80)
         print(f"    {name.value}: {rect}, hides {hides} {likely}, in sight {hwnd in seen}, style {user32.GetWindowLongW(hwnd, -16) & 0xFFFFFFFF:08x}, "

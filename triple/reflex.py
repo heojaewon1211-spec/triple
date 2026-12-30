@@ -11,7 +11,7 @@ import re
 import time
 from typing import Callable
 
-from . import everyday, switches, trash
+from . import everyday, pdfs, switches, trash
 from .direct import STOPPED, exe_of
 from .hands import _TO_SAVE
 from .plain import KEY, for_the_page, named_key, plain, without_call
@@ -226,6 +226,10 @@ class Reflex:
         told = everyday.clock(said)
         if told:
             return told, lambda: "OK"
+        paper = pdfs.asked(said)
+        if paper is not None:
+            what = {"merge": "PDF 합치기", "extract": "PDF 쪽 뽑기", "split": "PDF 나누기", "rotate": "PDF 돌리기", "to_pdf": "PDF로 바꾸기"}[paper["kind"]]
+            return what, lambda: d.make_pdf(**paper)
         light = everyday.bright(said)
         if light is not None:
             return "화면 밝기", lambda: d.set_brightness(light)
@@ -287,6 +291,9 @@ class Reflex:
         return d.press_key(keys)
 
     def _key(self, keys: str, repeat: int) -> str:
+        if keys == "ctrl+z" and self.direct.undoes_the_pc():  # the light, a window, ...: no program has it to take back
+            result = self.direct.undo_last()
+            return result if "Error" not in result else "Error: " + result.partition("Error: ")[2]
         if keys in ("ctrl+Tab", "ctrl+shift+Tab") and repeat == 1:
             return self._to_a_tab(keys)
         if keys != "ctrl+w":

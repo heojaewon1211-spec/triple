@@ -152,12 +152,12 @@ def _recorded(fn):
         if self._was_asked and isinstance(result, str) and result.startswith(("OK", "pressed", "1.")):
             result += ASKED  # triple.hands never keeps such a step to be done by itself
         if not str(result).startswith("Dry run"):
-            self._undo = self._undo_next
+            self._undo, self._undo_at = self._undo_next, time.monotonic()
             name = fn.__name__
             if name in ("type_text", "type_into"):
                 said = [args[0]] if name == "type_into" and args else []
                 what = " ".join([*map(str, said), f"({len(str(args[-1] if args else ''))}자)"])
-            elif name in ("move_files", "write_sheet", "edit_slides", "edit_document"):
+            elif name in ("move_files", "write_sheet", "edit_slides", "edit_document", "make_pdf"):
                 what = str(args[0])[:80] if name != "move_files" and args else ""
             else:
                 what = ", ".join(map(str, [*args, *(v for k, v in kwargs.items() if k != "wait_s")]))
@@ -196,7 +196,7 @@ class DirectTools:
         self._numbered: dict | None = None  # the last list_elements: number -> what it stands for
         self._appmap = None
         self._apps = None
-        self._undo = None  # (what, how) for the last step, when it can be taken back
+        self._undo, self._undo_at = None, 0.0  # (what, how) for the last step, when it can be taken back
         self._steplog = None
         self._depth = threading.local()
         self._keys_told: dict[str, float] = {}  # which program's keys Claude was told, and when
@@ -329,7 +329,16 @@ class DirectTools:
             return "Dry run: nothing was taken back."
         what, how = self._undo
         self._undo = None
-        return f"{what}: {how()}"
+        try:
+            return f"{what}: {how()}"
+        except (OSError, RuntimeError) as exc:  # Windows, or a part of the PC, does not do it now
+            return f"{what}: Error: it could not be taken back: {exc}"
+
+    # What ctrl+z does not take back: "되돌려줘" right after it means this.
+    _OF_THE_PC = ("the volume", "the brightness", "와이파이", "블루투스", "the look of Windows", "the window", "the windows", "the PDF")
+
+    def undoes_the_pc(self) -> bool:
+        return self._undo is not None and self._undo[0] in self._OF_THE_PC and time.monotonic() - self._undo_at < 120
 
     # another window, another monitor, behind the user's own ------------------------------------------
     def switch_window(self, name: str) -> str:
@@ -2115,15 +2124,18 @@ class DirectTools:
 
     @_recorded
     def set_brightness(self, to) -> str:
-        from .everyday import set_brightness
+        from .everyday import _brightness, set_brightness
 
         no = self._may_open("화면 밝기")
         if no:
             return no
         try:
-            return f"the brightness is {set_brightness(to)}"
+            before = _brightness()
+            now = set_brightness(to)
         except OSError as exc:
             return f"Error: {exc}"
+        self._undo_next = ("the brightness", lambda: f"OK, {set_brightness(before)}")
+        return f"the brightness is {now}"
 
     @_recorded
     def switch_radio(self, kind: str, on=None) -> str:
@@ -2134,22 +2146,27 @@ class DirectTools:
         if no:
             return no
         try:
+            before = turn_radio(kind, None) if on is not None else ""
             now = turn_radio(kind, on)
         except (OSError, RuntimeError) as exc:
             return f"Error: {exc}"
+        if before and before != now:
+            self._undo_next = (name, lambda: f"OK, {turn_radio(kind, before == 'on')}")
         return f"{name} is {now}"
 
     @_recorded
     def dark_mode(self, on: bool) -> str:
-        from .switches import turn_dark
+        from .switches import light_now, turn_dark
 
         no = self._may_open("다크 모드" if on else "밝은 모드")
         if no:
             return no
         try:
+            before = light_now()
             turn_dark(bool(on))
-        except OSError as exc:
+        except (OSError, ImportError) as exc:
             return f"Error: {exc}"
+        self._undo_next = ("the look of Windows", lambda: turn_dark(False, before) or "OK, as before")
         return f"Windows is {'dark' if on else 'light'} now"
 
     @_recorded
@@ -2201,6 +2218,8 @@ class DirectTools:
         if no:
             return no
         try:
+            before = {h: apps.placement(h) for h in reversed(two)}
+            self._undo_next = ("the windows", lambda: apps.put_back(before))
             put_beside(*two)
             apps.bring_forward(two[1])
             apps.bring_forward(two[0])
@@ -2472,6 +2491,11 @@ class DirectTools:
         no = self._may_open({"min": "창 최소화", "max": "창 최대화"}.get(way, "창 되돌리기"))
         if no:
             return no
+        try:
+            before = {windows[0]: apps.placement(windows[0])}
+            self._undo_next = ("the window", lambda: apps.put_back(before))
+        except OSError:  # it is done all the same
+            pass
         apps.show_as(windows[0], way)
         return f"{apps.visible_windows().get(windows[0], name)!r}: {way}"
 
@@ -2552,6 +2576,29 @@ class DirectTools:
             return self._heeded(documents.read(file, paragraphs))
         except (ValueError, OSError, KeyError) as exc:
             return f"Error: {_why(exc)}"
+
+    @_recorded
+    def make_pdf(self, kind: str, files: list, pages: str = "", name: str = "", turn: int = 90) -> str:
+        """New PDFs out of others (triple.pdfs.make): what is there stays as it is."""
+        from . import files as own
+        from . import pdfs
+
+        try:
+            paths = [own.find(str(f)) if not re.search(r"[\\/:]", str(f)) else own.resolve(str(f)) for f in files]
+            missing = [p.name for p in paths if not p.is_file()]
+            if missing:
+                return f"Error: no file {', '.join(missing)}"
+            no = self._may_open("PDF 만들기")
+            if no:
+                return no
+            made = pdfs.make(kind, paths, pages, name, int(turn))
+        except (ValueError, OSError, TypeError) as exc:
+            return f"Error: {_why(exc)}"
+        own.keep_new(made)
+        batch = own.last_batch()
+        self._undo_next = ("the PDF", lambda: own.undo(batch))
+        shown = ", ".join(p.name for p in made[:3]) + (f" and {len(made) - 3} more" if len(made) > 3 else "")
+        return f"made {shown} in {made[0].parent}; the file(s) given are as they were"
 
     @_recorded
     def edit_document(self, file: str, changes: list) -> str:

@@ -632,6 +632,37 @@ def screen_locked() -> bool:
         return False
 
 
+def placement(hwnd: int) -> bytes:
+    """Where a window is and whether it is small or over the whole screen, to put it back so."""
+    if sys.platform != "win32":
+        raise OSError("this is for Windows")
+    import ctypes
+
+    where = (ctypes.c_uint32 * 11)(44)  # WINDOWPLACEMENT
+    if not ctypes.windll.user32.GetWindowPlacement(ctypes.c_void_p(hwnd), where):
+        raise OSError("the window does not tell where it is")
+    return bytes(where)
+
+
+def put_back(places: dict[int, bytes]) -> str:
+    """Each window as `placement` told, the last one in front."""
+    import ctypes
+
+    gone = 0
+    for hwnd, was in places.items():
+        window, where = ctypes.c_void_p(hwnd), (ctypes.c_uint32 * 11).from_buffer_copy(was)
+        if not ctypes.windll.user32.IsWindow(window):
+            gone += 1
+        elif not ctypes.windll.user32.SetWindowPlacement(window, where):
+            return "Error: Windows did not let the window be moved"
+    if gone == len(places):
+        return "Error: the window is closed by now"
+    last = list(places)[-1]
+    if ctypes.windll.user32.IsWindow(ctypes.c_void_p(last)) and not _minimized(last):
+        bring_forward(last)
+    return "OK, as before" + (f" ({gone} window(s) are closed by now)" if gone else "")
+
+
 def show_as(hwnd: int, way: str) -> None:
     """"min", "max" or "back" (as it was before)."""
     import ctypes
