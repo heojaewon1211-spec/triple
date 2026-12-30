@@ -1,19 +1,27 @@
-"""What Triple holds down longer than a moment (ctrl for a click, the button for a drag), so that nothing stays down.
+"""What Triple holds down (ctrl for a shortcut, the button for a drag), so that nothing stays down.
 
-Windows does not let go of a key when the program that pressed it is ended by force. So what is held is written down
-for as long as it is held, and the next Triple, or the window that ended the tools, lets go of what a dead one left.
+Windows does not let go of a key when the program that pressed it is ended by force, and drops what that program was
+still sending, also the second half of one SendInput: 6 of 150 such endings left ctrl down with the whole shortcut in one
+call, as many as with a call for each key. So what is held is written down for as long as it is, and somebody who is still
+there lets go of it: a small process beside Triple that is there while it presses keys, else the window that ended the
+tools, else the next Triple.
+
+This file is also what that small process runs, by itself: nothing of Triple is imported at the top.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
 
-BUTTON = "mouse"
+BUTTONS = {"left": (1, 0x0004), "right": (2, 0x0010), "middle": (4, 0x0040)}  # its number, MOUSEEVENTF_..UP
+REST_S = 60.0  # without a key for so long, the small process goes
 
 
 def _folder() -> Path:
@@ -24,7 +32,7 @@ def _folder() -> Path:
 
 @contextmanager
 def held(keys: list, folder: Path | None = None):
-    """While these are down: numbers of keys, or BUTTON."""
+    """While these are down: numbers of keys, or the name of a button."""
     if not keys:
         yield
         return
@@ -42,7 +50,47 @@ def write(keys: list, folder: Path | None = None) -> Path | None:
         note.write_text(json.dumps(keys), encoding="utf-8")
     except OSError:
         return None  # it is pressed all the same: only a kill in this moment would leave it down
+    if sys.platform == "win32" and folder is None:
+        _watched()
     return note
+
+
+_WATCHER: list = [None, threading.Lock()]
+
+
+def _watched() -> None:
+    """See that the small process is there. It is started beside the press, which does not wait for it."""
+    if (_WATCHER[0] is None or _WATCHER[0].poll() is not None) and _WATCHER[1].acquire(blocking=False):
+        threading.Thread(target=_start, name="triple-held", daemon=True).start()
+
+
+def _start() -> None:
+    nothing = subprocess.DEVNULL  # Triple's own stdin and stdout carry its messages
+    try:
+        _WATCHER[0] = subprocess.Popen([sys.executable, "-I", "-S", __file__, str(os.getpid()), str(_folder())],
+                                       stdin=nothing, stdout=nothing, stderr=nothing, creationflags=0x08000000)
+    except OSError:
+        pass  # then the next Triple does it
+    finally:
+        _WATCHER[1].release()
+
+
+def watch(pid: int, folder: Path, rest: float = REST_S) -> None:
+    """Until Triple is no more, or has not pressed a key for a while."""
+    def written() -> float:
+        try:
+            return folder.stat().st_mtime  # a note that comes or goes changes it
+        except OSError:
+            return 0.0
+
+    seen, used = written(), time.monotonic()
+    while _alive(pid, wait=5.0):
+        now = written()
+        if now != seen or (folder / f"held-{pid}.json").exists():
+            seen, used = now, time.monotonic()
+        elif time.monotonic() - used > rest:
+            return
+    let_go_for_the_dead(folder)
 
 
 def forget(note: Path | None = None, folder: Path | None = None) -> None:
@@ -52,7 +100,7 @@ def forget(note: Path | None = None, folder: Path | None = None) -> None:
         pass
 
 
-def _alive(pid: int) -> bool:
+def _alive(pid: int, wait: float = 0.0) -> bool:
     if sys.platform != "win32":
         try:
             os.kill(pid, 0)
@@ -60,6 +108,7 @@ def _alive(pid: int) -> bool:
             return False
         except OSError:
             pass
+        time.sleep(wait)
         return True
     import ctypes
 
@@ -71,7 +120,7 @@ def _alive(pid: int) -> bool:
     if not handle:
         return ctypes.get_last_error() == 5  # there, but another's
     try:
-        return kernel.WaitForSingleObject(handle, 0) == 0x102  # WAIT_TIMEOUT: still running
+        return kernel.WaitForSingleObject(handle, int(wait * 1000)) == 0x102  # WAIT_TIMEOUT: still running
     finally:
         kernel.CloseHandle(handle)
 
@@ -80,9 +129,10 @@ def _let_go(key) -> None:
     import ctypes
 
     user32 = ctypes.windll.user32
-    if key == BUTTON:
-        if (user32.GetAsyncKeyState(1) | user32.GetAsyncKeyState(2)) & 0x8000:
-            user32.mouse_event(0x0004, 0, 0, 0, 0)  # MOUSEEVENTF_LEFTUP
+    if key in BUTTONS:
+        number, up = BUTTONS[key]
+        if (user32.GetAsyncKeyState(number) | (user32.GetAsyncKeyState(3 - number) if number < 3 else 0)) & 0x8000:  # left and right may be swapped
+            user32.mouse_event(up, 0, 0, 0, 0)
     elif isinstance(key, int) and 0 < key < 256 and user32.GetAsyncKeyState(key) & 0x8000:
         user32.keybd_event(key, user32.MapVirtualKeyW(key, 0), 0x0002 | (0x0001 if key in (0x5B, 0x5C, 0xA3, 0xA5) else 0), 0)
 
@@ -114,3 +164,7 @@ def let_go_for_the_dead(folder: Path | None = None, alive=_alive, let_go=None) -
             gone.append(key)
         forget(note)
     return gone
+
+
+if __name__ == "__main__":
+    watch(int(sys.argv[1]), Path(sys.argv[2]))
