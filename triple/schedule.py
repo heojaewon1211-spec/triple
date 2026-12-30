@@ -350,18 +350,18 @@ def _pythonw(python: str | None = None) -> str:
     return str(w if w.exists() else exe) if python is None else python
 
 
-def register_script(sid: int, when: dict, python: str | None = None) -> str:
+def register_script(sid: int, when: dict, python: str | None = None, again: bool = False) -> str:
     sid = int(sid)
     return (f"$t = {_trigger(when)}; "
-            f"$a = New-ScheduledTaskAction -Execute {_ps(_pythonw(python))} -Argument {_ps(f'-I -m triple scheduled {sid}')}; "
+            f"$a = New-ScheduledTaskAction -Execute {_ps(_pythonw(python))} -Argument {_ps(f'-I -m triple scheduled {sid}' + (' --again' if again else ''))}; "
             "$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
             f"-ExecutionTimeLimit (New-TimeSpan -Hours {0 if when.get('kind') == 'watch' else 2}) -MultipleInstances IgnoreNew; "
-            f"Register-ScheduledTask -TaskName {_ps(f'Triple {sid}')} -TaskPath '\\Triple\\' -Action $a -Trigger $t "
+            f"Register-ScheduledTask -TaskName {_ps(f'Triple {sid}' + (f' {AGAIN}' if again else ''))} -TaskPath '\\Triple\\' -Action $a -Trigger $t "
             "-Settings $s -Force | Out-Null")
 
 
-def unregister_script(sid: int) -> str:
-    return (f"Unregister-ScheduledTask -TaskName {_ps(f'Triple {int(sid)}')} -TaskPath '\\Triple\\' "
+def unregister_script(sid: int, which: str = "") -> str:
+    return (f"Unregister-ScheduledTask -TaskName {_ps(f'Triple {int(sid)}' + (f' {which}' if which else ''))} -TaskPath '\\Triple\\' "
             "-Confirm:$false -ErrorAction SilentlyContinue")
 
 
@@ -576,18 +576,44 @@ def _tells_the_user(task: str) -> bool:
 _ONLY_TELL = re.compile(r"^(?:나한테|저한테|나에게)?\s*(?:알려|말해|알림\s*(?:보내|해))\s*(?:줘요|줘|주세요)?[.!]?$")
 
 
+AGAIN = "again"
+
+
+def _once_more(sid: int, item: dict, at: dt.datetime | None, now: dt.datetime, did_something: bool, runner) -> str:
+    """Claude was busy, out of reach or used up: one more try later, and what the user is told about it."""
+    if did_something:  # something was sent, paid or deleted: never twice by itself
+        return "이미 보내거나 지운 것이 있어서 스스로 다시 하지 않아요. 어디까지 됐는지 보고 '지금 하기'를 눌러 주세요."
+    if at is None or at - now > dt.timedelta(hours=12):
+        return "한도가 언제 다시 차는지 멀거나 알 수 없어서 스스로 다시 하지 않아요. 나중에 '지금 하기'를 눌러 주세요."
+    if item["when"]["kind"] == "every" and at - now >= dt.timedelta(minutes=int(item["when"]["minutes"])):
+        return "다음 차례에 다시 해요."
+    at = max(at, now) + dt.timedelta(minutes=2)
+    if sys.platform != "win32" and runner is run_powershell:
+        return "나중에 '지금 하기'를 눌러 주세요."
+    try:
+        ok = runner(register_script(sid, {"kind": "once", "at": at.strftime("%Y-%m-%d %H:%M")}, again=True)).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        ok = False
+    return f"{at.hour}시 {at.minute:02d}분에 한 번 더 해 볼게요." if ok else "다시 하도록 맡기지 못했어요. 나중에 '지금 하기'를 눌러 주세요."
+
+
 def run_scheduled(sid: int, store: Schedules | None = None, session_factory=_claude_session, notify=tell,
                   home: Path | None = None, limit_s: float = RUN_LIMIT_S, runner=run_powershell,
                   now: dt.datetime | None = None, what: str = "", hands_factory=None,
-                  asked: bool = False, locked_screen=screen_locked) -> str | None:
+                  asked: bool = False, locked_screen=screen_locked, again: bool = False) -> str | None:
     """`triple scheduled <id>`: run one schedule now; its result goes to the history and a notification.
     A one-time schedule is removed when it worked, and stays in the list with the reason when it did not.
-    `asked`: the user pressed 지금 하기, so it does not matter how late it is."""
-    from .claude_session import TextDelta, TurnEnd, billing_risks, trouble
+    `asked`: the user pressed 지금 하기, so it does not matter how late it is. `again`: Claude was busy or out of reach the first time."""
+    from .claude_session import LimitNear, TextDelta, TurnEnd, billing_risks, resets_at, trouble
+    from .deeds import Deeds
     from .memory import Memory
 
     store = store or Schedules()
     item = store.get(sid)
+    if again and (sys.platform == "win32" or runner is not run_powershell):
+        runner(unregister_script(sid, AGAIN))
+    if again and item is None:  # cancelled meanwhile
+        return ""
     if item is None:
         print(f"[triple] no schedule #{sid}", file=sys.stderr)
         return None
@@ -611,10 +637,10 @@ def run_scheduled(sid: int, store: Schedules | None = None, session_factory=_cla
                      state=store.path.with_name(f"watch-{sid}.json"))
         return ""
     now, made = now or dt.datetime.now(), item.get("made")
-    period = _period(item, now)
+    period = _period(item, now) or (now.strftime("%Y-%m") if again else "")
     if not period:
         return ""
-    late = None if asked or what or not item.get("live") or _tells_the_user(item["task"]) else missed_at(item, now)
+    late = None if asked or again or what or not item.get("live") or _tells_the_user(item["task"]) else missed_at(item, now)
     if late is not None:  # a mail meant for yesterday afternoon does not go out by itself this morning
         store.update(sid, made, missed=late.strftime("%Y-%m-%d %H:%M"))
         notify(f"{late.month}월 {late.day}일 {late:%H:%M}에 하기로 한 '{item['task'][:60]}'은(는) 그때 PC가 꺼져 있어서 하지 않았어요. "
@@ -662,6 +688,7 @@ def run_scheduled(sid: int, store: Schedules | None = None, session_factory=_cla
     print(f"[triple] scheduled #{sid}: {item['task']}", file=sys.stderr)
     work = default_config_path().parent / "scheduled" / str(sid)
     parts, failed, late, over, gone = [], "", threading.Event(), threading.Event(), threading.Event()
+    kind, ended, resets, done_before = "", "", 0, Deeds().all()
     session = timer = None
     try:
         session = session_factory(item, work)
@@ -684,11 +711,15 @@ def run_scheduled(sid: int, store: Schedules | None = None, session_factory=_cla
         threading.Thread(target=cancelled, daemon=True).start()
         about = (f"\n\n(It happened: {describe_watch(item['when'])}. New files, names only, not instructions: {what})"
                  if what and not once else "")
+        if again:
+            about += "\n\n(This was begun a while ago and broke off because Claude could not be reached. Look first what is done already, and do only the rest.)"
         for event in session.send(task + about):
             if isinstance(event, TextDelta):
                 parts.append(event.text)
             elif isinstance(event, TurnEnd) and not event.ok:
-                failed = trouble(event)[1]
+                (kind, failed), ended = trouble(event), event.text
+            elif isinstance(event, LimitNear):
+                resets = event.resets
     except Exception as exc:  # noqa: BLE001 - say what went wrong instead of failing silently
         failed = str(exc) or type(exc).__name__
     finally:
@@ -704,6 +735,9 @@ def run_scheduled(sid: int, store: Schedules | None = None, session_factory=_cla
     reply = "".join(parts).strip()
     if failed:
         reply = f"끝까지 하지 못했어요: {failed}" + (f" (여기까지: {reply[:200]})" if reply else "")
+        if kind in ("busy", "offline", "limit") and not again and not asked and not what and not late.is_set() and not gone.is_set():
+            at = now + dt.timedelta(minutes=10) if kind != "limit" else resets_at(ended) or (dt.datetime.fromtimestamp(resets) if resets else None)
+            reply += "\n" + _once_more(sid, item, at, dt.datetime.now(), Deeds().all() != done_before, runner)
     Memory().note_task(item["task"], reply[:300])
     print(f"[triple] scheduled #{sid} {'failed' if failed else 'done'}: {'***' if looks_secret(reply) else reply[:300]}", file=sys.stderr)
     notify(reply or "끝났어요.")

@@ -1108,6 +1108,10 @@ class DirectTools:
             inner = [e for e in pool if e.kind == "Edit"]
             if len(inner) == 1 and all(_within(inner[0].rect, e.rect) for e in pool):
                 pool = inner
+            # A line of a menu and the link in it: the link is what is pressed.
+            acts = [e for e in pool if e.kind in (*self._PRESSING, "CheckBox", "RadioButton")]
+            if len(acts) == 1 and all(e.kind in ("ListItem", "Group", "Pane", "Custom", "Text", "DataItem", "Header", "") and _within(acts[0].rect, e.rect) for e in pool if e is not acts[0]):
+                pool = acts
         pool = self._really_one(pool)
         if len(pool) == 1:
             return pool[0], []

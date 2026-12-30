@@ -42,6 +42,9 @@ def _file(file: str, home: Path | None) -> Path:
 
 
 def _open(path: Path):
+    from .unpacked import check
+
+    check(path)
     try:
         return _docx().Document(str(path))
     except PermissionError:

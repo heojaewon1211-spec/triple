@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from . import __version__
-from .claude_session import (ClaudeSession, Retrying, StillStarting, TextDelta, find_claude, ToolDone, ToolUse, TurnEnd, billing_risks, claude_command,
+from .claude_session import (ClaudeSession, LimitNear, near_said, Retrying, StillStarting, TextDelta, find_claude, ToolDone, ToolUse, TurnEnd, billing_risks, claude_command,
                              plan_only_env, trouble, write_mcp_config)
 from . import assistant, awaited, briefing, claims
 from .care import Care, shown
@@ -1200,6 +1200,10 @@ class App:
                 elif isinstance(event, Retrying):
                     if event.attempt > 1:  # the first time is over before anyone reads it
                         self._emit("note", text=f"Claude와 다시 잇고 있어요 ({event.attempt}/{event.most or '?'})")
+                elif isinstance(event, LimitNear):
+                    if (event.window, event.resets) not in self._limits_told:  # once for each time it fills
+                        self._limits_told.add((event.window, event.resets))
+                        self._emit("note", text=near_said(event))
                 elif isinstance(event, StillStarting):
                     self._emit("note", text="Triple의 손과 눈을 켜고 있어요. 설치하고 처음에는 1~2분 걸릴 수 있어요.")
                 elif isinstance(event, TurnEnd):
@@ -1213,6 +1217,10 @@ class App:
                         if not any(p.get("text", "").strip() for p in parts) and event.text.strip():
                             parts.append({"text": event.text})  # nothing was streamed
                             self._emit("text", chat=chat["id"], text=event.text)
+                        if not any(p.get("text", "").strip() for p in parts) and not self._stopping:  # never an empty answer
+                            words = "했어요. (Claude가 따로 남긴 말은 없어요.)" if any(c[2] for c in calls.values()) else "Claude가 빈 답을 보냈어요. 한 번 더 말해 주세요."
+                            parts.append({"text": words})
+                            self._emit("text", chat=chat["id"], text=words)
                         return ""
                     nothing = not parts and not calls and not self._stopping
                     if nothing and not anew and "No conversation found" in event.text:
@@ -1227,6 +1235,8 @@ class App:
                     return said
             else:
                 return "Claude와 이어지지 않았어요. 다시 해 주세요."
+
+    _limits_told: set = set()  # (which limit, when it is over): for all windows of this program
 
     def _head_start(self):
         """What reads along while Claude writes, and does the steps that are complete (triple.headstart)."""

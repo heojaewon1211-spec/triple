@@ -91,6 +91,8 @@ def resolve(text: str, home: Path | None = None) -> Path:
     text = str(text).strip().strip('"')
     if not text:
         raise ValueError("which folder or file?")
+    if re.search(r"[\x00-\x1f]", text):
+        raise ValueError("a path has no such letters in it")
     drive = re.match(r"([A-Za-z])(?::|\s?드라이브)(?=$|[\\/])", text) if home is None else None
     if drive:  # "D:", "D드라이브/사진"
         text = f"{drive[1]}:/" + text[drive.end():].lstrip("\\/")

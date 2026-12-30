@@ -272,7 +272,23 @@ class Reflex:
             return f"{wanted[1] or '방금 받은 파일'} 열기", lambda: d.open_file(wanted[1], wanted[0])
         return None
 
+    def _to_a_tab(self, keys: str) -> str:
+        """Chrome now and then loses the key while a page takes the focus: pressed once more, only where surely nothing changed."""
+        d = self.direct
+        look, title = (d._look_of(d.rt), d._title()) if d.is_live() else (None, "")
+        result = d.press_key(keys)
+        if look is None or not result.startswith("OK"):
+            return result
+        end = time.monotonic() + 0.6
+        while time.monotonic() < end:
+            if d._title() != title or d._look_of(d.rt) != look:
+                return result
+            time.sleep(0.05)
+        return d.press_key(keys)
+
     def _key(self, keys: str, repeat: int) -> str:
+        if keys in ("ctrl+Tab", "ctrl+shift+Tab") and repeat == 1:
+            return self._to_a_tab(keys)
         if keys != "ctrl+w":
             return self.direct.press_key(keys, repeat)
         self.direct._said_themselves = ("key", keys)
