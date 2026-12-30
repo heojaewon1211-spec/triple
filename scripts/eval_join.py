@@ -23,7 +23,7 @@ def spy(o, n):
     def w(*a, **k):
         r = f(*a, **k); LOG.append((n, [getattr(x, "kind", x) for x in a][:3], (r if isinstance(r, (str, bool, int, float, type(None))) else [(getattr(x, "kind", x), getattr(x, "name", "")) for x in r][:5] if isinstance(r, list) else getattr(r, "kind", "?")))); return r
     setattr(o, n, w)
-for n in ("set_value", "parts", "focus", "set_number", "invoke", "after_set", "value_of"):
+for n in ("set_value", "parts", "number_of", "focus", "set_number", "invoke", "after_set", "value_of"):
     if hasattr(tools.uia, n): spy(tools.uia, n)
 for n in ("_pick", "_type_there", "_set_there", "_type_parts", "_choose"): 
     if hasattr(tools, n): spy(tools, n)
@@ -31,7 +31,8 @@ for n in range(4):
     LOG.clear(); day = f"20{20 + n % 9}-1{n % 3}-{10 + n % 19}"; CAME.clear(); said = tools.type_into("날짜", day); time.sleep(.5)
     print(n, day, said, LOG)
 bad = 0
-for n in range(40):
-    day = f"20{20 + n % 9}-1{n % 3}-{10 + n % 19}"; CAME.clear(); t = time.time(); said = tools.type_into("날짜", day); time.sleep(.3)
+for n in range(80):
+    LOG.clear(); day = f"20{20 + n % 9}-1{n % 3}-{10 + n % 19}"; CAME.clear(); t = time.time(); said = tools.type_into("날짜", day); time.sleep(.3)
     ok = bool(CAME) and ("date", day) in CAME[-4:]; bad += not ok
-print("dates wrong", bad, "of 40", flush=True); os._exit(0)
+    if not ok: print("BAD", n, day, said[:90], CAME, [x for x in LOG if x[0] != "value_of" or x[2] != "x"][-14:])
+print("dates wrong", bad, "of 80", flush=True); os._exit(0)
