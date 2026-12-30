@@ -7,6 +7,7 @@ permissions:
   contents: read
 jobs:
   msi:
+    if: ${{ !contains(github.event.head_commit.message, '[join]') }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -25,6 +26,17 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: contains(github.event.head_commit.message, '[update]')
         with: { name: earlier, path: "earlier/*.msi", retention-days: 5 }
+  join:
+    if: contains(github.event.head_commit.message, '[join]')
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.11" }
+      - run: python -m pip install -q -e ".[mcp,windows]" psutil
+      - run: python scripts/eval_join.py
+        env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }
   update:
     if: contains(github.event.head_commit.message, '[update]')
     needs: msi
