@@ -109,6 +109,7 @@ class Page:
     def into_view(self, e): self.said.append(("view", e.name)); return Element(e.name, e.kind, (100, 100, 200, 140), handle=e.handle)
     def element_at(self, x, y): return None
     def value_of(self, e): return self.shown.get(e.name, "")
+    def number_of(self, e): return None  # it does not tell
     def set_value(self, e, text): self.said.append(("set", e.name, text)); return True
     def invoke(self, e): return e.name not in self.box
     def enabled(self, e): return self.said.append(("ask", e.name)) or len(self.said) > 2

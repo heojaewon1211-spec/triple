@@ -175,7 +175,8 @@ def script(msi: Path, sha: str, pid: int, start: str) -> str:
     """What is done after Triple has closed: compare again, let Windows Installer do it (it asks for the administrator), open Triple again."""
     code = _quoted(msi.with_name("code.txt"))
     return (f"$m={_quoted(msi)}; $c='changed'; Wait-Process -Id {int(pid)} -Timeout 60 -ErrorAction SilentlyContinue; "
-            f"if ((Get-FileHash -LiteralPath $m -Algorithm SHA256).Hash -eq {_quoted(sha.upper())}) {{ "
+            "$s=[IO.File]::OpenRead($m); $h=[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($s)).Replace('-',''); $s.Close(); "  # Get-FileHash is not found when PowerShell 7 began it
+            f"if ($h -eq {_quoted(sha.upper())}) {{ "
             f"$p = Start-Process msiexec.exe -ArgumentList ('/i \"' + $m + '\" /passive /norestart /l \"' + {_quoted(msi.with_name('install.log'))} + '\"') -PassThru -Wait; $c = $p.ExitCode }}; "
             f"Set-Content -LiteralPath {code} -Value $c -Encoding ascii; "
             "Remove-Item -LiteralPath $m -Force -ErrorAction SilentlyContinue; "
