@@ -348,6 +348,12 @@ then on (settings: 두 번 한 일은 바로 하기).
 No new tables and no new files (a new document is a `.docx`). An old `.hwp` is read (2.8.1), but to be changed it has to be saved as `.hwpx` in Hangul first. The
 result was checked with another program's reader, not yet in Hangul itself: open it and look.
 
+**PDFs (2.9.0).** "계약서.pdf랑 부록.pdf 합쳐줘", "계약서.pdf 1-3쪽만 뽑아줘", "계약서.pdf 한 장씩 나눠줘", "스캔.pdf 오른쪽으로 돌려줘", and with the Office or LibreOffice on this PC "보고서.docx PDF로 바꿔줘".
+Always new files beside the old ones; "되돌려줘" right after takes them away again, as it does with the brightness, Wi-Fi, the dark look and moved windows.
+
+**A newer Triple (2.9.0).** The window says when one is out. "지금 설치" downloads it from this repository, compares its SHA-256 with the one GitHub tells, closes Triple, lets Windows Installer do it and opens Triple again. Nothing is
+installed without that press. The SHA-256 finds a damaged or exchanged file; it comes from the same GitHub, so it is no protection should the repository itself be taken over.
+
 **A picture, the bin and this PC (2.8.1).** "스크린샷 찍어줘" keeps a picture of the screen in 사진 and on the clipboard. "방금 지운 파일 되돌려줘" brings back
 what was deleted last. "컴퓨터 왜 이렇게 느려?" says what uses the processor and the memory now. All three at once, without Claude; for Claude they are
 the tools `save_screen`, `recycle_bin` and `about_this_pc`.
@@ -431,7 +437,7 @@ claude mcp add triple -- triple mcp
 
 Fast tools (1.4): `open_app`, `list_elements`, `press_number`, `use_window`, `list_files`, `move_files`, `undo_files`,
 `read_sheet`, `write_sheet`, `task_steps`, `what_went_out`, `undo_last`, `set_blank`, `notify_user`; (1.4.3) `read_slides`,
-`edit_slides`, `open_code`; (2.8.1) `recycle_bin`, `save_screen`, `about_this_pc`.
+`edit_slides`, `open_code`; (2.8.1) `recycle_bin`, `save_screen`, `about_this_pc`; (2.9.0) `make_pdf`.
 
 Direct tools (Claude is the brain): `screenshot`, `zoom`, `click`, `move`, `drag`, `scroll`,
 `type_text`, `press_key`, `wait`, `wait_for_change`, `do_steps` (several actions in one call), `recent_changes` (what changed, with key frames), `wait_until` (until something appears), `annotate`, `highlight`, `arrow`, `confirm`, `show_status`, `speak`,

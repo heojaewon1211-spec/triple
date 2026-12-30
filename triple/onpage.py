@@ -121,12 +121,19 @@ def _the_one(said: str, things: list):
     return None
 
 
+_SEX = ({"남", "남자", "남성", "male", "man", "m"}, {"여", "여자", "여성", "female", "woman", "f"})
+
+
 def _choice(said: str, ticks: list):
     """A box or a round button by what is said of it: "약관 동의" is "[필수] 이용약관에 동의합니다"."""
     said = _TICKED.sub("", said)
     hit = _the_one(said, ticks)
     if hit is not None:
         return hit
+    sex = next((s for s in _SEX if _key(said) in s), None)  # "여자" is the box "여"
+    if sex:
+        hits = [t for t in ticks if _key(t.name) in sex]
+        return hits[0] if len(hits) == 1 else None
     parts = [re.sub(rf"{_JOSA}$", "", w) or w for w in said.split()]
     hits = [t for t in ticks if parts and all(len(p) > 1 and p.casefold() in _key(t.name) for p in parts)]
     return hits[0] if len(hits) == 1 else None
@@ -227,7 +234,7 @@ def _part(chunk: str, how: str, fields: list, ticks: list, everything: list) -> 
     box = _choice(said, ticks)
     if box is None and len(words) > 1:  # "성별은 남자": the name of the group first, which has to be there too
         group = re.sub(rf"{_JOSA}$", "", words[0])
-        if any(_key(t.name) in _group(_key(group)) for t in everything):
+        if _key(group) == "성별" or any(_key(t.name) in _group(_key(group)) for t in everything):
             box = _choice(" ".join(words[1:]), ticks)
     if box is None or box.state not in ("on", "off"):
         return None

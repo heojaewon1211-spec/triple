@@ -104,6 +104,9 @@ def read(file: str, slides: str = "", home: Path | None = None) -> str:
 
 
 def _open(path: Path):
+    from .unpacked import check
+
+    check(path)
     try:
         return _pptx().Presentation(str(path))
     except (ValueError, PermissionError):

@@ -1,4 +1,4 @@
-"""How fast the installed Triple 2.8.1 is and what it needs, on GitHub's Windows.   python eval_speed.py   (this Python has psutil and mcp)"""
+"""How fast the installed Triple 2.9.0 is and what it needs, on GitHub's Windows.   python eval_speed.py   (this Python has psutil and mcp)"""
 import asyncio, json, os, platform, statistics, subprocess, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent)); sys.stdout.reconfigure(encoding="utf-8")

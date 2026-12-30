@@ -29,6 +29,7 @@ _WHICH = r"\s*(?:이|은|가|는)?\s*(?:며칠|몇\s?일|무슨\s?요일|언제)
 _OF_WEEK = re.compile(rf"^(?P<w>이번|다음|다다음|저번|지난)\s?주\s*(?P<d>[{_WEEK}])요일{_WHICH}")
 _MONTH_DAY = r"(?:(?P<y>\d{4})년\s*)?(?P<m>\d{1,2})월\s*(?P<d>\d{1,2})일"
 _WEEKDAY = re.compile(rf"^(?:올해\s*)?{_MONTH_DAY}{_WHICH}")
+_DAY_OF = re.compile(rf"^(?P<w>이번|다음|다다음|저번|지난)\s?(?:달|월)\s*(?:(?P<d>\d{{1,2}})일|(?P<last>마지막\s?날|말일))\s*{_WHICH}")
 _FAR = re.compile(rf"^(?:오늘(?:부터|로부터)?\s*)?(?P<n>\d{{1,4}})\s*(?P<u>일|주)\s*(?P<way>뒤|후|전){_WHICH}")
 _UNTIL = re.compile(rf"^(?:앞으로\s*)?(?:{_MONTH_DAY}|(?P<name>크리스마스|성탄절|새해|연말|올해\s?끝))\s*까지\s*(?:며칠|몇\s?일|얼마나)\s*(?:남\S*|이야|야|있어\S*)?(?:\s*(?:알려|말해)\s?(?:줘|주세요))?$")
 
@@ -201,6 +202,13 @@ def _date(said: str, today: dt.date) -> str:
     if hit:
         week = {"이번": 0, "다음": 1, "다다음": 2, "저번": -1, "지난": -1}[hit["w"]]
         return _day(today - dt.timedelta(days=today.weekday() - _WEEK.index(hit["d"]) - 7 * week), today) + "이에요."
+    hit = _DAY_OF.match(said)
+    if hit:
+        month = today.year * 12 + today.month - 1 + {"이번": 0, "다음": 1, "다다음": 2, "저번": -1, "지난": -1}[hit["w"]]
+        first = dt.date(month // 12, month % 12 + 1, 1)
+        if hit["last"]:
+            return _day((first + dt.timedelta(days=31)).replace(day=1) - dt.timedelta(days=1), today) + "이에요."
+        return _day(first.replace(day=int(hit["d"])), today) + "이에요."
     hit = _FAR.match(said)
     if hit:
         days = int(hit["n"]) * (7 if hit["u"] == "주" else 1)

@@ -102,6 +102,9 @@ class Hand:
     def asks_to_save(self):
         return self.saving
 
+    def undoes_the_pc(self):
+        return False
+
     def __getattr__(self, name):
         if name.startswith("_") or name == "fits_here":  # nothing in front of it
             raise AttributeError(name)

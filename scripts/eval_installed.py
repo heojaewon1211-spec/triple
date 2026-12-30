@@ -1,4 +1,4 @@
-"""What the installer leaves on a PC, and whom the installed Triple 2.8.1 talks to.   python eval_installed.py ports|upgrade   (2.8.1 is installed; this Python has psutil and mcp)"""
+"""What the installer leaves on a PC, and whom the installed Triple 2.9.0 talks to.   python eval_installed.py ports|upgrade   (2.9.0 is installed; this Python has psutil and mcp)"""
 import json, os, re, subprocess, sys, time, winreg
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent)); sys.stdout.reconfigure(encoding="utf-8")
@@ -32,15 +32,15 @@ def ports():
     listen = [s for s in seen if s[1] == "LISTEN"]; row("다른 컴퓨터가 들어올 수 있는 열린 문(포트) 없음", not [s for s in listen if not s[2].startswith(("127.", "::1"))], listen); row("이 PC 안에서만 열린 문", True, listen)
     [x.kill() for x in fam(p) + fam(q)]
 def upgrade():
-    new = next(Path("msi").glob("*.msi")).resolve(); old = next(Path("old").glob("*.msi")).resolve(); row("2.8.1 설치됨", version().endswith("2.8.1"), (version(), listed()))
+    new = next(Path("msi").glob("*.msi")).resolve(); old = next(Path("old").glob("*.msi")).resolve(); row("2.9.0 설치됨", version().endswith("2.9.0"), (version(), listed()))
     code, took = msi("/x", str(new)); left = [str(x) for x in HOME.rglob("*")][:5] if HOME.exists() else []; row("지우면 남는 파일 없음", code == 0 and not left and not listed(), (code, took, left, listed()))
     links = [str(x) for r in (os.environ["ProgramData"], os.environ["PUBLIC"]) for x in Path(r).rglob("Triple*.lnk")]; row("지우면 바로가기도 없어짐", not links, links)
-    code, took = msi("/i", str(old)); row("2.8.0 설치", code == 0 and version().endswith("2.8.0"), (code, took, version()))
+    code, took = msi("/i", str(old)); row("2.8.1 설치", code == 0 and version().endswith("2.8.1"), (code, took, version()))
     p, ok = app(5); DATA.mkdir(parents=True, exist_ok=True); (DATA / "config.toml").write_text('confirm_seconds = 7.0\n', encoding="utf-8")
     subprocess.run([PY, "-I", "-c", "from triple.memory import Memory; print(Memory().remember('커피는 아메리카노'))"]); before = {f.name: f.read_bytes() for f in DATA.glob("*") if f.is_file()}
-    code, took = msi("/i", str(new)); row("2.8.0 창이 켜진 채로 2.8.1로 올리기", code == 0 and version().endswith("2.8.1") and len(listed()) == 1, (code, took, version(), listed())); row("올리는 동안 옛 창은 닫힘", p.poll() is not None, p.poll())
+    code, took = msi("/i", str(new)); row("2.8.1 창이 켜진 채로 2.9.0로 올리기", code == 0 and version().endswith("2.9.0") and len(listed()) == 1, (code, took, version(), listed())); row("올리는 동안 옛 창은 닫힘", p.poll() is not None, p.poll())
     kept = subprocess.run([PY, "-I", "-c", "import sys; sys.stdout.reconfigure(encoding='utf-8'); from triple.memory import Memory; from triple.config import load_config; print(Memory().facts(), load_config().confirm_seconds)"], capture_output=True).stdout.decode("utf-8", "replace"); row("설정과 기억이 그대로", "아메리카노" in kept and "7.0" in kept, kept)
     q, ok = app(4); row("올린 뒤 창이 열림", ok and q.poll() is None, titles()[:6]); [x.kill() for x in fam(q)]
-    code, took = msi("/fa", str(new)); row("고치기(다시 설치)", code == 0 and version().endswith("2.8.1"), (code, took))
+    code, took = msi("/fa", str(new)); row("고치기(다시 설치)", code == 0 and version().endswith("2.9.0"), (code, took))
     q, ok = app(4); code, took = msi("/x", str(new)); left = [str(x) for x in HOME.rglob("*")][:5] if HOME.exists() else []; row("켜진 채로 지우기", code == 0 and not left, (code, took, left, q.poll())); row("내 설정과 기억은 남겨 둠", (DATA / "memory.json").exists(), sorted(x.name for x in DATA.glob("*")))
 globals()[sys.argv[1]](); print(f"INSSUM|{sys.argv[1]}|{sum(ROWS)}/{len(ROWS)}"); sys.stdout.flush(); os._exit(0)

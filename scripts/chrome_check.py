@@ -280,7 +280,7 @@ def check(which: str, look: bool, web: bool) -> None:
         said, s = timed(tools.press_element, "품절된 상품")
         row("a grey button is told", "greyed out" in said, f"{said!r} {s:.1f} s")
         step("a question of the page", lambda: tools.do_steps([{"action": "press_element", "text": "물어보기"}, {"action": "press_element", "text": "확인" if "확인" in tools.list_elements() else "OK"}]), "alert", "true")
-        over = tools.uia.into_view(tools._matches("메뉴 위에 올리기")[0])
+        over = tools.uia.into_view(until(lambda: tools._matches("메뉴 위에 올리기"), 6)[0])
         step("a menu that comes under the pointer", lambda: (tools.move(*tools.rt.screen.geometry.to_shot(*over.center)), tools.do_steps([{"action": "press_element", "text": "숨은 메뉴"}]))[1], "hover")
         step("a box with a click far below", lambda: tools.press_element("아래 카드"), "far-card")
         said = tools.list_elements()
@@ -341,6 +341,7 @@ def check(which: str, look: bool, web: bool) -> None:
             CAME.clear()
             if page == "/talk":
                 tools.type_into("민수에게 메시지 보내기", "응, 저녁에 봐")
+            until(lambda: len(tools._goes(what, button, None)) >= len(holds) - 1, 4)  # the names of a page come a moment after it
             before = len(Deeds().all())
             _, took = timed(tools._goes, what, button, None)
             said, s = timed(tools.press_element, button)

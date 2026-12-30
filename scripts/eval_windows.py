@@ -1,4 +1,4 @@
-"""Does the installed Triple 2.8.1 get slower with many open windows?   python eval_windows.py calc|notepad|minimized"""
+"""Does the installed Triple 2.9.0 get slower with many open windows?   python eval_windows.py calc|notepad|minimized"""
 import asyncio, os, statistics, subprocess, sys, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent)); sys.stdout.reconfigure(encoding="utf-8")

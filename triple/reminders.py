@@ -275,6 +275,8 @@ class Reminders:
             raise ValueError("비밀번호나 카드 번호 같은 것은 적어 두지 않아요.")
         if len(self.all()) >= MOST:
             raise ValueError(f"알림이 이미 {MOST}개예요. 필요 없는 것을 지워 주세요.")
+        if at.microsecond:  # kept in whole seconds: never before its time
+            at = at.replace(microsecond=0) + dt.timedelta(seconds=1)
         row = {"id": uuid.uuid4().hex[:12], "at": at.strftime(_STAMP), "text": text[:200], "every": every, "timer": timer, "name": name[:60], "wake": wake}
         row["rings"] = self._ring(row, at)
         self._write(lambda rows: [*rows, row])

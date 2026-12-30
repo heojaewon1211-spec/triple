@@ -11,7 +11,7 @@ import re
 import time
 from typing import Callable
 
-from . import everyday, switches, trash
+from . import everyday, pdfs, switches, trash
 from .direct import STOPPED, exe_of
 from .hands import _TO_SAVE
 from .plain import KEY, for_the_page, named_key, plain, without_call
@@ -226,6 +226,10 @@ class Reflex:
         told = everyday.clock(said)
         if told:
             return told, lambda: "OK"
+        paper = pdfs.asked(said)
+        if paper is not None:
+            what = {"merge": "PDF 합치기", "extract": "PDF 쪽 뽑기", "split": "PDF 나누기", "rotate": "PDF 돌리기", "to_pdf": "PDF로 바꾸기"}[paper["kind"]]
+            return what, lambda: d.make_pdf(**paper)
         light = everyday.bright(said)
         if light is not None:
             return "화면 밝기", lambda: d.set_brightness(light)
@@ -272,7 +276,26 @@ class Reflex:
             return f"{wanted[1] or '방금 받은 파일'} 열기", lambda: d.open_file(wanted[1], wanted[0])
         return None
 
+    def _to_a_tab(self, keys: str) -> str:
+        """Chrome now and then loses the key while a page takes the focus: pressed once more, only where surely nothing changed."""
+        d = self.direct
+        look, title = (d._look_of(d.rt), d._title()) if d.is_live() else (None, "")
+        result = d.press_key(keys)
+        if look is None or not result.startswith("OK"):
+            return result
+        end = time.monotonic() + 0.6
+        while time.monotonic() < end:
+            if d._title() != title or d._look_of(d.rt) != look:
+                return result
+            time.sleep(0.05)
+        return d.press_key(keys)
+
     def _key(self, keys: str, repeat: int) -> str:
+        if keys == "ctrl+z" and self.direct.undoes_the_pc():  # the light, a window, ...: no program has it to take back
+            result = self.direct.undo_last()
+            return result if "Error" not in result else "Error: " + result.partition("Error: ")[2]
+        if keys in ("ctrl+Tab", "ctrl+shift+Tab") and repeat == 1:
+            return self._to_a_tab(keys)
         if keys != "ctrl+w":
             return self.direct.press_key(keys, repeat)
         self.direct._said_themselves = ("key", keys)

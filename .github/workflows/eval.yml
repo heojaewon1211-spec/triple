@@ -1,4 +1,4 @@
-name: Evaluation of 2.8.1
+name: Evaluation of 2.9.0
 on:
   push:
     branches: ["claude/funny-gates-xo3gsr"]
@@ -6,32 +6,66 @@ on:
 permissions:
   contents: read
 jobs:
+  msi:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+      - run: dotnet tool install --global wix --version 5.0.2
+      - run: powershell -ExecutionPolicy Bypass -File installer\build-msi.ps1 -OutDir dist
+      - uses: actions/upload-artifact@v6
+        with: { name: msi, path: "dist/*.msi", retention-days: 5 }
+      - name: The same code as an earlier version, for the update
+        if: contains(github.event.head_commit.message, '[update]')
+        shell: bash
+        run: |
+          sed -i 's/2\.9\.0/2.8.9/' triple/__init__.py pyproject.toml plugins/triple/.claude-plugin/plugin.json plugins/triple/hooks/register.tsx
+          powershell -ExecutionPolicy Bypass -File installer/build-msi.ps1 -OutDir earlier
+      - uses: actions/upload-artifact@v6
+        if: contains(github.event.head_commit.message, '[update]')
+        with: { name: earlier, path: "earlier/*.msi", retention-days: 5 }
+  update:
+    if: contains(github.event.head_commit.message, '[update]')
+    needs: msi
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        with: { name: msi, path: msi }
+      - uses: actions/download-artifact@v7
+        with: { name: earlier, path: earlier }
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - run: python scripts/eval_update.py
+        env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }
   soak:
     if: contains(github.event.head_commit.message, '[soak]')
+    needs: msi
     runs-on: windows-latest
     timeout-minutes: 230
     strategy:
       fail-fast: false
-      matrix: { what: [tools] }
+      matrix: { what: [tools, app, idle, ears] }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with: { python-version: "3.12" }
-      - name: The released installer
+      - uses: actions/download-artifact@v7
+        with: { name: msi, path: msi }
+      - name: The installer of this code
         shell: pwsh
-        env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          gh release download v2.8.1 --repo ${{ github.repository }} --pattern "*.msi" --dir msi
-          $h = (Get-FileHash msi\Triple-2.8.1-x64.msi).Hash
-          if ($h -ne "a4acb9a7d781c739d0980b98d93f6d34e6e17349f6dfdecd49f3a2941f30f5f5") { throw "another file: $h" }
           $t = Get-Date; $p = Start-Process msiexec -ArgumentList "/i $((Get-Item msi\*.msi).FullName) /qn" -Wait -PassThru
           "installed: exit $($p.ExitCode), $([int]((Get-Date) - $t).TotalSeconds) s"
           "TRIPLE_PYTHON=C:\Program Files\Triple\python\python.exe" >> $env:GITHUB_ENV
       - run: python -m pip install -q psutil "mcp" pillow
-      - run: python scripts/eval_soak.py ${{ matrix.what }} 60
+      - run: python scripts/eval_soak.py ${{ matrix.what }} 180
         env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }
   hundred:
     if: contains(github.event.head_commit.message, '[hundred]')
+    needs: msi
     runs-on: windows-latest
     timeout-minutes: 25
     strategy:
@@ -41,13 +75,11 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with: { python-version: "3.12" }
-      - name: The released installer
+      - uses: actions/download-artifact@v7
+        with: { name: msi, path: msi }
+      - name: The installer of this code
         shell: pwsh
-        env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          gh release download v2.8.1 --repo ${{ github.repository }} --pattern "*.msi" --dir msi
-          $h = (Get-FileHash msi\Triple-2.8.1-x64.msi).Hash
-          if ($h -ne "a4acb9a7d781c739d0980b98d93f6d34e6e17349f6dfdecd49f3a2941f30f5f5") { throw "another file: $h" }
           $t = Get-Date; $p = Start-Process msiexec -ArgumentList "/i $((Get-Item msi\*.msi).FullName) /qn" -Wait -PassThru
           "installed: exit $($p.ExitCode), $([int]((Get-Date) - $t).TotalSeconds) s"
           "TRIPLE_PYTHON=C:\Program Files\Triple\python\python.exe" >> $env:GITHUB_ENV
@@ -60,6 +92,7 @@ jobs:
         env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }
   security:
     if: contains(github.event.head_commit.message, '[security]')
+    needs: msi
     runs-on: windows-latest
     timeout-minutes: 25
     strategy:
@@ -69,13 +102,11 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with: { python-version: "3.12" }
-      - name: The released installer
+      - uses: actions/download-artifact@v7
+        with: { name: msi, path: msi }
+      - name: The installer of this code
         shell: pwsh
-        env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          gh release download v2.8.1 --repo ${{ github.repository }} --pattern "*.msi" --dir msi
-          $h = (Get-FileHash msi\Triple-2.8.1-x64.msi).Hash
-          if ($h -ne "a4acb9a7d781c739d0980b98d93f6d34e6e17349f6dfdecd49f3a2941f30f5f5") { throw "another file: $h" }
           $t = Get-Date; $p = Start-Process msiexec -ArgumentList "/i $((Get-Item msi\*.msi).FullName) /qn" -Wait -PassThru
           "installed: exit $($p.ExitCode), $([int]((Get-Date) - $t).TotalSeconds) s"
           "TRIPLE_PYTHON=C:\Program Files\Triple\python\python.exe" >> $env:GITHUB_ENV
@@ -85,6 +116,7 @@ jobs:
         env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }
   errors:
     if: contains(github.event.head_commit.message, '[errors]')
+    needs: msi
     runs-on: windows-latest
     timeout-minutes: 35
     strategy:
@@ -94,13 +126,11 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with: { python-version: "3.12" }
-      - name: The released installer
+      - uses: actions/download-artifact@v7
+        with: { name: msi, path: msi }
+      - name: The installer of this code
         shell: pwsh
-        env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          gh release download v2.8.1 --repo ${{ github.repository }} --pattern "*.msi" --dir msi
-          $h = (Get-FileHash msi\Triple-2.8.1-x64.msi).Hash
-          if ($h -ne "a4acb9a7d781c739d0980b98d93f6d34e6e17349f6dfdecd49f3a2941f30f5f5") { throw "another file: $h" }
           $t = Get-Date; $p = Start-Process msiexec -ArgumentList "/i $((Get-Item msi\*.msi).FullName) /qn" -Wait -PassThru
           "installed: exit $($p.ExitCode), $([int]((Get-Date) - $t).TotalSeconds) s"
           "TRIPLE_PYTHON=C:\Program Files\Triple\python\python.exe" >> $env:GITHUB_ENV
@@ -109,6 +139,7 @@ jobs:
         env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }
   speed:
     if: contains(github.event.head_commit.message, '[speed]')
+    needs: msi
     runs-on: windows-latest
     timeout-minutes: 25
     strategy:
@@ -118,13 +149,11 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with: { python-version: "3.12" }
-      - name: The released installer
+      - uses: actions/download-artifact@v7
+        with: { name: msi, path: msi }
+      - name: The installer of this code
         shell: pwsh
-        env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          gh release download v2.8.1 --repo ${{ github.repository }} --pattern "*.msi" --dir msi
-          $h = (Get-FileHash msi\Triple-2.8.1-x64.msi).Hash
-          if ($h -ne "a4acb9a7d781c739d0980b98d93f6d34e6e17349f6dfdecd49f3a2941f30f5f5") { throw "another file: $h" }
           $t = Get-Date; $p = Start-Process msiexec -ArgumentList "/i $((Get-Item msi\*.msi).FullName) /qn" -Wait -PassThru
           "installed: exit $($p.ExitCode), $([int]((Get-Date) - $t).TotalSeconds) s"
           "TRIPLE_PYTHON=C:\Program Files\Triple\python\python.exe" >> $env:GITHUB_ENV
@@ -133,6 +162,7 @@ jobs:
         env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }
   installed:
     if: contains(github.event.head_commit.message, '[installed]')
+    needs: msi
     runs-on: windows-latest
     timeout-minutes: 25
     strategy:
@@ -142,23 +172,22 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with: { python-version: "3.12" }
-      - name: The released installer
+      - uses: actions/download-artifact@v7
+        with: { name: msi, path: msi }
+      - name: The installer of this code
         shell: pwsh
-        env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          gh release download v2.8.1 --repo ${{ github.repository }} --pattern "*.msi" --dir msi
-          $h = (Get-FileHash msi\Triple-2.8.1-x64.msi).Hash
-          if ($h -ne "a4acb9a7d781c739d0980b98d93f6d34e6e17349f6dfdecd49f3a2941f30f5f5") { throw "another file: $h" }
           $t = Get-Date; $p = Start-Process msiexec -ArgumentList "/i $((Get-Item msi\*.msi).FullName) /qn" -Wait -PassThru
           "installed: exit $($p.ExitCode), $([int]((Get-Date) - $t).TotalSeconds) s"
           "TRIPLE_PYTHON=C:\Program Files\Triple\python\python.exe" >> $env:GITHUB_ENV
       - run: python -m pip install -q psutil "mcp" pillow
-      - run: gh release download v2.8.0 --repo ${{ github.repository }} --pattern "*.msi" --dir old
+      - run: gh release download v2.8.1 --repo ${{ github.repository }} --pattern "*.msi" --dir old
         env: { GH_TOKEN: "${{ github.token }}" }
       - run: python scripts/eval_installed.py ${{ matrix.part }}
         env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }
   windows:
     if: contains(github.event.head_commit.message, '[windows]')
+    needs: msi
     runs-on: windows-latest
     timeout-minutes: 25
     strategy:
@@ -168,13 +197,11 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with: { python-version: "3.12" }
-      - name: The released installer
+      - uses: actions/download-artifact@v7
+        with: { name: msi, path: msi }
+      - name: The installer of this code
         shell: pwsh
-        env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          gh release download v2.8.1 --repo ${{ github.repository }} --pattern "*.msi" --dir msi
-          $h = (Get-FileHash msi\Triple-2.8.1-x64.msi).Hash
-          if ($h -ne "a4acb9a7d781c739d0980b98d93f6d34e6e17349f6dfdecd49f3a2941f30f5f5") { throw "another file: $h" }
           $t = Get-Date; $p = Start-Process msiexec -ArgumentList "/i $((Get-Item msi\*.msi).FullName) /qn" -Wait -PassThru
           "installed: exit $($p.ExitCode), $([int]((Get-Date) - $t).TotalSeconds) s"
           "TRIPLE_PYTHON=C:\Program Files\Triple\python\python.exe" >> $env:GITHUB_ENV

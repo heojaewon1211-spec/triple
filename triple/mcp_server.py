@@ -808,6 +808,13 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         return direct.read_document(file, paragraphs)
 
     @server.tool()
+    def make_pdf(kind: str, files: list[str], pages: str = "", name: str = "", turn: int = 90) -> str:
+        """New PDF files; the files given are never changed. kind: "merge" (files in this order become one), "extract" (pages "1-3, 7" as one file),
+        "split" (each page a file), "rotate" (turn 90, 180 or 270 to the right; pages "" = all), "to_pdf" (one Word, Excel or PowerPoint file,
+        with the user's own Office). name: of the new file, made beside the first one given. undo_last takes it back."""
+        return direct.make_pdf(kind, files, pages, name, turn)
+
+    @server.tool()
     def edit_document(file: str, changes: list[dict]) -> str:
         """Change a Word or Hangul file (.docx, .hwpx) in one go, or make a new .docx. Each change is one of:
         {"replace": "12월 24일", "with": "12월 25일"} (everywhere, same look), {"paragraph": 3, "text": ".."},

@@ -322,6 +322,7 @@ def run(hidden: bool = False, on_ready=None) -> int:
                 break
             time.sleep(0.05)
         window.attach(page)
+        app._leave = leave
         state["tray"] = _tray(app, window, leave)
         _shortcut(app._cfg().type_hotkey, lambda: app._write(marked_text(), window.expand))
         if on_ready is not None:

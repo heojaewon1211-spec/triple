@@ -1,0 +1,83 @@
+"""Is a newer Triple really put in from the window of an earlier one? Installed 2.8.9 (this code) -> 2.9.0, on a real Windows."""
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+PY = r"C:\Program Files\Triple\python\python.exe"
+bad = 0
+
+
+def row(name, ok, more=""):
+    global bad
+    bad += not ok
+    print("PASS" if ok else "FAIL", name, more, flush=True)
+
+
+def ask(code, **kw):
+    r = subprocess.run([PY, "-I", "-c", code], capture_output=True, text=True, encoding="utf-8", timeout=600, **kw)
+    return (r.stdout + r.stderr[-1500:]).strip()
+
+
+def version():
+    return ask("import triple; print(triple.__version__)") if Path(PY).exists() else "none"
+
+
+def apps():
+    out = subprocess.run(["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process -Filter \"Name='pythonw.exe'\" | ForEach-Object CommandLine"], capture_output=True, text=True).stdout
+    return [line for line in out.splitlines() if "triple app" in line]
+
+
+def until(what, seconds):
+    end = time.time() + seconds
+    while time.time() < end:
+        if got := what():
+            return got
+        time.sleep(1)
+    return what()
+
+
+old, new = (next(Path(d).glob("*.msi")).resolve() for d in ("earlier", "msi"))
+sha = hashlib.sha256(new.read_bytes()).hexdigest()
+r = subprocess.run(["msiexec", "/i", str(old), "/qn"])
+row("2.8.9 installed", version() == "2.8.9", (r.returncode, version()))
+row("it knows that its installer put it in", ask("from triple.updates import by_msi; print(by_msi())") == "True")
+row("another Python does not", subprocess.run([sys.executable, "-c", "from triple.updates import by_msi; print(by_msi())"], capture_output=True, text=True, env={**os.environ, "PYTHONPATH": "."}).stdout.strip() == "False")
+
+# the real GitHub: the newest release there, downloaded and compared
+t = time.time()
+got = ask("from triple.updates import fetch_msi\nsaid=[]\np, s, v = fetch_msi(current='2.0.0', told=said.append)\nprint(p.stat().st_size, v, said[-1], s[:8])")
+row("the newest release is fetched and compared", " 100 " in got, (got, f"{time.time() - t:.0f} s"))
+got = ask("import triple.updates as u, json\nreal=u._fetch\n"
+          "def other(url):\n d=json.loads(real(url))\n for a in d['assets']: a['digest']='sha256:'+'0'*64\n return json.dumps(d)\n"
+          "try:\n u.fetch_msi(current='2.0.0', fetch=other)\nexcept ValueError as e: print('REFUSED', e, list(u.folder().glob('*')))")
+row("one that differs is thrown away", got.startswith("REFUSED") and got.endswith("[]"), got)
+
+config = Path(os.environ["APPDATA"], "triple", "skills.json")
+config.parent.mkdir(parents=True, exist_ok=True)
+config.write_text(json.dumps([{"name": "내 일", "at": "", "steps": [{"action": "key", "keys": "ctrl+s"}]}]), encoding="utf-8")
+before = config.read_bytes()
+
+
+def go(msi, sum_):
+    """As the button does it: from a running pythonw, which then ends."""
+    subprocess.Popen([PY.replace("python.exe", "pythonw.exe"), "-I", "-c",
+                      f"from pathlib import Path; from triple.updates import install, folder; import shutil, time; folder().mkdir(parents=True, exist_ok=True); p=folder()/'Triple-2.9.0-x64.msi'; shutil.copy(r'{msi}', p); install(p, '{sum_}', '2.9.0'); time.sleep(2)"])
+
+
+go(new, "0" * 64)  # changed after it was compared
+row("a file changed afterwards is not installed; Triple opens again", bool(until(apps, 90)) and version() == "2.8.9", (version(), apps()))
+time.sleep(3)
+subprocess.run(["taskkill", "/f", "/im", "pythonw.exe"], capture_output=True)
+t = time.time()
+go(new, sha)
+until(lambda: version() == "2.9.0", 300)
+row("2.9.0 is there", version() == "2.9.0", (version(), f"{time.time() - t:.0f} s"))
+row("its window is open again", bool(until(apps, 60)), (apps(), f"{time.time() - t:.0f} s"))
+row("the downloaded file is gone", bool(until(lambda: not list(Path(os.environ["LOCALAPPDATA"], "triple", "update").glob("*.msi")), 30)))
+row("what the user had is there", config.read_bytes() == before)
+row("only one is listed", subprocess.run(["powershell", "-NoProfile", "-Command", "(Get-ItemProperty HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\* | Where-Object DisplayName -eq Triple).DisplayVersion"], capture_output=True, text=True).stdout.split() == ["2.9.0"])
+sys.exit(bool(bad))

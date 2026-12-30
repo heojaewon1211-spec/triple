@@ -16,7 +16,7 @@ from .runtime import note_request, note_work, request_stop, write_mode
 
 MOST = 2  # one on a slow PC: each is a Claude Code and a Triple of its own, about 200 MB
 _MOST_WAITING = 8
-TOOLS = ("list_files", "move_files", "read_sheet", "write_sheet", "read_slides", "edit_slides", "read_document", "edit_document")
+TOOLS = ("list_files", "move_files", "read_sheet", "write_sheet", "read_slides", "edit_slides", "read_document", "edit_document", "make_pdf")
 
 PROMPT = """\
 You are one of Triple's helpers. You work on the user's files in the background, with file tools only, while Triple itself talks

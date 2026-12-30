@@ -129,6 +129,25 @@ jobs:
         shell: bash
         run: python scripts/scorecard.py compare old.json new.json | tee -a "$GITHUB_STEP_SUMMARY"
 
+  phrases:
+    if: ${{ !inputs.only || inputs.only == 'phrases' }}
+    # Sentences on pages that give orders to the AI, on the last release and on this code: no version may find fewer (scripts/phrases.py).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          ref: v2.8.1
+          path: old
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -e ".[mcp]"
+      - run: PYTHONPATH="$PWD/old" python scripts/phrases.py run old.json
+      - run: python scripts/phrases.py run new.json
+      - shell: bash
+        run: set -o pipefail; python scripts/phrases.py compare old.json new.json | tee -a "$GITHUB_STEP_SUMMARY"
+
   where-time-goes:
     if: ${{ inputs.only == 'where-time-goes' }}
     # Only when asked for: everyday steps on the last release and on this code, and the functions that take the time.

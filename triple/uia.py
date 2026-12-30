@@ -8,6 +8,7 @@ here is plain geometry, so it is tested anywhere with a fake backend.
 from __future__ import annotations
 
 import functools
+import hashlib
 import queue
 import re
 import sys
@@ -107,7 +108,7 @@ def privacy_mask(img: Image.Image, geo, cfg, uia) -> Image.Image:
     if cfg.mask_passwords and uia is not None:
         try:
             if hasattr(uia, "password_rects"):  # Windows finds every one itself
-                rects = uia.password_rects()
+                rects = uia.password_rects((img, geo)) if getattr(uia, "knows_pictures", False) else uia.password_rects()
             else:
                 rects = [e.rect for e in uia.elements_in_windows() if looks_like_password(e)]
         except Exception:  # noqa: BLE001 - cannot see where the passwords are: show nothing
@@ -264,8 +265,9 @@ def _wait_less(auto) -> None:
         pass
 
 
-def _top_windows() -> list[tuple[int, Rect, bool, bool]]:
-    """(number, place, surely hides what is behind it, very likely does) of every window that Windows shows, the one in front first."""
+def _top_windows() -> list[tuple[int, Rect, bool, bool, bool]]:
+    """(number, place, surely hides what is behind it, very likely does, would if it were as large) of every window that Windows shows,
+    the one in front first."""
     import ctypes
     from ctypes import wintypes
 
@@ -294,15 +296,20 @@ def _top_windows() -> list[tuple[int, Rect, bool, bool]]:
         # An ordinary maximized window hides what is behind it. One that draws itself with DirectComposition nearly always does (a browser), but
         # a terminal can be made to let the others shine through, and does not say so.
         ex = user32.GetWindowLongW(hwnd, -20)
-        likely = (user32.GetWindowLongW(hwnd, -16) & 0x01C00000 == 0x01C00000  # WS_MAXIMIZE and WS_CAPTION
-                  and not ex & (0x80000 | 0x20) and not user32.GetWindowRgnBox(hwnd, ctypes.byref(r)))  # WS_EX_LAYERED, WS_EX_TRANSPARENT
-        out.append((hwnd, rect, likely and not ex & 0x200000, likely))  # WS_EX_NOREDIRECTIONBITMAP
+        solid = not ex & (0x80000 | 0x20) and not user32.GetWindowRgnBox(hwnd, ctypes.byref(r))  # WS_EX_LAYERED, WS_EX_TRANSPARENT
+        likely = solid and user32.GetWindowLongW(hwnd, -16) & 0x01C00000 == 0x01C00000  # WS_MAXIMIZE and WS_CAPTION
+        out.append((hwnd, rect, likely and not ex & 0x200000, likely, solid))  # WS_EX_NOREDIRECTIONBITMAP
     return out
 
 
 def in_sight(windows: list[tuple[int, Rect, bool]]) -> list[int]:
     """Of `windows` (number, place, hides what is behind it), the front one first, those of which any part can be seen."""
-    seen, before = [], []
+    return list(uncovered(windows))
+
+
+def uncovered(windows: list[tuple[int, Rect, bool]]) -> dict[int, list[Rect]]:
+    """The same with the parts of each that can be seen."""
+    seen, before = {}, []
     for number, rect, hides in windows:
         parts = [rect]
         for x0, y0, x1, y1 in before:
@@ -312,10 +319,34 @@ def in_sight(windows: list[tuple[int, Rect, bool]]) -> list[int]:
                 left += [(a, b, c, u), (a, w, c, d), (a, u, t, w), (v, u, c, w)] if t < v and u < w else [(a, b, c, d)]
             parts = [p for p in left if p[0] < p[2] and p[1] < p[3]]
         if parts:
-            seen.append(number)
+            seen[number] = parts
         if hides:
             before.append(rect)
     return seen
+
+
+def _looks(picture, parts: list[Rect]) -> bytes:
+    """What `picture` (an image and its Geometry) shows at these places of the screen, as a few bytes to compare."""
+    img, geo = picture
+    seen = hashlib.blake2b(digest_size=16)
+    for part in parts:
+        x0, y0, x1, y1 = _to_shot(geo, part)
+        x0, y0, x1, y1 = max(0, x0 + 1), max(0, y0 + 1), min(img.width, x1 - 1), min(img.height, y1 - 1)  # not the edge of the next window
+        if x0 < x1 and y0 < y1:
+            seen.update(b"%d,%d,%d,%d:" % (x0, y0, x1, y1))
+            seen.update(img.crop((x0, y0, x1, y1)).tobytes())
+    return seen.digest()
+
+
+@dataclass
+class _Looked:
+    """What one look through a window found, and how the window looked then."""
+    whole: bytes  # all of its place, whatever lies on it
+    open: bytes  # the parts that nothing solid lies on
+    rects: list[Rect]
+    at: float
+    since: float  # it has looked like that
+    sure: bool = False  # looked through twice: the first answer of a page that has just come may be empty
 
 
 class _Aside:
@@ -696,33 +727,35 @@ class WindowsUIA:
     LOOK_S = (5.0, 10.0)  # the first try, and one more on a new thread
     _aside = None
 
-    def password_rects(self) -> list[Rect]:
+    knows_pictures = True
+
+    def password_rects(self, picture=None) -> list[Rect]:
         """See _find_passwords; TimeoutError when Windows does not answer (privacy_mask then shows nothing)."""
+        find = functools.partial(self._find_passwords, picture=picture) if picture is not None else self._find_passwords
         for seconds in self.LOOK_S:
             aside = self._aside = self._aside or _Aside()
             try:
-                return aside.ask(self._find_passwords, seconds)
+                return aside.ask(find, seconds)
             except TimeoutError:
                 if self._aside is aside:
                     self._aside = None
         raise TimeoutError("Windows did not say where the password fields are")
 
     @_com
-    def _find_passwords(self, max_windows: int = 10) -> list[Rect]:
+    def _find_passwords(self, max_windows: int = 10, picture=None) -> list[Rect]:
         """Every password field (flagged, or a text field labelled like one) in the visible windows, found
-        by UI Automation itself (FindAll): no cap on how many elements a window has, unlike a walk."""
-        auto = self.auto
-        core = self._core()
-        cond = core.CreateOrCondition(
-            core.CreatePropertyCondition(auto.PropertyId.IsPasswordProperty, True),
-            core.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, auto.ControlType.EditControl))
-        want = core.CreateCacheRequest()
-        for pid in (auto.PropertyId.NameProperty, auto.PropertyId.ControlTypeProperty, auto.PropertyId.BoundingRectangleProperty,
-                    auto.PropertyId.IsPasswordProperty):
-            want.AddProperty(pid)
+        by UI Automation itself (FindAll): no cap on how many elements a window has, unlike a walk.
+
+        `picture`: the image to be masked and its Geometry. A window takes up to 0.1 s to be looked through, so one that looks in it exactly
+        as it did then has its fields where they were: the same picture with the same places blacked out shows nothing new."""
         everywhere: list[Rect] = []
         known, self._looked = self._looked, {}
-        for key, window, behind in self._seen_windows(max_windows):
+        view = (picture[1], picture[0].size) if picture is not None else None
+        pictured, self._pictured = self._pictured, {}
+        spare = time.monotonic() + self.AGAIN_S
+        for n, (key, window, behind, *shown) in enumerate(self._seen_windows(max_windows)):
+            for other in [k for k in pictured if k[0] == key and k[1] != view][-4:]:  # a zoomed picture has its own
+                self._pictured[other] = pictured[other]
             now = time.monotonic()
             if behind and now - known.get(key, (-self.BEHIND_S,))[0] < self.BEHIND_S:
                 self._looked[key] = known[key]
@@ -732,32 +765,73 @@ class WindowsUIA:
                 self._looked[key] = known.get(key) or (now - self.BEHIND_S, [key[1]])
                 everywhere += self._looked[key][1]
                 continue
-            try:
-                found = window().FindAllBuildCache(4, cond, want)  # TreeScope_Descendants
-            except Exception:  # noqa: BLE001 - a window that went away
+            was, looks = pictured.get((key, view)), None
+            if picture is not None:
+                whole = _looks(picture, [key[1]])
+                parts = shown[0] if shown else [key[1]]
+                looks = (whole, _looks(picture, parts) if parts != [key[1]] and len(parts) <= 24 else whole)
+                if was is not None and self._may_reuse(was, looks, now, n == 0, spare):
+                    self._pictured[key, view] = was
+                    self._looked[key] = known.get(key) or (was.at, was.rects)
+                    everywhere += was.rects
+                    continue
+            rects = self._passwords_in(window)
+            if rects is None:
                 continue
-            rects: list[Rect] = []
-            for i in range(found.Length):
-                e = found.GetElement(i)
-                r = e.CachedBoundingRectangle
-                rect = (r.left, r.top, r.right, r.bottom)
-                kind = "Edit" if e.CachedControlType == auto.ControlType.EditControl else ""
-                if rect[2] > rect[0] and rect[3] > rect[1] and looks_like_password(Element(e.CachedName or "", kind, rect, bool(e.CachedIsPassword))):
-                    rects.append(rect)
             self._looked[key] = (now, rects)
+            if looks:
+                same = was is not None and was.open == looks[1] and was.rects == rects
+                since = was.since if same else now
+                self._pictured[key, view] = _Looked(*looks, rects, now, since, same and now - since >= self.SURE_S)
             everywhere += rects
         return everywhere
 
+    def _may_reuse(self, was: _Looked, looks: tuple[bytes, bytes], now: float, front: bool, spare: float) -> bool:
+        """Is what was found in a window still good? Whatever is only to be looked at once more waits its turn: a picture never
+        waits for all the windows of a full desktop."""
+        age, wait = now - was.at, now >= spare
+        if was.whole == looks[0]:
+            return was.sure and (age < self.KEPT_S or wait) or not was.sure and not front and wait
+        return not front and was.open == looks[1] and (age < self.BEHIND_S or age < self.KEPT_S and wait)
+
+    def _passwords_in(self, window) -> list[Rect] | None:
+        """Where the password fields of one window are; None when it went away."""
+        auto, core = self.auto, self._core()
+        cond = core.CreateOrCondition(
+            core.CreatePropertyCondition(auto.PropertyId.IsPasswordProperty, True),
+            core.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, auto.ControlType.EditControl))
+        want = core.CreateCacheRequest()
+        for pid in (auto.PropertyId.NameProperty, auto.PropertyId.ControlTypeProperty, auto.PropertyId.BoundingRectangleProperty,
+                    auto.PropertyId.IsPasswordProperty):
+            want.AddProperty(pid)
+        try:
+            found = window().FindAllBuildCache(4, cond, want)  # TreeScope_Descendants
+        except Exception:  # noqa: BLE001 - a window that went away
+            return None
+        rects: list[Rect] = []
+        for i in range(found.Length):
+            e = found.GetElement(i)
+            r = e.CachedBoundingRectangle
+            rect = (r.left, r.top, r.right, r.bottom)
+            kind = "Edit" if e.CachedControlType == auto.ControlType.EditControl else ""
+            if rect[2] > rect[0] and rect[3] > rect[1] and looks_like_password(Element(e.CachedName or "", kind, rect, bool(e.CachedIsPassword))):
+                rects.append(rect)
+        return rects
+
+    AGAIN_S = 0.15  # so long one picture may take to look once more through windows that look as they did
+    SURE_S = 1.0
+    KEPT_S = 60.0
+    _pictured: dict = {}
     BEHIND_S = 10.0  # a window behind a maximized one is looked through again only after so long
     _looked: dict = {}
 
     def _seen_windows(self, most: int) -> list[tuple]:
-        """(which, what gives its element, is it most likely hidden) of each window that may be in sight. Windows itself knows them at once
+        """(which, what gives its element, is it most likely hidden, the parts nothing solid lies on) of each window that may be in sight. Windows itself knows them at once
         (UI Automation takes 30 ms to list them), and also which are behind a maximized one."""
         if self._on_windows:
             get, windows = self._core().ElementFromHandle, _top_windows()
-            maybe, likely = ({*in_sight([(w[0], w[1], w[n]) for w in windows])} for n in (2, 3))
-            return [((number, rect), functools.partial(get, number), number not in likely) for number, rect, *_ in windows if number in maybe]
+            maybe, likely, parts = (uncovered([(w[0], w[1], w[n]) for w in windows]) for n in (2, 3, 4))
+            return [((number, rect), functools.partial(get, number), number not in likely, parts.get(number, [])) for number, rect, *_ in windows if number in maybe]
         seen = []
         for win in self.auto.GetRootControl().GetChildren()[:most * 3]:
             try:
@@ -1030,6 +1104,38 @@ class WindowsUIA:
     def is_a_page(self, element: Element) -> bool:
         """A web page, in a browser or in a program made as one."""
         return self._of_a_page(element.handle)
+
+    @_com
+    def called_in_code(self, element: Element) -> str:
+        """What the program or the page calls an element in its own code: its id, its class and its description."""
+        c, pid = element.handle, self.auto.PropertyId
+        names = [str(c.GetPropertyValue(p) or "") for p in (pid.AutomationIdProperty, pid.ClassNameProperty, pid.HelpTextProperty)]
+        for child in c.GetChildren()[:3]:  # the picture in it
+            names += [str(child.GetPropertyValue(p) or "") for p in (pid.AutomationIdProperty, pid.ClassNameProperty, pid.NameProperty)]
+        return " ".join(n for n in names if n)[:400]
+
+    @_com
+    def with_access_key(self, letter: str) -> list[Element]:
+        """The buttons and links of the window in front that alt and this letter press."""
+        auto, core, root = self.auto, self._core(), self._front()
+        if root is None:
+            return []
+        want = core.CreateCacheRequest()
+        for pid in (auto.PropertyId.NameProperty, auto.PropertyId.ControlTypeProperty, auto.PropertyId.BoundingRectangleProperty, auto.PropertyId.AccessKeyProperty):
+            want.AddProperty(pid)
+        kinds = {auto.ControlType.ButtonControl: "Button", auto.ControlType.HyperlinkControl: "Hyperlink", auto.ControlType.SplitButtonControl: "SplitButton", auto.ControlType.MenuItemControl: "MenuItem"}
+        cond = None
+        for kind in kinds:
+            one = core.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, kind)
+            cond = one if cond is None else core.CreateOrCondition(cond, one)
+        found, out = root.Element.FindAllBuildCache(4, cond, want), []  # TreeScope_Descendants
+        for i in range(found.Length):
+            e = found.GetElement(i)
+            key = str(e.GetCachedPropertyValue(auto.PropertyId.AccessKeyProperty) or "")
+            if key and key.replace(" ", "").rsplit("+", 1)[-1].casefold() == letter.casefold():
+                r = e.CachedBoundingRectangle
+                out.append(Element(e.CachedName or "", kinds.get(e.CachedControlType, "Button"), (r.left, r.top, r.right, r.bottom)))
+        return out
 
     @_com
     def only_typed(self, element: Element) -> bool:
