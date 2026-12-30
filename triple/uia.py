@@ -1157,10 +1157,17 @@ class WindowsUIA:
 
         c = element.handle
         want, was = plain(text), plain(before)
-        if want == was or not self._of_a_page(c):
+        day = re.compile(r"[\d:T.\-]{4,}(?: [\d:T.\-]{4,})?")
+        if not self._of_a_page(c):
             return ""
+        if want == was:
+            if day.fullmatch(want):  # what a date field showed can be from before the last change
+                threading.Event().wait(0.1)
+            if not day.fullmatch(want) or plain(self.value_of(element)) == want:
+                return ""
         end = time.monotonic() + 0.4
-        while plain(self.value_of(element)) == was:  # the page says it a moment later
+        # The page says it a moment later. A date is there or not: another one is what the field held before, told late.
+        while (now := plain(self.value_of(element))) == was or now != want and day.fullmatch(want) and day.fullmatch(now):
             if time.monotonic() > end:
                 return "not"
             threading.Event().wait(0.01)
