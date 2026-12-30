@@ -2,7 +2,6 @@ name: Evaluation of 2.9.0
 on:
   push:
     branches: ["claude/funny-gates-xo3gsr"]
-    paths: ["scripts/eval_*.py", ".github/workflows/eval.yml"]
 permissions:
   contents: read
 jobs:
