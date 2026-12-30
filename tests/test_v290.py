@@ -259,3 +259,15 @@ def test_a_date_that_does_not_arrive_is_said(desk):  # noqa: F811
     assert t.type_into("날짜", "2026-12-31").startswith("Error: 날짜 did not take it: it shows 0 for 12")
     t, now = date_field(desk, names=lambda n: False)
     assert "no names" in t.type_into("날짜", "2026-12-31")
+
+
+@pytest.mark.parametrize("text,before,shows,want", [
+    ("2026-12-31", "", ["", "2026-12-31"], ""), ("2026-12-31", "", [""], "not"), ("2026-12-31", "2020-01-01", ["2020-01-01", "2022-02-02"], "not"),  # what it held, told late
+    ("2026-12-31", "2026-12-31", ["2022-02-02"], "not"), ("2026-12-31", "2026-12-31", ["2026-12-31"], ""), ("01012345678", "", ["010-1234-5678"], ""), ("안녕", "", ["", "안녕"], ""), ("안녕", "안녕", ["x"], "")])
+def test_is_it_in_the_field(monkeypatch, text, before, shows, want):
+    from triple.uia import WindowsUIA
+
+    uia, left = WindowsUIA(auto=NS()), list(shows)
+    monkeypatch.setattr(uia, "_of_a_page", lambda c: True)
+    monkeypatch.setattr(uia, "value_of", lambda e: left.pop(0) if len(left) > 1 else left[0])
+    assert uia.after_set(E("날짜", "Edit", (0, 0, 9, 9)), text, before) == want
