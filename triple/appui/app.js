@@ -308,7 +308,7 @@ function offer (care) { // once: it looks at nothing before the user says so
   put(one)
 }
 function newer (u) { // only the press puts it in
-  const one = card([el('b', { textContent: `새 버전 ${u.version}이 나왔어요` }), el('p', { textContent: `지금은 ${u.now}이에요. 설정, 기억, 배운 일은 그대로 있어요. 설치하는 동안 Triple이 닫혔다가 다시 열려요.` })],
+  const one = card([el('b', { textContent: `새 버전 ${u.version}이 나왔어요` }), el('p', { textContent: `지금은 ${u.now}이에요. 설정, 기억, 배운 일은 그대로 있어요. 설치하는 몇 분 동안 Triple이 닫혔다가 다시 열려요.` })],
     [btn('지금 설치', async (ev) => { const b = ev?.currentTarget; if (b) b.disabled = true; try { note(await call('install_update')) } finally { if (b) b.disabled = false } }, true), btn('나중에', async () => { gone(one) })])
   put(one)
 }
