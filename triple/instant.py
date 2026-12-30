@@ -299,7 +299,9 @@ def make_open_runner(direct):
             run.waiting = result.startswith("started")
             if result.startswith("Dry run"):
                 return f"{name} 열기 (미리보기)"
-            return f"{name} 열었어요" if result.startswith(("opened", "started")) else f"{name}: 열지 않았어요"
+            if run.waiting:
+                return f"{name} 시작했는데 창은 아직 안 떴어요"
+            return f"{name} 열었어요" if result.startswith("opened") else f"{name}: 열지 않았어요"
         run.opened = name
         result = direct.open_shortcut(name)
         run.stopped = result == STOPPED

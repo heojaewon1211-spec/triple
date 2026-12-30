@@ -7,6 +7,7 @@ import sys
 import time
 from typing import Callable
 
+from .held import BUTTON, forget, held, let_go_for_the_dead, write
 from .screen import Geometry
 
 # xdotool-style key names Claude uses -> pynput Key attribute names.
@@ -133,6 +134,35 @@ def _letters_go_as_they_are():
     return lambda: ask(0x0002, mode)
 
 
+def _numbers(keys: list) -> list[int]:
+    """The keys as Windows numbers them, for triple.held."""
+    return [vk for vk in (getattr(getattr(k, "value", k), "vk", None) for k in keys) if vk]
+
+
+def _send_keys(events: list[tuple[int, int, int]]) -> int:
+    """(key, scan code, flags) of each event to Windows in one call: whole and in order, also when Triple is ended by
+    force in the middle of it. Returns how many it took."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Key(ctypes.Structure):
+        _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
+                    ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+    class Union(ctypes.Union):
+        _fields_ = [("ki", Key), ("pad", ctypes.c_byte * (32 if ctypes.sizeof(ctypes.c_void_p) == 8 else 24))]
+
+    class Input(ctypes.Structure):
+        _anonymous_ = ("u",)
+        _fields_ = [("type", wintypes.DWORD), ("u", Union)]
+
+    given = (Input * len(events))()
+    for e, (key, scan, flags) in zip(given, events):
+        e.type = 1  # INPUT_KEYBOARD
+        e.ki = Key(key, scan, flags, 0, 0)
+    return ctypes.windll.user32.SendInput(len(given), given, ctypes.sizeof(Input))
+
+
 class Executor:
     """Maps toolset members to real input. `on_inject` lets the takeover guard ignore our own events."""
 
@@ -141,6 +171,8 @@ class Executor:
                  mouse=None, keyboard=None, move_seconds: float = 0.0,
                  should_yield: Callable[[], bool] | None = None) -> None:
         self.batch_typing = keyboard is None and sys.platform == "win32"
+        if self.batch_typing:
+            let_go_for_the_dead()
         if mouse is None or keyboard is None:
             from pynput.keyboard import Controller as KController
             from pynput.mouse import Controller as MController
@@ -201,16 +233,22 @@ class Executor:
         time.sleep(rest)
 
     def _with_modifiers(self, text: str | None, fn: Callable[[], None]) -> None:
-        mods = parse_combo(text) if text else []
-        for m in mods:
-            self._mark()
-            self.kb.press(m)
-        try:
-            fn()
-        finally:
-            for m in reversed(mods):
-                self._mark()
-                self.kb.release(m)
+        self._while_down(parse_combo(text) if text else [], fn)
+
+    def _while_down(self, keys: list, fn: Callable[[], None], button: bool = False) -> None:
+        """Do it with these keys down (`button`: it holds the mouse button too), noted for as long as they are."""
+        with held([*_numbers(keys), *([BUTTON] if button else [])] if self.batch_typing else []):
+            down = []
+            try:
+                for k in keys:
+                    self._mark()
+                    down.append(k)
+                    self.kb.press(k)
+                fn()
+            finally:
+                for k in reversed(down):
+                    self._mark()
+                    self.kb.release(k)
 
     def _click(self, button_name: str, count: int, params: dict) -> None:
         from pynput.mouse import Button
@@ -253,6 +291,8 @@ class Executor:
     def do_left_mouse_down(self, p):
         from pynput.mouse import Button
 
+        if self.batch_typing:
+            write([BUTTON])
         self._mark()
         self.mouse.press(Button.left)
 
@@ -261,6 +301,8 @@ class Executor:
 
         self._mark()
         self.mouse.release(Button.left)
+        if self.batch_typing:
+            forget()
 
     def do_left_click_drag(self, p):
         from pynput.mouse import Button
@@ -285,7 +327,7 @@ class Executor:
                 self._mark()
                 self.mouse.release(Button.left)
 
-        self._with_modifiers(p.get("text"), do)
+        self._while_down(parse_combo(p["text"]) if p.get("text") else [], do, button=True)
 
     def do_scroll(self, p):
         direction = p.get("scroll_direction", "down")
@@ -306,29 +348,10 @@ class Executor:
 
     def _send_chars(self, chars: str) -> None:
         """Characters straight to Windows in one call: they arrive in order and whole, without a key each."""
-        import ctypes
-        from ctypes import wintypes
-
-        class Key(ctypes.Structure):
-            _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
-                        ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
-
-        class Union(ctypes.Union):
-            _fields_ = [("ki", Key), ("pad", ctypes.c_byte * (32 if ctypes.sizeof(ctypes.c_void_p) == 8 else 24))]
-
-        class Input(ctypes.Structure):
-            _anonymous_ = ("u",)
-            _fields_ = [("type", wintypes.DWORD), ("u", Union)]
-
         raw = chars.encode("utf-16-le")
         units = [int.from_bytes(raw[i:i + 2], "little") for i in range(0, len(raw), 2)]
-        events = (Input * (2 * len(units)))()
-        for i, unit in enumerate(units):
-            for up in (0, 1):
-                e = events[2 * i + up]
-                e.type = 1  # INPUT_KEYBOARD
-                e.ki = Key(0, unit, 0x0004 | (0x0002 if up else 0), 0, 0)  # KEYEVENTF_UNICODE, KEYEVENTF_KEYUP
-        sent = ctypes.windll.user32.SendInput(len(events), events, ctypes.sizeof(Input))
+        events = [(0, unit, 0x0004 | up) for unit in units for up in (0, 0x0002)]  # KEYEVENTF_UNICODE, KEYEVENTF_KEYUP
+        sent = _send_keys(events)
         if sent != len(events):
             raise ActionError("Windows did not take the text (a window of an administrator program is in front?)")
 
@@ -399,34 +422,45 @@ class Executor:
         try:
             for _ in range(repeat):
                 self._check_stop()
-                for k in keys:
-                    self._mark()
-                    self.kb.press(k)
-                for k in reversed(keys):
-                    self._mark()
-                    self.kb.release(k)
+                self._press_together(keys)
                 time.sleep(0.02)
         finally:
             if back:
                 time.sleep(0.05)  # the program takes the key a moment later
                 back()
 
-    def do_hold_key(self, p):
-        keys = parse_combo(str(p.get("text", "")))
-        duration = min(max(float(p.get("duration", 1)), 0), 300)
+    def _press_together(self, keys: list) -> None:
+        """Down and up again. On Windows in one call: pressed one by one, ctrl stayed down when Triple was ended between two."""
+        codes = [getattr(k, "value", k) for k in keys]
+        if self.batch_typing and all(hasattr(c, "_parameters") and (c.vk or ord(c.char) < 0x10000) for c in codes):
+            told = [c._parameters(True) for c in codes] + [c._parameters(False) for c in reversed(codes)]
+            events = [(e["wVk"], e["wScan"], e["dwFlags"]) for e in told]
+            self._mark()
+            sent = _send_keys(events)
+            if sent != len(events):
+                if sent:
+                    _send_keys(events[len(keys):])
+                raise ActionError("Windows did not take the key (the screen is locked, or it asks for permission?)")
+            return
         for k in keys:
             self._mark()
             self.kb.press(k)
-        try:
+        for k in reversed(keys):
+            self._mark()
+            self.kb.release(k)
+
+    def do_hold_key(self, p):
+        keys = parse_combo(str(p.get("text", "")))
+        duration = min(max(float(p.get("duration", 1)), 0), 300)
+
+        def wait():
             end = time.monotonic() + duration
             while time.monotonic() < end:
                 self._check_stop()
                 self._mark()
                 time.sleep(0.05)
-        finally:
-            for k in reversed(keys):
-                self._mark()
-                self.kb.release(k)
+
+        self._while_down(keys, wait)
 
     def do_wait(self, p):
         self._sleep(min(max(float(p.get("duration", 1)), 0), 300))
