@@ -35,8 +35,8 @@ Put right:
 - A timer never rings before its time (it could by up to a second). "다음 달 3일은 무슨 요일이야?" is answered. An answer of Claude without words is no longer an empty bubble. "다음 탭" is pressed once more when nothing at all changed.
   A radio button that is only called "남" or "여" is found; so is the link in a line of a menu that has the same name.
 - **A date in a form that had one before**: every second time nothing was filled in and Triple said it was, because the browser told the old date late. Now it is looked at after it was typed (0 of 80 wrong on a real Chrome, 20 of 40 before).
-- **No key stays down when Triple is ended by force** in the middle of its work. A shortcut goes to Windows whole, not key by key (Ctrl had stayed down in one of five such endings); what is held longer, for a drag or a click with Ctrl, is
-  written down while it is held, and the next Triple lets go of it.
+- **No key stays down when Triple is ended by force** in the middle of its work: Ctrl had, in about one of twenty such endings. A small process that is there only while Triple presses keys lets go of what was held; where that was ended too,
+  Triple's window or the next Triple does.
 - **"크롬 열어줘" on a PC that is busy**: Chrome took 24 seconds for its window once. Triple waits up to 30 seconds now as long as the program is really starting, and when no window has come it says so instead of "열기".
 - "휴대폰 번호 010-..." in a sentence that fills in a form is a field of the page. It was taken for something to do on the phone, and nothing was filled in.
 - Office files that hold far more than their size says are not opened. A path with a null character is refused in words. An odd entry among the learned tasks no longer hides the others.

@@ -1,5 +1,7 @@
 """2.9.0: nothing stays down after a kill, and a program that takes long to come up is waited for."""
 import json
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -43,26 +45,37 @@ def notes(folder):
     return [json.loads(n.read_text()) for n in folder.glob("held-*.json")]
 
 
-def test_a_shortcut_goes_to_windows_in_one_call(ex, monkeypatch):
-    calls = []
-    monkeypatch.setattr(actions, "_send_keys", lambda events: calls.append(events) or len(events))
-    ex.run("key", {"text": "ctrl+a", "repeat": 2})
-    assert calls == [[(0x11, 0x75, 0), (0x41, 0xA5, 0), (0x41, 0xA5, 2), (0x11, 0x75, 2)]] * 2 and ex.kb.seen == []
+def test_a_shortcut_is_written_down_while_it_is_pressed(ex, monkeypatch, tmp_path):
+    seen = []
+    monkeypatch.setattr(ex.kb, "release", lambda k: seen.append(("up", k.vk, notes(tmp_path))))
+    ex.run("key", {"text": "ctrl+a"})
+    assert seen == [("up", 0x41, [[0x11, 0x41]]), ("up", 0x11, [[0x11, 0x41]])] and notes(tmp_path) == []
 
 
-def test_keys_windows_took_only_in_part_are_let_go(ex, monkeypatch):
-    calls = []
-    monkeypatch.setattr(actions, "_send_keys", lambda events: calls.append(events) or (1 if len(calls) == 1 else len(events)))
-    with pytest.raises(ActionError):
-        ex.run("key", {"text": "ctrl+a"})
-    assert [e[2] for e in calls[1]] == [2, 2]
+def test_the_watcher_lets_go_when_triple_is_gone_and_leaves_when_nothing_is_pressed(monkeypatch, tmp_path):
+    lives, let = [True, True, False], []
+    monkeypatch.setattr(held, "_alive", lambda pid, wait=0.0: lives.pop(0))
+    monkeypatch.setattr(held, "let_go_for_the_dead", let.append)
+    held.watch(5, tmp_path)
+    assert let == [tmp_path] and not lives
+    lives[:] = [True, False]
+    held.watch(5, tmp_path, rest=-1.0)
+    assert let == [tmp_path] and lives == [False]
+
+
+def test_the_watcher_runs_by_itself(tmp_path):
+    """Without Triple's folder on its path: python -I -S held.py."""
+    over = subprocess.Popen([sys.executable, "-c", ""])
+    over.wait()
+    done = subprocess.run([sys.executable, "-I", "-S", held.__file__, str(over.pid), str(tmp_path)], capture_output=True, timeout=30)
+    assert (done.returncode, done.stderr) == (0, b"")
 
 
 def test_what_is_held_is_written_down_only_while_it_is(ex, tmp_path):
     seen = []
     ex._with_modifiers("ctrl", lambda: seen.extend(notes(tmp_path)))
-    ex._while_down([CTRL], lambda: seen.extend(notes(tmp_path)), button=True)
-    assert seen == [[0x11], [0x11, held.BUTTON]] and notes(tmp_path) == []
+    ex._while_down([CTRL], lambda: seen.extend(notes(tmp_path)), button="left")
+    assert seen == [[0x11], [0x11, "left"]] and notes(tmp_path) == []
 
     def breaks():
         raise ActionError("stopped by the user")
@@ -73,11 +86,11 @@ def test_what_is_held_is_written_down_only_while_it_is(ex, tmp_path):
 
 
 def test_what_a_dead_one_held_is_let_go(tmp_path):
-    (tmp_path / "held-11.json").write_text(f'[17, "{held.BUTTON}"]')
+    (tmp_path / "held-11.json").write_text('[17, "left"]')
     (tmp_path / "held-12.json").write_text("[16]")
     (tmp_path / "held-13.json").write_text("not json")
     gone = []
-    assert held.let_go_for_the_dead(tmp_path, alive=lambda pid: pid == 12, let_go=gone.append) == [held.BUTTON, 17] == gone
+    assert held.let_go_for_the_dead(tmp_path, alive=lambda pid: pid == 12, let_go=gone.append) == ["left", 17] == gone
     assert [n.name for n in tmp_path.glob("held-*")] == ["held-12.json"]
 
 
