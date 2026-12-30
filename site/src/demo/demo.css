@@ -1,0 +1,56 @@
+.film { position: relative; overflow: hidden; font-family: 'Pretendard Variable', sans-serif; color: #141a24; letter-spacing: -.015em; word-break: keep-all; }
+.film * { box-sizing: border-box; }
+.film p, .film h1 { margin: 0; }
+.film .desk { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; overflow: hidden; }
+.film .card-title { margin: .3em 0 .65em; }
+.film .wall, .film .over { position: absolute; inset: 0; width: 100%; height: 100%; }
+.film .win { position: absolute; font-size: 25px; }
+.film .menu { display: flex; gap: 1.6em; padding: .7em 1.2em; font-size: .8em; color: #5f6979; border-bottom: 1px solid #e3e6eb; }
+.film .page { padding: 34px 48px; font-size: 44px; line-height: 1.62; }
+.film .page p { min-height: 1.62em; }
+.film .page .head { font-weight: 750; }
+.film .page i { display: inline-block; width: 4px; height: 1.05em; margin-left: 4px; vertical-align: -.16em; }
+.film .field { display: flex; align-items: center; gap: 24px; height: 84px; margin: 0 40px; border-bottom: 2px solid #e3e6eb; font-size: 32px; }
+.film .field span { color: #5f6979; width: 130px; font-size: 27px; }
+.film .field b { background: #dcebfb; border-radius: 40px; padding: 6px 22px; font-weight: 650; }
+.film .letter .body { flex: 1; padding: 30px 40px; font-size: 34px; line-height: 1.55; }
+.film .foot { padding: 0 40px 34px; text-align: right; }
+.film .send { display: inline-block; background: #141a24; color: #fff; font-weight: 700; font-size: 32px; padding: 17px 48px; border-radius: 12px; }
+.film .send.down { transform: scale(.93); }
+.film .taskbar { position: absolute; inset: auto 0 0; height: 80px; background: #eef1f6; display: grid; place-items: center; }
+.film .taskbar > div { display: flex; gap: 14px; margin-left: -18px; }
+.film .tile { width: 58px; height: 58px; display: grid; place-items: center; border-radius: 10px; position: relative; }
+.film .tile svg { width: 44px; height: 44px; }
+.film .tile.open::after { content: ''; position: absolute; bottom: 0; width: 22px; height: 5px; border-radius: 5px; background: #0b857a; }
+.film .taskbar time { position: absolute; right: 30px; font-size: 22px; color: #4a5568; }
+.film .ask { position: absolute; left: 960px; top: 142px; font-size: 33px; }
+.film .answer { position: absolute; right: 34px; bottom: 112px; width: 640px; background: #fff; border-radius: 22px; padding: 26px 34px 32px; font-size: 30px; line-height: 1.45; box-shadow: 0 0 0 1px #141a2422, 0 24px 60px #141a2455; }
+.film .answer-top { display: flex; align-items: center; gap: 12px; font-weight: 700; font-size: 26px; margin-bottom: 14px; }
+.film .answer-top svg { width: 28px; }
+.film .answer em { display: block; width: fit-content; margin: 0 0 14px auto; background: #eef0f4; border-radius: 26px; padding: 8px 22px; font-style: normal; transform-origin: 100% 50%; }
+.film .answer p + p { margin-top: 8px; }
+.film .hand { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.film .hand svg { position: absolute; left: -6px; top: -3px; width: 58px; filter: drop-shadow(0 4px 6px #141a2455); }
+.film .hand b { position: absolute; left: 46px; top: 50px; background: #ffb547; padding: 4px 15px 5px; border-radius: 10px; font-size: 25px; }
+
+.film .pill { position: absolute; left: 50%; top: 30px; display: flex; align-items: center; gap: 20px; white-space: nowrap; background: #141a24; color: #f4f6fa; border: 3px solid; border-radius: 26px; padding: 13px 32px 13px 24px; font-size: 29px; }
+.film .pill svg { overflow: visible; }
+.film .pill b { font-weight: 700; }
+.film .pill span, .film .pill small { border-left: 2px solid #2c3545; padding-left: 20px; }
+.film .pill small { color: #8c96a8; font-size: 23px; }
+.film .voice { position: absolute; inset: auto 0 0; height: 218px; display: flex; align-items: center; gap: 54px; padding: 0 84px; }
+.film .voice p { font: 88px/1.1 'Do Hyeon', sans-serif; letter-spacing: -.02em; flex: 1; }
+.film .voice span { display: inline-block; white-space: pre; }
+.film .voice b { font: 74px/1 'Do Hyeon', sans-serif; background: #141a24; color: #5db6ff; padding: 26px 40px 24px; border-radius: 30px 30px 6px 30px; }
+.film .bars { width: 190px; flex: none; }
+.film .end { position: absolute; inset: 0; background: #2bc4b4; display: grid; align-content: center; justify-items: center; gap: 44px; }
+.film .end svg { width: 330px; overflow: visible; }
+.film .end h1 { font: 150px/1 'Do Hyeon', sans-serif; letter-spacing: -.03em; }
+
+.film.tall .pill small { display: none; }
+.film.tall .pill { font-size: 34px; }
+.film.tall .voice { height: 400px; padding: 0 60px; gap: 40px; align-items: center; }
+.film.tall .voice p { font-size: 106px; }
+.film.tall .voice .bars { width: 150px; }
+.film.tall .voice b { position: absolute; right: 50px; top: -70px; font-size: 90px; }
+.film.tall .end h1 { font-size: 170px; }
