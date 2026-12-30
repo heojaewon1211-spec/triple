@@ -214,3 +214,48 @@ def test_nothing_is_done_twice_by_itself(failing):
 
 def test_a_limit_far_away_or_a_mistake_is_not_tried_again(failing):
     assert "스스로 다시" in failing("You've hit your weekly limit") and "한 번 더" not in failing("Not logged in: log in") and failing.ran == []
+
+
+# "휴대폰 번호" is a field, and a date that did not arrive ----------------------------------------------------
+@pytest.mark.parametrize("said,there", [("휴대폰 번호 010-1234-5678로 채워줘", False), ("이름 김민수, 휴대폰 번호 010-1234-5678, 남으로 채워줘", False), ("폰 번호는 010으로 적어줘", False), ("핸드폰 케이스 검색해줘", False), ("휴대폰 연락처 010-1로 해줘", False),
+                                        ("폰에서 유튜브 열어줘", True), ("폰 연락처 보여줘", True), ("폰에서 번호 010-1에 문자 보내줘", True), ("내 폰 알림 보여줘", True)])
+def test_a_phone_number_is_no_phone(said, there):
+    from triple.instant import ON_THE_PHONE
+
+    assert bool(ON_THE_PHONE.search(said)) == there
+
+
+def date_field(desk, loses=0, names=lambda n: True, tells=True):
+    """A date field in the American order; the first `loses` words typed into it get lost, `names(n)`: does it tell its parts the n-th time?"""
+    t, uia, act, _ = desk(E("날짜", "Group", (0, 0, 90, 9)))
+    now, at, asked = {"month": 0, "day": 0, "year": 0}, [None], [0]
+    parts = [(E(k, "Spinner", (n, 0, n + 1, 9)), most) for n, (k, most) in enumerate((("month", 12), ("day", 31), ("year", 275760)))]
+    lost = [loses]
+
+    def each(el):
+        asked[0] += 1
+        return parts if names(asked[0]) else [(p, 0) for p, _ in parts]
+
+    def typed(kind, given, *a, **k):
+        if lost[0]:
+            lost[0] -= 1
+        else:
+            now[at[0]] = int(given["text"])
+        return "OK"
+    uia.parts, uia.focus = each, lambda p: at.__setitem__(0, p.name) or True
+    uia.number_of = lambda p: float(now[p.name]) if tells else None
+    t._act = typed
+    return t, now
+
+
+@pytest.mark.parametrize("how", [{}, {"loses": 1}, {"names": lambda n: n > 1}, {"names": lambda n: n > 2}, {"tells": False}])
+def test_a_date_arrives(desk, how):  # noqa: F811
+    t, now = date_field(desk, **how)
+    assert t.type_into("날짜", "2026-12-31") == "typed into 날짜" and now == {"month": 12, "day": 31, "year": 2026}
+
+
+def test_a_date_that_does_not_arrive_is_said(desk):  # noqa: F811
+    t, now = date_field(desk, loses=99)
+    assert t.type_into("날짜", "2026-12-31").startswith("Error: 날짜 did not take it: it shows 0 for 12")
+    t, now = date_field(desk, names=lambda n: False)
+    assert "no names" in t.type_into("날짜", "2026-12-31")

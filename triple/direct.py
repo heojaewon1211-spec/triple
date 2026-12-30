@@ -2785,22 +2785,50 @@ class DirectTools:
         left.update(zip(("hour", "minute", "second"), (int(n or 0) for n in clock.groups())) if clock else ())
         if not left:
             return f"Error: {el.name} takes a date or a time like 2026-12-31 or 09:30"
+        put, shown = 0, []
+        for again in range(3):
+            shown = self._type_each(el, parts, dict(left), clock)
+            if isinstance(shown, str):
+                return shown
+            put, wrong = len(shown), self._not_as_typed(shown)
+            if put and not wrong:
+                return f"typed into {el.name}"
+            if again < 2:  # a browser names the parts anew when the field was filled in before, and can lose a key while it is busy
+                time.sleep(0.05 if not put else 0.2)
+                parts = self.uia.parts(el) or parts
+        return f"Error: {el.name} did not take it: " + (f"it shows {', '.join(wrong)}" if put else "its parts have no names to go by") + "; click it and look"
+
+    def _type_each(self, el, parts: list, left: dict, clock) -> list | str:
+        """What was typed into which part, [(part, number)]; words when it stops."""
+        put = []
         for part, most in parts:
             what = "year" if most > 9000 else "day" if most == 31 else "month" if most == 12 and "month" in left else \
                 "hour" if most in (11, 12, 23, 24) else "minute" if most == 59 and "minute" in left else "second" if most == 59 else ""
             if what not in left:
                 if most > 2 or not clock:
                     continue
-                keys = "p" if int(clock[1]) >= 12 else "a"  # AM or PM
+                keys, n = "p" if int(clock[1]) >= 12 else "a", None  # AM or PM
             else:
                 n = left.pop(what)
-                keys = str((n - 1) % 12 + 1 if what == "hour" and most in (11, 12) else n).zfill(4 if what == "year" else 2)
+                n = (n - 1) % 12 + 1 if what == "hour" and most in (11, 12) else n
+                keys = str(n).zfill(4 if what == "year" else 2)
             if not self.uia.focus(part):
                 return f"Error: {part.name or el.name} did not take the keyboard; click it and use type_text"
             said = self._act("type", {"text": keys})
             if said != "OK":
                 return said
-        return f"typed into {el.name}"
+            put.append((part, n))
+        return put
+
+    def _not_as_typed(self, put: list) -> list[str]:
+        """What the parts of a date show that is something else; [] also where they do not tell."""
+        end = time.monotonic() + 0.3
+        while True:
+            now = [(n, self.uia.number_of(part)) for part, n in put if n is not None]
+            wrong = [f"{v:g} for {n}" for n, v in now if v is not None and int(v) != n]
+            if not wrong or time.monotonic() > end:
+                return wrong
+            time.sleep(0.02)
 
     def _set_there(self, el, text: str) -> str:
         """What is filled in, but not with words: a number, a bar with a knob, a time in its parts, a list to mark several in."""
