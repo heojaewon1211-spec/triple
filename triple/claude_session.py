@@ -309,6 +309,9 @@ def _kill_tree(proc) -> None:
     if sys.platform == "win32":
         subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True,
                        creationflags=0x08000000)
+        from .held import let_go_after_a_kill
+
+        let_go_after_a_kill()  # its tools may have been holding ctrl for a click
     else:
         proc.kill()
 

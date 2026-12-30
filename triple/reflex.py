@@ -82,6 +82,8 @@ def _with_what_came(label: str, result: str) -> str:
         path, _, also = rest.partition(";")
         folder, name = re.split(r"[\\/]", path)[-2:]
         return f"{label}: {folder} 폴더의 ‘{name}’" + (" (바로 붙여넣을 수 있어요)" if also else "")
+    if result.startswith("started ") and " not come" in result:
+        return f"{label}: 시작했는데 창은 아직 안 떴어요"
     if result.startswith("put back "):
         names = [re.split(r"[\\/]", p)[-1] for p in result.partition(": ")[2].split("; ")]
         count = int(result.split()[2].rstrip(":"))
