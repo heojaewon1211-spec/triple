@@ -24,7 +24,8 @@ from .actions import ActionError
 from .config import Config
 from .pc import patience
 from .safety import (BROWSERS, TYPED, SafetyGate, Verdict, answered, approved_by, enter_sends, final_press, gives_orders, is_a_bank,
-                     card_for, normalize_combo, says_final, may_answer, runs, typed_to_do, enters_a_search, MESSENGERS, WHY, may_give_orders)
+                     card_for, normalize_combo, says_final, may_answer, runs, typed_to_do, enters_a_search, MESSENGERS, WHY, may_give_orders,
+                     TERMINALS, UNKNOWN, called_in_code, default_button, risky_command)
 from .speech import MAX_SPEAK_CHARS, make_speaker
 from .workapps import CODE, exe_of, goes_in_whole
 
@@ -1379,6 +1380,11 @@ class DirectTools:
             el = self._pressed_at(*(g.to_screen(*params["coordinate"]) if params.get("coordinate")
                                     else self.rt.executor.mouse.position))
             what = self._nameless(el) or (self._starts(el) if name == "double_click" else None) if el is not None else None
+            if what == UNKNOWN:
+                refused = self._approve_final("이름 없는 버튼", el.kind, what, el.rect)
+                if refused is None:
+                    self._unnamed_ok = self._unnamed_ok | {self._unnamed_key(el)}
+                return refused
             return self._approve_final(el.name, el.kind, what, el.rect) if el is not None else None
         if name == "left_click_drag" and params.get("start_coordinate") and params.get("coordinate"):
             a = self._pressed_at(*g.to_screen(*params["start_coordinate"]), read=False)
@@ -1393,8 +1399,9 @@ class DirectTools:
         enter = bool(combo & {"enter", "kp_enter"})
         app = exe_of(self._front_app())
         deletes = combo == {"delete"} or combo == {"ctrl", "d"} and app == "explorer.exe"
-        letter = next(iter(combo - {"alt"}), "") if len(combo - {"alt"}) == 1 else ""
-        if len(letter) == 1 and letter.isalpha():
+        aside = {"alt", "shift"} if "alt" in combo and app in BROWSERS else {"alt"}  # Firefox takes a page's own keys with shift
+        letter = next(iter(combo - aside), "") if len(combo - aside) == 1 else ""
+        if len(letter) == 1 and letter.isalnum() and (letter.isalpha() or "alt" in combo):
             return self._by_its_letter(letter, "alt" in combo, app)
         if not enter and "space" not in combo and not deletes:
             return None
@@ -1414,8 +1421,8 @@ class DirectTools:
             return self._approve_final("Enter", "Key", "보내기")
         if enter and el is not None and self._starts(el):
             return self._approve_final(el.name, kind, "실행")
-        if enter and kind == "Edit" and app not in self._OFFICE:
-            return self._under_a_warning(el)
+        if enter and app not in self._OFFICE and (kind == "Edit" or app in BROWSERS and kind in self._IN_A_FORM):
+            return self._under_a_warning(el) or self._of_its_form(el)
         if kind not in self._PRESSING:
             return None
         if int(params.get("repeat", 1) or 1) > 1 and final_press(el.name, kind):
@@ -1435,7 +1442,9 @@ class DirectTools:
         if alt and letter == "s" and app in ("outlook.exe", "olk.exe"):
             return self._approve_final("alt+S", "Key", "보내기")
         el = self._focused()
-        if (el is None or el.kind not in ("Button", "CheckBox", "RadioButton")) and (not alt or app in BROWSERS):
+        if alt and app in BROWSERS:
+            return self._by_its_access_key(letter, app)
+        if (el is None or el.kind not in ("Button", "CheckBox", "RadioButton")) and not alt:
             return None
         try:
             buttons = [e for e in self.uia.elements_in_foreground() if e.kind in self._PRESSING and e.name.strip()]
@@ -1448,6 +1457,45 @@ class DirectTools:
                 return refused
         return None
 
+    def _by_its_access_key(self, letter: str, app: str) -> str | None:
+        """A page may give a button a key of its own (alt+P pays). Where the browser does not tell which, every final button in sight counts."""
+        if letter in "dfe":
+            return None  # the browser's own: the address, its menu
+        try:
+            buttons = self.uia.with_access_key(letter) if hasattr(self.uia, "with_access_key") else []
+        except Exception:  # noqa: BLE001 - it does not say
+            buttons = None
+        if buttons is None or not buttons and app == "firefox.exe":
+            try:
+                page, _ = self._of_the_page(self.uia.elements_in_foreground())
+            except Exception:  # noqa: BLE001 - nothing known there
+                return None
+            buttons = [e for e in page if e.kind in self._PRESSING and final_press(e.name, e.kind)][:1]
+        for e in buttons:
+            refused = self._approve_final(e.name, e.kind, rect=e.rect)
+            if refused:
+                return refused
+        return None
+
+    _IN_A_FORM = ("Edit", "ComboBox", "CheckBox", "RadioButton", "Spinner")
+
+    def _of_its_form(self, el) -> str | None:
+        """Enter in a field of one line presses the button of its form: "쿠폰 코드" stands above "결제하기"."""
+        if enters_a_search(el.name) or el.rect[3] - el.rect[1] > 110:
+            return None
+        try:
+            if el.handle is not None and hasattr(self.uia, "only_typed") and self.uia.only_typed(el):
+                return None  # of several lines: a new one
+            page, own = self._of_the_page(self.uia.elements_in_foreground())
+        except Exception:  # noqa: BLE001 - nothing known there
+            return None
+        from .uia import inside
+
+        if page and not any(e.kind == el.kind and e.rect == el.rect or inside(el.center, e.rect) for e in page):
+            return None  # the browser's own field
+        button = default_button(el, page or own)
+        return self._approve_final(button.name, button.kind, rect=button.rect) if button is not None else None
+
     def _under_a_warning(self, el) -> str | None:
         """Enter in the field of "삭제하려면 이름을 입력하세요" is its button."""
         if enters_a_search(el.name):
@@ -1457,9 +1505,74 @@ class DirectTools:
         return self._approve_final(f"Enter {said}", "Key", what) if what else None
 
     def _nameless(self, el) -> str | None:
-        """A button without a name in a messenger may be the one that sends."""
-        return "보내기" if el.kind in self._PRESSING and not el.name.strip() and exe_of(self._front_app()) in MESSENGERS else None
+        """A button without a name in a messenger may be the one that sends; of any other, its program may say in its own code what it is.
+        Where nothing does, the user is asked, once for each such button of a window."""
+        if el.kind not in self._PRESSING or el.name.strip():
+            return None
+        app = exe_of(self._front_app())
+        if app in MESSENGERS:
+            return "보내기"
+        try:
+            said = self.uia.called_in_code(el) if hasattr(self.uia, "called_in_code") else ""
+        except Exception:  # noqa: BLE001 - it does not say
+            said = ""
+        what = called_in_code(said)
+        if what is not None:
+            return what or None
+        return None if self._unnamed_key(el) in self._unnamed_ok else UNKNOWN
 
+    _unnamed_ok: frozenset = frozenset()  # buttons without a name that the user said yes to since Triple started
+
+    def _unnamed_key(self, el) -> tuple:
+        x0, y0, x1, y1 = el.rect
+        return exe_of(self._front_app()), self._title(), x1 - x0, y1 - y0, x0 // 20
+
+    # what goes to a terminal ---------------------------------------------------------------------------------------------
+    _line = ("", "")  # (window, what was typed there since the last Enter)
+    _line_yes: tuple = ()  # commands the user said yes to
+
+    def _in_a_terminal(self) -> bool:
+        app = exe_of(self._front_app())
+        if app in TERMINALS:
+            return True
+        el = self._focused() if app in CODE else None
+        return el is not None and bool(re.search(r"^(터미널|terminal)\b", el.name.strip(), re.I))
+
+    def _command_refused(self, name: str, params: dict) -> str | None:
+        """The whole line before Enter does it, also when it was typed in pieces, came from the history or was completed."""
+        text = str(params.get("text", ""))
+        combo = normalize_combo(text) if name != "type" else frozenset()
+        enter = bool(combo & {"enter", "kp_enter"}) or combo in ({"ctrl", "m"}, {"ctrl", "j"})
+        window = f"{self._front_app()}|{getattr(self.uia, 'foreground_handle', lambda: 0)()}"
+        line = self._line[1] if self._line[0] == window else ""
+        if name == "type":
+            first, *more = text.split("\n")
+            lines = [line + first, *more[:-1]] if more else []
+            after = more[-1] if more else line + first
+        else:
+            times = max(1, int(params.get("repeat", 1) or 1))
+            lines = [line] if enter else []
+            clears = enter or combo in ({"ctrl", "c"}, {"ctrl", "u"}, {"escape"}, {"esc"})
+            after = "" if clears else line[:-times] if combo == {"backspace"} else line
+        if lines:
+            try:
+                there = (self.uia.text_before_caret(400) or "").rsplit("\n", 1)[-1]
+            except Exception:  # noqa: BLE001 - this one does not tell
+                there = ""
+            lines += [there + (text.split("\n")[0] if name == "type" else "")] if there.strip() else []
+        plain = lambda t: " ".join(t.split())  # noqa: E731
+        for whole in lines:
+            what = risky_command(whole, terminal=True)
+            if what and not any(yes and plain(whole).endswith(yes) for yes in self._line_yes):
+                shown = whole if whole == lines[0] or not lines[0].strip() else lines[0]
+                self._was_asked = True
+                if not self._ask_user(card_for("type", {"text": shown}, f"type text that looks like {what}"), self.cfg.confirm_seconds, False):
+                    return self._not_agreed(f"run the command: {what}")
+                self._line_yes = (*self._line_yes, plain(shown))[-8:]
+        if lines:
+            self._line_yes = ()
+        self._line = (window, after[-2000:])
+        return None
     def _focused(self):
         try:
             return self.uia.describe_focused()
@@ -1482,8 +1595,8 @@ class DirectTools:
         if "\n" in text and app not in self._OFFICE and enter_sends(app, el.name if el else "", el.kind if el else "", self._title()):
             lines = text.count("\n")
             return self._approve_final("Enter" + (f" {lines}번" if lines > 1 else ""), "Key", "보내기", says=text.strip())
-        if "\n" in text and el is not None and el.kind == "Edit" and app not in self._OFFICE:
-            return self._under_a_warning(el)
+        if "\n" in text and el is not None and app not in self._OFFICE and (el.kind == "Edit" or app in BROWSERS and el.kind in self._IN_A_FORM):
+            return self._under_a_warning(el) or self._of_its_form(el)
         return None
 
     def _pressed_at(self, x: int, y: int, read: bool = True):
@@ -2871,6 +2984,8 @@ class DirectTools:
             proceed = self.cfg.confirm_timeout_action == "proceed" and not decision.grave and not says_final(decision.reason)
             if self._said_themselves != (name, params.get("text")) and not self._ask_user(card_for(name, params, decision.reason), self.cfg.confirm_seconds, proceed):
                 return self._not_agreed(decision.reason)
+            if name == "type":
+                self._line_yes = (*self._line_yes, " ".join(str(params["text"]).split()))[-8:]
 
         coord = params.get("coordinate") or params.get("start_coordinate")
         if coord:
@@ -2885,7 +3000,8 @@ class DirectTools:
         if mode == "drive" and name not in ("wait", "mouse_move") and (hangs := self.hangs(name, params)):
             return f"Error: nothing was done: {hangs}"
         if mode == "drive" and name in ("type", "key"):
-            refused = self._palette_refused(name, str(params.get("text", "")))
+            refused = self._palette_refused(name, str(params.get("text", ""))) or (
+                self._command_refused(name, params) if self.uia is not None and self._in_a_terminal() else None)
             if refused:
                 return refused
             if self._wait_then_stopped(rt, started):

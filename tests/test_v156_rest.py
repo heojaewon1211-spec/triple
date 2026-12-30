@@ -94,7 +94,7 @@ def asked(make, tmp_path, monkeypatch):  # noqa: F811
 
     def ask(words, times, steps=True):
         for _ in range(times):
-            a._went_to_claude(words, [{"tool": "press_element", "given": {"text": "격자"}}] if steps else [])
+            a._went_to_claude(words, [{"action": "tool", "tool": "press_element", "given": {"text": "격자"}}] if steps else [])
     return a, ask
 
 

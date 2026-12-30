@@ -162,6 +162,23 @@ def steps_to_keep(request: str, calls: list[tuple[str, dict, bool | None, str]])
     return steps if doing and len(steps) <= MOST_STEPS else []
 
 
+def with_programs(steps: list[dict], rows: list[dict]) -> list[dict]:
+    """Words and keys that Claude sent to whatever was in front get the name of that program from the record of steps (triple.steps), so that
+    they go nowhere else when the task is done again. As they were when the record does not fit."""
+    to_front = [s for s in steps if s.get("tool") in ("type_text", "press_key")]
+    did = [r for r in rows if r.get("action") in ("type_text", "press_key") and r.get("ok")][-len(to_front):] if to_front else []
+    if [r["action"] for r in did] != [s["tool"] for s in to_front]:
+        return steps
+    app = {id(s): str(r.get("app") or "").casefold() for s, r in zip(to_front, did)}
+    return [{**s, "app": app[id(s)]} if app.get(id(s)) and not _to_windows(s) else s for s in steps]
+
+
+def _to_windows(step: dict) -> bool:
+    from .learn import _anywhere
+
+    return step["tool"] == "press_key" and _anywhere(str(step["given"].get("keys", "")))
+
+
 def pressed_instead(calls: list[tuple[str, dict, bool | None, str]], step: int, rest: list[dict]) -> str:
     """The name of the one button Claude pressed where step `step` of a learned task was stuck, "" when what it did
     was more or other than that. `rest`: the steps after it, which Claude ran or did the same way."""

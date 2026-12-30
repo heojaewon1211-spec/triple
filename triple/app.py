@@ -1368,7 +1368,8 @@ class App:
     def _after(self, asked: str, whole: bool, calls: list, reply: str) -> None:
         """The task goes to the history (Claude need not take a turn for it). What can be offered under the answer: to keep the task (only one Claude did from its first step to its last,
         really and from words that say all of it), and to take the last step back."""
-        from .hands import ONLY_LOOKS, steps_to_keep
+        from .hands import ONLY_LOOKS, steps_to_keep, with_programs
+        from .steps import StepLog
 
         if not self._live:
             return
@@ -1392,6 +1393,7 @@ class App:
             self._learn_the_way(calls)
         if whole and len(asked) <= 80:
             steps = steps_to_keep(asked, calls)
+            steps = with_programs(steps, StepLog().all()[-200:]) if steps else steps
             self._keepable = (asked, steps) if steps else None
             if did:
                 if steps:
