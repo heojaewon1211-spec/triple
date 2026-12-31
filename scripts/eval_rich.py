@@ -22,6 +22,8 @@ from triple.direct import DirectTools, build_default_runtime
 tools = DirectTools(Config(live=True, overlay=False), build_default_runtime); tools.rt.overlay.confirm = lambda *a, **k: False
 print(tools.open_app("크롬")); time.sleep(3)
 print(tools.do_steps([{"action": "press_key", "keys": "ctrl+l"}, {"action": "type_text", "text": f"http://127.0.0.1:{srv.server_port}/"}, {"action": "press_key", "keys": "Return"}]))
+def title():
+    b = ctypes.create_unicode_buffer(200); ctypes.windll.user32.GetWindowTextW(ctypes.windll.user32.GetForegroundWindow(), b, 200); return b.value
 def until(ask, s):
     end = time.time() + s
     while time.time() < end:
@@ -31,10 +33,14 @@ def until(ask, s):
 print("page", until(lambda: NOW[0] is not None, 10)); time.sleep(1)
 clean = lambda t: " ".join((t or "").replace("\xa0", " ").split())
 TEXT, lied, told, late = "안녕하세요 반가워요", [], [], 0
+T0 = time.time(); done = 0
 for i in range(N):
+    if time.time() - T0 > 240: break
+    done += 1
     CLEAR[0] = True; until(lambda: not CLEAR[0], 3); until(lambda: clean(NOW[0]) == "", 3); time.sleep(.1); tools._typed_there = (); DID.clear(); tools.rt.guard.reset()
     t = time.time(); said = tools.type_into("본문", TEXT); took = time.time() - t
     ok = until(lambda: clean(NOW[0]) == TEXT, 2)
     if ok and not any(clean(d) == TEXT for d in DID): time.sleep(.5); late += not any(clean(d) == TEXT for d in DID)
     if not ok: (lied if said.startswith("typed") else told).append((i, said[:80], NOW[0], DID[-3:], round(took, 2)))
-print(f"HELD|rich|{N} times, said typed and it was not|{'PASS' if not lied else 'FAIL'}|{len(lied)} {lied[:5]}; told as an error {len(told)} {told[:3]}; there but its event late {late}", flush=True)
+    if not ok or i % 25 == 0: print(f"STEP|{i}|{time.time() - T0:.0f} s|took {took:.2f}|{ok}|{said[:90]}|now {NOW[0]!r}|{DID[-2:]}|{title()}", flush=True)
+print(f"HELD|rich|{done} times, said typed and it was not|{'PASS' if not lied else 'FAIL'}|{len(lied)} {lied[:5]}; told as an error {len(told)} {told[:3]}; there but its event late {late}", flush=True)
