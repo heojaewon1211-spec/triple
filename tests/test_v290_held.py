@@ -107,15 +107,29 @@ def clock(monkeypatch):
 
 @pytest.mark.parametrize("starting, title, at_most", [(True, "Google Chrome", 24.1), (False, "", 10.1)])
 def test_a_slow_program_is_waited_for_while_it_is_starting(clock, monkeypatch, starting, title, at_most):
-    monkeypatch.setattr(apps, "_starting", lambda name, since: starting)
+    monkeypatch.setattr(apps, "_begun", lambda name: [clock[0]] if starting and clock[0] else [])
     assert apps.open_and_wait("x", timeout=10.0, start=lambda t: None, name="크롬") == title and clock[0] <= at_most
 
 
 def test_the_wait_has_an_end_and_a_stop_ends_it(clock, monkeypatch):
-    monkeypatch.setattr(apps, "_starting", lambda name, since: True)
+    monkeypatch.setattr(apps, "_begun", lambda name: [clock[0]] if clock[0] else [])
     assert apps.open_and_wait("x", timeout=2.0, start=lambda t: None, name="크롬") == "" and clock[0] <= 6.1
     clock[0] = 0.0
     assert apps.open_and_wait("x", timeout=10.0, start=lambda t: None, name="크롬", should_stop=lambda: clock[0] > 12) == "" and clock[0] < 12.1
+
+
+def test_a_program_that_was_still_closing_is_started_once_more(clock, monkeypatch):
+    """Seen with Chrome: the new one hands the order to the old one, which goes on closing."""
+    starts = []
+    monkeypatch.setattr(apps, "_begun", lambda name: [-9.0] if clock[0] < 12 else [])
+    monkeypatch.setattr(apps, "visible_windows", lambda: {1: "Word", **({2: "New Tab - Google Chrome"} if len(starts) > 1 and clock[0] > starts[1] + 1 else {})})
+    assert "Chrome" in apps.open_and_wait("x", timeout=10.0, start=lambda t: starts.append(clock[0]), name="크롬")
+    assert len(starts) == 2 and clock[0] < 14
+    starts.clear()
+    clock[0] = 0.0
+    monkeypatch.setattr(apps, "visible_windows", lambda: {1: "Word"})
+    assert apps.open_and_wait("x", timeout=10.0, start=lambda t: starts.append(clock[0]), name="크롬") == ""
+    assert len(starts) == 2 and clock[0] < 23
 
 
 def test_a_window_that_has_not_come_is_said():

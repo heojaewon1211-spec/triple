@@ -32,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{what: keys, code: old, n: 1}, {what: keys, code: old, n: 2}, {what: keys, code: ., n: 1}, {what: keys, code: ., n: 2}, {what: keys, code: ., n: 3}, {what: open, code: ., n: 1}, {what: open, code: ., n: 2}]
+        include: [{what: open, code: ., n: 1}, {what: open, code: ., n: 2}, {what: open, code: ., n: 3}]
     steps:
       - uses: actions/checkout@v5
         with: { fetch-depth: 0 }

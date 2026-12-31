@@ -37,7 +37,7 @@ Put right:
 - **A date in a form that had one before**: every second time nothing was filled in and Triple said it was, because the browser told the old date late. Now it is looked at after it was typed (0 of 80 wrong on a real Chrome, 20 of 40 before).
 - **No key stays down when Triple is ended by force** in the middle of its work: Ctrl had, in about one of twenty such endings. A small process that is there only while Triple presses keys lets go of what was held; where that was ended too,
   Triple's window or the next Triple does.
-- **"크롬 열어줘" on a PC that is busy**: Chrome took 24 seconds for its window once. Triple waits up to 30 seconds now as long as the program is really starting, and when no window has come it says so instead of "열기".
+- **"크롬 열어줘" on a PC that is busy**: Chrome took 24 seconds for its window once. Triple waits up to 30 seconds now as long as the program is really starting, starts it once more when it was still closing (Chrome loses the order then), and when no window has come it says so instead of "열기".
 - "휴대폰 번호 010-..." in a sentence that fills in a form is a field of the page. It was taken for something to do on the phone, and nothing was filled in.
 - Office files that hold far more than their size says are not opened. A path with a null character is refused in words. An odd entry among the learned tasks no longer hides the others.
 

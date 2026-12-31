@@ -693,10 +693,10 @@ def _another(hwnd: int, name: str) -> bool:
     return _exe(hwnd) in {command for _, command in ALIASES.values() if command.endswith(".exe")} - own - shells
 
 
-def _starting(name: str, since: float) -> bool:
-    """Is a process of the program called `name` there that began after `since`, so that its window may still come?"""
+def _begun(name: str) -> list[float]:
+    """When each process of the program called `name` that is there now began."""
     if sys.platform != "win32" or not name:
-        return False
+        return []
     import ctypes
     from ctypes import wintypes as w
 
@@ -712,7 +712,7 @@ def _starting(name: str, since: float) -> bool:
     exes, want = _exes(name), _KIND.sub("", squash(name)) or squash(name)
     snap = kernel.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
     if not snap or snap == w.HANDLE(-1).value:
-        return False
+        return []
     pids, entry = [], Entry(size=ctypes.sizeof(Entry))
     try:
         more = kernel.Process32FirstW(snap, ctypes.byref(entry))
@@ -723,18 +723,18 @@ def _starting(name: str, since: float) -> bool:
             more = kernel.Process32NextW(snap, ctypes.byref(entry))
     finally:
         kernel.CloseHandle(snap)
+    times = []
     for pid in pids:
         handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
         if not handle:
             continue
         try:
             began, *rest = (w.FILETIME() for _ in range(4))
-            if kernel.GetProcessTimes(handle, ctypes.byref(began), *map(ctypes.byref, rest)) and \
-                    ((began.dwHighDateTime << 32) + began.dwLowDateTime) / 1e7 - 11644473600 >= since - 0.05:
-                return True
+            if kernel.GetProcessTimes(handle, ctypes.byref(began), *map(ctypes.byref, rest)):
+                times.append(((began.dwHighDateTime << 32) + began.dwLowDateTime) / 1e7 - 11644473600)
         finally:
             kernel.CloseHandle(handle)
-    return False
+    return times
 
 
 # How many times `timeout` a program may take whose process is there already: Chrome took 24 s for its first window on
@@ -743,13 +743,16 @@ _WHILE_STARTING = 3
 
 
 def open_and_wait(target: str, timeout: float = 6.0, should_stop=lambda: False, start=launch, name: str = "") -> str:
-    """Start a program and wait only until its window is there and in front. Returns its title, or ""."""
+    """Start a program and wait only until its window is there and in front. Returns its title, or "".
+
+    Chrome that is still closing takes the order for a new window and closes all the same: then it is started once more."""
     before, first = visible_windows(), front_window()
     below = next((h for h, title in before.items() if h != first and title != "Program Manager" and not _minimized(h)), 0)
     known = "설정" if target.startswith("ms-settings:") else name  # each of its pages comes in the one window of the settings
-    asked = time.time()
+    closing, asked = bool(_begun(name)), time.time()
     start(target)
     begun = time.monotonic()
+    look = begun + 1.0
     deadline, last = begun + timeout, begun + timeout * _WHILE_STARTING
 
     def brought(hwnd: int, title: str) -> str:
@@ -758,10 +761,17 @@ def open_and_wait(target: str, timeout: float = 6.0, should_stop=lambda: False, 
         return title
 
     while not should_stop():
-        if time.monotonic() >= deadline:
-            if time.monotonic() >= last or not _starting(name, asked):
+        clock = time.monotonic()
+        if closing and look <= clock < last:
+            look = clock + 0.5
+            if not _begun(name):  # all of it is gone, and nothing came
+                closing = False
+                start(target)
+                deadline, last = clock + timeout, clock + timeout * _WHILE_STARTING
+        if clock >= deadline:
+            if clock >= last or not closing and not any(t >= asked - 0.05 for t in _begun(name)):
                 break
-            deadline = min(last, time.monotonic() + 1.0)
+            deadline = min(last, clock + 1.0)
         now = visible_windows()
         new = [h for h in now if h not in before and not (name and _another(h, name))]
         if new:

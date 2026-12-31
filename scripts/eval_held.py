@@ -72,7 +72,7 @@ else:
     print("TARGET", tools.apps.find("크롬"), flush=True)
     for busy in (False, True):
         burn = [subprocess.Popen([sys.executable, "-c", "while True: pass"]) for _ in range(2 * (os.cpu_count() or 2) if busy else 0)]
-        for i in range(4):
+        for i in range(8):
             tools.rt.guard.reset(); log.clear(); on[0] = True; th = threading.Thread(target=look); th.start(); t = time.time(); said = Reflex(tools, (0, 0))("크롬 열어줘"); took = time.time() - t
             front = apps.visible_windows().get(apps.front_window(), ""); time.sleep(6 if "아직" in str(said) else 0); on[0] = False; th.join()
             how = ("killed", "closed")[i % 2]
