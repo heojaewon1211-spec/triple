@@ -20,8 +20,9 @@ srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); threading.Thread(tar
 from triple.config import Config
 from triple.direct import DirectTools, build_default_runtime
 tools = DirectTools(Config(live=True, overlay=False), build_default_runtime); tools.rt.overlay.confirm = lambda *a, **k: False
-print(tools.open_app("크롬")); time.sleep(3)
-print(tools.do_steps([{"action": "press_key", "keys": "ctrl+l"}, {"action": "type_text", "text": f"http://127.0.0.1:{srv.server_port}/"}, {"action": "press_key", "keys": "Return"}]))
+import subprocess, tempfile
+exe = next(p for p in (r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe") if Path(p).exists())
+subprocess.Popen([exe, "--no-first-run", "--no-default-browser-check", "--user-data-dir=" + tempfile.mkdtemp(), "--start-maximized", f"http://127.0.0.1:{srv.server_port}/"])
 def title():
     b = ctypes.create_unicode_buffer(200); ctypes.windll.user32.GetWindowTextW(ctypes.windll.user32.GetForegroundWindow(), b, 200); return b.value
 def until(ask, s):
@@ -30,7 +31,8 @@ def until(ask, s):
         if ask(): return True
         time.sleep(.02)
     return False
-print("page", until(lambda: NOW[0] is not None, 10)); time.sleep(1)
+print("page", until(lambda: NOW[0] is not None, 40), flush=True); until(lambda: "글칸" in title(), 10); time.sleep(3)
+if NOW[0] is None: sys.exit("no page")
 clean = lambda t: " ".join((t or "").replace("\xa0", " ").split())
 TEXT, lied, told, late = "안녕하세요 반가워요", [], [], 0
 T0 = time.time(); done = 0
