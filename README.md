@@ -353,6 +353,8 @@ Always new files beside the old ones; "되돌려줘" right after takes them away
 
 **A newer Triple (2.9.0).** The window says when one is out. "지금 설치" downloads it from this repository, compares its SHA-256 with the one GitHub tells, closes Triple, lets Windows Installer do it and opens Triple again. Nothing is
 installed without that press. The SHA-256 finds a damaged or exchanged file; it comes from the same GitHub, so it is no protection should the repository itself be taken over.
+For that there is a signature, made on the maintainer's own PC with a key that is never on GitHub: `scripts/update-key.ps1 -Make` once, its public line into `UPDATE_KEY` in
+`triple/updates.py`, and `-Sign <version>` after each release. While `UPDATE_KEY` is empty only the SHA-256 is compared.
 
 **A picture, the bin and this PC (2.8.1).** "스크린샷 찍어줘" keeps a picture of the screen in 사진 and on the clipboard. "방금 지운 파일 되돌려줘" brings back
 what was deleted last. "컴퓨터 왜 이렇게 느려?" says what uses the processor and the memory now. All three at once, without Claude; for Claude they are

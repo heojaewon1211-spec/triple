@@ -8,7 +8,7 @@ New:
 
 - **지금 설치**: when a newer Triple is out, the window offers it. Pressed, it is downloaded, compared with the SHA-256 that GitHub tells for it, and put in by Windows Installer; Triple closes for that and opens again. A file that differs is
   deleted and nothing is installed. Never by itself, never during a task. Settings, memory and learned tasks stay. The fingerprint comes from the same GitHub as the file: it finds a damaged or exchanged download, not a repository
-  that somebody has taken over.
+  that somebody has taken over. For that an installer can be signed with a key that is only on the maintainer's own PC (`scripts/update-key.ps1`); once its public half is in Triple (`UPDATE_KEY`), an installer without that signature is refused.
 - **PDFs**: "계약서.pdf랑 부록.pdf 합쳐줘", "계약서.pdf 1-3쪽만 뽑아줘", "한 장씩 나눠줘", "오른쪽으로 돌려줘", and "보고서.docx PDF로 바꿔줘" with the Office (or LibreOffice) on the PC. Always new files; "되돌려줘" takes them away again.
   Hangul files are saved as PDF in Hangul itself.
 - **"되돌려줘" after a setting**: the brightness, the volume, Wi-Fi, Bluetooth, the dark look and windows made small, large or put side by side go back to how they were, for two minutes and as long as nothing else was done.
@@ -38,6 +38,8 @@ Put right:
 - **No key stays down when Triple is ended by force** in the middle of its work: Ctrl had, in about one of twenty such endings. A small process that is there only while Triple presses keys lets go of what was held; where that was ended too,
   Triple's window or the next Triple does.
 - **"크롬 열어줘" on a PC that is busy**: Chrome took 24 seconds for its window once. Triple waits up to 30 seconds now as long as the program is really starting, starts it once more when it was still closing (Chrome loses the order then), and when no window has come it says so instead of "열기".
+- **"이 페이지 요약해줘" sent a picture instead of the text at times**: while Triple's window steps aside, Windows names no window at all for a moment, and nothing was read then (4 of 1044 times on a real Windows, 27 of 500 when it was busy). That moment is waited out.
+- **A white, empty window at the start**: when Windows' web view did not come at the first try, nothing asked for it again. It is asked again every two seconds, and when it never comes that is said in words.
 - "휴대폰 번호 010-..." in a sentence that fills in a form is a field of the page. It was taken for something to do on the phone, and nothing was filled in.
 - Office files that hold far more than their size says are not opened. A path with a null character is refused in words. An odd entry among the learned tasks no longer hides the others.
 

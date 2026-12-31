@@ -96,8 +96,8 @@ class Window(NoWindow):
             self._aside = True
             if u.IsWindowVisible(h) and not u.IsIconic(h):
                 u.ShowWindow(h, 6)  # minimised, and the window before it comes to the front
-                for _ in range(30):  # what is pressed next must not land here
-                    if u.GetForegroundWindow() != h:
+                for _ in range(60):  # what is pressed or read next must not land here, nor in the moment in which no window at all is in front
+                    if u.GetForegroundWindow() not in (h, None, 0):
                         break
                     time.sleep(0.01)
 

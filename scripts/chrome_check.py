@@ -255,8 +255,9 @@ def check(which: str, look: bool, web: bool) -> None:
             said, s = timed(do)
             got = came(what)
             if more is not None and got:
-                got = until(lambda: any(c["what"] == what and c["more"] == more for c in CAME), 2)
-            row(name, got, f"{s * 1000:.0f} ms; {str(said)[:140]!r}; came: {CAME[-2:]}", required)
+                # the page tells each letter in a request of its own: on a busy PC the last one was measured up to 2.8 s after the field had all of it
+                got = until(lambda: any(c["what"] == what and c["more"] == more for c in CAME), 8)
+            row(name, got, f"{s * 1000:.0f} ms; {str(said)[:140]!r}; came: {CAME[-2:]}" + ("" if got else f"; the page now: {tools.list_elements()[:900]!r}"), required)
 
         step("text into a field", lambda: tools.type_into("검색어", "아이유 노래"), "input", "아이유 노래")
         step("a button", lambda: tools.press_element("찾아보기"), "press", "아이유 노래")

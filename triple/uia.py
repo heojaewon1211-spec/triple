@@ -470,7 +470,11 @@ class WindowsUIA:
             except Exception:  # noqa: BLE001 - it was closed
                 pass
             raise RuntimeError("the window Triple was working in is gone")
-        return self.auto.GetForegroundControl()
+        for _ in range(30):  # while one window gives way to another, Windows names none for a moment
+            if (control := self.auto.GetForegroundControl()) is not None:
+                return control
+            time.sleep(0.01)
+        return None
 
     @_com
     def texts_on_screen(self, skip=("claude.exe", "pythonw.exe", "python.exe")) -> list[str]:

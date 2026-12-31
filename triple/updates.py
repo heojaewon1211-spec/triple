@@ -4,13 +4,16 @@ Nothing about this PC or its user is sent: a plain GET with a User-Agent naming 
 Offline, rate-limited or odd replies say nothing. `check_updates = false` turns it off.
 
 2.9.0: `fetch_msi` and `install` put it in, only when the user presses the button for it. The installer comes from this one
-repository, and its SHA-256 has to be the one GitHub tells for it. That finds a damaged or exchanged download; it does not
-protect against somebody who has taken over the repository itself, because both come from there.
+repository, and its SHA-256 has to be the one GitHub tells for it. That finds a damaged or exchanged download, but not somebody
+who has taken over the repository itself, because both come from there. For that there is UPDATE_KEY: the other half of it is only
+on the maintainer's PC, never on GitHub, and signs version and SHA-256 of each installer (scripts/update-key.ps1).
 """
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -85,6 +88,25 @@ def update_notice(cfg, current: str = __version__, fetch: Callable[[str], str] =
 _MOST = 700_000_000  # bytes; 2.8.1 has 161 million
 _HOSTS = ("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com")
 
+# The public half (an RSA modulus of 3072 bits, base64) that scripts/update-key.ps1 -Make shows. "": there is no key yet, and only the
+# SHA-256 is compared. Once a version with a key is out, everything after it has to be signed with the same one.
+UPDATE_KEY = ""
+
+
+def signed(version: str, sha: str, signature: str, key: str | None = None) -> bool:
+    """Is `signature` (base64) the maintainer's own for this version and this SHA-256? RSA, PKCS #1 v1.5, SHA-256: what Windows makes by itself."""
+    try:
+        n = int.from_bytes(base64.b64decode(UPDATE_KEY if key is None else key, validate=True), "big")
+        given = base64.b64decode("".join(signature.split()), validate=True)
+    except ValueError:
+        return False
+    size = (n.bit_length() + 7) // 8
+    if size < 384 or len(given) != size or (number := int.from_bytes(given, "big")) >= n:
+        return False
+    digest = bytes.fromhex("3031300d060960864801650304020105000420") + hashlib.sha256(f"Triple {version} {sha}".encode()).digest()
+    wanted = b"\x00\x01" + b"\xff" * (size - len(digest) - 3) + b"\x00" + digest
+    return hmac.compare_digest(pow(number, 65537, n).to_bytes(size, "big"), wanted)
+
 
 def folder() -> Path:
     return Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".cache") / "triple" / "update"
@@ -139,6 +161,16 @@ def fetch_msi(current: str = __version__, fetch: Callable[[str], str] = _fetch, 
     digest = re.fullmatch(r"sha256:([0-9a-f]{64})", str((asset or {}).get("digest") or ""))
     if asset is None or digest is None:
         raise ValueError(f"{version}의 설치 파일을 확인할 수 없어서 받지 않았어요. 직접 받기: {RELEASES}")
+    if UPDATE_KEY:
+        try:
+            with opened(f"https://github.com/{REPO}/releases/download/{tag}/{name}.sig") as r:
+                signature = r.read(4096).decode("ascii", "replace")
+        except OSError as exc:
+            if getattr(exc, "code", 0) != 404:
+                raise ValueError("서명을 받지 못했어요. 잠시 뒤에 다시 눌러 주세요.") from None
+            raise ValueError(f"{version}에 아직 만든 사람의 서명이 없어서 설치하지 않았어요. 나중에 다시 눌러 주세요.") from None
+        if not signed(version, digest[1], signature):
+            raise ValueError(f"{version}의 서명이 만든 사람의 것이 아니에요. 설치하지 않았어요. GitHub 저장소를 누가 바꿨을 수 있어요.")
     size, got, done, shown = int(asset.get("size") or 0), hashlib.sha256(), 0, -1
     place = Path(to) if to else folder()
     place.mkdir(parents=True, exist_ok=True)
