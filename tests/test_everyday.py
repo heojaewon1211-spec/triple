@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 """2.7.2: what people say all day goes without Claude; what only sounds like it does not."""
 import pytest
 from test_fast_paths import desk  # noqa: F401
@@ -169,8 +170,9 @@ def test_what_comes_up_when_another_window_closes_is_not_the_program(monkeypatch
     monkeypatch.setattr(apps, "front_window", lambda: at[0])
     monkeypatch.setattr(apps, "_minimized", lambda h: False)
     clock = [0.0]
-    monkeypatch.setattr(apps.time, "monotonic", lambda: clock[0])
-    monkeypatch.setattr(apps.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+    # apps' own clock: with time.sleep itself exchanged, a thread another test had left ran this one 676512 s on
+    monkeypatch.setattr(apps, "time", SimpleNamespace(monotonic=lambda: clock[0], time=lambda: clock[0],
+                                                      sleep=lambda s: clock.__setitem__(0, clock[0] + s)))
 
     def start(target):
         at[0] = front
