@@ -130,3 +130,50 @@ def test_the_page_is_all_here():
     """Nothing is loaded from the internet."""
     page = (app_window.UI / "index.html").read_text(encoding="utf-8") + (app_window.UI / "app.css").read_text(encoding="utf-8")
     assert "http://" not in page.replace("http://www.w3.org", "") and "src=\"https" not in page and "url(https" not in page
+
+
+def test_the_moment_without_any_window_in_front_is_waited_out(make, monkeypatch):
+    """While one window gives way to another Windows names none; what was read then was nothing, and a picture went along instead of the text."""
+    w, u, _ = make()
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    fronts = [MINE, None, 0, None, OTHER]
+    monkeypatch.setattr(u, "GetForegroundWindow", lambda: fronts.pop(0) if len(fronts) > 1 else fronts[0], raising=False)
+    fronts.insert(0, MINE)  # in_front() asks first
+    w.step_aside()
+    assert u.small and fronts == [OTHER]
+
+
+def test_the_reader_waits_for_a_window_too(monkeypatch):
+    from triple.uia import WindowsUIA
+
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    there = [None, None, "it"]
+    assert WindowsUIA(auto=NS(GetForegroundControl=lambda: there.pop(0)))._front() == "it"
+    assert WindowsUIA(auto=NS(GetForegroundControl=lambda: None))._front() is None  # really none: as before
+
+
+class Page:
+    """A window whose web view comes at the n-th time it is asked for."""
+
+    def __init__(self, comes_at, slow=False):
+        self.asked, self.loaded, web = 0, threading.Event(), NS(CoreWebView2=None)
+
+        def ensure(_):
+            self.asked += 1
+            if self.asked == comes_at:
+                web.CoreWebView2 = object()
+                if not slow:
+                    self.loaded.set()
+        web.EnsureCoreWebView2Async = ensure
+        self.events, self.native = NS(loaded=self.loaded), NS(BeginInvoke=lambda do: do(), browser=NS(webview=web))
+
+
+def test_a_web_view_that_did_not_start_is_asked_for_again(monkeypatch):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "System", NS(Action=lambda fn: fn))
+    page = Page(3)
+    assert app_window._drawn(page, tries=6, pause=0.001) and page.asked == 3
+    page = Page(1, slow=True)  # it is there and the page only slow: left alone
+    assert app_window._drawn(page, tries=4, pause=0.001) and page.asked == 1
+    assert not app_window._drawn(Page(99), tries=4, pause=0.001)  # never: said in words by run(), instead of a white window
