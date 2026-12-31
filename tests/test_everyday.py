@@ -1,5 +1,6 @@
-from types import SimpleNamespace
 """2.7.2: what people say all day goes without Claude; what only sounds like it does not."""
+from types import SimpleNamespace
+
 import pytest
 from test_fast_paths import desk  # noqa: F401
 from test_v154 import Hand
