@@ -39,6 +39,7 @@ Put right:
   Triple's window or the next Triple does.
 - **"크롬 열어줘" on a PC that is busy**: Chrome took 24 seconds for its window once. Triple waits up to 30 seconds now as long as the program is really starting, starts it once more when it was still closing (Chrome loses the order then), and when no window has come it says so instead of "열기".
 - **"이 페이지 요약해줘" sent a picture instead of the text at times**: while Triple's window steps aside, Windows names no window at all for a moment, and nothing was read then (4 of 1044 times on a real Windows, 27 of 500 when it was busy). That moment is waited out.
+- A button or field that a changing window does not name for a moment is looked for once more before "there is none" is said, in a browser for up to half a second (seen once on Edge; the cause was not found).
 - **A white, empty window at the start**: when Windows' web view did not come at the first try, nothing asked for it again. It is asked again every two seconds, and when it never comes that is said in words.
 - "휴대폰 번호 010-..." in a sentence that fills in a form is a field of the page. It was taken for something to do on the phone, and nothing was filled in.
 - Office files that hold far more than their size says are not opened. A path with a null character is refused in words. An odd entry among the learned tasks no longer hides the others.
