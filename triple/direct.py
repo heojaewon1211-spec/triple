@@ -1910,7 +1910,7 @@ class DirectTools:
         el, (at, x, y), looked = self._focused(), self._clicked, False
         while time.monotonic() - at < self._FOCUS_COMES_S and exe_of(self._front_app()) in BROWSERS \
                 and not (el is not None and el.kind in (*self._IN_A_FORM, *self._PRESSING) and inside((x, y), el.rect)):  # the page itself is where it always was
-            if not looked:
+            if not looked and time.monotonic() - at > 0.15:  # by then the browser tells what is there
                 there, looked = self.what_is_at(x, y), True
                 if there is not None and there.kind in self._NO_FIELD:
                     break  # the page of a document, a sheet, a drawing: nothing comes that would be told late
