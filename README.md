@@ -123,7 +123,8 @@ Working inside this repository's own folder, its `.mcp.json` starts a second `tr
   pointer or keyboard focus. An unclear name lists the candidates instead of guessing; password fields are
   never filled.
 - Password fields in every visible window are blacked out in each screenshot Claude gets (`mask_passwords`);
-  when Triple cannot tell where they are, Claude gets a black picture. `private_app = "notepad.exe"` shows
+  when Triple cannot tell where they are, Claude gets a black picture. The windows of banks are black as a whole and their words are not
+  told until you say yes on screen, for ten minutes (`mask_banks`). `private_app = "notepad.exe"` shows
   Claude that app alone, and only while it is in front.
 
 ## Quick start (Windows)
@@ -423,7 +424,9 @@ Since 1.4 Triple also reads the name of what is about to be pressed. Buttons tha
 the screen even when Claude did not ask, and no answer within 10 seconds means no (`confirm_final_presses`,
 `confirm_final_seconds`). Since 2.7 it goes by more than the name of the button: Enter in a messenger, the Delete key on a
 file, and 예 / OK in a window that asks "삭제할까요?" are asked about too, as are installing, cancelling a subscription and
-writing over a file. An OK covers one press, in that program, of what the card said. Money transfers and the pages of
+writing over a file. An OK covers one press, in that program, of what the card said: for somebody else, another sum or another file you
+are asked again. Since 2.9 also: a command that sends something of this PC away or lets others in, an address that takes your data along,
+a file given to a web page you did not speak of, and what Triple is to remember or do every day when you never said it. Money transfers and the pages of
 banks are left to you altogether (`bank_presses = "never"`). It still goes by names and words: a button without a name is
 caught only in messengers, so keep an eye on anything that matters.
 

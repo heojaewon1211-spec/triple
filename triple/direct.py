@@ -1597,12 +1597,13 @@ class DirectTools:
         now, exe = time.monotonic(), exe_of(self._front_app())
         self._approvals = [a for a in self._approvals if now - a[1] < self.APPROVED_FOR]
         self._was_asked = True
-        from .goes import covers
+        from .goes import covers, same
 
         unnamed = []  # a yes to this kind of thing that did not say who gets it, how much it is or what is chosen
         for i, (said, _, where) in enumerate(self._approvals):
             if where == exe and approved_by(what, said, about):
-                if not covers(said, goes, name, exe in MESSENGERS):
+                shown = self._shown_then.get(self._approvals[i])
+                if not covers(said, goes, name, exe in MESSENGERS) and not (shown and goes and same(shown, goes, exe in BROWSERS)):
                     unnamed.append(self._approvals[i])
                     continue
                 self._note_final(what)
@@ -1627,8 +1628,6 @@ class DirectTools:
         if wary:
             card += "\n주의: 화면에 AI에게 시키는 글이 있어요"
         if self._ask_user(card, max(self.cfg.confirm_seconds, self.cfg.confirm_final_seconds), False):
-            from .goes import same
-
             now_goes = self._goes(what, name, rect, says) if goes else []
             if goes and not same(goes, now_goes, exe in BROWSERS):  # the card has just gone: the window may need a moment
                 time.sleep(0.2)
@@ -3844,12 +3843,35 @@ class DirectTools:
     def confirm(self, action: str) -> str:
         # Silence never pays, deletes or sends, whatever confirm_timeout_action says.
         proceed = self.cfg.confirm_timeout_action == "proceed" and not says_final(action)
-        if self._ask_user(action, self.cfg.confirm_seconds, proceed):
+        shown = self._would_go(action) if says_final(action) else []  # said on this card, it need not be asked on a second one
+        if self._ask_user("\n".join([action, *(f"{label}: {words}" for label, words in shown)]), self.cfg.confirm_seconds, proceed):
             self.approve(action)
+            if shown:
+                self._shown_then = {self._approvals[-1]: shown}
             return "approved"
         if getattr(self.rt.overlay, "unanswered", False):
             return f"declined: {UNANSWERED[4:]}; not done. Do not ask again: end your turn, the user goes on when they are back"
         return "declined: do not do this; ask the user what to do instead"
+
+    _shown_then: dict = {}  # what stood on the card of the last approval besides Claude's own words
+
+    def _would_go(self, action: str) -> list[tuple[str, str]]:
+        """What the button this question is about would send, pay or delete as the window in front is now; [] when that is not one button, and when
+        the question names somebody or something itself: were that not what is there, two names on one card are easily read over."""
+        from .goes import leaves_open
+
+        if self.uia is None or not self.is_live() or not self._may_see():
+            return []
+        try:
+            found = [(what, e) for e in self.uia.elements_in_foreground() if e.kind in self._PRESSED and e.name and getattr(e, "enabled", True)
+                     and not getattr(e, "hidden", False) and (what := final_press(e.name, e.kind)) and approved_by(what, action, e.name)]
+            there = {(what, e.name, e.rect) for what, e in [b for b in found if b[1].kind in self._PRESSING] or found}
+        except Exception:  # noqa: BLE001 - the window is changing: the press asks by itself
+            return []
+        if len(there) != 1:
+            return []
+        (what, name, rect), = there
+        return self._goes(what, name, rect) if leaves_open(what, action) else []
 
     def approve(self, action: str) -> None:
         self._approvals = [*self._approvals[-4:], (action, time.monotonic(), exe_of(self._front_app()))]

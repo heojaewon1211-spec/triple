@@ -25,6 +25,27 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: contains(github.event.head_commit.message, '[update]')
         with: { name: earlier, path: "earlier/*.msi", retention-days: 5 }
+  upgrade:
+    if: contains(github.event.head_commit.message, '[upgrade]')
+    runs-on: windows-latest
+    timeout-minutes: 75
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.11" }
+      - run: dotnet tool install --global wix --version 5.0.2
+      - run: powershell -ExecutionPolicy Bypass -File installer\build-msi.ps1 -OutDir all
+      - shell: bash
+        run: |
+          sed -i 's/2\.10\.0/2.10.1/' triple/__init__.py pyproject.toml plugins/triple/.claude-plugin/plugin.json plugins/triple/hooks/register.tsx
+          powershell -ExecutionPolicy Bypass -File installer/build-msi.ps1 -OutDir all
+          for v in 2.8.1 2.9.0; do gh release download v$v --repo ${{ github.repository }} --pattern "*.msi" --dir all; done; ls -la all
+        env: { GH_TOKEN: "${{ github.token }}" }
+      - run: python scripts/eval_upgrade.py all
+        env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }
+
   where:
     if: contains(github.event.head_commit.message, '[where]')
     runs-on: windows-latest
