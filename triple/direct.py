@@ -1900,6 +1900,7 @@ class DirectTools:
 
     _clicked: tuple = (0.0, 0, 0)  # when and where on the screen Triple clicked last
     _FOCUS_COMES_S = 0.5
+    _typed_last: tuple = (0.0, "")  # when Triple typed last, and what
     _tabbed: tuple = (0.0, None)  # when Triple pressed Tab last in a browser, and what had the keyboard then
     _TAB_KEYS = (normalize_combo("Tab"), normalize_combo("shift+Tab"))
     _GOES_TO_A_TAB = tuple(map(normalize_combo, ("ctrl+Tab", "ctrl+shift+Tab", "ctrl+Page_Down", "ctrl+Page_Up", "ctrl+t", "ctrl+shift+t", *(f"ctrl+{i}" for i in range(1, 10)))))
@@ -2136,6 +2137,19 @@ class DirectTools:
     _PAGE_S = 4.0
     _empty_page = ""  # the title of a page that stayed without anything
 
+    def _typing_awaited(self) -> None:
+        """A program takes typed keys one by one: read right after them, a part of the words would be missing."""
+        (at, typed), self._typed_last = self._typed_last, (0.0, "")
+        end = at + 0.6 * self._patience
+        while typed and time.monotonic() < end and not self._stopped():
+            try:
+                there = self.uia.text_before_caret(len(typed))
+            except Exception:  # noqa: BLE001 - this field does not tell
+                return
+            if there is None or there == typed:
+                return
+            time.sleep(0.02)
+
     def _page_awaited(self) -> None:
         """A browser says what is on a page only once it is asked, and a moment later: waited for, once for a page
         that says nothing at all."""
@@ -2170,6 +2184,7 @@ class DirectTools:
         if hangs := self.hangs():
             return "Error: " + hangs
         if self.uia is not None:
+            self._typing_awaited()
             try:
                 self._page_awaited()
                 found = self._with_states()
@@ -2246,6 +2261,7 @@ class DirectTools:
             return why
         if hangs := self.hangs():
             return "Error: " + hangs
+        self._typing_awaited()
         lines, how = self._lines_in_front()
         if not lines:
             return "Nothing written that can be read here; use screenshot."
@@ -3547,6 +3563,7 @@ class DirectTools:
             result = self._address(rt, params["text"]) if name == "type" and self._in_the_address_bar else rt.executor.run(name, params)
             self._in_the_address_bar = mode == "drive" and name == "key" and normalize_combo(str(params.get("text", ""))) in self._ADDRESS_KEYS \
                 and exe_of(self._front_app()) in BROWSERS
+            self._typed_last = (time.monotonic(), params["text"]) if name == "type" else (0.0, "")
             if combo in self._GOES_TO_A_TAB:
                 self._to_a_tab = time.monotonic()
             if tabs:

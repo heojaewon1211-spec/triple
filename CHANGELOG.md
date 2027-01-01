@@ -38,6 +38,7 @@ Steadier:
 - **The installer carries half the files**: 12,272 instead of 21,621. On one of GitHub's Windows machines: put in anew 72 → 45 s, an update 197 → 114 s, and from 2.10.0 on 53 s, because what stayed the same is left alone. Afterwards every file is the one a fresh
   installation has; an older Triple over a newer one is refused, and nothing stays after it is taken away.
 - "마지막 탭으로 가줘" and "탭 닫아줘" in one breath could close the tab before: a browser hands the key to the tab it is still showing. The closing waits for the change now.
+- What was typed a moment ago is read to its end: a program takes the keys one by one, and three times in 2,770 the last two letters were not there yet.
 - A page of one endlessly long word took the search for hidden instructions many seconds; it takes none now.
 
 ## 2.9.0
