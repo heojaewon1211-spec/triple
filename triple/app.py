@@ -24,7 +24,7 @@ from typing import NamedTuple
 from . import __version__
 from .claude_session import (ClaudeSession, LimitNear, near_said, Retrying, StillStarting, TextDelta, find_claude, ToolDone, ToolUse, TurnEnd, billing_risks, claude_command,
                              plan_only_env, trouble, write_mcp_config)
-from . import assistant, awaited, briefing, claims, pace
+from . import assistant, awaited, briefing, claims, guiding, pace
 from .care import Care, shown
 from .answers import answer as answer_here
 from .config import default_config_path, load_config, save_settings
@@ -83,7 +83,7 @@ _STEPS = {
     "type_into": "칸에 입력", "open_app": "열기", "use_window": "창 고르기", "list_files": "파일 보기",
     "move_files": "파일 옮기기", "read_sheet": "표 읽기", "write_sheet": "표에 쓰기", "read_slides": "슬라이드 읽기",
     "edit_slides": "슬라이드 고치기", "read_document": "문서 읽기", "edit_document": "문서 고치기", "make_pdf": "PDF 만들기", "change_picture": "사진 바꾸기", "open_code": "코드 파일 열기", "open_shortcut": "사이트 열기", "confirm": "확인 받기",
-    "highlight": "가리켜 보여주기", "arrow": "가리켜 보여주기", "annotate": "가리켜 보여주기", "start_learning": "보고 배우기",
+    "highlight": "가리켜 보여주기", "arrow": "가리켜 보여주기", "annotate": "가리켜 보여주기", "show_step": "가리켜 보여주기", "start_learning": "보고 배우기",
     "list_skills": "배운 일 보기", "open_folder": "폴더 열기", "search_web": "검색", "set_volume": "소리", "press_through": "끝까지 넘기기", "notify_user": "알림 보내기", "be_my_assistant": "이름과 말투 정하기", "give_to_helper": "도우미에게 맡기기",
 }
 _NAMED_BY = {"open_app": "name", "press_element": "text", "find_element": "text", "press_key": "keys",
@@ -687,7 +687,7 @@ class App:
             return None
         hands = self._hands
         try:
-            if not self._live or hands is None or not hands.knows(text, goes_on=len(chat["messages"]) > 2):
+            if not self._live or self._guiding or hands is None or not hands.knows(text, goes_on=len(chat["messages"]) > 2):
                 return text
             self._acting = True
             self._window.step_aside()
@@ -713,6 +713,8 @@ class App:
         self._undo = "hands" if hands.can_undo and not self._stopping else ""
         chat["untold"] = [*chat.get("untold", []), f"{text} ({done})"][-10:]  # Claude hears of it with the next message
         return None
+
+    _guiding = False  # this turn they are shown how: nothing is pressed by Triple, whatever Claude asks for
 
     def _about_itself(self, chat: dict, answer: dict, text: str, spoken: bool) -> bool:
         """Its name, its way of speaking, what it calls the user (triple.assistant)."""
@@ -1079,7 +1081,9 @@ class App:
             note_request(self._mode_path, None if along.note and not along.phone or looks_secret(text) else text)
             left = not along.phone and bool(_LEAVES.search(text))
             note_phone(along.phone, self._mode_path, left)
-            write_mode("drive" if self._live else "dry", self._mode_path)
+            self._guiding = not along.phone and (guiding.wanted(text) or bool(chat.get("guided")) and (guiding.goes_on(text) or kind_of(text) in ("nod", "go on")))
+            chat["guided"] = self._guiding
+            write_mode("guide" if self._guiding else "drive" if self._live else "dry", self._mode_path)  # whoever wants to be shown presses for themselves
             write_busy(True, self._mode_path)
             self._window.begin()
             if self._ears and not self._talking:  # in a talk only once it really acts: until then the user may cut in
@@ -1155,6 +1159,9 @@ class App:
             return ""
         stuck = bool(along.note and not along.phone or self._stuck)  # Claude goes on where Triple was: it has to look there first
         text += along.note
+        if self._guiding:
+            text += ("\n(They want to be shown, to do it themselves: with show_step, one thing at a time in their window, each with a short note; it waits for their press and "
+                     "gives you the new screen, so go on to the next step without a word in between. You press and type nothing. If they only ask for an explanation, explain.)")
         if _LEAVES.search(asked) and not along.phone:
             text += ("\n(They leave this to you and may go away. Work through to the end, decide what you can yourself, and end with a short "
                      "account: the app brings it, and every confirm card, to their phone. Do not set up a reminder or a message for that.)")
@@ -1291,7 +1298,7 @@ class App:
         if old is not None:
             old.end()
         hands = self._hands
-        if hands is None or not self._live or not self._cfg().head_start or not hands.one_monitor:
+        if hands is None or not self._live or self._guiding or not self._cfg().head_start or not hands.one_monitor:
             return None
 
         def go_on() -> bool:
@@ -1652,7 +1659,7 @@ class App:
         """The ears act by themselves too. The user chose 실제 조작 in this window: they are told so here, else they
         would ask on the screen at the first step, and go back to the preview for everyone when nobody answers."""
         self._hearing().tell("acts " + ("on" if self._live else "off"))
-        write_mode("drive" if self._live else "dry", self._mode_path)
+        write_mode("guide" if self._guiding and self._running else "drive" if self._live else "dry", self._mode_path)
 
     # how well it hears this user ------------------------------------------------------------------------------
     _test = None

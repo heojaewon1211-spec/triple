@@ -285,6 +285,9 @@ class BaseOverlay:
     def annotate(self, x: int, y: int, text: str, seconds: float = 6.0) -> None:
         print(f"[triple] (at {x},{y}) {text}", file=sys.stderr, flush=True)
 
+    def unbox(self) -> None:
+        """The boxes go at once: what they showed is done."""
+
     def box(self, x0: int, y0: int, x1: int, y1: int, text: str = "", seconds: float = 6.0) -> None:
         print(f"[triple] (box {x0},{y0}-{x1},{y1}) {text}", file=sys.stderr, flush=True)
 
@@ -704,9 +707,20 @@ class Overlay(BaseOverlay):
                      c.create_polygon(around, smooth=True, fill="", outline=PALETTE["live"], width=p(3))]
             if text:
                 items += self._chip(a - p(6), d + p(6), text, PALETTE["paper"])
+            self._boxes = [*self._boxes[-40:], *items]
             self._root.after(int(seconds * 1000), lambda: [c.delete(i) for i in items])
 
         self._post(draw)
+
+    _boxes: list = []
+
+    def unbox(self) -> None:
+        def wipe():
+            for item in self._boxes:
+                self._canvas.delete(item)
+            self._boxes = []
+
+        self._post(wipe)
 
     def arrow(self, x0: int, y0: int, x1: int, y1: int, text: str = "", seconds: float = 6.0) -> None:
         a, b = self._local(x0, y0)

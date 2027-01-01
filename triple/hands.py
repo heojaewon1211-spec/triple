@@ -20,7 +20,7 @@ SAME_AGAIN = {"open_app": ("name",), "press_element": ("text",), "type_into": ("
               "press_key": ("keys",), "open_shortcut": ("name",), "use_window": ("title",), "wait_until": ("text",),
               "wait": (), "open_folder": ("name",), "search_web": ("site", "words"), "set_volume": ("percent",),
               "phone_do": ("steps",)}  # on the phone, one step at a time and only by name
-ONLY_LOOKS = {"screenshot", "zoom", "list_elements", "read_page", "find_element", "note_task", "show_status", "task_steps", "what_went_out",
+ONLY_LOOKS = {"screenshot", "show_step", "zoom", "list_elements", "read_page", "find_element", "note_task", "show_status", "task_steps", "what_went_out",
                "recent_changes", "plan", "wait_for_change", "recall", "speak", "list_skills", "past_tasks", "phone_screen"}
 _FAILED = ("Blocked", "Error", "The user", "Dry run", "Guide mode", "Stopped", "Background mode", "No ", "More than one",
            "Accessibility", "That is a password")

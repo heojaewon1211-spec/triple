@@ -3409,8 +3409,8 @@ class DirectTools:
             return f"Error: {problem}"
         mode = self.mode()
         if mode == "guide":
-            return ("Guide mode: the user wants to be shown, not to have it done. Point with highlight, arrow or "
-                    "annotate and explain the step; do not act.")
+            return ("Guide mode: the user wants to be shown, not to have it done. show_step points at the next thing to press and waits "
+                    "until the user has pressed it; do not act.")
         live = mode in ("drive", "background")
         rt.overlay.set_mode(live)
         rt.overlay.set_state("working")
@@ -3689,6 +3689,73 @@ class DirectTools:
         rt = self.rt
         rt.overlay.annotate(*rt.screen.geometry.to_screen(x, y), text[:200])
         return "shown"
+
+    def show_step(self, text: str = "", note: str = "", x: float | None = None, y: float | None = None, wait_s: float = 60.0) -> str:
+        """Points at one thing and waits until the user has pressed it, or filled it in (triple.guiding). Triple itself touches nothing."""
+        from .guiding import wait_for_the_user
+        from .uia import looks_like_password
+
+        if self._stopped():
+            return STOPPED
+        if self._bank_hidden() and (why := self.unseen()):
+            return why
+        rt, g, el = self.rt, self.rt.screen.geometry, None
+        either = self._PRESSABLE | self._TYPABLE
+        if text.strip():
+            el, others = self._pick(text, either, 1.5) if self.uia is not None else (None, [])
+            if el is None and others:
+                return "More than one matches; use the exact name, or x and y: " + "; ".join(others)
+            drawn = self._read(text) if el is None else []
+            if el is None and len(drawn) != 1:
+                return f"Error: nothing named {text!r} in the window in front; look at the screen and give x and y"
+            if el is not None and el.hidden:
+                return f"Error: {el.name!r} is further up or down: tell the user to scroll there first (wait_for_change), then show it"
+            rect = el.rect if el is not None else None
+            if rect is None:
+                cx, cy = g.to_screen(*drawn[0][1])
+                rect = (cx - 40, cy - 16, cx + 40, cy + 16)
+        elif x is not None and y is not None:
+            cx, cy = g.to_screen(x, y)
+            el = self.what_is_at(cx, cy)
+            if el is not None and (el.kind not in either or (el.rect[2] - el.rect[0]) * (el.rect[3] - el.rect[1]) > 0.2 * g.width * g.height):
+                el = None  # a whole page, not the thing meant
+            rect = el.rect if el is not None else (cx - 24, cy - 24, cx + 24, cy + 24)
+        else:
+            return "Error: what is to be shown? text (its name on the screen) or x and y"
+        field = el is not None and el.kind in self._TYPABLE
+        secret = field and looks_like_password(el)
+        say = " ".join(note.split())[:120] or ("여기에 적어 주세요" if field else "여기를 눌러 주세요")
+
+        def where():
+            if not text.strip() or el is None:
+                return rect
+            try:
+                now, several = self._pick_now(text, either)
+            except Exception:  # noqa: BLE001 - the window is changing
+                return None
+            return now.rect if now is not None and not now.hidden else rect if several else None
+
+        def inside() -> bool:
+            now = self._focused()
+            return now is not None and (now.rect == el.rect or now.name == el.name and now.kind == el.kind)
+
+        def holds() -> str | None:
+            return None if secret else self.uia.value_of(el) if hasattr(self.uia, "value_of") else ""
+
+        first, started = [rect], rt.guard.stop_count
+        rt.overlay.status(say)
+        try:
+            how, beside = wait_for_the_user(rt.guard, lambda r: rt.overlay.box(*r, say, 5.4), lambda: first.pop() if first else where(), self._title, holds if field else None,
+                                            inside if field else None, max(1.0, min(float(wait_s), 300.0)), lambda: self._look_for_stop(rt) or rt.guard.stopped or rt.guard.stop_count != started)
+        finally:
+            getattr(rt.overlay, "unbox", lambda: None)()
+        named = repr(el.name) if el is not None and el.name.strip() else repr(text) if text.strip() else "it"
+        aside = f" (and clicked {beside} time(s) beside it)" if beside else ""
+        return {"pressed": f"OK, the user pressed {named}{aside}: go on with the next step.", "filled": f"OK, the user filled in {named}{aside}: go on with the next step.",
+                "left": f"OK, the user was in {named} and left it{aside}" + (": what is in it is theirs to know; go on." if secret else ": nothing was changed in it."),
+                "changed": f"OK, but another window came to the front{aside}; nobody saw {named} pressed: look whether the step is done.",
+                "gone": f"OK, {named} is not there any more{aside}: look whether the step is done.", "stopped": STOPPED,
+                "late": f"Not yet: the user has not pressed {named} in {wait_s:.0f}s{aside}. Call it again to go on waiting, or ask what is unclear."}[how]
 
     def highlight(self, x0: float, y0: float, x1: float, y1: float, text: str = "") -> str:
         rt = self.rt
