@@ -3410,7 +3410,7 @@ class DirectTools:
         mode = self.mode()
         if mode == "guide":
             return ("Guide mode: the user wants to be shown, not to have it done. show_step points at the next thing to press and waits "
-                    "until the user has pressed it; do not act.")
+                    "until the user has pressed it; highlight, arrow and annotate only point. Do not act.")
         live = mode in ("drive", "background")
         rt.overlay.set_mode(live)
         rt.overlay.set_state("working")

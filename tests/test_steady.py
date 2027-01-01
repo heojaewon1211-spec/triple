@@ -89,3 +89,14 @@ def test_a_button_that_went_away_between_two_looks_is_not_clicked(monkeypatch):
     assert not clicked and "not done, '저장' was not found" in said and "stopped at step 1/1" in said
     looks[:] = [("by name", (10, 10)), ("by place", (12, 12))]  # still there, only its name cannot be pressed
     assert "done: 1/1" in learn.replay([{"action": "click", "name": "저장", "window": "앱", "x": 10, "y": 10}], direct) and clicked == [(12, 12)]
+
+
+def test_a_window_that_was_only_there_for_a_moment_does_not_keep_the_real_one_back(monkeypatch):
+    from triple import apps
+
+    looks = [{1: "제어판"}, {1: "제어판", 2: "시작 중"}, {1: "제어판", 2: "시작 중"}, {1: "제어판", 3: "Chrome"}]
+    monkeypatch.setattr(apps, "visible_windows", lambda: looks.pop(0) if len(looks) > 1 else looks[0])
+    monkeypatch.setattr(apps, "front_window", lambda: 1)
+    monkeypatch.setattr(apps, "bring_forward", lambda h: h == 3)
+    monkeypatch.setattr(apps.time, "sleep", lambda s: None)
+    assert apps.open_and_wait("x", start=lambda t: None) == "Chrome"
