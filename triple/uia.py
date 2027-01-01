@@ -1186,6 +1186,14 @@ class WindowsUIA:
         return self._element(self.auto.ControlFromPoint(x, y))
 
     @_com
+    def unfolds_a_list(self, el: Element) -> bool:
+        """The arrow of a drop-down list: Windows calls it like the button it stands beside ("열기" in the box where a file is chosen)."""
+        try:
+            return el.handle.GetParentControl().ControlType == self.auto.ControlType.ComboBoxControl
+        except Exception:  # noqa: BLE001 - it does not say
+            return False
+
+    @_com
     def leads_to(self, element: Element) -> str:
         """Where a link goes ("" when it is not one, or does not say)."""
         if element.kind != "Hyperlink":
