@@ -88,11 +88,16 @@ def mask_outside(img: Image.Image, keep: list[Rect], geo) -> Image.Image:
     return out
 
 
-def privacy_mask(img: Image.Image, geo, cfg, uia) -> Image.Image:
+def hides_banks(cfg) -> bool:
+    return bool(getattr(cfg, "mask_banks", False)) and getattr(cfg, "bank_presses", "never") == "never"
+
+
+def privacy_mask(img: Image.Image, geo, cfg, uia, shown=()) -> Image.Image:
     """What Claude may see of a screenshot. Fails closed: when it cannot tell, Claude sees black.
 
     Private mode (cfg.private_app): only that app, and only while it is in front, so nothing on top of it
-    leaks. Passwords (cfg.mask_passwords): every password field in the visible windows is blacked out.
+    leaks. Passwords (cfg.mask_passwords): every password field in the visible windows is blacked out. Banks (cfg.mask_banks): their
+    windows are black as a whole, except `shown`, which the user lets Claude see.
     """
     black = Image.new(img.mode, img.size, (0, 0, 0))
     if cfg.private_app:
@@ -114,6 +119,11 @@ def privacy_mask(img: Image.Image, geo, cfg, uia) -> Image.Image:
         except Exception:  # noqa: BLE001 - cannot see where the passwords are: show nothing
             return black
         img = mask_rects(img, rects, geo)
+    if hides_banks(cfg) and hasattr(uia, "bank_places"):
+        try:
+            img = mask_rects(img, uia.bank_places(shown), geo)
+        except Exception:  # noqa: BLE001 - cannot see where they are
+            return black
     return img
 
 
@@ -249,6 +259,30 @@ def _hangs(hwnd: int) -> bool:
 
     user32, kind = _user32(), ctypes.create_unicode_buffer(16)
     return bool(user32.IsHungAppWindow(hwnd)) or bool(user32.GetClassNameW(hwnd, kind, 16)) and kind.value == "Ghost"
+
+
+def _process_of(hwnd: int) -> int:
+    from ctypes import byref, wintypes
+
+    pid = wintypes.DWORD()
+    _user32().GetWindowThreadProcessId(hwnd, byref(pid))
+    return pid.value
+
+
+def _title_of(hwnd: int) -> str:
+    from ctypes import create_unicode_buffer
+
+    text = create_unicode_buffer(_user32().GetWindowTextLengthW(hwnd) + 1)
+    _user32().GetWindowTextW(hwnd, text, len(text))
+    return text.value
+
+
+def _of_chromium(hwnd: int) -> bool:
+    """A browser, or a program made as one (Slack, Teams, VS Code, Discord)."""
+    import ctypes
+
+    kind = ctypes.create_unicode_buffer(32)
+    return bool(_user32().GetClassNameW(hwnd, kind, 32)) and kind.value.startswith("Chrome_WidgetWin_")
 
 
 def _wait_less(auto) -> None:
@@ -447,6 +481,30 @@ class WindowsUIA:
             if hwnd == front:
                 return found
         return []
+
+    @_com
+    def bank_places(self, shown=()) -> list[Rect]:
+        """Where a window of a bank, or one that belongs to it, can be seen; without those of `shown` (numbers of windows)."""
+        if not self._on_windows:
+            return []
+        from .safety import is_a_bank
+        from .workapps import exe_of
+
+        user32, found, banks = _user32(), [], {}
+
+        def bank(hwnd: int) -> bool:
+            if hwnd not in banks:
+                banks[hwnd] = is_a_bank(exe_of(self._process_path(_process_of(hwnd))), _title_of(hwnd))
+            return banks[hwnd]
+
+        for hwnd, parts in uncovered([w[:3] for w in _top_windows()]).items():
+            these = {hwnd, int(user32.GetAncestor(hwnd, 3) or hwnd)}  # GA_ROOTOWNER: a question of the bank's program is the bank's too
+            if not these & set(shown) and any(bank(n) for n in these):
+                found += parts
+        self.banks_hidden = bool(found)
+        return found
+
+    banks_hidden = False  # was there one in the last picture?
 
     def front_exe(self) -> str:
         """The program of the window in front."""
@@ -779,7 +837,7 @@ class WindowsUIA:
                     self._looked[key] = known.get(key) or (was.at, was.rects)
                     everywhere += was.rects
                     continue
-            rects = self._passwords_in(window)
+            rects = self._passwords_on(key[0], (shown[0] if shown else None) or [key[1]], window) if self._on_windows else self._passwords_in(window)
             if rects is None:
                 continue
             self._looked[key] = (now, rects)
@@ -797,6 +855,46 @@ class WindowsUIA:
         if was.whole == looks[0]:
             return was.sure and (age < self.KEPT_S or wait) or not was.sure and not front and wait
         return not front and was.open == looks[1] and (age < self.BEHIND_S or age < self.KEPT_S and wait)
+
+    WAKE_S = 1.5
+    _woken: frozenset = frozenset()  # browser windows that have said what is on their page
+
+    def _passwords_on(self, hwnd: int, parts: list[Rect], window) -> list[Rect] | None:
+        """A browser makes the names and fields of a page only for somebody who asks, and the first to ask gets an answer without them (12 of 12
+        times; all had them 30 ms later): asked again until the page tells."""
+        if not _of_chromium(hwnd):
+            return self._passwords_in(window)
+        self.catch_up(hwnd, parts)
+        rects, begun = self._passwords_in(window), time.monotonic()
+        while rects is not None and hwnd not in self._woken:
+            time.sleep(0.03)
+            try:
+                told = self._page_tells(window())
+            except Exception:  # noqa: BLE001 - it is changing
+                told = False
+            rects, waited = self._passwords_in(window), time.monotonic() - begun
+            if told or waited > (0.2 if told is None else self.WAKE_S):  # None: no page at all (a menu of the browser)
+                self._woken = self._woken | {hwnd}
+        return rects
+
+    @_com
+    def catch_up(self, hwnd: int = 0, parts: list[Rect] | None = None) -> None:
+        """Places on a page come up to half a second late once it was scrolled (Chrome and Edge: what they told was off by the whole way, and
+        the black box over a password with it). Asked what is at a point of it, a browser tells them all before it answers; that takes 3 ms.
+        `hwnd`: this window, the one in front otherwise; `parts`: where it can be seen."""
+        if not self._on_windows:
+            return
+        import ctypes
+        from ctypes import wintypes
+
+        try:
+            hwnd, r = hwnd or _user32().GetForegroundWindow() or 0, wintypes.RECT()
+            if not hwnd or not _of_chromium(hwnd) or not parts and not _user32().GetWindowRect(hwnd, ctypes.byref(r)):
+                return
+            x0, y0, x1, y1 = max(parts or [(r.left, r.top, r.right, r.bottom)], key=lambda p: (p[2] - p[0]) * (p[3] - p[1]))
+            self.element_at((x0 + x1) // 2, (y0 + y1) // 2)
+        except Exception:  # noqa: BLE001 - it went away
+            pass
 
     def _passwords_in(self, window) -> list[Rect] | None:
         """Where the password fields of one window are; None when it went away."""
@@ -1205,20 +1303,21 @@ class WindowsUIA:
         """Does the page in the window in front say what is on it? (A browser begins to only when it is asked.) None
         when there is no page."""
         root = self._front()
-        if root is None:
-            return None
+        return None if root is None else self._page_tells(root.Element)
+
+    def _page_tells(self, window) -> bool | None:
         core, ids, kinds = self._core(), self.auto.PropertyId, self.auto.ControlType
         page = core.CreatePropertyCondition(ids.ControlTypeProperty, kinds.DocumentControl)
         said = None
         for kind in ("Text", "Hyperlink", "Button", "Edit", "Image", "ListItem"):
             one = core.CreatePropertyCondition(ids.ControlTypeProperty, getattr(kinds, kind + "Control"))
             said = one if said is None else core.CreateOrCondition(said, one)
-        first = root.Element.FindFirst(4, page)  # TreeScope_Descendants
+        first = window.FindFirst(4, page)  # TreeScope_Descendants
         if not first:
             return None
         if first.FindFirst(4, said):
             return True
-        pages = root.Element.FindAll(4, page)  # a side bar may be a page too: the largest one is meant
+        pages = window.FindAll(4, page)  # a side bar may be a page too: the largest one is meant
         areas = []
         for i in range(pages.Length):
             r = pages.GetElement(i).CurrentBoundingRectangle

@@ -185,3 +185,60 @@ def same(before: list, now: list, page: bool = False) -> bool:
         return re.sub(r"[(\[]\d+\+?[)\]]\s*", "", words) if label == "창" else words
 
     return all(bare(k, is_now[k]) == bare(k, was[k]) for k in was if k in is_now and not (page and k == "창")) and not {"받는 사람", "참조"} & (is_now.keys() - was.keys())
+
+
+_MONEY = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s?(억|천만|백만|만|천|백)?\s?(\d[\d,]*)?\s?(천|백)?\s?(?=[가-힣A-Za-z€£¥₩￦$]|$)|[₩￦$€£¥]\s?(\d[\d,]*(?:\.\d+)?)", re.I)
+_TIMES = {"억": 10 ** 8, "천만": 10 ** 7, "백만": 10 ** 6, "만": 10 ** 4, "천": 1000, "백": 100, None: 1, "": 1}
+_CALLED = re.compile(r"님$|씨$|선배님?$|선생님$|팀장님?$|부장님?$|과장님?$|대리님?$|사원$|교수님?$")
+
+
+def _amounts(text: str) -> set[float]:
+    """The sums in `text`, also as they are said: 5만원, 1만 2천원."""
+    found = set()
+    for n, unit, more, unit2, other in _MONEY.findall(text):
+        if other:
+            found.add(float(other.replace(",", "")))
+        elif n:
+            found.add(float(n.replace(",", "")) * _TIMES[unit or ""] + (float(more.replace(",", "")) * _TIMES[unit2 or ""] if more else 0))
+    return found
+
+
+def _named(name: str, said: str) -> bool:
+    """Does `said` speak of it? "민수에게" does of 김민수, "report"  of report.xlsx; of an address only the address or what stands before its @."""
+    name, flat = _plain(name).casefold().rstrip("…"), re.sub(r"\s+", "", said)
+    mail = _MAIL.search(name)
+    words = [w for w in re.split(r"[^\w.@+-]+", name.replace(mail.group(), " ") if mail else name) if w]
+    keys = [mail.group(), mail.group().split("@")[0]] if mail else []
+    for w in words:
+        w = _CALLED.sub("", w.strip(".-+@")) or w
+        keys += [w, w.rsplit(".", 1)[0]] + ([w[1:]] if re.fullmatch(r"[가-힣]{3}", w) else [])
+    return any(len(k) >= 2 and (re.search(rf"(?<![a-z0-9]){re.escape(k)}(?![a-z0-9])", said) if k.isascii() else k in flat) for k in keys) or bool(name) and len(name) == 1 and name in said
+
+
+def _all_named(words: str, said: str, more: str = "") -> bool:
+    """Is each of "a, b 외 3개" in it, or how many they are?"""
+    beyond = re.search(r" 외 (\d+)(개|명)$", words)
+    names = [n for n in (words[:beyond.start()] if beyond else words).split(", ") if n.strip()]
+    many = len(names) + int(beyond.group(1)) if beyond else len(names)
+    told = re.search(r"(\d+)", more)
+    many = int(told.group(1)) if told else many
+    if re.search(rf"(?<!\d){many}\s?(개|명|건|통|장|곳|분|files?|items?|people|mails?)", said) and (many > 1 or not beyond):
+        return True
+    return not beyond and not more and all(_named(n, said) for n in names)
+
+
+def covers(said: str, goes: list, button: str = "", messenger: bool = False) -> bool:
+    """Does a yes to `said` hold for what goes with the press: for everybody who gets it, for the sum and for what is chosen? A yes to "민수에게 보낼까요?" is none to
+    send it to somebody else, and a yes to "보낼까요?" alone is none to anybody the user was not told of."""
+    said, rows = _plain(said).casefold(), dict(goes)
+    for label in ("받는 사람", "참조", "받는 곳"):
+        if label in rows and not _all_named(rows[label], said):
+            return False
+    if messenger and not {"받는 사람", "받는 곳"} & rows.keys() and (whom := rows.get("고른 것") or rows.get("창")) and not _all_named(whom.split(", ")[0], said):
+        return False
+    a_letter = {"내용", "창", "받는 사람", "받는 곳"} & rows.keys()
+    for label in ("고른 것", "체크한 것"):
+        if label in rows and not a_letter and not _all_named(rows[label], said, rows.get("고른 수", "")):
+            return False
+    due = [float(re.sub(r"[^\d.]", "", m).strip(".") or 0) * (10 ** 4 if "만" in m else 1000 if "천" in m else 1) for m in _SUM.findall(f"{rows.get('화면의 금액', '')} {button}")]
+    return not due or bool(_amounts(said) & set(due))

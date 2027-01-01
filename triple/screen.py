@@ -150,24 +150,36 @@ class Screen:
                                 "until the user is done with that. Tell the user." if _is_locked() else
                                 f"Windows gives no picture of the screen ({exc}). Tell the user.") from exc
 
-    def small(self, by: int) -> Image.Image:
+    def small(self, by: int, frame=None) -> Image.Image:
         """The screen in grey, `by` times smaller; at 1920 x 1080 it takes an eighth of the work of making the whole
         picture first. (Red and blue are exchanged in it: good for comparing, not for looking at.)"""
-        raw = self._grab_raw(self.monitor)
+        raw = frame or self._grab_raw(self.monitor)
         return Image.frombuffer("RGBX", tuple(raw.size), raw.raw, "raw", "RGBX", 0, 1).reduce(by).convert("L")
 
-    def signature(self) -> bytes:
+    def signature(self, frame=None) -> bytes:
         """A tiny, coarse picture of the screen: equal while nothing visible changes (a blinking caret or a
         tick of the clock barely moves it), different when a page, menu or window changes."""
-        small = self.small(8).resize((48, 27), Image.BOX)
+        small = self.small(8, frame).resize((48, 27), Image.BOX)
         return bytes(v // 24 for v in small.tobytes())
 
-    def screenshot(self) -> Image.Image:
-        img = self._grab(self.monitor)
+    def frame(self):
+        """The screen as Windows hands it over, for `signature`, `screenshot` and `changed`: to take it is most of the work (10 to 30 ms)."""
+        return self._grab_raw(self.monitor)
+
+    def screenshot(self, frame=None) -> Image.Image:
+        raw = frame or self._grab_raw(self.monitor)
+        img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
         size = self.geometry.shot_size
         if img.size != size:
             img = img.resize(size, Image.LANCZOS)
         return img
+
+    def what_changed(self, before, after):
+        """changed_region of two frames, in the points of a screenshot."""
+        if before.size == after.size and before.raw == after.raw:
+            return "none"
+        a, b = (Image.frombuffer("RGBX", tuple(f.size), f.raw, "raw", "RGBX", 0, 1) for f in (before, after))
+        return changed_region(a, b, shown=self.geometry.shot_size)
 
     def zoom(self, region: list[float]) -> Image.Image:
         """Capture a region (in screenshot coordinates) at full resolution."""
@@ -243,20 +255,23 @@ def wait_for_change(grab, timeout: float, now=time.monotonic, sleep=time.sleep, 
 
 
 def changed_region(before: Image.Image, after: Image.Image, max_fraction: float = 0.3, margin: int = 24,
-                   threshold: int = 40, min_pixels: int = 48):
+                   threshold: int = 40, min_pixels: int = 48, shown: tuple[int, int] | None = None):
     """What changed between two screenshots of the same size: "none", a box (x0, y0, x1, y1) with a margin
     when the change is small, or None when so much changed that the whole screen should be looked at.
-    A blinking caret or a few stray pixels are not a change."""
+    A blinking caret or a few stray pixels are not a change. `shown`: the size of the picture the box is meant for, when
+    these are larger."""
     from PIL import ImageChops
 
     if before.size != after.size:
         return None
     diff = ImageChops.difference(before.convert("L"), after.convert("L")).point(lambda v: 255 if v > threshold else 0)
     changed = diff.histogram()[255]
-    if changed < min_pixels:
+    (full, tall), (w, h) = after.size, shown or after.size
+    if changed < min_pixels * (full * tall) / (w * h):
         return "none"
     x0, y0, x1, y1 = diff.getbbox()
-    w, h = after.size
+    if shown:
+        x0, y0, x1, y1 = x0 * w // full, y0 * h // tall, -(-x1 * w // full), -(-y1 * h // tall)
     box = (max(0, x0 - margin), max(0, y0 - margin), min(w, x1 + margin), min(h, y1 + margin))
     if (box[2] - box[0]) * (box[3] - box[1]) > max_fraction * w * h:
         return None
