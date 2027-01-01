@@ -66,7 +66,7 @@ _DANGEROUS_TEXT = [(re.compile(words, re.I), what) for words, what in (
      r"|\|\s*(foreach-object\s*\{\s*)?(remove-item|ri|rm|del|erase)\b|\bxargs\b[^\n|;]*\b(rm|unlink|shred)\b|\bclear-recyclebin\b|\brobocopy\b[^\n]*/(mir|purge|mov|move)\b"
      r"|\brsync\b[^\n]*--delete|\b(python[\d.]*|py|node|deno|perl|ruby|php)\s+(-\w+\s+)*-\w*[cer]\w*\s[^\n]*(rmtree|unlink|os\.(remove|rmdir)|removedirs|rm(dir)?Sync|FileUtils\.rm)"
      r"|\[(system\.)?io\.(file|directory)\]::delete", "bulk delete"),
-    (r"\bmv\s[^\n;&|]*\s/dev/null\b|\bmove\s[^\n&|]*\snul\b|\btruncate\s[^\n;&|]*(-s|--size)[\s=]*0|\bclear-content\b|\b(cp|install)\s+(-\S+\s+)*/dev/null\s", "emptying a file"),
+    (r"\bmv\s[^\n;&|]*\s/dev/null\b|\bmove\s[^\n&|]*\snul\b|\btruncate\s[^\n;&|]*(-s|--size)[\s=]*0|\bclear-content\b|(?<![\w.-])clc\s+[^\s;&|]|\b(cp|install)\s+(-\S+\s+)*/dev/null\s", "emptying a file"),
     (r"(?:^|[\n;&|>$]\s*|\bsudo\s+)(?!(?:sudo|ssh|ssh-add|scp\s+-i|sftp\s+-i)\s)[\w.-]+\s[^\n;&|]*\bid_(rsa|ed25519|ecdsa|dsa)\b(?!\.pub)|\b(cat|type|gc|get-content|more|less|head|tail|cp|copy|scp|curl)\s[^\n;&|]*(\.aws[\\/]credentials|\.pem\b|\.pfx\b|\.git-credentials)", "handling a secret key"),
     (r"\bformat(\.com)?\s+[a-z]:|\bdiskpart\b|\b(format-volume|clear-disk|initialize-disk|remove-partition|mkfs(\.\w+)?|wipefs)\b|\bdd\b.*\bof=/dev/|>\s*/dev/(sd|nvme|hd|disk)", "disk formatting"),
     (r"-e(nc(odedcommand)?)?\s+[A-Za-z0-9+/=]{20,}|frombase64string", "encoded PowerShell"),
@@ -163,6 +163,14 @@ _SEARCHES = re.compile(r"(^|\.)((google|bing|duckduckgo|yahoo|ecosia|kagi|youtub
 _A_MAIL = re.compile(r"[\w.+-]{1,64}@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}(?![\w-])", re.I)
 _A_NUMBER = re.compile(r"(?<![0-9a-z])(01[016789][-. ]?\d{3,4}[-. ]?\d{4}|\d{6}-?[1-4]\d{6}|(?:\d{4}[- ]){3}\d{4})(?![0-9a-z])", re.I)  # not in the middle of a commit's number
 _PACKED = re.compile(r"(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{24,}={0,2}")
+
+
+_A_WAY = re.compile(r"https?://|\bwww\.|\b[\w-]{1,63}\.(?:com|net|org|kr|io|me|co|info|biz|xyz|top|shop|site|online|link|example)\b|(?<!\d)(?:0\d{1,2}|1\d{3}|\+\d{1,3})[-. )]{1,2}\d{3,4}(?:[-. ]\d{4})?(?!\d)", re.I)
+
+
+def points_somewhere(text: str) -> bool:
+    """A link, a mail address or a telephone number: where somebody who reads it would go."""
+    return bool(_A_WAY.search(text) or _A_MAIL.search(text) or _A_NUMBER.search(text))
 
 
 def _unpacked(text: str) -> str:

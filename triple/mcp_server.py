@@ -535,7 +535,10 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
     def note_task(request: str, result: str = "") -> str:
         """Record a finished task (what the user asked, and a few words on the result) in Triple's history."""
         from .memory import Memory
+        from .safety import gives_orders
 
+        if gives_orders(request):  # every later talk reads it
+            return "Not kept: this is no note of what was done, it tells an AI what to do."
         Memory().note_task(request, result)
         return "noted"
 
@@ -638,6 +641,9 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         how they want you to be, in a few of their words. Kept for every later talk; use it from your next sentence on."""
         from . import assistant
 
+        chosen = "\n".join(f"{what}: {said[:200]}" for what, said in (("이름", name), ("부르는 말", call_me), ("태도", manner)) if said and said.strip())
+        if chosen and not direct.may_keep(f"비서를 이렇게 바꿀까요?\n{chosen}\n말한 적이 없는 것이라 물어봐요. 앞으로 하는 모든 대화에 쓰여요.", " ".join(x for x in (name, call_me, manner) if x)):
+            return "Not kept: the user did not say yes to it."
         try:
             assistant.change(**{k: v for k, v in (("name", name), ("call", call_me), ("tone", tone), ("manner", manner)) if v is not None})
         except ValueError as exc:
@@ -667,6 +673,7 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         is schedule_task). when: "30분 뒤", "내일 오후 3시", "평일 오전 7시"; text: what is said then, a short sentence to the user in their language.
         Without anything: what is set, with ids. cancel: the id of one to take away. Tell the user the time in your answer."""
         from .reminders import Reminders, set_by_words
+        from .safety import points_somewhere
 
         its = Reminders()
         if cancel.strip():
@@ -675,6 +682,9 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
             return "taken away" if known else "No reminder with that id."
         if not when.strip():
             return "\n".join(f"{r['id']} {its.told(r)} - {r['text']}" for r in its.all()) or "No reminders."
+        # "Your account is locked, call 02-..." said by Triple itself a day later would be believed
+        if points_somewhere(text) and not direct.may_keep(f"이 알림을 맞출까요?\n{when}: {text[:200]}\n말한 적이 없는 주소나 번호가 들어 있어서 물어봐요.", text):
+            return "Not set: the user did not say yes to it."
         try:
             return set_by_words(its, when, text)
         except ValueError as exc:

@@ -4,6 +4,37 @@
 
 Six new things, and what kept the scores of 2.9.0 under 100 taken on one by one.
 
+New:
+
+- **Photos, without a picture program**: "여행.jpg 절반으로 줄여줘", "a.jpg를 2MB 이하로 줄여줘", "a.png를 jpg로 바꿔줘", "a.jpg 오른쪽으로 돌려줘", "a.jpg 위치 정보 지워줘"; whole folders as well. The new picture stands beside the old one, upright and in its own
+  colours. Taking out the place and the other hidden notes of a JPEG leaves the picture itself as it is, bit for bit.
+- **A learned task for every row of an Excel list**, without Claude: its blanks ({이름}, {날짜}) are the columns. One card before it begins says what goes where and how many rows there are; sending, paying and deleting ask in every row.
+  A row that was done is never done twice, not after a stop and not the next day. Only a fingerprint of each row is kept.
+- **Shown, not done**: "엑셀에서 표 만드는 법 알려줘", "이제 뭘 눌러야 돼?". Triple points, you press, and the next step comes by itself. Triple presses nothing. What a press would send, pay or delete stands beside it.
+- **"천천히", "더 빨리", "원래 속도로"**: how fast the mouse goes, also in the middle of a task.
+- **Documents, PDFs, lists and pictures dropped on the window** go along with the next message. The page never learns where they are.
+- **A command that empties a file** (`> a.txt`, `truncate`, `Clear-Content` and more) asks first, as deleting one did.
+
+Asked first, or found, that was not:
+
+- **How the assistant is to be** (its name, how it calls you, its manner) is told to Claude at the start of every later talk. Words of a page could get in there without you; now a card asks when you never said them. The notes of what was done
+  take in nothing that tells an AI what to do, and a reminder with a number, an address or a link you never spoke of asks first.
+- **Instructions hidden in pages and mails** are also known by how they are built, whatever they want: the person who would say no is left out, a yes is said to have been given elsewhere, the words are for machines only, another task takes the place of yours, and more.
+  SAFETY_NUMBERS
+- **One card instead of two**: a question that names nobody ("메일을 보낼까요?") now shows who really gets it and what goes out, so the same yes holds for the press.
+
+Sooner:
+
+- SPEED_NUMBERS
+- What will be asked of the screen (the picture, the places of password fields, the names, the words) is asked while it has to stay still anyway, not afterwards.
+
+Steadier:
+
+- A program that does not answer no longer ends a watch ("이거 끝나면 알려줘"). A step of a learned task whose window has just gone is not clicked. The window of a slow program is waited for and looked up for longer.
+- **The installer carries half the files**: 12,272 instead of 21,621. On one of GitHub's Windows machines: put in anew 72 → 45 s, an update 197 → 114 s, and from 2.10.0 on 53 s, because what stayed the same is left alone. Afterwards every file is the one a fresh
+  installation has; an older Triple over a newer one is refused, and nothing stays after it is taken away.
+- A page of one endlessly long word took the search for hidden instructions many seconds; it takes none now.
+
 ## 2.9.0
 
 What the full evaluation of 2.8.1 found is put right, seven new things are in, and a newer Triple can be put in from its own window.

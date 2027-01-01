@@ -93,6 +93,7 @@ async def fuzz():
                         kind = p.get("type") or next((a.get("type") for a in p.get("anyOf", []) if a.get("type") != "null"), "string"); pool = NASTY.get(kind, NASTY["string"])
                         given[k] = rng.choice(pool if rng.random() < .85 else NASTY[rng.choice(list(NASTY))])
                         if "sec" in k or "timeout" in k: given[k] = rng.choice([0, -1, 1, 0.1, "x", None])
+                    if t.name == "show_step": given["wait_s"] = rng.choice([0, -1, 1, 0.1, 2])  # it waits for the user, as listen does
                     a = time.perf_counter()
                     try: res = await asyncio.wait_for(s.call_tool(t.name, given), 45); text = " ".join(getattr(c, "text", "") for c in res.content)
                     except asyncio.TimeoutError: slow.append((live, t.name, given, 45)); seen["timeout"] += 1; continue

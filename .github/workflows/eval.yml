@@ -220,7 +220,7 @@ jobs:
     timeout-minutes: 25
     strategy:
       fail-fast: false
-      matrix: { part: [buttons, ways, words, places, window] }
+      matrix: { part: [buttons, ways, words, places, window], again: [1, 2, 3] }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6

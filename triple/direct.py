@@ -1723,7 +1723,7 @@ class DirectTools:
         refused = self._bank_refused()
         if refused:
             return refused
-        el = self._focused()
+        el = self._focused_after_the_click()
         kind = el.kind if el is not None else ""
         if enter and (refused := self._opens_address(el)):
             return refused
@@ -1898,12 +1898,27 @@ class DirectTools:
         except Exception:  # noqa: BLE001 - nothing known there
             return None
 
+    _clicked: tuple = (0.0, 0, 0)  # when and where on the screen Triple clicked last
+    _FOCUS_COMES_S = 0.5
+
+    def _focused_after_the_click(self):
+        """What has the keyboard, once the click before has arrived there: a browser tells it up to a few tenths late, and what is typed right after the click
+        would be looked at as if it went to what had the keyboard before (an Enter in a form that pays, a password field)."""
+        from .uia import inside
+
+        el, (at, x, y) = self._focused(), self._clicked
+        while time.monotonic() - at < self._FOCUS_COMES_S and exe_of(self._front_app()) in BROWSERS \
+                and not (el is not None and el.kind in (*self._IN_A_FORM, *self._PRESSING) and inside((x, y), el.rect)):  # the page itself is where it always was
+            time.sleep(0.03)
+            el = self._focused()
+        return el
+
     def _typing_refused(self, text: str) -> str | None:
         """Text goes to whatever has the focus: never a password field; Enter and Space press a button."""
         from .uia import looks_like_password
 
         self._own(text)
-        el = self._focused()
+        el = self._focused_after_the_click()
         app = exe_of(self._front_app())
         if el is not None and looks_like_password(el):
             return "That is a password field: ask the user to type it themselves."
@@ -3509,6 +3524,8 @@ class DirectTools:
             result = self._address(rt, params["text"]) if name == "type" and self._in_the_address_bar else rt.executor.run(name, params)
             self._in_the_address_bar = mode == "drive" and name == "key" and normalize_combo(str(params.get("text", ""))) in self._ADDRESS_KEYS \
                 and exe_of(self._front_app()) in BROWSERS
+            if coord and name.endswith("_click"):
+                self._clicked = (time.monotonic(), *rt.screen.geometry.to_screen(*coord))
             if opens_list:
                 self._list_came(rt, was)
             return result
@@ -3727,6 +3744,8 @@ class DirectTools:
     # talking to the user -----------------------------------------------------------
     def annotate(self, x: float, y: float, text: str) -> str:
         rt = self.rt
+        if problem := self._outside({"coordinate": (x, y)}):
+            return f"Error: {problem}"  # "shown" where nobody sees it
         rt.overlay.annotate(*rt.screen.geometry.to_screen(x, y), text[:200])
         return "shown"
 
@@ -3755,6 +3774,8 @@ class DirectTools:
                 cx, cy = g.to_screen(*drawn[0][1])
                 rect = (cx - 40, cy - 16, cx + 40, cy + 16)
         elif x is not None and y is not None:
+            if problem := self._outside({"coordinate": (x, y)}):
+                return f"Error: {problem}"
             cx, cy = g.to_screen(x, y)
             el = self.what_is_at(cx, cy)
             if el is not None and (el.kind not in either or (el.rect[2] - el.rect[0]) * (el.rect[3] - el.rect[1]) > 0.2 * g.width * g.height):
@@ -3803,12 +3824,16 @@ class DirectTools:
     def highlight(self, x0: float, y0: float, x1: float, y1: float, text: str = "") -> str:
         rt = self.rt
         g = rt.screen.geometry
+        if problem := self._outside({"start_coordinate": (x0, y0), "coordinate": (x1, y1)}):
+            return f"Error: {problem}"
         rt.overlay.box(*g.to_screen(min(x0, x1), min(y0, y1)), *g.to_screen(max(x0, x1), max(y0, y1)), text[:120])
         return "shown"
 
     def arrow(self, x0: float, y0: float, x1: float, y1: float, text: str = "") -> str:
         rt = self.rt
         g = rt.screen.geometry
+        if problem := self._outside({"start_coordinate": (x0, y0), "coordinate": (x1, y1)}):
+            return f"Error: {problem}"
         rt.overlay.arrow(*g.to_screen(x0, y0), *g.to_screen(x1, y1), text[:120])
         return "shown"
 
