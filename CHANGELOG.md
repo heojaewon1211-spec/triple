@@ -27,7 +27,7 @@ Asked first, or found, that was not:
 
 Sooner:
 
-- Same machine, 2.9.0 → now: opening a program 1.05 → 0.89 s, one that runs already 0.54 → 0.40 s, going to another window 0.40 → 0.29 s, three steps in one 0.72 → 0.63 s, a button far down the page 0.45 → 0.37 s, scrolling 0.41 → 0.33 s.
+- Same machine, 2.9.0 → now: opening a program 1.05 → 0.89 s, one that runs already 0.54 → 0.40 s, going to another window 0.40 → 0.29 s, three steps in one 0.72 → 0.63 s, a button far down the page 0.45 → 0.37 s, scrolling 0.41 → 0.33 s, ticking a box and hearing what it did 0.55 → 0.45 s.
 - What will be asked of the screen (the picture, the places of password fields, the names, the words) is asked while it has to stay still anyway, not afterwards.
 
 Steadier:
