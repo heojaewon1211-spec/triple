@@ -3744,6 +3744,8 @@ class DirectTools:
     # talking to the user -----------------------------------------------------------
     def annotate(self, x: float, y: float, text: str) -> str:
         rt = self.rt
+        if problem := self._outside({"coordinate": (x, y)}):
+            return f"Error: {problem}"  # "shown" where nobody sees it
         rt.overlay.annotate(*rt.screen.geometry.to_screen(x, y), text[:200])
         return "shown"
 
@@ -3772,6 +3774,8 @@ class DirectTools:
                 cx, cy = g.to_screen(*drawn[0][1])
                 rect = (cx - 40, cy - 16, cx + 40, cy + 16)
         elif x is not None and y is not None:
+            if problem := self._outside({"coordinate": (x, y)}):
+                return f"Error: {problem}"
             cx, cy = g.to_screen(x, y)
             el = self.what_is_at(cx, cy)
             if el is not None and (el.kind not in either or (el.rect[2] - el.rect[0]) * (el.rect[3] - el.rect[1]) > 0.2 * g.width * g.height):
@@ -3820,12 +3824,16 @@ class DirectTools:
     def highlight(self, x0: float, y0: float, x1: float, y1: float, text: str = "") -> str:
         rt = self.rt
         g = rt.screen.geometry
+        if problem := self._outside({"start_coordinate": (x0, y0), "coordinate": (x1, y1)}):
+            return f"Error: {problem}"
         rt.overlay.box(*g.to_screen(min(x0, x1), min(y0, y1)), *g.to_screen(max(x0, x1), max(y0, y1)), text[:120])
         return "shown"
 
     def arrow(self, x0: float, y0: float, x1: float, y1: float, text: str = "") -> str:
         rt = self.rt
         g = rt.screen.geometry
+        if problem := self._outside({"start_coordinate": (x0, y0), "coordinate": (x1, y1)}):
+            return f"Error: {problem}"
         rt.overlay.arrow(*g.to_screen(x0, y0), *g.to_screen(x1, y1), text[:120])
         return "shown"
 

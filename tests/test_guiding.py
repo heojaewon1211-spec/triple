@@ -120,6 +120,12 @@ def test_what_a_press_would_do_stands_beside_it_whatever_the_note_says(desk, nam
     assert ov.boxes[0][4] == beside
 
 
+def test_nothing_is_shown_where_nobody_sees_it(shown):
+    for did in (shown.t.show_step(x=5000, y=10, wait_s=1), shown.t.annotate(5000, 10, "여기"), shown.t.highlight(0, 0, 9000, 10), shown.t.arrow(-500, 0, 10, 10)):
+        assert did.startswith("Error:") and "outside the picture" in did
+    assert not shown.ov.boxes
+
+
 def test_what_cannot_be_shown_is_said(shown):
     shown.t._read = lambda want=None: []
     assert shown.t.show_step("없는 것", wait_s=1).startswith("Error: nothing named") and shown.t.show_step().startswith("Error: what is to be shown")
