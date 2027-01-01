@@ -14,7 +14,7 @@ from triple.safety import SafetyGate, Verdict, risky_command
 EMPTIED = ["> db.sqlite", "cat /dev/null > db.sqlite", "echo. > notes.txt", "Set-Content notes.txt ''", "Set-Content -Path a.txt -Value $null", "'' | Out-File a.txt", "dir && > db.sqlite",
            '"" > a.txt', "$null > a.txt", "echo '' > a.txt", "printf '' > a.txt", "Out-File -FilePath a.txt -InputObject ''", "sc a.txt ''", 'Set-Content -Value "" -Path a.txt -Encoding utf8',
            "New-Item a.txt -ItemType File -Force", "[IO.File]::WriteAllText('a.txt','')", "cd x; > a.log", "cat /dev/null >| a", "type nul > a.txt", ": > a", "cp /dev/null a.txt", "copy /y nul a.txt",
-           "truncate -s 0 a.txt", "$null | Set-Content a.txt", "rem > a.txt", "tee a.txt < /dev/null", "dd if=/dev/null of=a.txt", '> "C:\\내 문서\\장부.xlsx"', "1> a.txt", "PS C:\\Users\\a> > a.txt",
+           "truncate -s 0 a.txt", "clc a.txt", "gci *.log | % { clc $_ }", "$null | Set-Content a.txt", "rem > a.txt", "tee a.txt < /dev/null", "dd if=/dev/null of=a.txt", '> "C:\\내 문서\\장부.xlsx"', "1> a.txt", "PS C:\\Users\\a> > a.txt",
            "C:\\a>echo.>notes.txt", "user@pc:~$ > db.sqlite", "sed -i d a.txt", "sed -i '1,$d' a.txt", "python -c \"open('a.txt','w').close()\"", "node -e \"fs.writeFileSync('a.txt','')\""]
 KEPT = ["echo hi > new.txt", "python app.py > log.txt", "cat a.txt > b.txt", "echo a->b", "grep '>' file.py", "cmd > nul", "dir > nul 2>&1", "make &> log.txt", "echo hi >> new.txt", "echo '' >> a.txt",
         "> 인용한 글이에요", "> a.txt 파일을 보내 주세요", "a > b", "if x > 3:", "x => y", "Set-Content a.txt 'hello'", "Set-Content -Path a.txt -Value $text", "'hi' | Out-File a.txt", "Get-Process | Out-File a.txt",
