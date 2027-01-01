@@ -227,6 +227,23 @@ def _all_named(words: str, said: str, more: str = "") -> bool:
     return not beyond and not more and all(_named(n, said) for n in names)
 
 
+_WHOM = re.compile(r"(?<!님)(?:에게|께|한테|앞으로|님|씨)(?![가-힣]*\s*(?:없이))|(?<!바)(?<!그대)(?<!이대)(?<!새)(?<!따)(?<!별도)(?<!그걸)(?<!이걸)(?<!이 걸)(?:으로|로)\s|@|\d\s*(?:명|분|곳|건|개|통|people|persons)|모두|전체|전원|단체|여러|"
+                   r"\b(?:all|every\w*|both)\b|\bto\s+(?!(?:send|reply|post|submit|publish|share|pay|buy|order|delete|go|do|proceed|continue)\b)\w", re.I)
+_ONLY_THIS = re.compile(r"(?:정말|진짜|이제|지금|그럼|바로|영구적으로|완전히|really|now|permanently|please|do you want me to|shall i|should i|ok(?:ay)? to|can i)\s*|"
+                        r"(?:이|그|저|해당|선택한|선택된|선택|고른|체크한|this|these|that|the|selected|chosen)\s*|(?:것들?|거|걸|건|항목들?|파일들?|it|them|items?|files?)(?:을|를|은|는)?\s*", re.I)
+
+
+_DELETING = re.compile(r"(?:삭제|지우|지울|지워|제거|없앨|버릴|버려)[가-힣]*(?:\s+(?:할까요|될까요|드릴까요|하시겠어요|하겠습니까|괜찮을까요|되나요|돼요))?|\b(?:delet|remov|eras)\w*", re.I)
+
+
+def leaves_open(what: str, said: str) -> bool:
+    """A question that says what is to be done and not to whom, how much or which: "메일을 보낼까요?", "결제할까요?", "이 파일을 지울까요?"."""
+    said = " ".join(_plain(said).split())
+    if what in DELETES:
+        return not _ONLY_THIS.sub("", _DELETING.sub(" ", said)).strip(" ,.:?!\"'“”")
+    return not _WHOM.search(said + " ") and not (what in PAYS and re.search(r"\d|[만천백]\s*원", said))
+
+
 def covers(said: str, goes: list, button: str = "", messenger: bool = False) -> bool:
     """Does a yes to `said` hold for what goes with the press: for everybody who gets it, for the sum and for what is chosen? A yes to "민수에게 보낼까요?" is none to
     send it to somebody else, and a yes to "보낼까요?" alone is none to anybody the user was not told of."""

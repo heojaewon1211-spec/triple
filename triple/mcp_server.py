@@ -912,7 +912,7 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
     @server.tool()
     def confirm(action: str) -> str:
         """Ask the user before a consequential action; returns approved or declined. Name who gets it, the sum, or what is deleted ("김민수에게 견적서 메일을
-        보낼까요?"): a yes holds only for what the question named."""
+        보낼까요?"): a yes holds only for what the question named. Have all of it filled in first: the card then says what is really there."""
         return direct.confirm(action)
 
     _add_phone(server, direct, in_window)
