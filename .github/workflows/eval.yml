@@ -31,12 +31,12 @@ jobs:
     timeout-minutes: 15
     strategy:
       fail-fast: false
-      matrix: { what: [parts, moves], n: [1, 2] }
+      matrix: { what: [lag, rest], n: [1, 2] }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with: { python-version: "3.11" }
-      - run: python -m pip install -q -e ".[mcp,windows]" psutil
+      - run: python -m pip install -q -e ".[mcp,windows]" psutil py-spy
       - run: python scripts/eval_where.py ${{ matrix.what }}
         env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }
       - run: python -X importtime -c "import triple.mcp_server" 2> imports.txt; python -c "import re;L=[l for l in open('imports.txt',encoding='utf-8',errors='replace') if l.count('|')==2 and l.split('|')[1].strip().isdigit()];print(''.join('IMPORT '+l for l in sorted(L,key=lambda l:-int(l.split('|')[1]))[:60]))"

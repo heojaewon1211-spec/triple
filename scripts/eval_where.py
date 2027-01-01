@@ -66,6 +66,62 @@ def moves():
     subprocess.Popen(["cmd", "/c", "start", "ms-settings:"]); time.sleep(6)
     line("settings page", lambda i: print("  ", str(d.press_element(["System", "Devices", "Personalization", "Apps"][i % 4]))[:100]), before=lambda i: d.press_key("alt+left"))
     line("start menu", lambda i: d.press_key("super"), 6); line("calculator", lambda i: d.open_app("계산기"), 5, before=lambda i: subprocess.run(["taskkill", "/f", "/im", "CalculatorApp.exe"], capture_output=True), wait=3)
+def lag():
+    """How long after the last change of the picture the names of the window in front still change."""
+    d = make(False); rt = d.rt; url = serve(); from triple.screen import Screen
+    PAGES["/list"] = HEAD % "목록" + "<h1>목록</h1><p><a href='/form'>양식으로</a></p><div id=l></div><script>for(let i=0;i<300;i++)l.insertAdjacentHTML('beforeend','<button style=\"margin:4px;padding:12px\">카드 '+i+'</button>')</script>"
+    PAGES["/form"] = HEAD % "양식" + "<h1>양식</h1><p><a href='/list'>목록으로</a></p><p><button onclick=\"b.innerHTML='<h2>더 있어요</h2><label>아이디 <input value=abc></label><label>비밀번호 <input type=password value=abcd></label><button>들어가기</button>'\">더 보기</button><div id=b></div>" + "".join(f"<p><label>항목 {i} <input></label></p>" for i in range(60))
+    def line(name, act, times=8, before=None, wait=2.0):
+        for i in range(times):
+            if before: before(i)
+            time.sleep(1.5); stop, pics, reads = threading.Event(), [], []
+            def look():
+                s = Screen(); last = s.signature()
+                while not stop.is_set():
+                    t = time.perf_counter(); now = s.signature()
+                    if now != last: pics.append(t); last = now
+                    time.sleep(.005)
+            def read(kind):
+                while not stop.is_set():
+                    t = time.perf_counter()
+                    try: got = tuple(sorted((e.name, e.kind, e.rect) for e in d.uia.elements_in_foreground(states=True))) if kind else tuple(map(tuple, d.uia.password_rects()))
+                    except Exception as e: got = repr(e)
+                    reads.append((t, got, time.perf_counter() - t))
+            ths = [threading.Thread(target=look), threading.Thread(target=read, args=(1,))]; [t.start() for t in ths]; time.sleep(.25); t0 = time.perf_counter(); act(i); time.sleep(wait); stop.set(); [t.join() for t in ths]
+            end = reads[-1][1]; late = [t for t, got, _ in reads if got != end]; pics = [p for p in pics if p >= t0 - .01]
+            print("LAG|" + json.dumps({"what": name, "last picture": round(1000 * (pics[-1] - t0)) if pics else None, "last old names": round(1000 * (late[-1] - t0)) if late else None, "read ms": round(1000 * statistics.median(r[2] for r in reads)), "names": len(end)}, ensure_ascii=False), flush=True)
+    chrome(url + "/list"); time.sleep(8)
+    line("link", lambda i: d.press_element("양식으로" if i % 2 == 0 else "목록으로"), 10); d.press_element("양식으로"); 
+    line("more", lambda i: d.press_element("더 보기"), 6, before=lambda i: d.press_key("ctrl+r")); line("scroll", lambda i: d.scroll(400, 500, "down" if i % 2 == 0 else "up")); line("new tab", lambda i: d.press_key("ctrl+t"), 4); line("closed tab", lambda i: d.press_key("ctrl+w"), 4)
+    subprocess.Popen(["notepad.exe"]); time.sleep(3)
+    line("notepad menu", lambda i: d.press_element("File"), 5, before=lambda i: d.press_key("esc")); d.press_key("esc"); line("notepad open", lambda i: d.press_key("ctrl+o"), 4, before=lambda i: d.press_key("esc")); d.press_key("esc")
+    subprocess.Popen(["explorer.exe", r"C:\Windows"]); time.sleep(4); line("folder", lambda i: d.press_key("alt+left" if i % 2 else "alt+up")); line("explorer menu", lambda i: d.press_key("shift+F10"), 4, before=lambda i: d.press_key("esc")); d.press_key("esc")
+    subprocess.Popen(["cmd", "/c", "start", "ms-settings:"]); time.sleep(6); line("settings page", lambda i: d.press_element(["System", "Devices", "Personalization", "Apps"][i % 4]), before=lambda i: d.press_key("alt+left"))
+    line("calculator", lambda i: d.open_app("계산기"), 4, before=lambda i: subprocess.run(["taskkill", "/f", "/im", "CalculatorApp.exe"], capture_output=True))
+def rest():
+    """What the window does while nobody uses it, and what its start is made of."""
+    import psutil, re
+    env = {**os.environ, "APPDATA": tempfile.mkdtemp()}
+    for n in range(3):
+        p = subprocess.Popen([sys.executable, "-m", "triple", "app"], env=env); until(lambda: title() == "Triple" or "Triple" in titles(), 60, .02); time.sleep(6)
+        if n < 2: subprocess.run(["taskkill", "/f", "/t", "/pid", str(p.pid)], capture_output=True); time.sleep(1)
+    time.sleep(40); all_ = [psutil.Process(p.pid), *psutil.Process(p.pid).children(recursive=True)]; was = {q.pid: sum(q.cpu_times()[:2]) for q in all_}; time.sleep(60)
+    for q in all_: print(f"REST|{q.name()}|{100 * (sum(q.cpu_times()[:2]) - was[q.pid]) / 60:.2f} %|switches {q.num_ctx_switches().voluntary}|{' '.join(q.cmdline())[:160]}", flush=True)
+    own = next(q for q in all_ if "python" in q.name() and "triple" in " ".join(q.cmdline())) ; mine = [q for q in all_ if "python" in q.name()]
+    for q in mine: subprocess.run(["py-spy", "record", "-p", str(q.pid), "-d", "30", "-r", "250", "-f", "raw", "-o", f"rest{q.pid}.txt", "-t"], capture_output=True); subprocess.run(["py-spy", "dump", "-p", str(q.pid)])
+    for q in mine:
+        try: rows = [l.rsplit(" ", 1) for l in open(f"rest{q.pid}.txt", encoding="utf-8")]
+        except OSError: continue
+        for st, n in sorted(rows, key=lambda r: -int(r[1]))[:25]: print("STACK", q.pid, n.strip(), " < ".join(st.split(";")[::-1][:6])[:300], flush=True)
+    subprocess.run(["taskkill", "/f", "/t", "/pid", str(p.pid)], capture_output=True); time.sleep(1)
+    for n in range(2):
+        q = subprocess.Popen(["py-spy", "record", "-d", "3", "-r", "500", "-f", "raw", "-o", "start.txt", "-t", "--idle", "--", sys.executable, "-m", "triple", "app"], env=env); q.wait(60); subprocess.run(["taskkill", "/f", "/im", "msedgewebview2.exe"], capture_output=True); time.sleep(1)
+    tot = collections.Counter()
+    for l in open("start.txt", encoding="utf-8"):
+        st, n = l.rsplit(" ", 1); fr = st.split(";")
+        if "MainThread" in fr[0] or True:
+            for k in range(1, min(len(fr), 14)): tot[" > ".join(re.sub(r"\(.*[\\/]", "(", f) for f in fr[max(0, k - 2):k + 1])] += int(n)
+    for k, n in tot.most_common(70): print("START", n * 2, "ms", k[:230])
 if sys.argv[1] == "parts": asyncio.run(parts())
-else: moves()
+else: {"moves": moves, "lag": lag, "rest": rest}[sys.argv[1]]()
 print("WHERE END", flush=True); os._exit(0)
