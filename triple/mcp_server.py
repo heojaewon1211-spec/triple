@@ -336,7 +336,8 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         try:
             # Until the screen stops changing, like a live view: a loading page is waited for. What it saw last is the picture.
             # While it must stay still for a moment, what will be asked of it is asked already.
-            last = direct.settle(before=before, meanwhile=(lambda frame: {"picture": direct.pictured(frame), "names": aside(direct.names_in_front)})
+            # The words are needed in any case, picture and names only of something new.
+            last = direct.settle(before=before if over is None else None, meanwhile=(lambda frame: {"picture": direct.pictured(frame), "names": aside(direct.names_in_front)})
                                  if over is None else lambda _: {"words": aside(direct.words_and_question)})
             region = direct.what_changed(before, last if last is not None else direct.raw_screenshot()) if before is not None else None
             if over is not None and over(raw, last):
