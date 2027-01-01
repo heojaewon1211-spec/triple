@@ -26,7 +26,7 @@ def test_a_package_of_many_files_is_read_from_one(tmp_path):
     site = python(tmp_path)
     trim.main(tmp_path)
     assert not (site / "anthropic").exists() and (site / "anthropic.pth").read_text() == "anthropic.zip\n"
-    said = subprocess.run([sys.executable, "-I", "-c", f"import site; site.addsitedir({str(site)!r}); import anthropic; print(anthropic.NUMBER, anthropic.__file__)"], capture_output=True, text=True)
+    said = subprocess.run([sys.executable, "-I", "-S", "-c", f"import site; site.addsitedir({str(site)!r}); import anthropic; print(anthropic.NUMBER, anthropic.__file__)"], capture_output=True, text=True)
     assert said.stdout.startswith("7 ") and "anthropic.zip" in said.stdout, said.stderr
 
 

@@ -73,6 +73,11 @@ def main() -> int:
         while "긴 글" not in direct.window_in_front() and time.monotonic() < end:
             time.sleep(0.3)
         time.sleep(2)
+        for _ in range(3):  # a window of the test machine's own may come up over it
+            if "긴 글" in direct.window_in_front():
+                break
+            print("came in front:", direct.window_in_front(), "->", direct.use_window("긴 글"))
+            time.sleep(1)
         begun = time.perf_counter()
         direct.read_page()
         first = time.perf_counter() - begun
