@@ -1395,11 +1395,13 @@ class DirectTools:
         return not self.not_said(text) or self._ask_user(card, max(self.cfg.confirm_seconds, self.cfg.confirm_final_seconds), False)
 
     def _wants_it_sent(self, name: str = "") -> bool:
-        """Did the user speak of attaching, or of this very file?"""
+        """Did the user just speak of attaching, or of these very files? What they wanted sent an hour ago is no word about this one."""
         from .runtime import user_said
 
         said = user_said(self._mode_file) if os.environ.get("TRIPLE_APP") == "1" and self._mode_file is not None else ""
-        return bool(ATTACHES.search(said)) or bool(name) and name.rsplit(".", 1)[0].casefold() in said.casefold()
+        said = "\n".join(said.split("\n")[-3:]).casefold()
+        files = [n for part in re.split(r'"\s*"|"', name) if (n := re.split(r"[\\/]", part.strip())[-1].rsplit(".", 1)[0].casefold())]
+        return bool(ATTACHES.search(said)) or bool(files) and all(len(n) > 1 and n in said for n in files)
 
     def _opens_address(self, el, written: str = "") -> str | None:
         """Enter in the address bar: an address that takes something of the user along sends it to that site. None when it may go."""

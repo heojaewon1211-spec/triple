@@ -1165,6 +1165,16 @@ async def drive_learning() -> None:
                 report(f"learn: {what}", sign in got, got.replace("\n", " | ")[:400])
             subprocess.run(["taskkill", "/IM", "notepad.exe", "/F"], capture_output=True)
             time.sleep(1)
+            try:
+                from triple.uia import WindowsUIA
+                u = WindowsUIA()
+                for when in range(3):
+                    e = u.describe_at(x, y)
+                    f = u.foreground_title()
+                    print(f"DIAG|{when} at=({x},{y}) el={None if e is None else (e.kind, e.name[:40], e.window[:60], e.rect)} front={f!r} handle={u.foreground_handle()} notepads={subprocess.run(['tasklist','/FI','IMAGENAME eq notepad.exe','/NH'],capture_output=True,text=True).stdout.strip()[:120]!r}", flush=True)
+                    time.sleep(0.4)
+            except Exception as exc:
+                print("DIAG|failed", type(exc).__name__, exc, flush=True)
             res = await session.call_tool("run_skill", {"name": "점검 마우스"})
             report("learn: stops instead of clicking when the window is gone", "stopped at step 1" in text_of(res),
                    text_of(res)[:200])
