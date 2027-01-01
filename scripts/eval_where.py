@@ -122,6 +122,35 @@ def rest():
         if "MainThread" in fr[0] or True:
             for k in range(1, min(len(fr), 14)): tot[" > ".join(re.sub(r"\(.*[\\/]", "(", f) for f in fr[max(0, k - 2):k + 1])] += int(n)
     for k, n in tot.most_common(70): print("START", n * 2, "ms", k[:230])
-if sys.argv[1] == "parts": asyncio.run(parts())
+async def late():
+    """After a scroll: are the places told and the black box over a password right in the picture that goes back?"""
+    import base64, io, re
+    from PIL import Image
+    s, d = make(); url = serve()
+    PAGES["/pw"] = HEAD % "가입" + "<style>#p{background:#f0f;color:#f0f;width:500px;height:60px;border:0}</style><h1>가입</h1><button onclick=\"t.style.height=(t.offsetHeight>50?0:260)+'px'\">펼치기</button><div id=t style='height:0;overflow:hidden;background:#cde'>여기</div>" + "".join(f"<p><button>위 {i}</button></p>" for i in range(4)) + "<p><label>비밀번호 <input id=p type=password value=abcdefgh></label></p>" + "".join(f"<p><button>아래 {i}</button></p>" for i in range(60))
+    exe = sys.argv[2] if len(sys.argv) > 2 else "chrome"
+    if exe == "chrome": chrome(url + "/pw")
+    else: subprocess.Popen([r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", "--no-first-run", f"--user-data-dir={os.environ['TEMP']}\\edge", "--window-size=1200,900", "--window-position=10,10", url + "/pw"])
+    await asyncio.sleep(9)
+    def places(text): return {m[1]: (int(m[2]), int(m[3])) for m in re.finditer(r"^(.+?) \((?:Button|Edit|Hyperlink).*?at \((-?\d+), (-?\d+)\)$", text, re.M)}
+    def pink(img): return sum(1 for r, g, b in img.convert("RGB").resize((img.width // 4, img.height // 4)).getdata() if r > 200 and g < 70 and b > 200)
+    print("pink in the raw picture", pink(d.raw_screenshot()), "| masked", pink(d.screenshot()), flush=True)
+    for what, tool, given in (("scroll", "scroll", lambda i: {"x": 400, "y": 500, "direction": "down" if i % 2 == 0 else "up", "amount": 1 + i % 3 // 2}), ("unfold", "press_element", lambda i: {"text": "펼치기"})):
+        for i in range(14):
+            await asyncio.sleep(1.5); t = time.perf_counter(); r = (await s.call_tool(tool, given(i))); took = time.perf_counter() - t
+            text = "\n".join(c.text for c in r.content if c.type == "text"); pic = next((c for c in r.content if c.type == "image"), None); shown = pink(Image.open(io.BytesIO(base64.b64decode(pic.data)))) if pic else None
+            told, el = places(text), next((e for e in d.uia.elements_in_foreground(states=True) if e.name == "아래 0"), None)
+            await asyncio.sleep(1.2); true = places(d.names_in_front(400)); off = [abs(told[k][1] - true[k][1]) for k in told if k in true]
+            print("LATE|" + json.dumps({"what": what, "ms": round(1000 * took), "pink shown": shown, "told": len(told), "wrong places": sum(o > 3 for o in off), "most off": max(off, default=0)}, ensure_ascii=False), flush=True)
+    for what in ("scroll", "unfold"):
+        for i in range(8):
+            time.sleep(1.5); el = next(e for e in d.uia.elements_in_foreground() if e.name == "아래 0"); was = el.handle.BoundingRectangle.top; sig = d.rt.screen.signature; last = sig(); t = time.perf_counter()
+            d.scroll(400, 500, "down" if i % 2 == 0 else "up", 1) if what == "scroll" else d.press_element("펼치기"); acted = time.perf_counter() - t; drawn = moved = None
+            while time.perf_counter() - t < 1.5 and not (drawn and moved):
+                if not drawn and sig() != last: drawn = time.perf_counter() - t
+                if not moved and el.handle.BoundingRectangle.top != was: moved = time.perf_counter() - t
+                time.sleep(.02)
+            print("WHEN|", what, "acted", round(1000 * acted), "drawn", drawn and round(1000 * drawn), "its place follows", moved and round(1000 * moved), flush=True)
+if sys.argv[1] in ("parts", "late"): asyncio.run({"parts": parts, "late": late}[sys.argv[1]]())
 else: {"moves": moves, "lag": lag, "rest": rest}[sys.argv[1]]()
 print("WHERE END", flush=True); os._exit(0)

@@ -31,7 +31,7 @@ jobs:
     timeout-minutes: 15
     strategy:
       fail-fast: false
-      matrix: { what: [lag, rest], n: [1, 2] }
+      matrix: { what: [late chrome, late edge], n: [1, 2] }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
