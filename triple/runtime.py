@@ -63,6 +63,16 @@ def write_mode(mode: str, path: str | Path | None = None) -> None:
     _change(path, mode=mode)
 
 
+def read_pace(path: str | Path | None = None) -> tuple[str, str] | None:
+    """(the speed of the mouse asked for in words, what the setting was then)."""
+    pace = _load(path).get("pace")
+    return (str(pace[0]), str(pace[1])) if isinstance(pace, list) and len(pace) == 2 else None
+
+
+def write_pace(speed: str | None, was: str, path: str | Path | None = None) -> None:
+    _change(path, pace=[speed, was] if speed else None)
+
+
 def read_fast(path: str | Path | None = None) -> bool:
     """The ⚡ switch of the Triple pane: the fastest preset for the mouse and typing."""
     return _load(path).get("fast") is True

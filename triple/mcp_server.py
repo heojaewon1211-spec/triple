@@ -570,6 +570,14 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         return with_screen(lambda: direct.run_skill(name, start, values))
 
     @server.tool()
+    def run_rows(name: str, file: str, columns: dict | None = None, rows: str = "", sheet: str = "", again: bool = False, go_on: int = -1):
+        """A learned task with blanks, once for every row of a list (.xlsx, .csv): "명단.xlsx 줄마다 초대 문자 보내줘". Each blank takes the column of its
+        name; columns: {"이름": "성함"} or {"이름": "B"} where it is called otherwise. rows: "5-20" as Excel counts (all when empty). One card before it
+        begins. Rows done before are left out, also after a stop: call it again the same way to go on (go_on only when its answer says so). again=true
+        does all of them anew: only when the user said so."""
+        return with_screen(lambda: direct.run_rows(name, file, columns, rows, sheet, again, go_on))
+
+    @server.tool()
     def set_blank(name: str, text: str, blank: str) -> str:
         """Make a part of what a learned task types a blank to fill in each time: set_blank("주간 보고", "12월 16일",
         "날짜"). Offer it when something typed will differ next time (a date, a name, an amount)."""
@@ -852,6 +860,13 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         "split" (each page a file), "rotate" (turn 90, 180 or 270 to the right; pages "" = all), "to_pdf" (one Word, Excel or PowerPoint file,
         with the user's own Office). name: of the new file, made beside the first one given. undo_last takes it back."""
         return direct.make_pdf(kind, files, pages, name, turn)
+
+    @server.tool()
+    def change_picture(files: list[str], size: str = "", to: str = "", turn: int = 0, strip: bool = False) -> str:
+        """New picture files out of photos, upright; the ones given (files, or a folder for all in it) are never changed. size: "50%", "1920"
+        (longer side), "가로800", "세로600", "2MB" (at most) or "small". to: jpg, png, webp, gif, bmp, tiff, pdf. turn: 90, 180 or 270 to the right.
+        strip: without the place, the camera and the time hidden in it. No HEIC. undo_last takes them back."""
+        return direct.change_picture(files, size, to, turn, strip)
 
     @server.tool()
     def edit_document(file: str, changes: list[dict]) -> str:

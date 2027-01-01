@@ -452,6 +452,7 @@ def make_hands(cfg, mode_file) -> Hands | None:
         return rt
 
     direct = DirectTools(fastest(cfg).with_overrides(live=True), runtime, mode_file=mode_file)
+    direct._usual_speed = cfg.mouse_speed
     direct.follow_monitors = False
     direct.own_mode = True  # asked for nothing in the preview
     w, h = direct.rt.screen.geometry.shot_size

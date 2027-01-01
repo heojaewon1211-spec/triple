@@ -447,9 +447,9 @@ def _tool(s: dict, direct, wait_s: float) -> str:
         return f"Error: {exc}"
 
 
-def replay(steps: list[dict], direct, start: int = 1, wait_s: float = 3.0) -> str:
+def replay(steps: list[dict], direct, start: int = 1, wait_s: float = 3.0, begins=lambda i: None) -> str:
     """Do the steps again, from step `start`, through Triple's own tools (safety gate, Esc Esc, the overlay).
-    Stops at a step it cannot do for certain and says how to go on."""
+    Stops at a step it cannot do for certain and says how to go on. `begins` hears of every step just before it is done."""
     done = []
     total = len(steps)
 
@@ -473,6 +473,7 @@ def replay(steps: list[dict], direct, start: int = 1, wait_s: float = 3.0) -> st
 
             done.append(f"{i}. {STOPPED}")
             return stop(i)
+        begins(i)
         action = s["action"]
         if s.get("secret"):
             done.append(f"{i}. a password or private number goes here: ask the user, Triple did not keep it")

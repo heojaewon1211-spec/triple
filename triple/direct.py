@@ -61,6 +61,12 @@ def _why(exc: Exception) -> str:
     return str(exc)
 
 
+def describe_step(skill: dict, number: int) -> str:
+    from .learn import _describe
+
+    return _describe(skill["steps"][number - 1])[:120] if 0 < number <= len(skill["steps"]) else "?"
+
+
 def _within(inner, outer) -> bool:
     return (outer[0] <= inner[0] and outer[1] <= inner[1] and inner[2] <= outer[2] and inner[3] <= outer[3])
 
@@ -157,7 +163,7 @@ def _recorded(fn):
             if name in ("type_text", "type_into"):
                 said = [args[0]] if name == "type_into" and args else []
                 what = " ".join([*map(str, said), f"({len(str(args[-1] if args else ''))}자)"])
-            elif name in ("move_files", "write_sheet", "edit_slides", "edit_document", "make_pdf"):
+            elif name in ("move_files", "write_sheet", "edit_slides", "edit_document", "make_pdf", "change_picture"):
                 what = str(args[0])[:80] if name != "move_files" and args else ""
             else:
                 what = ", ".join(map(str, [*args, *(v for k, v in kwargs.items() if k != "wait_s")]))
@@ -366,7 +372,7 @@ class DirectTools:
             return f"{what}: Error: it could not be taken back: {exc}"
 
     # What ctrl+z does not take back: "되돌려줘" right after it means this.
-    _OF_THE_PC = ("the volume", "the brightness", "와이파이", "블루투스", "the look of Windows", "the window", "the windows", "the PDF")
+    _OF_THE_PC = ("the volume", "the brightness", "와이파이", "블루투스", "the look of Windows", "the window", "the windows", "the PDF", "the pictures", "the speed of the mouse")
 
     def undoes_the_pc(self) -> bool:
         return self._undo is not None and self._undo[0] in self._OF_THE_PC and time.monotonic() - self._undo_at < 120
@@ -796,6 +802,87 @@ class DirectTools:
         said = replay(fill(skill, values or {}), self, start=int(start), wait_s=3.0 * self._patience)
         given = f" values={values!r}" if values else ""
         return said.replace("run_skill with start=", f"run_skill name={skill['name']!r}{given} start=")
+
+    _rows_yes: tuple = ("", frozenset(), 0.0)  # the list and the rows of it that were agreed to, and when: good until the user asks for something else
+
+    def run_rows(self, name: str, file: str, columns: dict | None = None, rows: str = "", sheet: str = "", again: bool = False, go_on: int = -1,
+                 most_s: float = 200.0) -> str:
+        """A learned task once for each row of a list (triple.rows): one card, then row by row, none of them twice."""
+        from . import rows as lists
+        from . import sheets
+        from .learn import Skills, fill, replay
+
+        skill = Skills().get(name)
+        if skill is None:
+            return f"Error: no learned task named {name!r}; list_skills shows them"
+        if self._stopped():
+            return STOPPED
+        try:
+            from . import files
+
+            path = files.find(file) if not re.search(r"[\\/:]", file) else files.resolve(file)
+            path = sheets._sheet_file(str(path), None)
+            job = lists.plan(skill, path, sheets.table(path, sheet), columns, rows)
+            done = lists.Done()
+            if again:
+                done.forget(job)
+            was = done.of(job)
+        except (ValueError, OSError, KeyError, RuntimeError) as exc:
+            return f"Error: {_why(exc)}"
+        todo, doing = [r for r in job.rows if r.mark not in was["done"]], was["doing"] or {}
+        half = next((r for r in todo if r.mark == doing.get("mark")), None)
+        total = len(skill["steps"])
+        if half is not None and go_on < 0:
+            if not doing.get("sure"):
+                return (f"Error: row {half.number} ({half.label}) was broken off in step {doing['step']}/{total} ({describe_step(skill, doing['step'])}), and that step may have been done. Look, or ask the user. "
+                        f"Then call run_rows again with go_on={doing['step']} (it was not done), {doing['step'] + 1} (it was) or 0 (leave this row out).")
+            go_on = doing["step"]
+        if not todo:
+            return f"Nothing to do: all {len(job.rows)} row(s) were done ({max(was['done'].values())}). Only when the user wants every one of them again: again=true"
+        if go_on > total + 1:
+            return f"Error: go_on must be between 0 and {total + 1}"
+        key, marks = job.key, {r.mark for r in todo}
+        from .runtime import asked_after
+
+        since = self._rows_yes[2]
+        if again or self._rows_yes[0] != key or not marks <= self._rows_yes[1] or time.time() - since > 1800 or self._mode_file is not None and asked_after(since, self._mode_file):
+            refused = self._ask_for_batch(lists.card(job, todo, len(job.rows) - len(todo), self.cfg.confirm_final_presses),
+                                          f"Dry run: would do {skill['name']!r} for {len(todo)} row(s); nothing was done.\n{lists.card(job, todo, len(job.rows) - len(todo))}", [path])
+            if refused:
+                return refused
+            self._rows_yes = key, frozenset(marks), time.time()
+        end, did = time.monotonic() + most_s, 0
+        left_out = [f"row {n} (nothing for {b})" for n, b in job.lacking[:5]] + [f"row {n} (the same as one before)" for n in job.twice[:5]]
+        tail = f"; left out: {', '.join(left_out)}" if left_out else ""
+        for n, row in enumerate(todo, 1):
+            start = 1
+            if row is half:
+                if go_on == 0 or go_on == total + 1:
+                    done.finish(job, row)
+                    did += go_on != 0
+                    continue
+                start = go_on
+            if did and time.monotonic() > end:
+                return f"{did} row(s) done, {len(todo) - n + 1} to go: call run_rows again with the same name and file, it goes on by itself (no new card){tail}"
+            self.rt.overlay.status(f"{skill['name']} {n}/{len(todo)} · {row.label}")
+            try:
+                said = replay(fill(skill, row.values), self, start=start, wait_s=3.0 * self._patience, begins=lambda i, row=row: done.step(job, row, i, False))
+            except (OSError, RuntimeError) as exc:  # it cannot be written down what was done: then no further
+                return f"Error: {_why(exc)}; {did} row(s) were done"
+            over = re.search(r"\nstopped at step (\d+)/\d+", said)
+            if over is None and said.rstrip().endswith("steps") and "\ndone: " in "\n" + said:
+                done.finish(job, row)
+                did += 1
+                self.settle()
+                continue
+            at = int(over[1]) if over else start
+            done.step(job, row, at, True)
+            why = said[:over.start()].rsplit("\n", 1)[-1] if over else said[-300:]
+            stopped = STOPPED in said
+            how = "" if stopped else (f" Look at the screen. When you can do step {at} yourself, do it and call run_rows again with go_on={at + 1}; go_on={at} tries it again, go_on=0 leaves this row out. "
+                                      "If it is not clear, ask the user.")
+            return f"{did} of {len(todo)} row(s) done; stopped in row {row.number} ({row.label}) at step {at}/{total}: {why[:400]}.{how}{tail}"
+        return f"OK, done for {did} row(s) of {path.name}{tail}"
 
     # watching the screen, like video ------------------------------------------------------------
     def watcher(self):
@@ -2795,6 +2882,68 @@ class DirectTools:
         return f"made {shown} in {made[0].parent}; the file(s) given are as they were"
 
     @_recorded
+    def change_picture(self, files: list, size: str = "", to: str = "", turn: int = 0, strip: bool = False) -> str:
+        """New pictures out of others (triple.pictures): what is there stays as it is."""
+        from . import files as own
+        from . import pictures
+
+        def named(name: str):
+            if re.search(r"[\\/:]", name) or own._known(name) is not None:
+                return own.resolve(name)
+            try:
+                return own.find(name)
+            except ValueError as exc:
+                if not str(exc).startswith("no file"):
+                    raise
+            try:
+                return own.find(name, "사진")
+            except ValueError:
+                return own.find_folder(name)
+
+        made, told, left = [], [], []
+        try:
+            pictures.size_of(size), pictures.kind_of(to)
+            paths = [named(str(f).strip()) for f in ([files] if isinstance(files, str) else files)]
+            folders = [p for p in paths if p.is_dir()]
+            todo = [(p, None) for p in paths if not p.is_dir()] + [(p, d / "바꾼 사진") for d in folders for p in pictures.those_in(d)]
+            if not todo:
+                return "Error: no picture there"
+            if len(todo) > pictures.MOST:
+                return f"Error: {len(todo)} pictures: at most {pictures.MOST} in one go"
+            no = self._may_open("사진 바꾸기" if len(todo) == 1 else f"사진 {len(todo)}장 바꾸기")
+            if no:
+                return no
+            guard = self.rt.guard
+            started = guard.stop_count
+            for n, (path, place) in enumerate(todo, 1):
+                if guard.stopped or guard.stop_count != started:
+                    left.append("the user stopped it")
+                    break
+                if n % 10 == 0:
+                    self.rt.overlay.status(f"사진 바꾸는 중 {n}/{len(todo)}")
+                try:
+                    if place is not None:
+                        place.mkdir(exist_ok=True)
+                    new, how = pictures.change(path, size, to, int(turn), bool(strip), place)
+                except (ValueError, OSError) as exc:
+                    if len(todo) == 1:
+                        raise
+                    left.append(_why(exc))
+                    continue
+                made.append(new)
+                told.append(f"{new.name} ({how})")
+        except (ValueError, OSError, TypeError) as exc:
+            return f"Error: {_why(exc)}"
+        if not made:
+            return "Error: none was made: " + "; ".join(left[:5])
+        own.keep_new(made, [d / "바꾼 사진" for d in folders])
+        batch = own.last_batch()
+        self._undo_next = ("the pictures", lambda: own.undo(batch))
+        more = f" and {len(made) - 5} more" if len(made) > 5 else ""
+        return (f"made {'; '.join(told[:5])}{more} in {made[0].parent}; the picture(s) given are as they were"
+                + (f". Not done ({len(left)}): " + "; ".join(left[:5]) if left else ""))
+
+    @_recorded
     def edit_document(self, file: str, changes: list) -> str:
         from . import documents
 
@@ -3225,16 +3374,19 @@ class DirectTools:
         self._approved = mode
         return mode
 
+    _usual_speed = ""  # the setting, where this one goes faster anyway (triple.hands)
+
     def _apply_speed(self, rt) -> None:
         """The Triple pane's ⚡ switch: the fastest preset's mouse and typing, read before each action."""
         if self._mode_file is None:
             return
         from .actions import MOUSE_SPEEDS
+        from . import pace
         from .config import fastest
         from .runtime import read_fast
 
         cfg = fastest(self.cfg) if read_fast(self._mode_file) else self.cfg
-        move = MOUSE_SPEEDS[cfg.mouse_speed]
+        move = MOUSE_SPEEDS[pace.now(self._usual_speed or self.cfg.mouse_speed, self._mode_file) or cfg.mouse_speed]
         if hasattr(rt.executor, "move_seconds"):
             rt.executor.move_seconds = move
         if hasattr(rt.executor, "type_delay"):
@@ -3649,6 +3801,7 @@ class DirectTools:
 
     def new_request(self) -> None:
         """The user asked for something new: the stop before it is over."""
+        self._rows_yes = "", frozenset(), 0.0
         self._held_until = 0.0
 
     def _stopped(self) -> bool:

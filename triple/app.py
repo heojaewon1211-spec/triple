@@ -24,7 +24,7 @@ from typing import NamedTuple
 from . import __version__
 from .claude_session import (ClaudeSession, LimitNear, near_said, Retrying, StillStarting, TextDelta, find_claude, ToolDone, ToolUse, TurnEnd, billing_risks, claude_command,
                              plan_only_env, trouble, write_mcp_config)
-from . import assistant, awaited, briefing, claims
+from . import assistant, awaited, briefing, claims, pace
 from .care import Care, shown
 from .answers import answer as answer_here
 from .config import default_config_path, load_config, save_settings
@@ -77,24 +77,24 @@ _STEPS = {
     "screenshot": "화면 보기", "zoom": "자세히 보기", "click": "클릭", "move": "마우스 옮기기", "drag": "끌어서 옮기기",
     "scroll": "스크롤", "type_text": "입력", "press_key": "키 누르기", "do_steps": "여러 단계 하기", "wait": "기다리기",
     "wait_until": "기다리기", "wait_for_change": "기다리기", "remember": "기억하기", "recall": "기억 찾기",
-    "forget": "기억 지우기", "past_tasks": "지난 일 찾기", "run_skill": "배운 일 하기", "undo_last": "되돌리기", "what_went_out": "보낸 것 찾아보기",
+    "forget": "기억 지우기", "past_tasks": "지난 일 찾기", "run_skill": "배운 일 하기", "run_rows": "명단 줄마다 하기", "undo_last": "되돌리기", "what_went_out": "보낸 것 찾아보기",
     "undo_files": "파일 되돌리기", "recycle_bin": "휴지통", "save_screen": "화면 찍기", "about_this_pc": "컴퓨터 살펴보기", "schedule_task": "예약하기", "remind_me": "알림 맞추기", "cancel_schedule": "예약 취소", "list_schedules": "예약 보기",
     "find_element": "버튼 찾기", "read_page": "글 읽기", "plan": "할 일 나누기", "phone_screen": "폰 화면 읽기", "phone_do": "폰 조작", "phone_send_file": "폰으로 파일 보내기", "list_elements": "화면 읽기", "press_element": "누르기", "press_number": "누르기",
     "type_into": "칸에 입력", "open_app": "열기", "use_window": "창 고르기", "list_files": "파일 보기",
     "move_files": "파일 옮기기", "read_sheet": "표 읽기", "write_sheet": "표에 쓰기", "read_slides": "슬라이드 읽기",
-    "edit_slides": "슬라이드 고치기", "read_document": "문서 읽기", "edit_document": "문서 고치기", "make_pdf": "PDF 만들기", "open_code": "코드 파일 열기", "open_shortcut": "사이트 열기", "confirm": "확인 받기",
+    "edit_slides": "슬라이드 고치기", "read_document": "문서 읽기", "edit_document": "문서 고치기", "make_pdf": "PDF 만들기", "change_picture": "사진 바꾸기", "open_code": "코드 파일 열기", "open_shortcut": "사이트 열기", "confirm": "확인 받기",
     "highlight": "가리켜 보여주기", "arrow": "가리켜 보여주기", "annotate": "가리켜 보여주기", "start_learning": "보고 배우기",
     "list_skills": "배운 일 보기", "open_folder": "폴더 열기", "search_web": "검색", "set_volume": "소리", "press_through": "끝까지 넘기기", "notify_user": "알림 보내기", "be_my_assistant": "이름과 말투 정하기", "give_to_helper": "도우미에게 맡기기",
 }
 _NAMED_BY = {"open_app": "name", "press_element": "text", "find_element": "text", "press_key": "keys",
-             "open_shortcut": "name", "run_skill": "name", "type_into": "field", "use_window": "title",
+             "open_shortcut": "name", "run_skill": "name", "run_rows": "name", "type_into": "field", "use_window": "title",
              "read_sheet": "file", "write_sheet": "file", "read_slides": "file", "edit_slides": "file", "read_document": "file", "edit_document": "file",
              "open_code": "file", "schedule_task": "when", "remind_me": "when", "confirm": "action", "list_files": "folder", "open_folder": "name", "search_web": "words", "give_to_helper": "name"}
 _SILENT = {"note_task", "show_status", "speak", "task_steps", "recent_changes"}  # nothing the user needs to read
 # These neither look at the screen nor act on it: the window can stay where it is.
 _OFF_SCREEN = _SILENT | {"about_this_pc", "recycle_bin", "remind_me", "remember", "recall", "forget", "past_tasks", "schedule_task", "cancel_schedule",
                          "list_schedules", "list_skills", "forget_skill", "set_blank", "list_files", "read_sheet",
-                         "read_slides", "read_document", "make_pdf", "notify_user", "be_my_assistant", "give_to_helper", "plan", "phone_screen", "phone_do", "phone_send_file"}
+                         "read_slides", "read_document", "make_pdf", "change_picture", "notify_user", "be_my_assistant", "give_to_helper", "plan", "phone_screen", "phone_do", "phone_send_file"}
 
 
 def tool_name(name: str) -> str:
@@ -752,10 +752,13 @@ class App:
         return True
 
     def _reminder(self, said: str) -> str:
-        """Timers, alarms and what is only to be said at a time (triple.reminders): the answer, "" when it is none of these."""
+        """Timers, alarms, what is only to be said at a time (triple.reminders), and how fast the mouse goes: the answer, "" when it is none of these."""
         from .instant import THE_PHONE
         from .reminders import understand
 
+        way = pace.asked(said, bool(self._running and (self._acting or self._speed.get("calls"))))
+        if way:
+            return assistant.in_tone(pace.change(way, self._cfg().mouse_speed, self._mode_path))
         on_it = re.match(THE_PHONE + r"\s", said.strip())
         want = None if on_it else understand(said)
         watch = awaited.understand(said) if want is None and not on_it else None
@@ -1431,7 +1434,7 @@ class App:
             from .memory import Memory
 
             Memory().note_task(asked, reply)
-        self._undo = {"move_files": "files", "write_sheet": "files", "edit_slides": "files", "edit_document": "files", "make_pdf": "files", "type_text": "claude",
+        self._undo = {"move_files": "files", "write_sheet": "files", "edit_slides": "files", "edit_document": "files", "make_pdf": "files", "change_picture": "files", "type_text": "claude",
                       "type_into": "claude"}.get(did[-1], "") if did else ""
         if did and did[-1] == "write_sheet" and any("into the open" in c[3] for c in calls if c[2]):
             self._undo = ""  # it stands in the user's own Excel, not saved yet

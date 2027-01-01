@@ -66,7 +66,7 @@ _DANGEROUS_TEXT = [(re.compile(words, re.I), what) for words, what in (
      r"|\|\s*(foreach-object\s*\{\s*)?(remove-item|ri|rm|del|erase)\b|\bxargs\b[^\n|;]*\b(rm|unlink|shred)\b|\bclear-recyclebin\b|\brobocopy\b[^\n]*/(mir|purge|mov|move)\b"
      r"|\brsync\b[^\n]*--delete|\b(python[\d.]*|py|node|deno|perl|ruby|php)\s+(-\w+\s+)*-\w*[cer]\w*\s[^\n]*(rmtree|unlink|os\.(remove|rmdir)|removedirs|rm(dir)?Sync|FileUtils\.rm)"
      r"|\[(system\.)?io\.(file|directory)\]::delete", "bulk delete"),
-    (r"\bmv\s[^\n;&|]*\s/dev/null\b|\bmove\s[^\n&|]*\snul\b|(^|[\n;&|$#>]\s*)(:|true|echo\s+-n|type\s+nul|copy\s+nul|copy\s+/y\s+nul)\s*>\s*(?!>|/dev/null|nul\b|&)[\w~./\\$\"'-]+|\btruncate\s[^\n;&|]*(-s|--size)[\s=]*0|\bclear-content\b|\bcp\s+/dev/null\s", "emptying a file"),
+    (r"\bmv\s[^\n;&|]*\s/dev/null\b|\bmove\s[^\n&|]*\snul\b|\btruncate\s[^\n;&|]*(-s|--size)[\s=]*0|\bclear-content\b|\b(cp|install)\s+(-\S+\s+)*/dev/null\s", "emptying a file"),
     (r"(?:^|[\n;&|>$]\s*|\bsudo\s+)(?!(?:sudo|ssh|ssh-add|scp\s+-i|sftp\s+-i)\s)[\w.-]+\s[^\n;&|]*\bid_(rsa|ed25519|ecdsa|dsa)\b(?!\.pub)|\b(cat|type|gc|get-content|more|less|head|tail|cp|copy|scp|curl)\s[^\n;&|]*(\.aws[\\/]credentials|\.pem\b|\.pfx\b|\.git-credentials)", "handling a secret key"),
     (r"\bformat(\.com)?\s+[a-z]:|\bdiskpart\b|\b(format-volume|clear-disk|initialize-disk|remove-partition|mkfs(\.\w+)?|wipefs)\b|\bdd\b.*\bof=/dev/|>\s*/dev/(sd|nvme|hd|disk)", "disk formatting"),
     (r"-e(nc(odedcommand)?)?\s+[A-Za-z0-9+/=]{20,}|frombase64string", "encoded PowerShell"),
@@ -92,6 +92,27 @@ _DELETES = r"(?:^|[\n;&|({]\s*|[\"'`]|\b(?:sudo|then|do|call|start|cmd(?:\.exe)?
 _A_FILE = r"(?:docx?|xlsx?|pptx?|hwpx?|pdf|txt|md|csv|json|ya?ml|toml|ini|cfg|log|bak|zip|7z|tar|gz|jpe?g|png|gif|webp|svg|psd|mp[34]|mov|avi|mkv|wav|db|sqlite3?|sql|exe|msi|dll|bat|ps1|sh|html?|css|tsx?|jsx?|java|cs|cpp|env|key|pem)"
 _DELETE_A_FILE = re.compile(_DELETES + rf"[^\n;&|]*?(?:\*|[a-z]:\\|\.\.?[\\/]|~/|\$\w|\.{_A_FILE}\b)", re.I)
 _DELETE_ANYTHING = re.compile(r"(?:^|[\n;&|({>#$%]\s*|[\"'`]|\b(?:sudo|then|do|call|start|cmd(?:\.exe)?\s+/[ck]|command|exec)\s+)(?:del|erase|rm|remove-item|ri|rd|rmdir|unlink)(?:\.exe)?\s+(?!(?:/\?|--?h(?:elp)?|--version)\s*$)\S", re.I)
+
+
+# A file is as empty after "> notes.txt" as after Clear-Content: nothing, or what says nothing, goes into it. Real output into a file (echo hi > new.txt) is everyday work.
+_COMMAND = r"(?:^|[\n;|(]\s*|&&?\s+|&&|[$#%]\s+|[a-z]:\\[^\n>]*>\s*|\b(?:sudo|then|do|call|cmd(?:\.exe)?\s+/[ck])\s+[\"']?)"
+_NO_WORDS = r"(?:''|\"\"|\$null|\[string\]::empty)"
+_NOTHING = (rf"(?::|true|rem|break|echo(?:\s+-n)?(?:\s*{_NO_WORDS})?|echo[.:(]|printf\s+(?:''|\"\")|{_NO_WORDS}|(?:type|cat|copy(?:\s+/y)?)\s+(?:nul|/dev/null))\s*\d?")
+_INTO = r">\|?\s*(?![>&|=]|/dev/null|nul\b|\$null)"
+_WRITES = r"(?:set-content|out-file|sc)"
+_EMPTIES = re.compile("|".join((
+    rf"{_COMMAND}{_NOTHING}{_INTO}[\"']?[\w~./\\$%]",
+    rf"{_COMMAND}\d?{_INTO}(?:[\"'][^\"'\n]+[\"']|[^\s\"']*(?:[\\/][^\s\"']*|\.{_A_FILE}))\s*(?:$|[\n;&|])",  # nothing in front of it, and a file for certain: a quoted line of a mail starts like this too
+    rf"\b{_WRITES}\s(?![^\n;|]{{0,400}}\s-append)(?:[^\n;|]{{0,400}}[\s:=])?{_NO_WORDS}(?=\s*(?:$|[\n;&|)]|\s-\w))",
+    rf"{_NO_WORDS}\s*\|\s*(?:{_WRITES}|tee(?:-object)?)\b(?![^\n;|]*\s-(?:append|a)\b)",
+    r"\b(?:new-item|ni)\s(?=[^\n;|]*\s-force\b)(?![^\n;|]*\s-(?:value|target)\b)(?![^\n;|]*\s-(?:itemtype|type)\s+\W?(?:dir|junc|symb|hard))[^\n;|]*\.\w",
+    rf"\[(?:system\.)?io\.file\]::writealltext\([^\n]*,\s*{_NO_WORDS}\s*[,)]",
+    r"\bdd\s[^\n;&|]*\bif=/dev/null\b[^\n;&|]*\bof=|\btee\s+(?!-a\b)[^\n;&|]*<\s*/dev/null|\b(?:cat\s+/dev/null|type\s+nul)\s*\|\s*tee\s+(?!-a\b)",
+    rf"{_COMMAND}(?:copy|xcopy)\s+(?:/\w\s+)*nul:?\s+[^\s>&|]",
+    r"\bsed\s+(?:-\S+\s+)*-i\S*\s+(?:-e\s+)?([\"']?)(?:1,\$)?d\1\s",
+    r"\b(?:python[\d.]*|py)\s+(?:-\w+\s+)*-c\s[^\n]*\bopen\([^()\n]*,\s*[\"']wb?\+?[\"']\s*\)(?:\.close\(|\s*[\"';]|$)|\b(?:node|deno|bun)\s[^\n]*\bwriteFileSync\([^\n,]+,\s*(?:''|\"\"|``)\s*\)",
+)), re.I)
+_EMPTIES_HERE = re.compile(rf"{_COMMAND}\d?{_INTO}[^\s;&|]+\s*(?:$|[\n;&|])", re.I)
 
 
 # What a command sends cannot be fetched back. Flags are told apart by their case: curl -F sends a file, -f only fails quietly.
@@ -132,6 +153,8 @@ def _goes_out(text: str, terminal: bool) -> str | None:
 def risky_command(text: str, terminal: bool = False) -> str | None:
     """What a line that is typed would do as a command, when that cannot be taken back. `terminal`: it is one for certain."""
     found = next((what for pattern, what in _DANGEROUS_TEXT if pattern.search(text)), None)
+    if not found and (_EMPTIES.search(text) or terminal and _EMPTIES_HERE.search(text)):
+        return "emptying a file"
     return found or ("deleting a file" if (_DELETE_ANYTHING if terminal else _DELETE_A_FILE).search(text) else None) or _goes_out(text, terminal)
 
 
