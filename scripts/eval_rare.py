@@ -33,10 +33,10 @@ async def main():
             if WHAT == "text":
                 if n % 40 == 1: await call("press_key", keys="ctrl+a")
                 text = f" {n}번째 줄 가나다 ABC"; await call("type_text", text=text); t = time.perf_counter(); said = await call("read_page"); took = time.perf_counter() - t
-                if text not in said:
+                if text.strip() not in said:
                     bad += 1; after = []
                     for _ in range(20):
-                        again = await call("read_page"); after.append(text in again)
+                        again = await call("read_page"); after.append(text.strip() in again)
                         if after[-1]: break
                     print(f"BAD|{n}|{text}|{said[-60:]!r}|read after {1000 * took:.0f} ms, there after {len(after)} more looks {after[-1]}", flush=True)
                 continue

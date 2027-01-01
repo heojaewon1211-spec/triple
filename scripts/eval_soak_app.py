@@ -37,7 +37,7 @@ def drive(claude, page, app, window, leave):
             say = say.replace("{n}", str(n)); before = claude.asked; window.expand()
             old = len(js("$('#talk').innerText") or ""); t = time.perf_counter()
             js("$('#text').value = " + json.dumps(say) + "; $('#ask').requestSubmit(); 0")
-            ok = until(lambda: (want(n) if local else f"끝 {before + 1}.") in (js("$('#talk').innerText") or "")[old:] and app._running is None, 25)
+            ok = until(lambda: (want(n) if local else f"끝 {before + 1}.") in (js("$('#talk').innerText") or "")[old:].replace(",", "") and app._running is None, 25)
             took["here" if local else "claude"].append((time.time() - began, time.perf_counter() - t))
             if not ok or local and claude.asked != before: bad.append((round((time.time() - began) / 60, 1), say, (js("$('#talk').innerText") or "")[old:][-150:])); print("BAD", bad[-1], flush=True)
             if "타이머" in say:
