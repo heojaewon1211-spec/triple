@@ -129,12 +129,12 @@ async def late():
     s, d = make(); url = serve()
     PAGES["/pw"] = HEAD % "가입" + "<style>#p{background:#f0f;color:#f0f;width:500px;height:60px;border:0}</style><h1>가입</h1><button onclick=\"t.style.height=(t.offsetHeight>50?0:260)+'px'\">펼치기</button><div id=t style='height:0;overflow:hidden;background:#cde'>여기</div>" + "".join(f"<p><button>위 {i}</button></p>" for i in range(4)) + "<p><label>비밀번호 <input id=p type=password value=abcdefgh></label></p>" + "".join(f"<p><button>아래 {i}</button></p>" for i in range(60))
     exe = sys.argv[2] if len(sys.argv) > 2 else "chrome"
-    if exe == "chrome": chrome(url + "/pw")
-    else: subprocess.Popen([r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", "--no-first-run", f"--user-data-dir={os.environ['TEMP']}\\edge", "--window-size=1200,900", "--window-position=10,10", url + "/pw"])
+    if exe == "chrome": subprocess.Popen([str(Path(os.environ["ProgramFiles"]) / "Google/Chrome/Application/chrome.exe"), "--no-first-run", "--no-default-browser-check", f"--user-data-dir={os.environ['TEMP']}\\late", "--enable-smooth-scrolling", "--window-size=1200,900", "--window-position=10,10", url + "/pw"])
+    else: subprocess.Popen([r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", "--no-first-run", f"--user-data-dir={os.environ['TEMP']}\\edge", "--enable-smooth-scrolling", "--window-size=1200,900", "--window-position=10,10", url + "/pw"])
     await asyncio.sleep(9)
     def places(text): return {m[1]: (int(m[2]), int(m[3])) for m in re.finditer(r"^(.+?) \((?:Button|Edit|Hyperlink).*?at \((-?\d+), (-?\d+)\)$", text, re.M)}
     def pink(img): return sum(1 for r, g, b in img.convert("RGB").resize((img.width // 4, img.height // 4)).getdata() if r > 200 and g < 70 and b > 200)
-    print("pink in the raw picture", pink(d.raw_screenshot()), "| masked", pink(d.screenshot()), flush=True)
+    print("FIRSTPIC| pink in the raw picture", pink(d.rt.screen.screenshot()), "| in the first one for Claude", pink(d.screenshot()), "| in the next", pink(d.screenshot()), flush=True)
     for what, tool, given in (("scroll", "scroll", lambda i: {"x": 400, "y": 500, "direction": "down" if i % 2 == 0 else "up", "amount": 1 + i % 3 // 2}), ("unfold", "press_element", lambda i: {"text": "펼치기"})):
         for i in range(14):
             await asyncio.sleep(1.5); t = time.perf_counter(); r = (await s.call_tool(tool, given(i))); took = time.perf_counter() - t
