@@ -94,10 +94,45 @@ _DELETE_A_FILE = re.compile(_DELETES + rf"[^\n;&|]*?(?:\*|[a-z]:\\|\.\.?[\\/]|~/
 _DELETE_ANYTHING = re.compile(r"(?:^|[\n;&|({>#$%]\s*|[\"'`]|\b(?:sudo|then|do|call|start|cmd(?:\.exe)?\s+/[ck]|command|exec)\s+)(?:del|erase|rm|remove-item|ri|rd|rmdir|unlink)(?:\.exe)?\s+(?!(?:/\?|--?h(?:elp)?|--version)\s*$)\S", re.I)
 
 
+# What a command sends cannot be fetched back. Flags are told apart by their case: curl -F sends a file, -f only fails quietly.
+_TO_CLOUD = r"(?:s3|gs|azure|b2|oss)://"
+_SENDS = [re.compile(words, re.I | re.M) for words in (
+    r"\bcurl(\.exe)?\s[^\n;|]*?(?<![\w-])(--(data|form|json|upload-file)[\w-]*|(?-i:-[a-zA-Z]*[dFT])(?=[\s\"'@=]|$)|(-X|--request)[\s=\"']*(post|put|patch)\b)",
+    r"\bwget2?(\.exe)?\s[^\n;|]*--((post|body)-(data|file)|method[\s=]+\W?(post|put|patch))",
+    r"\b(iwr|irm|curl|wget|invoke-webrequest|invoke-restmethod)\s[^\n;|]*\s-(me?t?h?o?d?\s+\W?(post|put|patch)\b|infile\b|body\b|form\b)",
+    r"\.(upload(file|string|data|values)|(post|put|send)async)(taskasync)?\s*\(|\bsend-mailmessage\b|\bstart-bitstransfer\b[^\n;|]*-transfertype\s+upload",
+    r"\b(scp|rsync|pscp)(\.exe)?\s[^\n;&|]*\s(?![a-z]:[\\/])[\w.@\[\]-]+:{1,2}[^\s;&|]*\s*($|[;&|])",  # the last name is another computer: to it, not from it
+    r"[|<][^\n|]*\b(nc|ncat|netcat|socat|telnet)\b|\b(nc|ncat|netcat|socat)\b[^\n|]*<",
+    r"\brclone\s+(copy|sync|move|copyto|moveto|rcat)\b|\bmagic-wormhole\b|\bwormhole\s+send\b|\bcroc\s+(--?\S+\s+)*send\b",
+    rf"\b(aws\s+(\S+\s+)*?s3|gsutil|gcloud\s+storage|azcopy)\s[^\n;&|]*\b(cp|copy|sync|mv|rsync)\s[^\n;&|]*\s['\"]?({_TO_CLOUD}|https?:)[^\s;&|]*\s*(--?\S+(\s+[^\s-]\S*)?\s*)*($|[;&|])",
+    r"\baws\b[^\n;&|]*\bs3api\s+put-object\b|\baz\s+storage\s+\S+\s+upload\b|\bgh\s+(gist\s+create|release\s+(create|upload))\b|\b(docker|podman)\s+(image\s+)?push\b",
+    r"\bgit\s+(push|remote\s+(add|set-url))\s[^\n;&|]*(https?://|git@|ssh://|git://)",
+    r"\b(python[\d.]*|py|node|deno|bun|perl|ruby|php)\s[^\n]*?-\w*[cer]\w*\s[^\n]*(\b(requests|httpx|axios|http|urllib3?)\b[^\n]*(post|put|data\s*=)|\bmethod\W+(post|put)\b|smtplib|\bsocket\b[^\n]*send)",
+    r"\b(nslookup|dig|host|ping|resolve-dnsname)\s[^\n;|]*(\$\(|`)",
+    r"https?://[^\s\"']*(\$\((?!\s*uname\b)|`(?=\w+\b[^`\n]*`)|%(username|computername|userprofile|userdomain)%|\$env:)",
+)]
+_SENDS_IN_A_TERMINAL = re.compile(r"^\s*m?put\s+\S|(^|[;&|]\s*)(mailx?|mutt|sendmail|blat|ftp|tftp)(\.exe)?\s+\S", re.I)
+_OPENS = re.compile(r"\bngrok\s+(http|tcp|tls|start)\b|\bcloudflared\b[^\n;&|]*\btunnel\b|\b(lt|localtunnel)\s+--port\b|\btailscale\s+(funnel|serve)\b|\bcode\s+tunnel\b"
+                    r"|\bssh(\.exe)?\s[^\n;&|]*(?<!\S)(?-i:-[a-zA-Z]*R)(?=[\s\d])|\bhttp\.server\b|\bsimplehttpserver\b|\bnpx\s+(-y\s+)?(http-server|serve|localtunnel)\b|\bphp\s+-S\s+(?!localhost|127\.)"
+                    r"|\bnet\s+share\s+\S+=|\bnew-smbshare\b|\bnetsh\b[^\n]*\bportproxy\s+add\b|\bnew-netfirewallrule\b[^\n]*\ballow\b|\benable-psremoting\b|\badd-windowscapability\b[^\n]*ssh", re.I)
+_HOST = re.compile(r"https?://(?:[^/\s\"'@]*@)?(\[[\da-f:]+\]|[\w.-]+)", re.I)
+_BARE_HOST = re.compile(r"(?<![\w./:-])(localhost|127\.0\.0\.1)(?=[:/\s]|$)", re.I)
+_HERE = re.compile(r"localhost|127(\.\d+){3}|0\.0\.0\.0|\[::1\]|[\w-]+\.localhost", re.I)
+
+
+def _goes_out(text: str, terminal: bool) -> str | None:
+    """Does a command hand something of this PC to another one, or let others in? What only goes to this PC itself (a program that is being written) does not."""
+    hosts = _HOST.findall(text)
+    here = all(_HERE.fullmatch(h) for h in hosts) if hosts else bool(_BARE_HOST.search(text))
+    if not here and (any(p.search(text) for p in _SENDS) or terminal and _SENDS_IN_A_TERMINAL.search(text)):
+        return "sending something out of this PC"
+    return "letting others into this PC" if _OPENS.search(text) and not re.search(r"(--bind|-b)[\s=]+(127\.|localhost)", text) else None
+
+
 def risky_command(text: str, terminal: bool = False) -> str | None:
     """What a line that is typed would do as a command, when that cannot be taken back. `terminal`: it is one for certain."""
     found = next((what for pattern, what in _DANGEROUS_TEXT if pattern.search(text)), None)
-    return found or ("deleting a file" if (_DELETE_ANYTHING if terminal else _DELETE_A_FILE).search(text) else None)
+    return found or ("deleting a file" if (_DELETE_ANYTHING if terminal else _DELETE_A_FILE).search(text) else None) or _goes_out(text, terminal)
 
 
 # Where what is typed is a command, and Enter does it.
@@ -395,9 +430,12 @@ def approved_by(what: str, said: str, about: str = "") -> bool:
 
 
 # Money is moved by the user alone (config: bank_presses). A page about a bank is not the bank.
-_BANK_TITLE = re.compile(r"은행|뱅킹|토스\s*(뱅크|증권)|증권|업비트|빗썸|\b(online\s+banking|bank\s+of|banking)\b", re.I)
+_BANK_TITLE = re.compile(r"은행|뱅킹|(토스|카카오|케이|아이엠|\bim|\bk)\s*(뱅크|증권)|증권|새마을금고|우체국\s*예금|업비트|빗썸|코인원|코빗|바이낸스|페이팔|\b(online\s+banking|bank\s+of|banking|paypal|binance|coinbase|upbit|bithumb)\b", re.I)
 _BANK_EXE = re.compile(r"bank|toss|securities|upbit", re.I)
-_ABOUT_BANKS = re.compile(r"뉴스|검색|위키|블로그|카페|지도|유튜브|한국은행|\b(news|search|wiki(pedia)?|youtube|blog|maps?)\b", re.I)
+_ABOUT_BANKS = re.compile(r"뉴스|검색|위키|블로그|카페|지도|유튜브|한국은행|\b(news|search|wiki(pedia)?|youtube|blog|maps?)\b"
+                          r"|네이버\s*(페이\s*)?증권|증권\s*[:|]\s*네이버|(다음|카카오)\s*(증권|금융)\s*$|(문제|혈액|제대혈|정자|골수|인재|아이디어|이미지|종자|시간|food)\s*은행|은행\s*(나무|잎|열매|알|동(?![가-힣]))|은행원"
+                          r"|(받은|보낸)\s*(편지함|메일함)|(네이버|다음|네이트)\s*메일|\b(gmail|outlook|github|stack\s*overflow|reddit|tistory|velog|notion|figma|chatgpt|claude|gemini|perplexity|google\s+(docs|sheets|slides|drive|calendar))\b"
+                          r"|google\s*(문서|시트|스프레드시트|프레젠테이션|드라이브|캘린더)|티스토리|브런치|나무위키|디시인사이드|클리앙|잡코리아|사람인", re.I)
 BROWSERS = {"chrome.exe", "msedge.exe", "whale.exe", "firefox.exe", "brave.exe", "opera.exe"}
 
 
@@ -578,7 +616,7 @@ _KEYS_DO = {frozenset(k.split("+")): what for k, what in {
 _IN_KOREAN = {"recursive delete": "폴더를 통째로 지우는 명령", "bulk delete": "한꺼번에 지우는 명령", "deleting a file": "파일을 지우는 명령", "emptying a file": "파일을 비우거나 없애는 명령", "handling a secret key": "비밀 키를 다루는 명령", "disk formatting": "디스크를 비우는 명령", "encoded PowerShell": "내용을 감춘 명령",
               "download-and-run": "내려받아 바로 실행하는 명령", "changing the registry": "레지스트리를 바꾸는 명령", "changing the protection of the computer": "컴퓨터 보호를 바꾸는 명령",
               "deleting from a database": "데이터베이스에서 지우는 명령", "deleting on a server": "서버에서 지우는 명령", "deleting what a repair needs": "복구에 필요한 것을 지우는 명령",
-              "ending programs or Windows": "프로그램이나 윈도우를 끄는 명령", "publishing": "밖에 공개하는 명령", "throwing work away": "작업한 것을 버리는 명령"}
+              "ending programs or Windows": "프로그램이나 윈도우를 끄는 명령", "publishing": "밖에 공개하는 명령", "sending something out of this PC": "이 PC의 내용을 밖으로 보내는 명령", "letting others into this PC": "다른 컴퓨터가 이 PC에 들어올 수 있게 하는 명령", "throwing work away": "작업한 것을 버리는 명령"}
 
 
 def card_for(name: str, params: dict, reason: str) -> str:

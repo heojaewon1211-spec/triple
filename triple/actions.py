@@ -318,7 +318,7 @@ class Executor:
                 self._check_stop()
                 self._mark()
                 self.mouse.scroll(dx, dy)
-                time.sleep(0.02)
+                time.sleep(0.005)
 
         self._with_modifiers(p.get("text"), do)
 

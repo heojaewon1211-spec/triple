@@ -169,6 +169,29 @@ _NOBODY_HERE_S = 15.0  # a card on this PC without an answer for so long goes to
 _ON_THE_PHONE_S = 180.0  # it has to be taken out of a pocket first
 
 
+def aside(fn):
+    """Begun now on a thread of its own; calling what comes back waits for it and gives its answer (or what went wrong)."""
+    got = []
+
+    def work() -> None:
+        try:
+            got.append((True, fn()))
+        except BaseException as exc:  # noqa: BLE001 - handed to the one who waits
+            got.append((False, exc))
+
+    thread = threading.Thread(target=work, name="triple-aside", daemon=True)
+    thread.start()
+
+    def wait():
+        thread.join()
+        ok, value = got[0]
+        if not ok:
+            raise value
+        return value
+
+    return wait
+
+
 class DirectTools:
     def __init__(self, cfg: Config, runtime_factory=build_default_runtime,
                  speaker_factory=None, opener=webbrowser.open, stream_factory=None, transcriber=None,
@@ -278,7 +301,7 @@ class DirectTools:
         """Mask what Claude must not see (see triple.uia.privacy_mask)."""
         from .uia import privacy_mask
 
-        return privacy_mask(img, geo, self.cfg, self.uia)
+        return privacy_mask(img, geo, self.cfg, self.uia, shown=[n for n, (may, until) in self._banks.items() if may and time.monotonic() < until])
 
     def _stop_count(self) -> int:
         return getattr(getattr(getattr(self, "_rt", None), "guard", None), "stop_count", 0)
@@ -289,21 +312,29 @@ class DirectTools:
         work = which(self._front_app(), self._title())
         return work is not None and work.name in CANVAS
 
-    def settle(self, quick: bool = False) -> None:
+    def settle(self, quick: bool = False):
         """After an action: watch until the screen stops changing (at most action_settle_max_ms). `quick`: nothing has
-        to come up (a tool was taken, a shape drawn)."""
+        to come up (a tool was taken, a shape drawn). Returns what it saw last, for `what_changed`, `show` and `showed`, or None."""
         from .screen import settle
 
-        cfg = self.cfg
+        cfg, kept = self.cfg, []
         if cfg.action_settle_max_ms <= 0:
             time.sleep(cfg.action_settle_ms / 1000)
-            return
+            return None
         try:
+            screen = self.rt.screen
+
+            def look() -> bytes:
+                kept[:] = [screen.frame()]
+                return screen.signature(kept[0])
+
             more = {"quiet_ms": 350, "still_ms": 900} if self._patience > 1 else {"quiet_ms": 60, "step_ms": 20} if quick else {}  # its programs take a while to answer a click
-            settle(self.rt.screen.signature, min_ms=min(60, cfg.action_settle_ms),
+            settle(look if hasattr(screen, "frame") else screen.signature, min_ms=min(60, cfg.action_settle_ms),
                    max_ms=int(cfg.action_settle_max_ms * self._patience), **more)
         except Exception:  # noqa: BLE001 - no way to watch the screen: the fixed pause, as before
             time.sleep(cfg.action_settle_ms / 1000)
+            return None
+        return kept[0] if kept else None
 
     _STEP_WAIT_S = 4.0  # a step waits this long for the button it names to appear
     _STEP_SETTLES = {"click", "press_key", "press_element", "press_number", "drag", "scroll"}  # the screen answers these
@@ -646,9 +677,9 @@ class DirectTools:
 
     _shown: bytes | None = None  # the screen as the last answer showed it, after an action that changed it
 
-    def showed(self) -> None:
+    def showed(self, frame=None) -> None:
         try:
-            self._shown = self.rt.screen.signature()
+            self._shown = self.rt.screen.signature(frame) if frame is not None else self.rt.screen.signature()
         except Exception:  # noqa: BLE001 - no screen to compare with
             self._shown = None
 
@@ -736,7 +767,7 @@ class DirectTools:
 
     def window_in_front(self) -> str:
         try:
-            return self.uia.foreground_title() if self.uia is not None and self._may_see() else ""
+            return self.uia.foreground_title() if self.uia is not None and self._may_name() else ""
         except Exception:  # noqa: BLE001
             return ""
 
@@ -884,12 +915,34 @@ class DirectTools:
 
     def raw_screenshot(self):
         """The screen as it is, for comparing before and after an action only: never sent to Claude."""
-        return self.rt.screen.screenshot()
+        screen = self.rt.screen
+        return screen.frame() if hasattr(screen, "frame") else screen.screenshot()
 
-    def screenshot(self):
-        self.fit_the_screen()
+    def what_changed(self, before, after):
+        """Between two raw_screenshots: "none", the box of it, or None for much (triple.screen.changed_region)."""
+        from .screen import changed_region
+
+        return self.rt.screen.what_changed(before, after) if hasattr(self.rt.screen, "what_changed") else changed_region(before, after)
+
+    def screenshot(self, frame=None):
+        """`frame`: the screen as `settle` saw it last; to take it once more would show the same."""
+        if getattr(self.rt.screen, "changed", False):
+            self.fit_the_screen()
+            frame = None
         rt = self.rt
-        return self._private(rt.screen.screenshot(), rt.screen.geometry)
+        return self._private(rt.screen.screenshot(frame) if frame is not None else rt.screen.screenshot(), rt.screen.geometry)
+
+    def pictured(self, frame=None) -> Callable:
+        """`screenshot`, begun aside: it looks for password fields in every window, and the names can be read meanwhile. Call what comes
+        back for the picture."""
+        if self.cfg.private_app or not hasattr(getattr(self._rt, "screen", None), "frame"):
+            img = self.screenshot()
+            return lambda: img
+        if getattr(self.rt.screen, "changed", False):
+            self.fit_the_screen()
+            frame = None
+        taken = frame if frame is not None else self.rt.screen.frame()  # here: what it is taken with belongs to this thread
+        return aside(lambda: self.screenshot(taken))
 
     def fit_the_screen(self) -> None:
         """A monitor was plugged in or out, or its size changed: pictures and clicks go by how it is now."""
@@ -908,7 +961,7 @@ class DirectTools:
     def zoom(self, x0: float, y0: float, x1: float, y1: float):
         rt = self.rt
         img = rt.screen.zoom([x0, y0, x1, y1])
-        if not (self.cfg.private_app or (self.cfg.mask_passwords and self.uia is not None)):
+        if not self.cfg.private_app and self.uia is None:
             return img
         # Map the zoomed picture as its own little screen, so the same masks land in the right places.
         from .screen import Geometry
@@ -948,9 +1001,47 @@ class DirectTools:
 
     def _may_see(self) -> bool:
         """Private mode: only the chosen app, not even the names in another one."""
+        return self._may_name() and not self._bank_hidden()
+
+    def _may_name(self) -> bool:
         from .uia import same_app
 
         return not self.cfg.private_app or same_app(self._front_app(), self.cfg.private_app)
+
+    BANK_SEEN_S = 600.0
+    _banks: dict = {}  # window of a bank: (may Claude see it, until when that holds); never changed in place
+    BANK_HIDDEN = ("Private: the window of a bank is in front. It is black in the pictures and its words are not told; the user does what is to be done "
+                   "there. Say what is left for them, or go on in another window.")
+
+    def _bank_hidden(self) -> int:
+        """The number of the window in front when it is a bank's and the user has not let Claude see it, 0 otherwise."""
+        from .uia import hides_banks
+
+        if not hides_banks(self.cfg) or self.uia is None or not is_a_bank(exe_of(self._front_app()), self._title()):
+            return 0
+        try:
+            number = int(self.uia.foreground_handle()) or -1
+        except Exception:  # noqa: BLE001 - not known: then for none in particular
+            number = -1
+        may, until = self._banks.get(number, (False, 0.0))
+        return 0 if may and time.monotonic() < until else number
+
+    def unseen(self) -> str:
+        """Before Claude looks at the window in front: "" when it may, else why not. The user is asked once about a bank's window: some want to hear
+        what is on it, and what is in an account is nobody else's business otherwise."""
+        if not self._may_name():
+            return "Private mode: only the chosen app is shown, and it is not in front."
+        number = self._bank_hidden()
+        if not number:
+            return ""
+        now = time.monotonic()
+        if now >= self._banks.get(number, (False, 0.0))[1]:
+            card = f"은행 창을 Claude에게 보여 줄까요?\n{self._title()[:80]}\n허락하면 10분 동안 이 창의 그림과 글이 Claude에게 가요. 보내거나 누르는 것은 그래도 직접 하세요"
+            may = self._ask_user(card, max(self.cfg.confirm_seconds, self.cfg.confirm_final_seconds), False)
+            self._banks = {**{n: b for n, b in self._banks.items() if now < b[1]}, number: (may, time.monotonic() + self.BANK_SEEN_S)}
+            if may and number == self._bank_hidden():  # no number to know it by
+                return self.BANK_HIDDEN
+        return self.BANK_HIDDEN if self._bank_hidden() else ""
 
     def hangs(self, name: str = "", params: dict | None = None) -> str:
         """What to say when the program that would be asked or pressed does not answer Windows any more ("응답 없음"), after a
@@ -1160,6 +1251,8 @@ class DirectTools:
         if self.uia is None:
             return "Accessibility is not available here (Windows with the windows extra only); use screenshot."
         g = self.rt.screen.geometry
+        if self._bank_hidden() and (why := self.unseen()):
+            return why
         if hangs := self.hangs():
             return "Error: " + hangs
         self._page_awaited()
@@ -1321,8 +1414,14 @@ class DirectTools:
         now, exe = time.monotonic(), exe_of(self._front_app())
         self._approvals = [a for a in self._approvals if now - a[1] < self.APPROVED_FOR]
         self._was_asked = True
+        from .goes import covers
+
+        unnamed = []  # a yes to this kind of thing that did not say who gets it, how much it is or what is chosen
         for i, (said, _, where) in enumerate(self._approvals):
             if where == exe and approved_by(what, said, about):
+                if not covers(said, goes, name, exe in MESSENGERS):
+                    unnamed.append(self._approvals[i])
+                    continue
                 self._note_final(what)
                 del self._approvals[i]  # one approval, one press
                 self._followed = (what, exe, now, said)
@@ -1340,6 +1439,8 @@ class DirectTools:
             card += f"\n창에 적힌 말: {' '.join(about[len(name):].split())[:90]}"
         if again:
             card += "\n이 일에서 이미 한 번 했어요. 두 번 하게 될 수 있어요"
+        if unnamed:
+            card += "\n아까 허락한 말에는 없던 것이 있어서 다시 물어봐요"
         if wary:
             card += "\n주의: 화면에 AI에게 시키는 글이 있어요"
         if self._ask_user(card, max(self.cfg.confirm_seconds, self.cfg.confirm_final_seconds), False):
@@ -1353,10 +1454,11 @@ class DirectTools:
                 return (f"Error: what would go with {name} ({what}) changed while the user was asked, so it was not pressed. "
                         "Look again; when it is right, press it again and the user is asked anew.")
             self._followed = (what, exe, time.monotonic(), about)
+            self._approvals = [a for a in self._approvals if a not in unnamed]  # this was their press
             self._note_final(what)
             self._finals = [*self._finals, mine]
             return None
-        name = name if self._may_see() else "that"  # private mode: not even a name from another app
+        name = name if self._may_name() else "that"  # private mode: not even a name from another app
         if getattr(self.rt.overlay, "unanswered", False):
             return (f"{UNANSWERED}: press {name} ({what}). It was not done. Do not try again: say what is left and end your turn; "
                     "the user goes on when they are back.")
@@ -1837,8 +1939,8 @@ class DirectTools:
         g = self.rt.screen.geometry
         rows, items = [], {}
         self._sync_target()
-        if not self._may_see():
-            return "Private mode: only the chosen app is shown, and it is not in front."
+        if why := self.unseen():
+            return why
         app = self._front_app()
         if hangs := self.hangs():
             return "Error: " + hangs
@@ -1915,8 +2017,8 @@ class DirectTools:
         from .reading import part
 
         self._sync_target()
-        if not self._may_see():
-            return "Private mode: only the chosen app is shown, and it is not in front."
+        if why := self.unseen():
+            return why
         if hangs := self.hangs():
             return "Error: " + hangs
         lines, how = self._lines_in_front()
@@ -1937,6 +2039,8 @@ class DirectTools:
         return "" if how or len(text) < 300 or gives_orders(text) else part(lines, limit=AHEAD)
 
     def _with_states(self) -> list:
+        if hasattr(self.uia, "catch_up"):  # a page that was just scrolled: the places as they are now
+            self.uia.catch_up()
         try:
             return self.uia.elements_in_foreground(states=True)
         except TypeError:  # a backend that does not tell
@@ -2046,7 +2150,7 @@ class DirectTools:
             return f"started {shown}; its window has not come yet (wait_until or screenshot)"
         self._opened_at = time.monotonic()
         known = self.known_ways()
-        if not self._may_see():
+        if not self._may_name():
             return f"opened {shown}"
         number = self._front_monitor()
         if number != self.cfg.monitor and self.follow_monitors:
@@ -2327,10 +2431,16 @@ class DirectTools:
 
     def asks_to_save(self) -> bool:
         """Does the window in front ask whether to save?"""
+        both = ("저장 안 함", "Don't save")
         try:
-            return self.uia is not None and any(self._matches(w, deep=False) for w in ("저장 안 함", "Don't save"))
+            if self.uia is None:
+                return False
+            self._look_ahead(*both)
+            return any(self._matches(w, deep=False) for w in both)
         except Exception:  # noqa: BLE001 - not known: the user is asked
             return True
+        finally:
+            self._ahead = {}
 
     @_recorded
     def open_code(self, file: str, line: int = 1, editor: str = "") -> str:
@@ -2645,6 +2755,8 @@ class DirectTools:
             return "Guide mode: point at it with highlight or arrow instead of pressing it."
         if hangs := self.hangs():
             return f"Error: nothing was pressed: {hangs}"
+        if self._bank_hidden() and (refused := self._bank_refused()):
+            return refused  # not even which names come near
         el, others = self._pick(text, self._PRESSABLE, wait_s)
         if self._stopped():  # while it waited for it
             return STOPPED
@@ -2681,6 +2793,8 @@ class DirectTools:
         while len(done) < most:
             if self._stopped():
                 return STOPPED
+            if self._bank_hidden() and (refused := self._bank_refused()):
+                return end(refused) if done else refused
             page = [e for e in self.uia.elements_in_foreground() if e.name.strip() and not e.hidden]
             names = {(e.kind, e.name) for e in page}
             if names == seen:  # a slow page: a moment more
@@ -2964,6 +3078,8 @@ class DirectTools:
             return "Guide mode: point at the field instead of filling it."
         if hangs := self.hangs():
             return f"Error: nothing was typed: {hangs}"
+        if self._bank_hidden() and (refused := self._bank_refused()):
+            return refused
         el, others = self._pick(field, self._TYPABLE, wait_s)
         if el is None and not others and not self._stopped():
             el, others = self._look_again(field, self._TYPABLE)

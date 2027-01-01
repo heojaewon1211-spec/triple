@@ -87,3 +87,40 @@ def test_without_a_picture_all_is_looked_through(two):
     settled(two)
     two.fields["back"] = [field("암호", 88, True)]
     assert sorted(r[0] for r in two.uia._find_passwords()) == [1, 88]
+
+
+@pytest.fixture
+def browser(monkeypatch):
+    """A browser window whose first answer has no fields yet; what was asked of it, in order."""
+    now, did = [0.0], []
+    monkeypatch.setattr(mod, "time", NS(monotonic=lambda: now[0], sleep=lambda s: (did.append("waits"), now.__setitem__(0, now[0] + s)), perf_counter=time.perf_counter))
+    monkeypatch.setattr(mod, "_of_chromium", lambda hwnd: hwnd < 100)
+    monkeypatch.setattr(mod, "_hangs", lambda hwnd: False)
+    uia, answers = windows(), [[], [field("암호", 1, True)]]
+    uia._on_windows = True
+    uia.catch_up = lambda hwnd, parts: did.append(("asks the point", hwnd, parts))
+    uia._page_tells = lambda window: answers and len(answers) < 2
+    page = NS(FindAllBuildCache=lambda *a: did.append("looks") or Found(answers.pop(0) if len(answers) > 1 else answers[0]))
+    uia._seen_windows = lambda most: [((7, (0, 0, 50, 100)), lambda: page, False, [(0, 0, 50, 90)])]
+    return NS(uia=uia, did=did, answers=answers, now=now)
+
+
+def test_the_first_answer_of_a_browser_is_not_believed(browser):
+    assert [r[0] for r in browser.uia._find_passwords()] == [1]
+    assert browser.did == [("asks the point", 7, [(0, 0, 50, 90)]), "looks", "waits", "looks"]
+    browser.did.clear()
+    assert browser.uia._find_passwords() and browser.did == [("asks the point", 7, [(0, 0, 50, 90)]), "looks"]  # it is awake from then on
+
+
+@pytest.mark.parametrize("told,seconds", [(False, 1.5), (None, 0.2)])
+def test_a_page_that_tells_nothing_is_waited_for_once(browser, told, seconds):
+    browser.answers[:] = [[]]
+    browser.uia._page_tells = lambda window: told
+    assert browser.uia._find_passwords() == [] and seconds <= browser.now[0] < seconds + 0.1
+    before = browser.now[0]
+    assert browser.uia._find_passwords() == [] and browser.now[0] == before
+
+
+def test_no_other_window_is_asked_twice(browser):
+    browser.uia._seen_windows = lambda most: [((700, (0, 0, 50, 100)), lambda: NS(FindAllBuildCache=lambda *a: browser.did.append("looks") or Found([])), False, [(0, 0, 50, 90)])]
+    assert browser.uia._find_passwords() == [] and browser.did == ["looks"]

@@ -169,6 +169,8 @@ class Config:
     bank_presses: str = "never"
     # Black out password fields in every screenshot Claude gets (Windows UI Automation).
     mask_passwords: bool = True
+    # 2.9: the windows of banks are black too and their words are not told, until the user says yes to that on screen (not with bank_presses = "ask").
+    mask_banks: bool = True
     # Private mode: when set (e.g. "notepad.exe"), Claude sees only that app's windows; the rest is black.
     private_app: str = ""
     # Windows voice speaking rate, -10 (slow) .. 10 (fast); a little above normal keeps up with the mouse.

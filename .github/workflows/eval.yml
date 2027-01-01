@@ -31,7 +31,7 @@ jobs:
     timeout-minutes: 15
     strategy:
       fail-fast: false
-      matrix: { what: [parts, late chrome, late edge], code: [new, old], n: [1, 2] }
+      matrix: { what: [parts, late chrome, late edge], code: [new], n: [1, 2] }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
