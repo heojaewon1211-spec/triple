@@ -28,7 +28,7 @@ _COMING = {".crdownload", ".part", ".partial", ".tmp", ".download", ".opdownload
 
 
 def _key(*parts) -> str:
-    return hashlib.sha1("|".join(map(str, parts)).encode()).hexdigest()[:16]
+    return hashlib.sha1("|".join(map(str, parts)).encode(), usedforsecurity=False).hexdigest()[:16]
 
 
 def _short(text: str, most: int = 60) -> str:

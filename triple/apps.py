@@ -632,6 +632,37 @@ def screen_locked() -> bool:
         return False
 
 
+def placement(hwnd: int) -> bytes:
+    """Where a window is and whether it is small or over the whole screen, to put it back so."""
+    if sys.platform != "win32":
+        raise OSError("this is for Windows")
+    import ctypes
+
+    where = (ctypes.c_uint32 * 11)(44)  # WINDOWPLACEMENT
+    if not ctypes.windll.user32.GetWindowPlacement(ctypes.c_void_p(hwnd), where):
+        raise OSError("the window does not tell where it is")
+    return bytes(where)
+
+
+def put_back(places: dict[int, bytes]) -> str:
+    """Each window as `placement` told, the last one in front."""
+    import ctypes
+
+    gone = 0
+    for hwnd, was in places.items():
+        window, where = ctypes.c_void_p(hwnd), (ctypes.c_uint32 * 11).from_buffer_copy(was)
+        if not ctypes.windll.user32.IsWindow(window):
+            gone += 1
+        elif not ctypes.windll.user32.SetWindowPlacement(window, where):
+            return "Error: Windows did not let the window be moved"
+    if gone == len(places):
+        return "Error: the window is closed by now"
+    last = list(places)[-1]
+    if ctypes.windll.user32.IsWindow(ctypes.c_void_p(last)) and not _minimized(last):
+        bring_forward(last)
+    return "OK, as before" + (f" ({gone} window(s) are closed by now)" if gone else "")
+
+
 def show_as(hwnd: int, way: str) -> None:
     """"min", "max" or "back" (as it was before)."""
     import ctypes
@@ -662,20 +693,85 @@ def _another(hwnd: int, name: str) -> bool:
     return _exe(hwnd) in {command for _, command in ALIASES.values() if command.endswith(".exe")} - own - shells
 
 
+def _begun(name: str) -> list[float]:
+    """When each process of the program called `name` that is there now began."""
+    if sys.platform != "win32" or not name:
+        return []
+    import ctypes
+    from ctypes import wintypes as w
+
+    class Entry(ctypes.Structure):
+        _fields_ = [("size", w.DWORD), ("usage", w.DWORD), ("pid", w.DWORD), ("heap", ctypes.c_size_t), ("module", w.DWORD),
+                    ("threads", w.DWORD), ("parent", w.DWORD), ("priority", w.LONG), ("flags", w.DWORD), ("exe", w.WCHAR * 260)]
+
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.CreateToolhelp32Snapshot.restype = kernel.OpenProcess.restype = w.HANDLE
+    kernel.Process32FirstW.argtypes = kernel.Process32NextW.argtypes = [w.HANDLE, ctypes.POINTER(Entry)]
+    kernel.OpenProcess.argtypes, kernel.CloseHandle.argtypes = [w.DWORD, w.BOOL, w.DWORD], [w.HANDLE]
+    kernel.GetProcessTimes.argtypes = [w.HANDLE] + [ctypes.POINTER(w.FILETIME)] * 4
+    exes, want = _exes(name), _KIND.sub("", squash(name)) or squash(name)
+    snap = kernel.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
+    if not snap or snap == w.HANDLE(-1).value:
+        return []
+    pids, entry = [], Entry(size=ctypes.sizeof(Entry))
+    try:
+        more = kernel.Process32FirstW(snap, ctypes.byref(entry))
+        while more:
+            exe = entry.exe.lower()
+            if exe in exes or not exes and alike(want, exe.removesuffix(".exe")):
+                pids.append(entry.pid)
+            more = kernel.Process32NextW(snap, ctypes.byref(entry))
+    finally:
+        kernel.CloseHandle(snap)
+    times = []
+    for pid in pids:
+        handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            continue
+        try:
+            began, *rest = (w.FILETIME() for _ in range(4))
+            if kernel.GetProcessTimes(handle, ctypes.byref(began), *map(ctypes.byref, rest)):
+                times.append(((began.dwHighDateTime << 32) + began.dwLowDateTime) / 1e7 - 11644473600)
+        finally:
+            kernel.CloseHandle(handle)
+    return times
+
+
+# How many times `timeout` a program may take whose process is there already: Chrome took 24 s for its first window on
+# a PC that was busy, and "started" after ten was no answer to "크롬 열어줘".
+_WHILE_STARTING = 3
+
+
 def open_and_wait(target: str, timeout: float = 6.0, should_stop=lambda: False, start=launch, name: str = "") -> str:
-    """Start a program and wait only until its window is there and in front. Returns its title, or ""."""
+    """Start a program and wait only until its window is there and in front. Returns its title, or "".
+
+    Chrome that is still closing takes the order for a new window and closes all the same: then it is started once more."""
     before, first = visible_windows(), front_window()
     below = next((h for h, title in before.items() if h != first and title != "Program Manager" and not _minimized(h)), 0)
     known = "설정" if target.startswith("ms-settings:") else name  # each of its pages comes in the one window of the settings
+    closing, asked = bool(_begun(name)), time.time()
     start(target)
-    deadline = time.monotonic() + timeout
+    begun = time.monotonic()
+    look = begun + 1.0
+    deadline, last = begun + timeout, begun + timeout * _WHILE_STARTING
 
     def brought(hwnd: int, title: str) -> str:
         if name:
             _BROUGHT[_KIND.sub("", squash(name)) or squash(name)] = (hwnd, _process(hwnd))
         return title
 
-    while time.monotonic() < deadline and not should_stop():
+    while not should_stop():
+        clock = time.monotonic()
+        if closing and look <= clock < last:
+            look = clock + 0.5
+            if not _begun(name):  # all of it is gone, and nothing came
+                closing = False
+                start(target)
+                deadline, last = clock + timeout, clock + timeout * _WHILE_STARTING
+        if clock >= deadline:
+            if clock >= last or not closing and not any(t >= asked - 0.05 for t in _begun(name)):
+                break
+            deadline = min(last, clock + 1.0)
         now = visible_windows()
         new = [h for h in now if h not in before and not (name and _another(h, name))]
         if new:
@@ -687,13 +783,13 @@ def open_and_wait(target: str, timeout: float = 6.0, should_stop=lambda: False, 
                 time.sleep(0.1)
             return ""  # there, but behind another window: nothing may be typed as if it were in front
         front = front_window()
-        if name and front != first and front not in now and time.monotonic() - deadline + timeout > 0.7 and _exe(front) in _exes(name):
+        if name and front != first and front not in now and time.monotonic() - begun > 0.7 and _exe(front) in _exes(name):
             return brought(front, name)  # its window has no title: a welcome, a question before it begins
         if front != first and front in now and (
                 front in before and first in now and not _minimized(first) or front in before and front != below
                 or known and front in windows_called(known)):
             return brought(front, now[front])  # it was running: its window came forward, not only what lay below one that has just closed
-        if known and front == first and time.monotonic() - deadline + timeout > 1.0 and front in windows_called(known):
+        if known and front == first and time.monotonic() - begun > 1.0 and front in windows_called(known):
             return brought(front, now.get(front, ""))  # there is one of it, and it was in front already
         time.sleep(0.03)
     return ""

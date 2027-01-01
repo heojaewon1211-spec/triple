@@ -17,6 +17,7 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from .unpacked import check
 from .files import keep_write, resolve
 
 MAX_CELLS, MAX_READ = 200_000, 5000
@@ -242,6 +243,7 @@ def read(file: str, cells: str = "", sheet: str = "", home: Path | None = None) 
             x0, y0, x1, y1 = _corners(cells)
             rows = [r[(x0 or 1) - 1:x1] for r in rows[(y0 or 1) - 1:y1]]
     else:
+        check(path)
         try:
             book = _openpyxl().load_workbook(path, read_only=True, data_only=True)
         except (zipfile.BadZipFile, KeyError) as exc:
@@ -282,6 +284,7 @@ def read(file: str, cells: str = "", sheet: str = "", home: Path | None = None) 
 
 def _would_lose(path: Path) -> str:
     """What writing the file directly would throw away."""
+    check(path)
     try:
         names = zipfile.ZipFile(path).namelist()
     except zipfile.BadZipFile:

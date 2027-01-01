@@ -39,6 +39,8 @@ class StepBuilder:
         self.steps: list[dict] = []
         self._typing: list[str] = []
         self._secret = False
+        self.where: dict = {}  # the window and the field that the keys go to now
+        self._typed_at: dict = {}
 
     def _flush(self) -> None:
         if self._secret:
@@ -46,7 +48,7 @@ class StepBuilder:
         elif self._typing:
             text = "".join(self._typing)
             private = looks_secret(text) or _digits(text)
-            self.steps.append({"action": "type", "secret": True} if private else {"action": "type", "text": text})
+            self.steps.append({"action": "type", "secret": True} if private else {"action": "type", "text": text, **self._typed_at})
         self._typing, self._secret = [], False
 
     def click(self, x: int, y: int, element=None, button: str = "left") -> None:
@@ -85,6 +87,8 @@ class StepBuilder:
             return
         if self._secret:
             self._flush()
+        if not self._typing:
+            self._typed_at = dict(self.where)
         self._typing.append(ch)
 
     def key(self, name: str) -> None:
@@ -97,7 +101,7 @@ class StepBuilder:
             return
         self._flush()
         keys = "+".join(_KEY_NAMES.get(p, p) for p in name.split("+"))
-        self.steps.append({"action": "key", "keys": keys})
+        self.steps.append({"action": "key", "keys": keys, **({} if _anywhere(keys) else self.where)})
 
     def finish(self) -> list[dict]:
         self._flush()
@@ -108,10 +112,35 @@ def _near(step: dict, x: int, y: int, within: int) -> bool:
     return abs(step["x"] - x) <= within and abs(step["y"] - y) <= within
 
 
+def _anywhere(keys: str) -> bool:
+    """Windows itself takes these, whatever is in front."""
+    parts = set(keys.lower().split("+"))
+    return "super" in parts or "alt" in parts and bool(parts & {"tab", "escape", "esc"}) or parts <= {"print", "printscreen", "print_screen"}
+
+
 def _digits(text: str) -> bool:
     """Mostly digits and long: a card, account or ID number typed without a label."""
     d = sum(c.isdigit() for c in text)
     return d >= 12 and d >= 0.8 * len(text.replace(" ", "").replace("-", ""))
+
+
+_NEEDS = {"click": ("x", "y"), "drag": ("x", "y", "x2", "y2"), "scroll": ("x", "y", "direction", "amount"), "type": (), "edit": ("text",),
+          "key": ("keys",), "tool": ("tool", "given")}
+
+
+def _is_a_task(x) -> bool:
+    """The file can be changed by hand, or by a program that went wrong: what is no task in it is passed over."""
+    if not isinstance(x, dict) or not isinstance(x.get("name"), str) or not x["name"].strip() or not isinstance(x.get("steps"), list) or not x["steps"] \
+            or not isinstance(x.get("blanks") or {}, dict) or not isinstance(x.get("instead") or {}, dict):
+        return False
+    for s in x["steps"]:
+        need = _NEEDS.get(s.get("action")) if isinstance(s, dict) and isinstance(s.get("action"), str) else None
+        if need is None or any(k not in s for k in need) or s["action"] == "type" and not s.get("secret") and not isinstance(s.get("text"), str) \
+                or any(k in s and (isinstance(s[k], bool) or not isinstance(s[k], (int, float)) or abs(s[k]) > 10 ** 6) for k in ("x", "y", "x2", "y2", "amount", "clicks")) \
+                or any(k in s and not isinstance(s[k], str) for k in ("name", "kind", "window", "came_from", "field", "app", "keys", "tool", "direction", "button")) \
+                or s["action"] == "tool" and not isinstance(s["given"], dict):
+            return False
+    return True
 
 
 class Skills:
@@ -119,7 +148,7 @@ class Skills:
         self.path = Path(path) if path else skills_path()
 
     def _load(self) -> list[dict]:
-        return read_json(self.path, [])
+        return [x for x in read_json(self.path, []) if _is_a_task(x)]
 
     def _save(self, items: list[dict]) -> None:
         write_json(self.path, items)
@@ -331,25 +360,61 @@ def _app(title: str) -> str:
     return re.split(r"\s+[-–—]\s+", title.strip())[-1].casefold()
 
 
+def _app_name(title: str) -> str:
+    return re.split(r"\s+[-–—]\s+", title.strip())[-1][:60]
+
+
 def _same_window(a: str, b: str) -> bool:
     return not a or not b or _app(a) == _app(b)
+
+
+def _in_window(want: str, title: str) -> bool:
+    """Is a window titled `title` the one a step was learned in? One without a title is not known to be it: Edge's first screen
+    has none, lay where Notepad had been and was clicked and typed into. A step that does not know its window goes anywhere."""
+    return not want or bool(title) and _same_window(want, title)
 
 
 def _find(s: dict, direct):
     """Where a recorded step's target is now: ("name", None), ("at", (x, y)) or ("", why not)."""
     want = s.get("window", "")
     at = direct.what_is_at(s["x"], s["y"])
-    here = at is not None and _same_window(want, at.window)
+    here = at is not None and _in_window(want, at.window)
     if s.get("name"):
         if here and at.kind == s.get("kind", at.kind) and (at.name == s["name"] or at.kind == "Document"):
             return "at", (s["x"], s["y"])  # (a document is named after its title, which changes)
-        if not _same_window(want, direct.window_in_front()):
+        if not _in_window(want, direct.window_in_front()):
             return "", f"the window '{want}' is not in front"
         spot = direct.place_of(s["name"], s.get("kind", ""))
         return ("at", spot) if spot else ("", f"'{s['name']}' was not found, or several match")
-    if here and (s["action"] == "scroll" or not at.name) or (at is None and _same_window(want, direct.window_in_front())):
+    if here and (s["action"] == "scroll" or not at.name) or (at is None and _in_window(want, direct.window_in_front())):
         return "at", (s["x"], s["y"])
     return "", f"something else is there now ('{at.name or at.window if at else ''}')"
+
+
+_CELL = re.compile(r"\$?[A-Z]{1,3}\$?\d{1,7}")
+
+
+def _not_there(s: dict, direct) -> str:
+    """Would what this step types or presses go elsewhere than when it was learned? "" when not, or when the step does not know (older ones)."""
+    from .workapps import exe_of
+
+    front = [w for w in (s.get("window"), s.get("came_from")) if w]
+    now = direct.window_in_front() if front else ""
+    if front and not any(_in_window(w, now) for w in front):
+        if now:
+            return f"'{_app_name(front[0])}' is not in front, '{_app_name(now)}' is"
+        if not (s.get("app") and exe_of(direct._front_app()) == s["app"]):  # its own dialog without a title, then
+            return f"'{_app_name(front[0])}' is not in front"
+    if s.get("app"):
+        exe = exe_of(direct._front_app())
+        if exe and exe != s["app"]:
+            return f"{s['app']} is not in front, {exe} is"
+    if s.get("field"):
+        name, kind = direct._focus_now() or ("", "")
+        a, b = (re.sub(r"[\d\W_]+", "", w).casefold() for w in (s["field"], name))  # "제목 (3)" is the same field as "제목 (4)"
+        if a and b and a != b and kind in ("Edit", "ComboBox") and not _CELL.search(name):
+            return f"the cursor is in '{name[:60]}', not in '{s['field'][:60]}'"
+    return ""
 
 
 _ANSWERED = {"press_key", "press_element", "open_shortcut", "use_window"}  # the screen answers these: wait till it is still
@@ -415,6 +480,13 @@ def replay(steps: list[dict], direct, start: int = 1, wait_s: float = 3.0) -> st
         if action == "edit":
             done.append(f"{i}. {_describe(s)}")
             return stop(i, resume=True)
+        if action in ("type", "key") or s.get("app"):  # another window may have come up, and would get the words and the Enter
+            deadline = time.monotonic() + wait_s
+            while (why := _not_there(s, direct)) and time.monotonic() <= deadline:
+                time.sleep(0.2)
+            if why:
+                done.append(f"{i}. {_describe(s)}: not done, {why}")
+                return stop(i, resume=True)
         if action in ("click", "drag", "scroll"):
             deadline = time.monotonic() + wait_s
             while True:  # a window or a menu may still be opening
@@ -427,7 +499,7 @@ def replay(steps: list[dict], direct, start: int = 1, wait_s: float = 3.0) -> st
                 return stop(i, resume=True)
             if action == "click":
                 simple = s.get("name") and not s.get("button") and s.get("clicks", 1) == 1 \
-                    and _same_window(s.get("window", ""), direct.window_in_front())
+                    and _in_window(s.get("window", ""), direct.window_in_front())
                 result = direct.press_element(s["name"]) if simple else "No name"
                 if result.startswith(("No ", "More than one", "Accessibility", "Error")):
                     result = direct.click(*direct.screen_to_shot(*spot), button=s.get("button", "left"),
@@ -499,6 +571,7 @@ class LiveRecorder:
         self._look = False  # the focus may have moved by itself (Enter in a sign-in page)
         self._last_char = 0.0
         self._sent: str | None = None  # what the field held when Enter was pressed: a chat empties it then
+        self._in = ""  # the window that had the keys last
 
     # text fields -------------------------------------------------------------------------------
     def _enter(self, element) -> None:
@@ -511,6 +584,23 @@ class LiveRecorder:
         except Exception:  # noqa: BLE001
             return
         self._field = (element, before, len(self.builder.steps))
+
+    def _place(self) -> dict:
+        """Where a key goes. It is looked up a moment after the key, which may have closed the window or opened another: then both are kept."""
+        try:
+            now = str(self.uia.foreground_title() or "") if hasattr(self.uia, "foreground_title") else ""
+        except Exception:  # noqa: BLE001 - not known
+            now = ""
+        before, self._in = self._in, now
+        now, before = (w if not looks_secret(w) else "" for w in (now, before))
+        place = {"window": now} if now else {}
+        if now and before and not _same_window(before, now):
+            place["came_from"] = before
+        element = self._field[0] if self._field is not None else None
+        name = " ".join(str(getattr(element, "name", "") or "").split())
+        if now and name and getattr(element, "kind", "") in ("Edit", "ComboBox") and len(name) <= 80 and not looks_secret(name) and not _CELL.search(name):
+            place["field"] = name
+        return place
 
     def _enter_focused(self) -> None:
         """Typing goes on without a click first: into whatever has the focus."""
@@ -557,13 +647,15 @@ class LiveRecorder:
             after = sent
         before, after = (v.replace("\r\n", "\n").replace("\r", "\n") for v in (before, after))
         in_field = b.steps[mark:]
-        enters = [s for s in in_field if s == {"action": "key", "keys": "Return"}]
+        enters = [s for s in in_field if s["action"] == "key" and s["keys"] == "Return"]
         others = [s for s in in_field if s["action"] == "key" and s not in enters and not _edits(s["keys"])]
-        pasted = [s for s in in_field if s == {"action": "key", "keys": "ctrl+v"}]
+        pasted = [s for s in in_field if s["action"] == "key" and s["keys"] == "ctrl+v"]
         if pasted and not self._chars:  # only pasted: what the clipboard holds then, not what it held today
             b.steps[mark:] = [s for s in in_field if s["action"] == "key"]
             return
         wrote, multiline = _written(before, after, element)
+        place = next((p for s in in_field if (p := {k: s[k] for k in ("window", "came_from", "field") if k in s})), {})
+        wrote = [{**s, **place} if s["action"] in ("type", "key") and not s.get("secret") else s for s in wrote]
         b.steps[mark:] = wrote + ([] if multiline else enters) + others
 
     # the mouse ---------------------------------------------------------------------------------
@@ -589,6 +681,7 @@ class LiveRecorder:
         if getattr(element, "own", False):  # Triple's own window is not part of the task
             return
         self.builder.click(x, y, element, button)
+        self._in = getattr(element, "window", "") or self._in
         if button == "left":
             self._pressed = self.builder.steps[-1]
             self._enter(element)
@@ -633,6 +726,8 @@ class LiveRecorder:
             self._check_password()
         self._look, self._last_char = False, now
         self._chars += 1
+        if not self.builder._typing:
+            self.builder.where = self._place()
         self.builder.char(ch, password=self._secret)
 
     def on_key(self, name: str) -> None:
@@ -662,6 +757,7 @@ class LiveRecorder:
             self._known = self._known and self._field is not None
         elif not self._known and _edits(low):
             self._enter_focused()
+        self.builder.where = self._place()
         self.builder.key(name)
 
     def _emptied(self) -> bool:

@@ -123,7 +123,8 @@ Working inside this repository's own folder, its `.mcp.json` starts a second `tr
   pointer or keyboard focus. An unclear name lists the candidates instead of guessing; password fields are
   never filled.
 - Password fields in every visible window are blacked out in each screenshot Claude gets (`mask_passwords`);
-  when Triple cannot tell where they are, Claude gets a black picture. `private_app = "notepad.exe"` shows
+  when Triple cannot tell where they are, Claude gets a black picture. The windows of banks are black as a whole and their words are not
+  told until you say yes on screen, for ten minutes (`mask_banks`). `private_app = "notepad.exe"` shows
   Claude that app alone, and only while it is in front.
 
 ## Quick start (Windows)
@@ -348,6 +349,14 @@ then on (settings: 두 번 한 일은 바로 하기).
 No new tables and no new files (a new document is a `.docx`). An old `.hwp` is read (2.8.1), but to be changed it has to be saved as `.hwpx` in Hangul first. The
 result was checked with another program's reader, not yet in Hangul itself: open it and look.
 
+**PDFs (2.9.0).** "계약서.pdf랑 부록.pdf 합쳐줘", "계약서.pdf 1-3쪽만 뽑아줘", "계약서.pdf 한 장씩 나눠줘", "스캔.pdf 오른쪽으로 돌려줘", and with the Office or LibreOffice on this PC "보고서.docx PDF로 바꿔줘".
+Always new files beside the old ones; "되돌려줘" right after takes them away again, as it does with the brightness, Wi-Fi, the dark look and moved windows.
+
+**A newer Triple (2.9.0).** The window says when one is out. "지금 설치" downloads it from this repository, compares its SHA-256 with the one GitHub tells, closes Triple, lets Windows Installer do it and opens Triple again. Nothing is
+installed without that press. The SHA-256 finds a damaged or exchanged file; it comes from the same GitHub, so it is no protection should the repository itself be taken over.
+For that there is a signature, made on the maintainer's own PC with a key that is never on GitHub: `scripts/update-key.ps1 -Make` once, its public line into `UPDATE_KEY` in
+`triple/updates.py`, and `-Sign <version>` after each release. While `UPDATE_KEY` is empty only the SHA-256 is compared.
+
 **A picture, the bin and this PC (2.8.1).** "스크린샷 찍어줘" keeps a picture of the screen in 사진 and on the clipboard. "방금 지운 파일 되돌려줘" brings back
 what was deleted last. "컴퓨터 왜 이렇게 느려?" says what uses the processor and the memory now. All three at once, without Claude; for Claude they are
 the tools `save_screen`, `recycle_bin` and `about_this_pc`.
@@ -415,7 +424,9 @@ Since 1.4 Triple also reads the name of what is about to be pressed. Buttons tha
 the screen even when Claude did not ask, and no answer within 10 seconds means no (`confirm_final_presses`,
 `confirm_final_seconds`). Since 2.7 it goes by more than the name of the button: Enter in a messenger, the Delete key on a
 file, and 예 / OK in a window that asks "삭제할까요?" are asked about too, as are installing, cancelling a subscription and
-writing over a file. An OK covers one press, in that program, of what the card said. Money transfers and the pages of
+writing over a file. An OK covers one press, in that program, of what the card said: for somebody else, another sum or another file you
+are asked again. Since 2.9 also: a command that sends something of this PC away or lets others in, an address that takes your data along,
+a file given to a web page you did not speak of, and what Triple is to remember or do every day when you never said it. Money transfers and the pages of
 banks are left to you altogether (`bank_presses = "never"`). It still goes by names and words: a button without a name is
 caught only in messengers, so keep an eye on anything that matters.
 
@@ -431,7 +442,7 @@ claude mcp add triple -- triple mcp
 
 Fast tools (1.4): `open_app`, `list_elements`, `press_number`, `use_window`, `list_files`, `move_files`, `undo_files`,
 `read_sheet`, `write_sheet`, `task_steps`, `what_went_out`, `undo_last`, `set_blank`, `notify_user`; (1.4.3) `read_slides`,
-`edit_slides`, `open_code`; (2.8.1) `recycle_bin`, `save_screen`, `about_this_pc`.
+`edit_slides`, `open_code`; (2.8.1) `recycle_bin`, `save_screen`, `about_this_pc`; (2.9.0) `make_pdf`.
 
 Direct tools (Claude is the brain): `screenshot`, `zoom`, `click`, `move`, `drag`, `scroll`,
 `type_text`, `press_key`, `wait`, `wait_for_change`, `do_steps` (several actions in one call), `recent_changes` (what changed, with key frames), `wait_until` (until something appears), `annotate`, `highlight`, `arrow`, `confirm`, `show_status`, `speak`,

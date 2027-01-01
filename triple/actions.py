@@ -7,6 +7,7 @@ import sys
 import time
 from typing import Callable
 
+from .held import forget, held, let_go_for_the_dead, write
 from .screen import Geometry
 
 # xdotool-style key names Claude uses -> pynput Key attribute names.
@@ -133,6 +134,11 @@ def _letters_go_as_they_are():
     return lambda: ask(0x0002, mode)
 
 
+def _numbers(keys: list) -> list[int]:
+    """The keys as Windows numbers them, for triple.held."""
+    return [vk for vk in (getattr(getattr(k, "value", k), "vk", None) for k in keys) if vk]
+
+
 class Executor:
     """Maps toolset members to real input. `on_inject` lets the takeover guard ignore our own events."""
 
@@ -141,6 +147,8 @@ class Executor:
                  mouse=None, keyboard=None, move_seconds: float = 0.0,
                  should_yield: Callable[[], bool] | None = None) -> None:
         self.batch_typing = keyboard is None and sys.platform == "win32"
+        if self.batch_typing:
+            let_go_for_the_dead()
         if mouse is None or keyboard is None:
             from pynput.keyboard import Controller as KController
             from pynput.mouse import Controller as MController
@@ -201,16 +209,22 @@ class Executor:
         time.sleep(rest)
 
     def _with_modifiers(self, text: str | None, fn: Callable[[], None]) -> None:
-        mods = parse_combo(text) if text else []
-        for m in mods:
-            self._mark()
-            self.kb.press(m)
-        try:
-            fn()
-        finally:
-            for m in reversed(mods):
-                self._mark()
-                self.kb.release(m)
+        self._while_down(parse_combo(text) if text else [], fn)
+
+    def _while_down(self, keys: list, fn: Callable[[], None] = lambda: None, button: str = "") -> None:
+        """Do it with these keys down (`button`: it presses that one of the mouse too), noted for as long as they are."""
+        with held([*_numbers(keys), *([button] if button else [])] if self.batch_typing else []):
+            down = []
+            try:
+                for k in keys:
+                    self._mark()
+                    down.append(k)
+                    self.kb.press(k)
+                fn()
+            finally:
+                for k in reversed(down):
+                    self._mark()
+                    self.kb.release(k)
 
     def _click(self, button_name: str, count: int, params: dict) -> None:
         from pynput.mouse import Button
@@ -222,7 +236,7 @@ class Executor:
             self._mark()
             self.mouse.click(button, count)
 
-        self._with_modifiers(params.get("text"), do)
+        self._while_down(parse_combo(params["text"]) if params.get("text") else [], do, button_name)
 
     # members ---------------------------------------------------------------
     def run(self, name: str, params: dict) -> str:
@@ -253,6 +267,8 @@ class Executor:
     def do_left_mouse_down(self, p):
         from pynput.mouse import Button
 
+        if self.batch_typing:
+            write(["left"])
         self._mark()
         self.mouse.press(Button.left)
 
@@ -261,6 +277,8 @@ class Executor:
 
         self._mark()
         self.mouse.release(Button.left)
+        if self.batch_typing:
+            forget()
 
     def do_left_click_drag(self, p):
         from pynput.mouse import Button
@@ -285,7 +303,7 @@ class Executor:
                 self._mark()
                 self.mouse.release(Button.left)
 
-        self._with_modifiers(p.get("text"), do)
+        self._while_down(parse_combo(p["text"]) if p.get("text") else [], do, "left")
 
     def do_scroll(self, p):
         direction = p.get("scroll_direction", "down")
@@ -300,7 +318,7 @@ class Executor:
                 self._check_stop()
                 self._mark()
                 self.mouse.scroll(dx, dy)
-                time.sleep(0.02)
+                time.sleep(0.005)
 
         self._with_modifiers(p.get("text"), do)
 
@@ -399,12 +417,7 @@ class Executor:
         try:
             for _ in range(repeat):
                 self._check_stop()
-                for k in keys:
-                    self._mark()
-                    self.kb.press(k)
-                for k in reversed(keys):
-                    self._mark()
-                    self.kb.release(k)
+                self._while_down(keys)
                 time.sleep(0.02)
         finally:
             if back:
@@ -414,19 +427,15 @@ class Executor:
     def do_hold_key(self, p):
         keys = parse_combo(str(p.get("text", "")))
         duration = min(max(float(p.get("duration", 1)), 0), 300)
-        for k in keys:
-            self._mark()
-            self.kb.press(k)
-        try:
+
+        def wait():
             end = time.monotonic() + duration
             while time.monotonic() < end:
                 self._check_stop()
                 self._mark()
                 time.sleep(0.05)
-        finally:
-            for k in reversed(keys):
-                self._mark()
-                self.kb.release(k)
+
+        self._while_down(keys, wait)
 
     def do_wait(self, p):
         self._sleep(min(max(float(p.get("duration", 1)), 0), 300))

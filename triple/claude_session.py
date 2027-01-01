@@ -8,6 +8,7 @@ variable that would bill anything other than the plan Claude Code is signed in w
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 import queue
@@ -66,7 +67,15 @@ class StillStarting:
     """Triple's tools take long to start (a virus scanner reads them the first time): nothing is wrong yet."""
 
 
-Event = TextDelta | ToolUse | ToolDone | TurnEnd | Retrying | StillStarting
+@dataclass(frozen=True)
+class LimitNear:
+    """The plan's limit is nearly used up; Claude still answers."""
+    window: str  # "five_hour", "seven_day", ...
+    used: float  # 0-1, 0 where it was not said
+    resets: int  # seconds since 1970, 0 where it was not said
+
+
+Event = TextDelta | ToolUse | ToolDone | TurnEnd | Retrying | StillStarting | LimitNear
 
 NO_TOOLS = "Triple's tools did not start"
 
@@ -87,6 +96,38 @@ _SAID = {
     "offline": "인터넷이 끊겨서 Claude와 이어지지 않아요. 연결을 확인해 주세요.",
     "gone": "Claude Code가 중간에 꺼졌어요.",
 }
+
+
+def near_said(near: LimitNear) -> str:
+    """For the user, before the limit stops anything."""
+    which = "이번 주 Claude 한도" if near.window.startswith("seven_day") else "지금 Claude 한도"
+    used = f"를 {min(100, round(near.used * 100))}% 썼어요" if near.used else "를 거의 다 썼어요"
+    t = time.localtime(near.resets) if near.resets else None
+    again = f" {t.tm_mon}월 {t.tm_mday}일 {t.tm_hour}시 {t.tm_min:02d}분에 다시 차요." if t else ""
+    return f"{which}{used}.{again} 하던 일은 이어서 해요. 아껴 두려면 Esc를 두 번 눌러 멈추세요. 배운 일과 “볼륨 줄여줘” 같은 말은 한도 없이 돼요."
+
+
+_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+
+
+def resets_at(text: str, now: dt.datetime | None = None) -> dt.datetime | None:
+    """When the limit is over, as a time of this PC; None where it was not said."""
+    now = now or dt.datetime.now()
+    stamp = re.search(r"\|(\d{10})\b", text)
+    if stamp:
+        return dt.datetime.fromtimestamp(int(stamp[1]))
+    said = re.search(r"resets?\s+(?:at\s+)?(?:(?P<mon>[a-z]{3})[a-z]*\.?\s+(?P<d>\d{1,2})(?:,|\s+at)?\s+)?(?P<h>\d{1,2})(?::(?P<m>\d{2}))?\s*(?P<half>am|pm)?\b", text, re.I)
+    if not said or not said["half"] and not said["m"]:
+        return None
+    hour = int(said["h"]) % 12 + (12 if (said["half"] or "").lower() == "pm" else 0) if said["half"] else int(said["h"])
+    try:
+        at = now.replace(hour=hour, minute=int(said["m"] or 0), second=0, microsecond=0)
+        if said["mon"]:
+            at = at.replace(month=_MONTHS.index(said["mon"].lower()) + 1, day=int(said["d"]))
+            return at.replace(year=at.year + 1) if at < now - dt.timedelta(days=60) else at
+        return at if at > now else at + dt.timedelta(days=1)
+    except ValueError:
+        return None
 
 
 def _when_again(text: str) -> str:
@@ -268,6 +309,9 @@ def _kill_tree(proc) -> None:
     if sys.platform == "win32":
         subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True,
                        creationflags=0x08000000)
+        from .held import let_go_after_a_kill
+
+        let_go_after_a_kill()  # its tools may have been holding ctrl for a click
     else:
         proc.kill()
 
@@ -323,6 +367,12 @@ def parse_events(line: str) -> list[Event]:
     elif kind == "result":
         ok = not msg.get("is_error") and msg.get("subtype") == "success"
         return [TurnEnd(ok, str(msg.get("result") or ""))]
+    elif kind == "rate_limit_event":
+        info = msg.get("rate_limit_info")
+        if isinstance(info, dict) and info.get("status") == "allowed_warning":
+            used, resets = info.get("utilization") or info.get("surpassedThreshold"), info.get("resetsAt")
+            return [LimitNear(str(info.get("rateLimitType") or ""), float(used) if isinstance(used, (int, float)) and 0 < used <= 1.5 else 0.0,
+                              int(resets) if isinstance(resets, (int, float)) and resets > 0 else 0)]
     elif kind == "system" and msg.get("subtype") == "api_retry":
         attempt, most = msg.get("attempt"), msg.get("max_retries")
         return [Retrying(attempt if isinstance(attempt, int) else 1, most if isinstance(most, int) else 0)]

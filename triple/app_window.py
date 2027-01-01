@@ -96,8 +96,8 @@ class Window(NoWindow):
             self._aside = True
             if u.IsWindowVisible(h) and not u.IsIconic(h):
                 u.ShowWindow(h, 6)  # minimised, and the window before it comes to the front
-                for _ in range(30):  # what is pressed next must not land here
-                    if u.GetForegroundWindow() != h:
+                for _ in range(60):  # what is pressed or read next must not land here, nor in the moment in which no window at all is in front
+                    if u.GetForegroundWindow() not in (h, None, 0):
                         break
                     time.sleep(0.01)
 
@@ -191,6 +191,32 @@ def _use_less(page, less: bool) -> None:
         page.native.BeginInvoke(Action(tell))
     except Exception as exc:  # noqa: BLE001 - an older WebView2 does without
         print(f"[triple] the page keeps its memory: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+
+
+def _drawn(page, tries: int = 45, pause: float = 2.0) -> bool:
+    """Waits for the page. WebView2's own browser can end, or be refused (E_ABORT), while it starts, and nothing asks for it again then: the
+    window stays white. Asked again here; while the first try is still on its way, asking gives that one and changes nothing. False: it never came."""
+    from System import Action
+
+    core: list = []
+
+    def again() -> None:
+        try:
+            web = page.native.browser.webview
+            core[:] = [web.CoreWebView2 is not None]
+            if not core[0]:
+                web.EnsureCoreWebView2Async(None)
+        except Exception as exc:  # noqa: BLE001 - the next one
+            print(f"[triple] the web view: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+
+    for _ in range(tries):
+        if page.events.loaded.wait(pause):
+            return True
+        try:
+            page.native.BeginInvoke(Action(again))
+        except Exception:  # noqa: BLE001 - the window is closing
+            return True
+    return bool(core and core[0])  # it is there and only slow
 
 
 def _only_one():
@@ -303,7 +329,7 @@ def run(hidden: bool = False, on_ready=None) -> int:
     wide, high = page_size((area.left, area.top, area.right, area.bottom), ctypes.windll.user32.GetDpiForSystem() / 96)
     page = webview.create_window("Triple", (UI / "index.html").resolve().as_uri(), js_api=app, width=wide, height=high,
                                  min_size=(360, 280), hidden=hidden, background_color="#FFFFFF", text_select=True)
-    state = {"leaving": False, "tray": None}
+    state = {"leaving": False, "tray": None, "white": False}
 
     def leave() -> None:
         state["leaving"] = True
@@ -322,7 +348,15 @@ def run(hidden: bool = False, on_ready=None) -> int:
                 break
             time.sleep(0.05)
         window.attach(page)
+        app._leave = leave
         state["tray"] = _tray(app, window, leave)
+
+        def drawn() -> None:
+            if not _drawn(page) and not state["leaving"]:
+                state["white"] = True
+                leave()
+
+        threading.Thread(target=drawn, name="triple-drawn", daemon=True).start()
         _shortcut(app._cfg().type_hotkey, lambda: app._write(marked_text(), window.expand))
         if on_ready is not None:
             threading.Thread(target=on_ready, args=(page, app, window, leave), daemon=True).start()
@@ -347,4 +381,6 @@ def run(hidden: bool = False, on_ready=None) -> int:
         app._close()
         if state["tray"] is not None:
             state["tray"].stop()
+    if state["white"]:
+        raise RuntimeError("Windows의 웹 화면(WebView2)이 시작되지 않아서 창을 그리지 못했어요. PC를 다시 시작한 뒤 켜 주세요.")
     return 0

@@ -74,3 +74,35 @@ def test_text_that_arrives_in_part_is_typed_again(tmp_path, loses, said, typed):
 
     ex.run = run
     assert t.type_into("본문", "안녕하세요 반가워요").startswith(said) and page.typed == typed
+
+
+class Blinks(FakeUIA):
+    """A page that names nothing at the first look(s)."""
+
+    def __init__(self, elements, looks):
+        super().__init__(elements)
+        self.looks = looks
+
+    def set_value(self, el, text):
+        return True
+
+    def elements_in_foreground(self, *a, **k):
+        self.looks -= 1
+        return [] if self.looks >= 0 else super().elements_in_foreground(*a, **k)
+
+
+def test_there_is_none_is_said_only_after_a_second_look(tmp_path, monkeypatch):
+    from triple.uia import Element
+
+    there = [Element("찾아보기", "Button", (0, 0, 90, 30)), Element("검색어", "Edit", (0, 40, 90, 70))]
+    t, _ = tools(tmp_path, Blinks(there, 1))
+    assert t.press_element("찾아보기").startswith("pressed")
+    t, _ = tools(tmp_path, Blinks(there, 1))
+    assert "No element" not in t.find_element("찾아보기")
+    t, _ = tools(tmp_path, Blinks(there, 1))
+    assert not t.type_into("검색어", "노래").startswith("No field")
+    t, _ = tools(tmp_path, Blinks(there, 6))  # a page in a browser that is being built anew
+    monkeypatch.setattr(t, "_front_app", lambda: "chrome.exe")
+    assert t.press_element("찾아보기").startswith("pressed")
+    t, _ = tools(tmp_path, FakeUIA(there))
+    assert t.press_element("없는 단추").startswith("No element")

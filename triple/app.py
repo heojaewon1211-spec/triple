@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from . import __version__
-from .claude_session import (ClaudeSession, Retrying, StillStarting, TextDelta, find_claude, ToolDone, ToolUse, TurnEnd, billing_risks, claude_command,
+from .claude_session import (ClaudeSession, LimitNear, near_said, Retrying, StillStarting, TextDelta, find_claude, ToolDone, ToolUse, TurnEnd, billing_risks, claude_command,
                              plan_only_env, trouble, write_mcp_config)
 from . import assistant, awaited, briefing, claims
 from .care import Care, shown
@@ -82,7 +82,7 @@ _STEPS = {
     "find_element": "버튼 찾기", "read_page": "글 읽기", "plan": "할 일 나누기", "phone_screen": "폰 화면 읽기", "phone_do": "폰 조작", "phone_send_file": "폰으로 파일 보내기", "list_elements": "화면 읽기", "press_element": "누르기", "press_number": "누르기",
     "type_into": "칸에 입력", "open_app": "열기", "use_window": "창 고르기", "list_files": "파일 보기",
     "move_files": "파일 옮기기", "read_sheet": "표 읽기", "write_sheet": "표에 쓰기", "read_slides": "슬라이드 읽기",
-    "edit_slides": "슬라이드 고치기", "read_document": "문서 읽기", "edit_document": "문서 고치기", "open_code": "코드 파일 열기", "open_shortcut": "사이트 열기", "confirm": "확인 받기",
+    "edit_slides": "슬라이드 고치기", "read_document": "문서 읽기", "edit_document": "문서 고치기", "make_pdf": "PDF 만들기", "open_code": "코드 파일 열기", "open_shortcut": "사이트 열기", "confirm": "확인 받기",
     "highlight": "가리켜 보여주기", "arrow": "가리켜 보여주기", "annotate": "가리켜 보여주기", "start_learning": "보고 배우기",
     "list_skills": "배운 일 보기", "open_folder": "폴더 열기", "search_web": "검색", "set_volume": "소리", "press_through": "끝까지 넘기기", "notify_user": "알림 보내기", "be_my_assistant": "이름과 말투 정하기", "give_to_helper": "도우미에게 맡기기",
 }
@@ -94,7 +94,7 @@ _SILENT = {"note_task", "show_status", "speak", "task_steps", "recent_changes"} 
 # These neither look at the screen nor act on it: the window can stay where it is.
 _OFF_SCREEN = _SILENT | {"about_this_pc", "recycle_bin", "remind_me", "remember", "recall", "forget", "past_tasks", "schedule_task", "cancel_schedule",
                          "list_schedules", "list_skills", "forget_skill", "set_blank", "list_files", "read_sheet",
-                         "read_slides", "read_document", "notify_user", "be_my_assistant", "give_to_helper", "plan", "phone_screen", "phone_do", "phone_send_file"}
+                         "read_slides", "read_document", "make_pdf", "notify_user", "be_my_assistant", "give_to_helper", "plan", "phone_screen", "phone_do", "phone_send_file"}
 
 
 def tool_name(name: str) -> str:
@@ -248,6 +248,13 @@ class Ears:
             self._proc.wait(3)
         except subprocess.TimeoutExpired:
             self._proc.kill()
+
+def _older(version) -> str:
+    """One line when the phone's Triple is an earlier one than this PC's."""
+    from .updates import RELEASES, newer
+
+    return f" 폰의 Triple은 {version}이에요. PC와 같은 {__version__}으로 올리면 새 기능도 써요: {RELEASES}" if newer(__version__, str(version or "")) else ""
+
 
 PHONES = "phone"  # in what waits: the talk the phone that asked is in then
 
@@ -416,14 +423,47 @@ class App:
                 "busy": self._running["id"] if self._running else None}
 
     def _look_for_update(self) -> None:
-        from .updates import update_notice
+        from .updates import by_msi, came_of_it, ready, update_notice
 
         try:
-            notice = update_notice(self._cfg())
+            told, notice = came_of_it(), update_notice(self._cfg())
+            if told:
+                self._emit("note", text=told)
+            if notice and self._leave is not None and by_msi():
+                self._emit("update", version=ready(), now=__version__)
+            elif notice:
+                self._emit("note", text=notice)
         except Exception:  # noqa: BLE001 - offline
             return
-        if notice:
-            self._emit("note", text=notice)
+
+    _leave = None  # closes the window for good (triple.app_window)
+
+    def install_update(self) -> str:
+        """지금 설치: fetched and compared first; then Triple closes, Windows Installer does it, and Triple opens again."""
+        from .updates import by_msi, fetch_msi, install
+
+        with self._lock:
+            self._not_while_working()
+            if self._leave is None or not by_msi():
+                raise ValueError("설치 파일(MSI)로 설치한 Triple에서만 할 수 있어요.")
+            if self._updating:
+                raise ValueError("이미 받고 있어요.")
+            self._updating = True
+        try:
+            path, sha, version = fetch_msi(told=lambda percent: self._emit("note", text=f"새 버전을 받고 있어요 ({percent}%)"))
+            with self._lock:  # a task may have begun meanwhile
+                self._not_while_working()
+                if self._crew.all():
+                    raise ValueError("도우미가 일하고 있어요. 끝난 뒤에 다시 눌러 주세요.")
+                install(path, sha, version)
+        except OSError as exc:
+            raise ValueError(f"설치를 시작하지 못했어요: {exc}") from None
+        finally:
+            self._updating = False
+        threading.Timer(1.0, self._leave).start()  # the page gets its answer first
+        return f"Triple을 닫고 {version}을 설치해요. 윈도우가 허락을 물으면 '예'를 눌러 주세요. 끝나면 다시 열려요."
+
+    _updating = False
 
     def setup(self) -> dict:
         """Is Claude there and signed in, and was it chosen how Triple works? The page guides through what is missing."""
@@ -1031,7 +1071,9 @@ class App:
             if along.work or not (self._corrects or along.note and not along.phone or kind_of(text) == "go on") or not chat.get("work"):
                 chat["work"] = along.work or uuid.uuid4().hex  # what is taken back together
             note_work(chat["work"], self._mode_path)
-            note_request(self._mode_path)
+            from .memory import looks_secret
+
+            note_request(self._mode_path, None if along.note and not along.phone or looks_secret(text) else text)
             left = not along.phone and bool(_LEAVES.search(text))
             note_phone(along.phone, self._mode_path, left)
             write_mode("drive" if self._live else "dry", self._mode_path)
@@ -1200,6 +1242,10 @@ class App:
                 elif isinstance(event, Retrying):
                     if event.attempt > 1:  # the first time is over before anyone reads it
                         self._emit("note", text=f"Claude와 다시 잇고 있어요 ({event.attempt}/{event.most or '?'})")
+                elif isinstance(event, LimitNear):
+                    if (event.window, event.resets) not in self._limits_told:  # once for each time it fills
+                        self._limits_told.add((event.window, event.resets))
+                        self._emit("note", text=near_said(event))
                 elif isinstance(event, StillStarting):
                     self._emit("note", text="Triple의 손과 눈을 켜고 있어요. 설치하고 처음에는 1~2분 걸릴 수 있어요.")
                 elif isinstance(event, TurnEnd):
@@ -1213,6 +1259,10 @@ class App:
                         if not any(p.get("text", "").strip() for p in parts) and event.text.strip():
                             parts.append({"text": event.text})  # nothing was streamed
                             self._emit("text", chat=chat["id"], text=event.text)
+                        if not any(p.get("text", "").strip() for p in parts) and not self._stopping:  # never an empty answer
+                            words = "했어요. (Claude가 따로 남긴 말은 없어요.)" if any(c[2] for c in calls.values()) else "Claude가 빈 답을 보냈어요. 한 번 더 말해 주세요."
+                            parts.append({"text": words})
+                            self._emit("text", chat=chat["id"], text=words)
                         return ""
                     nothing = not parts and not calls and not self._stopping
                     if nothing and not anew and "No conversation found" in event.text:
@@ -1227,6 +1277,8 @@ class App:
                     return said
             else:
                 return "Claude와 이어지지 않았어요. 다시 해 주세요."
+
+    _limits_told: set = set()  # (which limit, when it is over): for all windows of this program
 
     def _head_start(self):
         """What reads along while Claude writes, and does the steps that are complete (triple.headstart)."""
@@ -1368,7 +1420,8 @@ class App:
     def _after(self, asked: str, whole: bool, calls: list, reply: str) -> None:
         """The task goes to the history (Claude need not take a turn for it). What can be offered under the answer: to keep the task (only one Claude did from its first step to its last,
         really and from words that say all of it), and to take the last step back."""
-        from .hands import ONLY_LOOKS, steps_to_keep
+        from .hands import ONLY_LOOKS, steps_to_keep, with_programs
+        from .steps import StepLog
 
         if not self._live:
             return
@@ -1378,7 +1431,7 @@ class App:
             from .memory import Memory
 
             Memory().note_task(asked, reply)
-        self._undo = {"move_files": "files", "write_sheet": "files", "edit_slides": "files", "edit_document": "files", "type_text": "claude",
+        self._undo = {"move_files": "files", "write_sheet": "files", "edit_slides": "files", "edit_document": "files", "make_pdf": "files", "type_text": "claude",
                       "type_into": "claude"}.get(did[-1], "") if did else ""
         if did and did[-1] == "write_sheet" and any("into the open" in c[3] for c in calls if c[2]):
             self._undo = ""  # it stands in the user's own Excel, not saved yet
@@ -1392,6 +1445,7 @@ class App:
             self._learn_the_way(calls)
         if whole and len(asked) <= 80:
             steps = steps_to_keep(asked, calls)
+            steps = with_programs(steps, StepLog().all()[-200:]) if steps else steps
             self._keepable = (asked, steps) if steps else None
             if did:
                 if steps:
@@ -1949,6 +2003,7 @@ class App:
                  ("spoken_click", "말하는 중에 버튼 누르기", "화면에 있는 버튼 이름을 말하면 바로 눌러요. 누른 버튼은 되돌릴 수 없어요. 결제, 삭제, 보내기는 누르지 않아요"),
                  ("confirm_final_presses", "되돌릴 수 없는 버튼 확인", "결제, 보내기, 게시, 삭제, 설치, 해지, 덮어쓰기 전에 화면에서 물어봐요. 은행과 송금은 켜고 끄는 것과 상관없이 누르지 않아요"),
                  ("mask_passwords", "비밀번호 칸 가리기", "Claude가 보는 화면에서 비밀번호 칸을 가려요"),
+                 ("mask_banks", "은행 창 가리기", "은행 창은 허락하기 전에는 Claude에게 안 보여요. 물어봐서 허락하면 10분 동안만 보여요"),
                  ("phone_asks", "폰에서 시키기", "연결한 폰의 Triple 앱에서 이 PC에 일을 시키고 사진과 파일을 보내요"),
                  ("check_updates", "새 버전 알림", "하루 한 번 새 버전을 확인해요"))
 
@@ -2008,9 +2063,11 @@ class App:
         from .android import PhoneError, Phones
 
         try:
-            Phones().pair(str(code), str(address))
+            row = Phones().pair(str(code), str(address))
         except PhoneError as exc:
             raise ValueError(str(exc)) from exc
+        if _older(row["version"]):
+            self._emit("note", text="폰을 연결했어요." + _older(row["version"]))
         self._other_tools()
         return self.phones()
 
@@ -2133,12 +2190,12 @@ class App:
             raise ValueError("그 폰은 연결돼 있지 않아요.")
         link = Phone(row, Phones())
         try:
-            link.ask(do)
+            about = {**link.ask(do), **link.about}
         except PhoneError as exc:
             raise ValueError(str(exc)) from exc
         finally:
             link.close()
-        return "폰과 잘 이어져요."
+        return "폰과 잘 이어져요." + _older(about.get("version"))
 
     def more_settings(self) -> None:
         from .cli import open_settings_window

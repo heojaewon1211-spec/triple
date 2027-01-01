@@ -148,15 +148,34 @@ def turn_radio(kind: str, on: bool | None) -> str:
     return asyncio.run(go())
 
 
-def turn_dark(on: bool) -> None:
+def light_now() -> dict[str, int]:
+    """How the two switches (programs, taskbar) stand; Windows itself takes 1 where nothing is written."""
+    import winreg
+
+    out = {}
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, _LOOK) as key:
+        for name in _LIGHTS:
+            try:
+                out[name] = int(winreg.QueryValueEx(key, name)[0])
+            except OSError:
+                out[name] = 1
+    return out
+
+
+_LOOK = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+_LIGHTS = ("AppsUseLightTheme", "SystemUsesLightTheme")
+
+
+def turn_dark(on: bool, exactly: dict[str, int] | None = None) -> None:
+    """`exactly`: each switch as it was (light_now)."""
     if sys.platform != "win32":
         raise OSError("this is for Windows")
     import ctypes
     import winreg
 
-    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as key:
-        for name in ("AppsUseLightTheme", "SystemUsesLightTheme"):
-            winreg.SetValueEx(key, name, 0, winreg.REG_DWORD, int(not on))
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, _LOOK) as key:
+        for name in _LIGHTS:
+            winreg.SetValueEx(key, name, 0, winreg.REG_DWORD, (exactly or {}).get(name, int(not on)))
     for _ in range(2):  # open programs and the taskbar change at once
         ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, "ImmersiveColorSet", 2, 200, None)
 

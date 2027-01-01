@@ -1,5 +1,68 @@
 # Changelog
 
+## 2.9.0
+
+What the full evaluation of 2.8.1 found is put right, seven new things are in, and a newer Triple can be put in from its own window.
+
+New:
+
+- **지금 설치**: when a newer Triple is out, the window offers it. Pressed, it is downloaded, compared with the SHA-256 that GitHub tells for it, and put in by Windows Installer; Triple closes for that and opens again. A file that differs is
+  deleted and nothing is installed. Never by itself, never during a task. Settings, memory and learned tasks stay. The fingerprint comes from the same GitHub as the file: it finds a damaged or exchanged download, not a repository
+  that somebody has taken over. For that an installer can be signed with a key that is only on the maintainer's own PC (`scripts/update-key.ps1`); once its public half is in Triple (`UPDATE_KEY`), an installer without that signature is refused.
+- **PDFs**: "계약서.pdf랑 부록.pdf 합쳐줘", "계약서.pdf 1-3쪽만 뽑아줘", "한 장씩 나눠줘", "오른쪽으로 돌려줘", and "보고서.docx PDF로 바꿔줘" with the Office (or LibreOffice) on the PC. Always new files; "되돌려줘" takes them away again.
+  Hangul files are saved as PDF in Hangul itself.
+- **"되돌려줘" after a setting**: the brightness, the volume, Wi-Fi, Bluetooth, the dark look and windows made small, large or put side by side go back to how they were, for two minutes and as long as nothing else was done.
+  When the window is closed by then or Windows refuses, it is said.
+- **Claude's limit is told before it is over**, once: how much is used, when it is full again, and that learned tasks go on without it.
+- **A scheduled task that Claude could not do** because it was busy or out of reach is tried once more after ten minutes; after a used-up limit when it is full again (at most twelve hours later). Never when something was sent, paid
+  or deleted already, and never twice.
+- **Learned tasks look where they write**: the window, program and field they were learned in have to be in front. A notification or another program that came in between is waited for, then the task stops and says at which step it can go on.
+- An older Triple on the phone is mentioned when it is connected.
+
+Asked first, or found, that was not:
+
+- Buttons that hand something over: 선물하기, 지원하기, "Apply now" and more; a button without any name is looked up by its other names, and where there is none the card says so. Pressing Enter in a form, or its letter with Alt, counts as pressing its button.
+- In a terminal: the whole line is looked at before Enter, also what stood there before. Deleting a single file, emptying one, handling a secret key and download-and-run in more ways.
+- Sentences on pages that give orders to the AI, now also in eight more languages. `scripts/phrases.py` counts them for each version, and a version that finds fewer does not pass. With 2.8.1 → now: of 79 known ones 68 → 77 found for certain
+  and 73 → 79 at least as possible; of 25 the rules were never tuned on, 2 → 8 and 11 → 17. **So most new ones are still not found for certain**, which is why an approval lapses after anything new was read. False alarms: 1 of 50, as before.
+- **The windows of banks are private**: black in every picture, and none of their words told, until you say yes on a card; then for ten minutes, that window only. To press there stays yours. Articles, mails and searches about banks are not banks.
+  Off with 설정 > 은행 창 가리기 (`mask_banks`).
+- **A yes holds for what the question named.** "민수에게 메일을 보낼까요?" is no yes to send it to another address, to three more people or for another sum: the card comes again with what is really there, and says why. A question that named nobody
+  is asked again as well, so it can come twice where it came once before.
+- **Commands that send something of this PC away** (curl with data or a file, scp, rsync, rclone, cloud copies, mail from the command line, names hidden in an address) **or let others in** (ngrok, ssh -R, a shared folder, a web server for everybody).
+  Downloading, `git push` to where the project already goes and everything to this PC itself ask nothing.
+- **An address that takes your data along**: Enter in the address bar when a mail address, a phone number, a long text or text packed as base64 or hex stands in it. Not for search engines, and not for an address you gave yourself.
+- **A file for a web page** that you did not speak of, and **what Triple is to remember, or to do by itself every day**, when you never said it: both are ways a page could get hold of more than one task.
+- What was read and speaks to an AI now carries a note for Claude that it is not from you.
+
+Sooner:
+
+- Before and after on the same machine, one after the other, on three of GitHub's Windows machines (medians, ms): a scroll 557 → 399, a picture of the screen 128 → 99, going to another window 493 → 394, a program that runs already 621 → 509,
+  three steps in one 865 → 738, a button far down a page 545 → 464, a press and its closing words 595 → 517, a single press 341 → 314, a list of what can be pressed 71 → 70.
+  A still screen was taken four times after each step; once does for all of it now. The names in the window and the places of password fields are read at the same time. What is left of a press is mostly the wait for the screen to be still (0.2 s): programs pause that long between two changes, so a shorter one would show Claude half a window.
+- What Claude gets is shorter: answers in words came packed in a second form, and the descriptions of the tools are an eighth smaller. At rest, the file that tells of a stop is read again only when it was written.
+- A picture of the screen with many windows open: a window that looks exactly as it did is not looked through again for password fields.
+
+Put right:
+
+- **After a scroll in Chrome or Edge the names stood at their old places**, and a password field could be seen beside its black box: a page tells the new places up to half a second after it has moved. Asked what is at one of its points, it tells them at
+  once. Wrong before in 17 of 56 scrolls, now in none of 56. And **the first picture of a browser that had just been started showed a password field** (4 of 4, now 0 of 4): a page names its fields only for somebody who asks, and the first answer
+  comes without them.
+- "열기" in the box where a file is chosen was "more than one": the arrow of the list beside it has the same name.
+- **A learned task went on after its window was closed**: a window without a title was taken for the one it was learned in, so a click, the words and Enter could land in it (Edge's first screen, where Notepad had been). A window without a
+  title no longer counts, except a dialog of the same program.
+- A timer never rings before its time (it could by up to a second). "다음 달 3일은 무슨 요일이야?" is answered. An answer of Claude without words is no longer an empty bubble. "다음 탭" is pressed once more when nothing at all changed.
+  A radio button that is only called "남" or "여" is found; so is the link in a line of a menu that has the same name.
+- **A date in a form that had one before**: every second time nothing was filled in and Triple said it was, because the browser told the old date late. Now it is looked at after it was typed (0 of 80 wrong on a real Chrome, 20 of 40 before).
+- **No key stays down when Triple is ended by force** in the middle of its work: Ctrl had, in about one of twenty such endings. A small process that is there only while Triple presses keys lets go of what was held; where that was ended too,
+  Triple's window or the next Triple does.
+- **"크롬 열어줘" on a PC that is busy**: Chrome took 24 seconds for its window once. Triple waits up to 30 seconds now as long as the program is really starting, starts it once more when it was still closing (Chrome loses the order then), and when no window has come it says so instead of "열기".
+- **"이 페이지 요약해줘" sent a picture instead of the text at times**: while Triple's window steps aside, Windows names no window at all for a moment, and nothing was read then (4 of 1044 times on a real Windows, 27 of 500 when it was busy). That moment is waited out.
+- A button or field that a changing window does not name for a moment is looked for once more before "there is none" is said, in a browser for up to half a second (seen once on Edge; the cause was not found).
+- **A white, empty window at the start**: when Windows' web view did not come at the first try, nothing asked for it again. It is asked again every two seconds, and when it never comes that is said in words.
+- "휴대폰 번호 010-..." in a sentence that fills in a form is a field of the page. It was taken for something to do on the phone, and nothing was filled in.
+- Office files that hold far more than their size says are not opened. A path with a null character is refused in words. An odd entry among the learned tasks no longer hides the others.
+
 ## 2.8.1
 
 You see what goes out before it goes, can ask for it afterwards, and hear on the phone what was done while you were away. And two gaps of 2.8.0 in what is asked before it is done.

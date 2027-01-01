@@ -180,7 +180,7 @@ class Phones:
             raise PhoneError("코드 시간이 지났어요. 폰에서 새 코드를 받아 주세요." if got.get("error") == "no code" else "코드가 달라요. 폰 화면을 보고 다시 적어 주세요.")
         if not hmac.compare_digest(str(got.get("proof")), _proof(key, "phone", nonce)):
             raise PhoneError("이 폰을 믿을 수 없어서 연결하지 않았어요.")  # it does not know the code itself
-        row = {"phone": str(got["phone"]), "name": str(got.get("name") or "휴대폰")[:60], "address": address.strip(), "token": str(got["token"]),
+        row = {"phone": str(got["phone"]), "name": str(got.get("name") or "휴대폰")[:60], "version": str(got.get("version") or "")[:20], "address": address.strip(), "token": str(got["token"]),
                "key": hashlib.sha256(wire.certificate).hexdigest()}
         before = next((r for r in self.all() if r["phone"] == row["phone"]), None)
         self._keep(lambda rows: [*(r for r in rows if r["phone"] != row["phone"]), row])

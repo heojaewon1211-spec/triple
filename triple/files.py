@@ -91,6 +91,8 @@ def resolve(text: str, home: Path | None = None) -> Path:
     text = str(text).strip().strip('"')
     if not text:
         raise ValueError("which folder or file?")
+    if re.search(r"[\x00-\x1f]", text):
+        raise ValueError("a path has no such letters in it")
     drive = re.match(r"([A-Za-z])(?::|\s?드라이브)(?=$|[\\/])", text) if home is None else None
     if drive:  # "D:", "D드라이브/사진"
         text = f"{drive[1]}:/" + text[drive.end():].lstrip("\\/")
@@ -263,6 +265,34 @@ def keep_write(path: Path, copy: Path | None) -> None:
         pass
 
 
+def keep_new(paths: list[Path]) -> None:
+    """These files are new, made in one go: 되돌리기 takes them away again."""
+    record = moves_path()
+    try:
+        batch = {"id": time.time_ns(), "work": work_now(), "at": time.strftime("%Y-%m-%d %H:%M"), "moves": [], "folders": [],
+                 "made": [[str(p), _mark(p)] for p in paths]}
+        with locked(record):
+            write_json(record, _latest([*read_json(record, []), batch]), None)
+    except (OSError, RuntimeError):
+        pass
+
+
+def _unmake(batch: dict) -> tuple[list[str], list[str]]:
+    """(gone again, left alone because somebody changed it or has it open)."""
+    gone, left = [], []
+    for name, mark in batch["made"]:
+        path = Path(name)
+        try:
+            if path.exists():
+                if _mark(path) != mark:
+                    raise OSError("changed since")
+                path.unlink()
+            gone.append(name)
+        except OSError:
+            left.append(name)
+    return gone, left
+
+
 def _undo_write(path: str, copy: str, mark: str) -> str:
     """The file as it was before Triple wrote it, unless somebody changed it since."""
     file = Path(path)
@@ -359,6 +389,11 @@ def undo_work(work: str) -> tuple[int, list[str], list[str]]:
             if batch.get("work") != work:
                 kept.append(batch)
                 continue
+            if batch.get("made"):
+                gone, stay = _unmake(batch)
+                back |= set(gone)
+                changed += stay
+                continue
             wrote = batch["wrote"][0] if batch.get("wrote") else ""
             if wrote in opened:  # written twice: the later one has to go back first
                 kept.append(batch)
@@ -389,6 +424,11 @@ def _put_back(batch: dict) -> tuple[str, dict | None]:
         said = _undo_write(*batch["wrote"])
         gone = not said.startswith("Error") or "changed since" in said or "not there" in said
         return said, None if gone else batch
+    if batch.get("made"):
+        gone, stay = _unmake(batch)
+        if not gone:
+            return f"Error: {Path(stay[0]).name} was changed since, or is open: it stays as it is", None
+        return f"put back {len(gone)} file(s)" + (f"; {len(stay)} could not go back" if stay else ""), None
     back, left = 0, []
     for src, dst in reversed(batch["moves"]):
         try:
