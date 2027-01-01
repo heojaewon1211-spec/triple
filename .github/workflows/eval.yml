@@ -187,13 +187,13 @@ jobs:
       - run: python scripts/eval_soak.py ${{ matrix.what }} 180
         env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }
   hundred:
-    if: contains(github.event.head_commit.message, '[hundred]')
+    if: contains(github.event.head_commit.message, '[hundred]') || contains(github.event.head_commit.message, '[web]')
     needs: msi
     runs-on: windows-latest
     timeout-minutes: 25
     strategy:
       fail-fast: false
-      matrix: { part: [programs, typing, files, web, answers], time: [1, 2, 3] }
+      matrix: { part: "${{ fromJSON(contains(github.event.head_commit.message, '[web]') && '[\"web\"]' || '[\"programs\",\"typing\",\"files\",\"web\",\"answers\"]') }}", time: [1, 2, 3] }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6

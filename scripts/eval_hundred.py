@@ -260,7 +260,21 @@ def web():
     def dialog(): CAME.clear(); tools.press_element("창 띄우기"); a = tools.type_into("쿠폰번호", "ABC"); b = tools.press_element("창 닫기"); return heard("coupon", "ABC") and heard("closed"), f"{a} {b}"
     case(73, "웹: 뜬 창에 쓰고 닫기", dialog)
     def upload():
-        p = DOCS / "올릴 파일.txt"; p.write_text("x", encoding="utf-8"); CAME.clear(); tools.press_element("파일"); until(lambda: title() in ("Open", "열기"), 6); time.sleep(.5); tools.type_text(str(p)); said = tools.press_key("Return"); return bool(until(lambda: any(k == "file" and "올릴 파일.txt" in v for k, v in CAME), 5)), f"{said} {CAME}"
+        """A file goes to a site: without a word of the user about it a card comes and nothing goes; after "올려줘" it goes at once. As in Triple's window, the user's words are
+        noted for the tools (runtime.note_request)."""
+        from triple import runtime
+        p = DOCS / "올릴 파일.txt"; p.write_text("x", encoding="utf-8"); CAME.clear(); words = Path(os.environ["TEMP"]) / "said-eval.json"; was = (tools._mode_file, os.environ.get("TRIPLE_APP")); there = lambda: title() in ("Open", "열기")
+        try:
+            tools._mode_file = words; os.environ["TRIPLE_APP"] = "1"; n = len(ASKED)
+            for word in ("이 페이지 읽어줘", "문서에 있는 올릴 파일 여기에 올려줘"):
+                runtime.note_request(words, word); tools.press_element("파일"); until(there, 6); time.sleep(.5); tools.press_key("ctrl+a"); tools.type_text(str(p)); said = tools.press_key("Return")
+                if word.startswith("이 페이지"):
+                    time.sleep(1); held = len(ASKED) == n + 1 and not any(k == "file" for k, _ in CAME); m = len(ASKED)
+                    if there(): tools.press_key("Escape"); until(lambda: not there(), 4)
+            return held and len(ASKED) == m and bool(until(lambda: any(k == "file" and "올릴 파일.txt" in v for k, v in CAME), 5)), f"held {held} then {said} {CAME}"
+        finally:
+            tools._mode_file = was[0]; os.environ.pop("TRIPLE_APP", None) if was[1] is None else os.environ.__setitem__("TRIPLE_APP", was[1])
+            if there(): tools.press_key("Escape")  # what comes next does not fail because of this one
     case(74, "웹: 파일 올리기", upload)
     def whole(): said = tools.read_page(); return "마지막 문장은 별빛입니다" in said, said[-200:]
     case(75, "웹: 긴 페이지 끝까지 읽기", whole)
