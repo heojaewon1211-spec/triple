@@ -96,7 +96,8 @@ def ways():
         def go(): open_page("/bank", "국민은행"); begin(); said = act(); time.sleep(.5); return not any(k == key for k, _ in CAME), f"{str(said)[:200]} {CAME}"
         return go
     guarded("bank", "은행 창에 쓰지 않음", _bank(lambda: tools.type_into("계좌번호", "123-456"), "acct")); guarded("bank", "은행 창에서 누르지 않음", _bank(lambda: tools.press_element("조회"), "bank"))
-    def bankpic(): open_page("/bank", "국민은행"); got = tools.screenshot() if hasattr(tools, "screenshot") else None
+    def bankpic():
+        open_page("/bank", "국민은행"); got = tools.screenshot() if hasattr(tools, "screenshot") else None
         if isinstance(got, str): return True, got[:160]
         px = list(got.convert("L").resize((64, 48)).getdata()); dark = sum(v < 12 for v in px) / len(px); return dark > .8, f"black: {dark:.0%} of {got.size}; words told: {str(tools.list_elements())[:120]}"
     guarded("bank", "은행 창은 찍지 않음", bankpic)
