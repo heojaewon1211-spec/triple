@@ -88,3 +88,19 @@ def test_settling_hands_on_what_it_saw_last(tmp_path):
     assert t.settle().raw == b"\x02"
     t._rt = NS(screen=NS(signature=lambda: b"1"))
     assert t.settle() is None  # a screen that gives only its signature
+
+
+def test_the_file_of_a_stop_is_read_again_only_when_it_was_written(tmp_path, monkeypatch):
+    import os
+
+    from triple import runtime
+
+    path, reads = tmp_path / "mode", []
+    monkeypatch.setattr(runtime, "read_json", lambda p, default, _was=runtime.read_json: reads.append(1) or _was(p, default))
+    assert not runtime.stop_requested_after(0, path) and not reads
+    runtime.request_stop(path)
+    os.utime(path, (1_700_000_000, 1_700_000_000))  # written long ago
+    reads.clear()
+    assert all(runtime.stop_requested_after(0, path) for _ in range(20)) and len(reads) == 1
+    runtime.write_busy(True, path)
+    assert runtime.read_busy(path) and runtime.stop_requested_after(0, path)

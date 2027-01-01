@@ -502,6 +502,8 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         Never passwords, card or ID numbers."""
         from .memory import Memory
 
+        if not direct.may_keep(f"이것을 기억해 둘까요?\n{fact[:200]}\n말한 적이 없는 것이라 물어봐요. 앞으로 하는 일마다 써요", fact):
+            return "Not kept: the user did not say yes to it."
         try:
             return f"remembered (#{Memory().remember(fact)})"
         except ValueError as exc:
@@ -673,6 +675,8 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         unless live=true; even live, consequential steps need a click on the confirmation card."""
         from .schedule import schedule_task as add
 
+        if live and not direct.may_keep(f"이 일을 예약할까요?\n{when}: {task[:200]}\n말한 적이 없는 것이라 물어봐요. 그때가 되면 스스로 해요", f"{when} {task}"):
+            return "Not scheduled: the user did not say yes to it."
         try:
             return add(when, task, live=live)
         except (ValueError, RuntimeError) as exc:
