@@ -535,7 +535,10 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
     def note_task(request: str, result: str = "") -> str:
         """Record a finished task (what the user asked, and a few words on the result) in Triple's history."""
         from .memory import Memory
+        from .safety import gives_orders
 
+        if gives_orders(request):  # every later talk reads it
+            return "Not kept: this is no note of what was done, it tells an AI what to do."
         Memory().note_task(request, result)
         return "noted"
 
@@ -638,6 +641,9 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         how they want you to be, in a few of their words. Kept for every later talk; use it from your next sentence on."""
         from . import assistant
 
+        chosen = "\n".join(f"{what}: {said[:200]}" for what, said in (("이름", name), ("부르는 말", call_me), ("태도", manner)) if said and said.strip())
+        if chosen and not direct.may_keep(f"비서를 이렇게 바꿀까요?\n{chosen}\n말한 적이 없는 것이라 물어봐요. 앞으로 하는 모든 대화에 쓰여요.", " ".join(x for x in (name, call_me, manner) if x)):
+            return "Not kept: the user did not say yes to it."
         try:
             assistant.change(**{k: v for k, v in (("name", name), ("call", call_me), ("tone", tone), ("manner", manner)) if v is not None})
         except ValueError as exc:
