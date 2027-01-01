@@ -538,16 +538,30 @@ class WindowsUIA:
     def texts_on_screen(self, skip=("claude.exe", "pythonw.exe", "python.exe")) -> list[str]:
         """The names of everything in the visible windows, but not in the chat with Claude, where the words
         being waited for are written too."""
-        found: list[str] = []
-        for win in self.auto.GetRootControl().GetChildren()[:30]:
+        found, said = [], {}
+        for which, program, get in self._open_windows(30):
             try:
-                if win.IsOffscreen or re.split(r"[\\/]", self._process_path(win.ProcessId))[-1].lower() in skip:
+                if re.split(r"[\\/]", self._process_path(program()))[-1].lower() in skip:
                     continue
-                rows = self._all_at_once(win, 3000) or []
-            except Exception:  # noqa: BLE001 - a window that went away
-                continue
-            found += [e.name for e in rows if e.name and not e.hidden and not looks_like_password(e)]
+                win = get()
+                rows = self._all_at_once(win, 3000) if win is not None else None
+                if rows is None:
+                    raise OSError("no answer")
+                said[which] = [e.name for e in rows if e.name and not e.hidden and not looks_like_password(e)]
+            except Exception:  # noqa: BLE001 - it does not answer now: what it said last, or its words would seem to have come up when it does again
+                said[which] = self._said.get(which, [])
+            found += said[which]
+        self._said = said
         return found
+
+    _said: dict = {}
+
+    def _open_windows(self, most: int) -> list[tuple]:
+        """(which, its program's number when asked, its control when asked) of each window in sight, the front one first. Windows lists them: UI Automation's own list
+        waits for one program after the other, and one that does not answer (a browser that is just starting) ended the whole look."""
+        if self._on_windows:
+            return [(n, functools.partial(_process_of, n), lambda n=n: None if _hangs(n) else self.auto.ControlFromHandle(n)) for n, *_ in _top_windows()[:most]]
+        return [(i, lambda w=w: w.ProcessId, lambda w=w: w) for i, w in enumerate(self.auto.GetRootControl().GetChildren()[:most]) if not w.IsOffscreen]
 
     def _element(self, control) -> Element | None:
         try:
@@ -1476,6 +1490,8 @@ class WindowsUIA:
     @_com
     def window_rects(self, app: str) -> list[Rect]:
         rects: list[Rect] = []
+        if self._on_windows:
+            return [rect for number, rect, *_ in _top_windows() if same_app(self._process_path(_process_of(number)), app)]
         for win in self.auto.GetRootControl().GetChildren():
             try:
                 if same_app(self._process_path(win.ProcessId), app):

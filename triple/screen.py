@@ -220,21 +220,25 @@ def image_block(img: Image.Image) -> dict:
 
 
 def settle(grab, now=time.monotonic, sleep=time.sleep, min_ms: int = 60, quiet_ms: int = 200,
-           max_ms: int = 2000, step_ms: int = 40, still_ms: int = 0) -> tuple[bool, float]:
+           max_ms: int = 2000, step_ms: int = 40, still_ms: int = 0, still=None) -> tuple[bool, float]:
     """Watch the screen until it stops changing (quiet for quiet_ms), at most max_ms. Like a live view:
     a page that is still loading is waited for, a still screen is read at once. Returns (changed, seconds).
-    still_ms: a screen that has not changed at all is given this long to begin."""
+    still_ms: a screen that has not changed at all is given this long to begin. still: called (with: has it changed?) when it looks the
+    same a second time, while the rest of quiet_ms is waited for; again after another change."""
     start = now()
-    last, changed = grab(), False
+    last, changed, told = grab(), False, False
     quiet_since = start
     sleep(min_ms / 1000)
     while True:
         current = grab()
         t = now()
         if current != last:
-            last, changed, quiet_since = current, True, t
+            last, changed, quiet_since, told = current, True, t, False
         elif t - quiet_since >= quiet_ms / 1000 and t - start >= (min_ms if changed else max(min_ms, still_ms)) / 1000:
             return changed, t - start
+        elif still is not None and not told:
+            told = True
+            still(changed)
         if t - start >= max_ms / 1000:
             return changed, t - start
         sleep(step_ms / 1000)

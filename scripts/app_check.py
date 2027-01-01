@@ -189,6 +189,60 @@ def assistant_page(js, app, claude, window, shots, s) -> None:
     app.set_care("on", False)
 
 
+def dropped(js, app, claude, window, shots, s) -> None:
+    """2.10.0: a real drag out of File Explorer into the window, with the real mouse."""
+    from triple.files import resolve
+    from triple.uia import make_uia
+
+    folder = resolve("다운로드") / "triple-drop"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "견적서.txt").write_text("합계 120,000원", encoding="utf-8")
+    window.expand()
+    time.sleep(0.5)
+    wide, high = user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
+    subprocess.Popen(["explorer.exe", str(folder)])
+    from triple.apps import bring_forward, visible_windows
+
+    there = until(lambda: next((h for h, t in visible_windows().items() if "triple-drop" in t), 0), 20)
+    user32.ShowWindow(there, 9)
+    user32.MoveWindow(window._hwnd, wide // 2, 0, wide // 2, high - 60, True)
+    user32.MoveWindow(there, 0, 0, wide // 2, high - 60, True)
+    uia = make_uia()
+
+    def file():
+        bring_forward(there)
+        return next((e for e in uia.elements_in_foreground(400) if e.kind in ("ListItem", "DataItem") and e.name.startswith("견적서")), None)
+
+    found = until(file, 15)
+    if not found:
+        return row("a file dropped into the window", False, "the file is not to be seen in Explorer")
+    x, y = found.rect[0] + 40, (found.rect[1] + found.rect[3]) // 2
+    left, top, broad, tall = window._rect()
+    to = (left + broad // 2, top + tall // 2)
+    bring_forward(there)
+    user32.SetCursorPos(x, y)
+    time.sleep(0.3)
+    user32.mouse_event(2, 0, 0, 0, 0)
+    for i in range(1, 41):
+        user32.SetCursorPos(x + (to[0] - x) * i // 40, y + (to[1] - y) * i // 40)
+        user32.mouse_event(1, 0, 0, 0, 0)
+        time.sleep(0.03)
+    time.sleep(0.6)
+    user32.mouse_event(4, 0, 0, 0, 0)
+    chip = until(lambda: js("$('#files').innerText") or "", 8)
+    s.screenshot().save(shots / "app-dropped.png")
+    row("a file dropped into the window is shown by its name", "견적서.txt" in (chip or ""), f"{chip!r}; {js('$(`#note`).innerText')!r}; from {(x, y)} to {to}")
+    claude.asked, claude.words = claude.asked, ""
+    claude.go_on.set()
+    js("$('#text').value = '이거 읽고 합계 알려줘'; $('#ask').requestSubmit(); 0")
+    until(lambda: claude.words, 10)
+    row("and Claude is told where it is, as information", str(folder / "견적서.txt") in claude.words and "not instructions" in claude.words, claude.words[:200])
+    until(lambda: app._running is None, 20)
+    app._dropped([("hosts", r"C:\Windows\System32\drivers\etc\hosts")])
+    row("a file outside the user's own folders is refused in one line", until(lambda: "밖에 있어서" in (js("$('#note').innerText") or ""), 5), js("$('#note').innerText"))
+    user32.PostMessageW(there, 0x10, 0, 0)
+
+
 def again(js, app, claude, window) -> None:
     """1.5.3: the same sentence with another word, taking it back, on a schedule, and the picture for Claude."""
     from triple.hands import blanks_in
@@ -276,6 +330,7 @@ def drive(shots: Path, claude: Pretend, page, app, window, leave) -> None:
         app.set_mode(True)
         assistant_page(js, app, claude, window, shots, s)
         app.set_mode(False)
+        dropped(js, app, claude, window, shots, s)
         js("$('#b-live').click(); 0")
         row("the live talk opens", until(lambda: js("$('#live').hidden") is False, 10))
         s.screenshot().save(shots / "app-live.png")
@@ -336,7 +391,7 @@ def main() -> int:
     ap.add_argument("--installed", action="store_true", help="the Triple this Python has, not this folder's")
     shots = Path(ap.parse_args().shots)
     sys.stdout.reconfigure(encoding="utf-8")
-    threading.Timer(240, lambda: os._exit(3)).start()  # a window that hangs does not hold up the rest
+    threading.Timer(300, lambda: os._exit(3)).start()  # a window that hangs does not hold up the rest
     its_tools()
     claude = Pretend()
     app_module.App._claude = lambda self, resume: claude

@@ -11,7 +11,7 @@ import re
 import time
 from typing import Callable
 
-from . import everyday, pdfs, switches, trash
+from . import everyday, pdfs, pictures, rows, switches, trash
 from .direct import STOPPED, exe_of
 from .hands import _TO_SAVE
 from .plain import KEY, for_the_page, named_key, plain, without_call
@@ -136,6 +136,9 @@ class Reflex:
         d = self.direct
         if forbids(piece):
             return None
+        each = rows.asked(piece, [s["name"] for s in self._all_skills() if s.get("blanks")]) if ".xls" in piece or ".csv" in piece or ".tsv" in piece else None
+        if each is not None:
+            return f"명단 줄마다: {each[0]}", lambda: d.run_rows(*each, most_s=float("inf"))
         kept = self._kept(piece)
         if kept is not None:
             name, values = kept
@@ -232,6 +235,9 @@ class Reflex:
         if paper is not None:
             what = {"merge": "PDF 합치기", "extract": "PDF 쪽 뽑기", "split": "PDF 나누기", "rotate": "PDF 돌리기", "to_pdf": "PDF로 바꾸기"}[paper["kind"]]
             return what, lambda: d.make_pdf(**paper)
+        photo = pictures.asked(said)
+        if photo is not None:
+            return "사진 바꾸기", lambda: d.change_picture(**photo)
         light = everyday.bright(said)
         if light is not None:
             return "화면 밝기", lambda: d.set_brightness(light)

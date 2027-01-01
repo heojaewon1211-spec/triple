@@ -368,19 +368,25 @@ def _same_window(a: str, b: str) -> bool:
     return not a or not b or _app(a) == _app(b)
 
 
+def _in_window(want: str, title: str) -> bool:
+    """Is a window titled `title` the one a step was learned in? One without a title is not known to be it: Edge's first screen
+    has none, lay where Notepad had been and was clicked and typed into. A step that does not know its window goes anywhere."""
+    return not want or bool(title) and _same_window(want, title)
+
+
 def _find(s: dict, direct):
     """Where a recorded step's target is now: ("name", None), ("at", (x, y)) or ("", why not)."""
     want = s.get("window", "")
     at = direct.what_is_at(s["x"], s["y"])
-    here = at is not None and _same_window(want, at.window)
+    here = at is not None and _in_window(want, at.window)
     if s.get("name"):
         if here and at.kind == s.get("kind", at.kind) and (at.name == s["name"] or at.kind == "Document"):
             return "at", (s["x"], s["y"])  # (a document is named after its title, which changes)
-        if not _same_window(want, direct.window_in_front()):
+        if not _in_window(want, direct.window_in_front()):
             return "", f"the window '{want}' is not in front"
         spot = direct.place_of(s["name"], s.get("kind", ""))
         return ("at", spot) if spot else ("", f"'{s['name']}' was not found, or several match")
-    if here and (s["action"] == "scroll" or not at.name) or (at is None and _same_window(want, direct.window_in_front())):
+    if here and (s["action"] == "scroll" or not at.name) or (at is None and _in_window(want, direct.window_in_front())):
         return "at", (s["x"], s["y"])
     return "", f"something else is there now ('{at.name or at.window if at else ''}')"
 
@@ -394,8 +400,11 @@ def _not_there(s: dict, direct) -> str:
 
     front = [w for w in (s.get("window"), s.get("came_from")) if w]
     now = direct.window_in_front() if front else ""
-    if now and not any(_same_window(w, now) for w in front):
-        return f"'{_app_name(front[0])}' is not in front, '{_app_name(now)}' is"
+    if front and not any(_in_window(w, now) for w in front):
+        if now:
+            return f"'{_app_name(front[0])}' is not in front, '{_app_name(now)}' is"
+        if not (s.get("app") and exe_of(direct._front_app()) == s["app"]):  # its own dialog without a title, then
+            return f"'{_app_name(front[0])}' is not in front"
     if s.get("app"):
         exe = exe_of(direct._front_app())
         if exe and exe != s["app"]:
@@ -438,9 +447,9 @@ def _tool(s: dict, direct, wait_s: float) -> str:
         return f"Error: {exc}"
 
 
-def replay(steps: list[dict], direct, start: int = 1, wait_s: float = 3.0) -> str:
+def replay(steps: list[dict], direct, start: int = 1, wait_s: float = 3.0, begins=lambda i: None) -> str:
     """Do the steps again, from step `start`, through Triple's own tools (safety gate, Esc Esc, the overlay).
-    Stops at a step it cannot do for certain and says how to go on."""
+    Stops at a step it cannot do for certain and says how to go on. `begins` hears of every step just before it is done."""
     done = []
     total = len(steps)
 
@@ -464,6 +473,7 @@ def replay(steps: list[dict], direct, start: int = 1, wait_s: float = 3.0) -> st
 
             done.append(f"{i}. {STOPPED}")
             return stop(i)
+        begins(i)
         action = s["action"]
         if s.get("secret"):
             done.append(f"{i}. a password or private number goes here: ask the user, Triple did not keep it")
@@ -490,8 +500,13 @@ def replay(steps: list[dict], direct, start: int = 1, wait_s: float = 3.0) -> st
                 return stop(i, resume=True)
             if action == "click":
                 simple = s.get("name") and not s.get("button") and s.get("clicks", 1) == 1 \
-                    and _same_window(s.get("window", ""), direct.window_in_front())
+                    and _in_window(s.get("window", ""), direct.window_in_front())
                 result = direct.press_element(s["name"]) if simple else "No name"
+                if simple and result.startswith(("No ", "Error")):  # it was there a moment ago: is it still, or is that place another window's now?
+                    how, spot = _find(s, direct)
+                    if not how:
+                        done.append(f"{i}. {_describe(s)}: not done, {spot}")
+                        return stop(i, resume=True)
                 if result.startswith(("No ", "More than one", "Accessibility", "Error")):
                     result = direct.click(*direct.screen_to_shot(*spot), button=s.get("button", "left"),
                                           clicks=s.get("clicks", 1))

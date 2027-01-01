@@ -219,22 +219,35 @@ def _not_worked_out(path: Path, part: str) -> set[str]:
     return found
 
 
-def _rows(ws, cells: str) -> list[tuple]:
+def _as_seen(cell):
+    """A number as its cell shows it where that is another one to a reader: 010-1234-5678 is kept as 1012345678."""
+    v, how = cell.value, str(getattr(cell, "number_format", "") or "").replace('"', "").replace("\\", "")
+    if isinstance(v, float) and v.is_integer():
+        v = int(v)
+    if not isinstance(v, int) or isinstance(v, bool) or v < 0 or how.count("0") < 2 or not re.fullmatch(r"[0() -]+", how):
+        return v
+    left, out = list(str(v).zfill(how.count("0"))), []
+    for c in reversed(how):
+        out.append(left.pop() if c == "0" else c)
+    return "".join(left) + "".join(reversed(out))
+
+
+def _rows(ws, cells: str, most: int = MAX_READ, as_seen: bool = False) -> list[tuple]:
     from openpyxl.utils import range_boundaries
 
     box = dict(zip(("min_col", "min_row", "max_col", "max_row"), range_boundaries(cells))) if cells else {}
     ws.reset_dimensions()  # some programs write a wrong size into the file; count for ourselves
     rows, seen = [], 0
-    for r in ws.iter_rows(values_only=True, **box):
-        rows.append(r)
+    for r in ws.iter_rows(values_only=not as_seen, **box):
+        rows.append(tuple(map(_as_seen, r)) if as_seen else r)
         seen += max(1, len(r))
-        if seen > MAX_READ:
+        if seen > most:
             break
     return rows
 
 
-def read(file: str, cells: str = "", sheet: str = "", home: Path | None = None) -> str:
-    path = _sheet_file(file, home)
+def _grid(path: Path, cells: str = "", sheet: str = "", most: int = MAX_READ, as_seen: bool = False) -> tuple[str, list[list[str]]]:
+    """(the file and its sheets in words, every row as text)."""
     if not path.is_file():
         raise ValueError(f"no such file: {path}")
     if path.suffix.lower() in (*_PLAIN, ".xls"):
@@ -253,7 +266,7 @@ def read(file: str, cells: str = "", sheet: str = "", home: Path | None = None) 
                 raise ValueError(f"no sheet {sheet!r}; there are {', '.join(book.sheetnames)}")
             ws = book[sheet] if sheet else book.worksheets[0]
             head = f"{path.name} [{ws.title}] (sheets: {', '.join(book.sheetnames)})"
-            rows = [["" if v is None else str(v).removesuffix(" 00:00:00") if isinstance(v, datetime.datetime) else str(v) for v in r] for r in _rows(ws, cells)]
+            rows = [["" if v is None else str(v).removesuffix(" 00:00:00") if isinstance(v, datetime.datetime) else str(v) for v in r] for r in _rows(ws, cells, most, as_seen)]
             title = ws.title
             waiting = _not_worked_out(path, ws._worksheet_path) if any("" in r for r in rows) else set()
         finally:
@@ -264,12 +277,25 @@ def read(file: str, cells: str = "", sheet: str = "", home: Path | None = None) 
             left, top = (n or 1 for n in (range_boundaries(cells)[:2] if cells else (1, 1)))  # "A:C" has no first row
             book = _openpyxl().load_workbook(path, read_only=True)
             try:
-                for y, (r, raw) in enumerate(zip(rows, _rows(book[title], cells)), top):
+                for y, (r, raw) in enumerate(zip(rows, _rows(book[title], cells, most)), top):
                     for i, v in enumerate(raw):
                         if i < len(r) and r[i] == "" and v is not None and f"{get_column_letter(left + i)}{y}" in waiting:
                             r[i] = f"{getattr(v, 'text', v)} (not worked out until Excel opens it)"
             finally:
                 book.close()
+    return head, rows
+
+
+def table(path: Path, sheet: str = "") -> list[list[str]]:
+    """Every row of one sheet, as somebody sees it who opens the file. ValueError when there is too much of it."""
+    rows = _grid(path, "", sheet, MAX_CELLS, True)[1]
+    if sum(max(1, len(r)) for r in rows) > MAX_CELLS:
+        raise ValueError(f"{path.name} has too many cells")
+    return rows
+
+
+def read(file: str, cells: str = "", sheet: str = "", home: Path | None = None) -> str:
+    head, rows = _grid(_sheet_file(file, home), cells, sheet)
     out, seen = [], 0
     for r in rows:
         seen += max(1, len(r))

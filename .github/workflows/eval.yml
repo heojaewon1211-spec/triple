@@ -28,19 +28,28 @@ jobs:
   where:
     if: contains(github.event.head_commit.message, '[where]')
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 25
     strategy:
       fail-fast: false
-      matrix: { n: [1, 2] }
+      matrix: { what: [pair, guards chrome, guards edge], n: [1, 2, 3], exclude: [{ what: guards chrome, n: 2 }, { what: guards chrome, n: 3 }, { what: guards edge, n: 2 }, { what: guards edge, n: 3 }] }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with: { python-version: "3.11" }
-      - run: python -m pip install -q -e ".[mcp,voice,windows,edge]"
-      - continue-on-error: true
-        run: choco install vscode -y --no-progress --limit-output
-      - run: python scripts/windows_check.py --shots windows-check
-        continue-on-error: true
+      - run: python -m pip install -q -e ".[mcp,windows]" psutil py-spy
+      - run: |
+          git fetch -q --depth=1 origin tag v2.9.0
+          order="v2.9.0 HEAD"; if [ ${{ matrix.n }} = 2 ]; then order="HEAD v2.9.0"; fi
+          for code in $order; do
+            git checkout -q $code -- triple; echo "CODE|$code"; python scripts/eval_where.py parts
+            for exe in chrome notepad win32calc; do taskkill //F //IM $exe.exe //T > /dev/null 2>&1 || true; done
+            sleep 3; rm -rf "$TEMP/eval" || true
+          done
+        if: matrix.what == 'pair'
+        shell: bash
+        env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }
+      - run: python scripts/eval_where.py ${{ matrix.what }}
+        if: matrix.what != 'pair'
         env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }
 
   held:
