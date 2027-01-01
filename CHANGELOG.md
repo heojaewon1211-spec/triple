@@ -37,14 +37,18 @@ Asked first, or found, that was not:
 
 Sooner:
 
-- On GitHub's Windows machine, before and after, medians of two runs each: @@NUMBERS@@
-  A still screen was taken four times after each step; once does for all of it now. The names in the window and the places of password fields are read at the same time. A single press is as quick as before: what it waits for is the screen to be still.
+- Before and after on the same machine, one after the other, on three of GitHub's Windows machines (medians, ms): a scroll 557 → 399, a picture of the screen 128 → 99, going to another window 493 → 394, a program that runs already 621 → 509,
+  three steps in one 865 → 738, a button far down a page 545 → 464, a press and its closing words 595 → 517, a single press 341 → 314, a list of what can be pressed 71 → 70.
+  A still screen was taken four times after each step; once does for all of it now. The names in the window and the places of password fields are read at the same time. What is left of a press is mostly the wait for the screen to be still (0.2 s): programs pause that long between two changes, so a shorter one would show Claude half a window.
 - What Claude gets is shorter: answers in words came packed in a second form, and the descriptions of the tools are an eighth smaller. At rest, the file that tells of a stop is read again only when it was written.
 - A picture of the screen with many windows open: a window that looks exactly as it did is not looked through again for password fields.
 
 Put right:
 
-- @@SCROLL@@
+- **After a scroll in Chrome or Edge the names stood at their old places**, and a password field could be seen beside its black box: a page tells the new places up to half a second after it has moved. Asked what is at one of its points, it tells them at
+  once. Wrong before in 17 of 56 scrolls, now in none of 56. And **the first picture of a browser that had just been started showed a password field** (4 of 4, now 0 of 4): a page names its fields only for somebody who asks, and the first answer
+  comes without them.
+- "열기" in the box where a file is chosen was "more than one": the arrow of the list beside it has the same name.
 - A timer never rings before its time (it could by up to a second). "다음 달 3일은 무슨 요일이야?" is answered. An answer of Claude without words is no longer an empty bubble. "다음 탭" is pressed once more when nothing at all changed.
   A radio button that is only called "남" or "여" is found; so is the link in a line of a menu that has the same name.
 - **A date in a form that had one before**: every second time nothing was filled in and Triple said it was, because the browser told the old date late. Now it is looked at after it was typed (0 of 80 wrong on a real Chrome, 20 of 40 before).
