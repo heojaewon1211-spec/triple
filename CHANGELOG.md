@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.10.0
+
+Six new things, and what kept the scores of 2.9.0 under 100 taken on one by one.
+
 ## 2.9.0
 
 What the full evaluation of 2.8.1 found is put right, seven new things are in, and a newer Triple can be put in from its own window.
