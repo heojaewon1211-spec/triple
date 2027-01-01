@@ -1900,6 +1900,8 @@ class DirectTools:
 
     _clicked: tuple = (0.0, 0, 0)  # when and where on the screen Triple clicked last
     _FOCUS_COMES_S = 0.5
+    _tabbed: tuple = (0.0, None)  # when Triple pressed Tab last in a browser, and what had the keyboard then
+    _TAB_KEYS = (normalize_combo("Tab"), normalize_combo("shift+Tab"))
     _NO_FIELD = ("Document", "Pane", "Group", "Image", "Custom", "Table", "DataItem")  # not "Text": the words of a label hand the click on to their field
 
     def _focused_after_the_click(self):
@@ -1908,6 +1910,12 @@ class DirectTools:
         from .uia import inside
 
         el, (at, x, y), looked = self._focused(), self._clicked, False
+        since, was = self._tabbed
+        if since > at:  # the Tab key was pressed last: where it went is not known, only that it is somewhere else
+            while time.monotonic() - since < self._FOCUS_COMES_S and (el is None or (el.name, el.kind, el.rect) == was):
+                time.sleep(0.03)
+                el = self._focused()
+            return el
         while time.monotonic() - at < self._FOCUS_COMES_S and exe_of(self._front_app()) in BROWSERS \
                 and not (el is not None and el.kind in (*self._IN_A_FORM, *self._PRESSING) and inside((x, y), el.rect)):  # the page itself is where it always was
             if not looked and time.monotonic() - at > 0.15:  # by then the browser tells what is there
@@ -3141,6 +3149,8 @@ class DirectTools:
             return self._point_at(el, app)
         if exe_of(self._front_app()) in BROWSERS and hasattr(self.uia, "press_of_the_browser"):
             self.uia.press_of_the_browser(el)
+        if el.kind in self._IN_A_FORM:  # it has the keyboard from now on
+            self._clicked = (time.monotonic(), *el.center)
         self.appmap.pressed(app, el.name)
         opened = el.kind == "ListItem" and exe_of(app) == "explorer.exe"
         return f"pressed {el.name} ({el.kind})" + (": it opens, as with a double click (click its place to only select it)" if opened else "")
@@ -3525,10 +3535,14 @@ class DirectTools:
         opens_list = name == "key" and any(normalize_combo(str(params.get("text", ""))) == k for k in self._BOX_KEYS) \
             and exe_of(self._front_app()) in CODE  # a list or box to type in comes up
         was = self._look_of(rt) if opens_list else None
+        tabs = mode == "drive" and name == "key" and self.uia is not None and normalize_combo(str(params.get("text", ""))) in self._TAB_KEYS and exe_of(self._front_app()) in BROWSERS
+        had = self._focused() if tabs else None
         try:
             result = self._address(rt, params["text"]) if name == "type" and self._in_the_address_bar else rt.executor.run(name, params)
             self._in_the_address_bar = mode == "drive" and name == "key" and normalize_combo(str(params.get("text", ""))) in self._ADDRESS_KEYS \
                 and exe_of(self._front_app()) in BROWSERS
+            if tabs:
+                self._tabbed = (time.monotonic(), (had.name, had.kind, had.rect) if had is not None else None)
             if coord and name.endswith("_click"):
                 self._clicked = (time.monotonic(), *rt.screen.geometry.to_screen(*coord))
             if opens_list:
