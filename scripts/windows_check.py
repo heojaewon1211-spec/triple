@@ -196,10 +196,12 @@ def check_fast_paths(shots: Path) -> None:
     browser = subprocess.Popen([find_browser(), "--no-first-run", "--new-window", "--force-renderer-accessibility",
                                 f"--user-data-dir={shots / 'wait-profile'}", page.resolve().as_uri()])
     came, t = "", time.perf_counter()
-    while not came and time.perf_counter() - t < 25:
-        time.sleep(1)
-        came = watch.look()
-    browser.kill()
+    try:
+        while not came and time.perf_counter() - t < 25:
+            time.sleep(1)
+            came = watch.look()
+    finally:
+        browser.kill()
     report("words that come up on the screen are noticed", bool(came), f"after {time.perf_counter() - t:.0f}s")
 
     behind_another(shots)
@@ -296,8 +298,11 @@ def check_canvas(shots: Path) -> None:
         return ((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2) if max(xs) - min(xs) < 40 else None
 
     try:
-        time.sleep(6)
-        bring_to_front("Chrome_WidgetWin_1")
+        until = time.time() + 40  # a browser's first start on a busy PC; and another browser's window may be in front of it
+        while time.time() < until and "캔버스" not in tools._title():
+            tools.use_window("캔버스")
+            time.sleep(0.5)
+        tools.settle()
         w, h = tools.rt.screen.geometry.shot_size
         spot, said = None, ""
         for x0, y0 in ((w * i / 4, h * j / 4) for j in range(4) for i in range(4)):
@@ -1088,6 +1093,8 @@ async def drive_learning() -> None:
     from pynput.keyboard import Controller as Keys, Key
     from pynput.mouse import Button, Controller as Mouse
 
+    from triple.apps import visible_windows
+
     subprocess.run(["taskkill", "/IM", "notepad.exe", "/F"], capture_output=True)
     proc = subprocess.Popen(["notepad.exe"])
     time.sleep(2.5)
@@ -1164,7 +1171,9 @@ async def drive_learning() -> None:
                                ("right click", "right-click"), ("text added in front, once", "press ctrl+Home")):
                 report(f"learn: {what}", sign in got, got.replace("\n", " | ")[:400])
             subprocess.run(["taskkill", "/IM", "notepad.exe", "/F"], capture_output=True)
-            time.sleep(1)
+            gone_by = time.time() + 20  # a busy PC takes a while to take the window away, and until then it is there to be clicked
+            while time.time() < gone_by and any("Notepad" in t for t in visible_windows().values()):
+                time.sleep(0.2)
             res = await session.call_tool("run_skill", {"name": "점검 마우스"})
             report("learn: stops instead of clicking when the window is gone", "stopped at step 1" in text_of(res),
                    text_of(res)[:200])

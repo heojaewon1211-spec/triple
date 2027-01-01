@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 import time
 from pathlib import Path
 
@@ -123,7 +124,12 @@ class TextWatch:
 
     def __init__(self, when: dict, texts) -> None:
         self.want, self.texts = re.sub(r"\s+", "", when["text"]).casefold(), texts
-        self.again()
+        try:
+            self.again()
+        except RuntimeError:  # it can never look here: said at once
+            raise
+        except Exception:  # noqa: BLE001 - not now: the first look that works is what it begins with
+            self.before = None
 
     def _count(self) -> int:
         return sum(self.want in re.sub(r"\s+", "", t).casefold() for t in self.texts())
@@ -133,7 +139,7 @@ class TextWatch:
 
     def look(self) -> str:
         now = self._count()
-        came, self.before = now > self.before, now
+        came, self.before = self.before is not None and now > self.before, now
         return self.want if came else ""
 
 
@@ -194,7 +200,11 @@ def wait_and_run(sid: int, store, happened, watch=None, pause_s: float = 0.0, sl
         runs = [t for t in runs if clock() - t < 3600]
         if len(runs) >= MAX_RUNS_AN_HOUR:  # something keeps making files: do not use the whole plan on it
             continue  # not looked at, so not forgotten: they are all in the next run
-        what = watch.look()
+        try:
+            what = watch.look()
+        except Exception as exc:  # noqa: BLE001 - this look failed, the next one is in a moment: the user still waits to be told
+            print(f"[triple] could not look ({type(exc).__name__}: {exc}), trying again", file=sys.stderr, flush=True)
+            continue
         keep()
         if not what:
             continue

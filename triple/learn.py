@@ -502,6 +502,11 @@ def replay(steps: list[dict], direct, start: int = 1, wait_s: float = 3.0, begin
                 simple = s.get("name") and not s.get("button") and s.get("clicks", 1) == 1 \
                     and _in_window(s.get("window", ""), direct.window_in_front())
                 result = direct.press_element(s["name"]) if simple else "No name"
+                if simple and result.startswith(("No ", "Error")):  # it was there a moment ago: is it still, or is that place another window's now?
+                    how, spot = _find(s, direct)
+                    if not how:
+                        done.append(f"{i}. {_describe(s)}: not done, {spot}")
+                        return stop(i, resume=True)
                 if result.startswith(("No ", "More than one", "Accessibility", "Error")):
                     result = direct.click(*direct.screen_to_shot(*spot), button=s.get("button", "left"),
                                           clicks=s.get("clicks", 1))
