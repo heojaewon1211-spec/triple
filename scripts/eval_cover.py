@@ -3,7 +3,7 @@ import glob, os, subprocess, sys
 from pathlib import Path
 RC = Path("cover.rc").resolve()
 if sys.argv[1] != "report":
-    RC.write_text("[run]\nsource = triple\nparallel = True\nrelative_files = True\npatch = subprocess, _exit, execv\n" + f"data_file = {Path('covdata/.coverage').resolve()}\n", encoding="ascii"); Path("covdata").mkdir(exist_ok=True)
+    RC.write_text("[run]\nsource = triple\nparallel = True\nrelative_files = True\npatch = subprocess, _exit\n" + f"data_file = {Path('covdata/.coverage').resolve()}\n", encoding="ascii"); Path("covdata").mkdir(exist_ok=True)
     env = {**os.environ, "COVERAGE_PROCESS_START": str(RC)}
     parts = {"tests": [["-m", "pytest", "-q", "-x", "--maxfail=50"]], "windows": [["scripts/windows_check.py", "--shots", "shots"]],
              "apps": [["scripts/chrome_check.py", "--test-machine", "--browser", "chrome", "--web"], ["scripts/chrome_check.py", "--test-machine", "--browser", "chrome", "--draw"], ["scripts/care_check.py", "--test-machine"], ["scripts/more_apps_check.py", "--test-machine"]],
