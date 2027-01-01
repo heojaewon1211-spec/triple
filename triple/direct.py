@@ -1098,6 +1098,20 @@ class DirectTools:
                 return el, others
             time.sleep(0.05)
 
+    def _look_again(self, text: str, kinds: set[str]):
+        """Before "there is none" is said: a window that is just changing names nothing for a moment, a page in a browser for longer."""
+        end = time.monotonic() + (0.5 * self._patience if exe_of(self._front_app()) in BROWSERS else 0)
+        while True:
+            try:
+                el, others = self._pick_now(text, kinds, deep=False)
+            except Exception:  # noqa: BLE001 - it is changing
+                el, others = None, []
+            if el is not None or others or time.monotonic() >= end or self._stopped():
+                if el is not None:
+                    print(f"[triple] {text!r} was there only at the second look", file=sys.stderr, flush=True)
+                return el, others
+            time.sleep(0.05)
+
     def _pick_now(self, text: str, kinds: set[str], deep: bool = True):
         """One clear target: an exact name among the right kinds, else a single partial match.
         Several candidates: (None, their names), so Claude asks or narrows instead of guessing."""
@@ -1154,6 +1168,8 @@ class DirectTools:
             read = self._read(text)
             if read:  # no names here (a game, a picture, a remote desktop): the words as they are drawn
                 return "\n".join(f"{ln.text} (read from the picture) at {xy}" for ln, xy in read[:10])
+            hits = self._matches(text, deep=False)[:10]  # a window that was just changing
+        if not hits:
             return f"No element named like {text!r} in the window in front."
         (w, h), rows = g.shot_size, []
         for e in hits:
@@ -2633,13 +2649,18 @@ class DirectTools:
         if self._stopped():  # while it waited for it
             return STOPPED
         if el is None:
-            if others:
-                return "More than one matches; use the exact name, or click the place: " + "; ".join(others)
-            read = self._read(text) if mode == "drive" else []
+            read = self._read(text) if mode == "drive" and not others else []
             if len(read) == 1:  # a drawn button: press it with the pointer, by the words on it
                 (line, xy), = read
                 return self._click_read(line.text, *xy)
-            return f"No element named like {text!r} in the window in front."
+            if not others:
+                el, others = self._look_again(text, self._PRESSABLE)
+            if self._stopped():
+                return STOPPED
+            if others:
+                return "More than one matches; use the exact name, or click the place: " + "; ".join(others)
+            if el is None:
+                return f"No element named like {text!r} in the window in front."
         return self._press(el)
 
     _FORWARD = re.compile(r"^(?:다음|계속|이어서|next|continue|proceed)(?=$|[\s(>→]|하기|으로|단계)", re.I)
@@ -2944,6 +2965,8 @@ class DirectTools:
         if hangs := self.hangs():
             return f"Error: nothing was typed: {hangs}"
         el, others = self._pick(field, self._TYPABLE, wait_s)
+        if el is None and not others and not self._stopped():
+            el, others = self._look_again(field, self._TYPABLE)
         if self._stopped():  # while it waited for it
             return STOPPED
         if el is None:
