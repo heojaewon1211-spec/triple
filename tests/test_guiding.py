@@ -107,7 +107,17 @@ def test_a_button_is_shown_and_the_users_own_press_ends_it(shown):
     threading.Timer(0.1, lambda: shown.g.on_press(150, 115, False)).start()
     said = shown.t.show_step("보내기", "여기를 눌러 보내요", wait_s=3)
     assert said == "OK, the user pressed '보내기': go on with the next step."
-    assert shown.ov.boxes[0][:5] == (100, 100, 200, 130, "여기를 눌러 보내요") and shown.ov.gone and not shown.ex.calls and not shown.uia.invoked
+    assert shown.ov.boxes[0][:5] == (100, 100, 200, 130, "누르면 바로 보내기 · 여기를 눌러 보내요") and shown.ov.gone and not shown.ex.calls and not shown.uia.invoked
+
+
+@pytest.mark.parametrize("name, note, beside", [("결제하기", "다음으로 넘어가요", "누르면 바로 결제 · 다음으로 넘어가요"), ("삭제", "", "누르면 바로 삭제 · 여기를 눌러 주세요"), ("다음", "여기요", "여기요"),
+                                                ("결제하기", "여기서 결제돼요", "여기서 결제돼요")])
+def test_what_a_press_would_do_stands_beside_it_whatever_the_note_says(desk, name, note, beside):  # noqa: F811
+    t, uia, ex, ov = desk(E(name, "Button", (100, 100, 200, 130)))  # no card comes when it is the user who presses
+    t.mode, ov.boxes = lambda: "guide", []
+    ov.box, ov.unbox = lambda *a: ov.boxes.append(a), lambda: None
+    t.show_step(name, note, wait_s=1)
+    assert ov.boxes[0][4] == beside
 
 
 def test_what_cannot_be_shown_is_said(shown):
