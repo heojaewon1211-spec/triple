@@ -1,5 +1,5 @@
 """Where the time of one call of a tool goes, in the server itself, and how a screen really moves after an action.   python eval_where.py parts|moves"""
-import asyncio, collections, json, os, statistics, subprocess, sys, tempfile, threading, time
+import asyncio, collections, ctypes, json, os, statistics, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent)); sys.stdout.reconfigure(encoding="utf-8")
 from eval_common import *
@@ -151,6 +151,30 @@ async def late():
                 if not moved and el.handle.BoundingRectangle.top != was: moved = time.perf_counter() - t
                 time.sleep(.02)
             print("WHEN|", what, "acted", round(1000 * acted), "drawn", drawn and round(1000 * drawn), "its place follows", moved and round(1000 * moved), flush=True)
+def wheel(delta):
+    ctypes.windll.user32.mouse_event(0x0800, 0, 0, delta & 0xFFFFFFFF, 0)
+def scrolls():
+    """How long the places a browser tells lag behind its picture after a scroll, by the way it is scrolled."""
+    d = make(False); rt = d.rt; url = serve(); smooth = sys.argv[3] == "smooth"; exe = {"chrome": Path(os.environ["ProgramFiles"]) / "Google/Chrome/Application/chrome.exe", "edge": Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")}[sys.argv[2]]
+    PAGES["/pw"] = HEAD % "가입" + "<style>#p{background:#f0f;color:#f0f;width:500px;height:60px;border:0}</style><h1>가입</h1>" + "".join(f"<p><button>위 {i}</button></p>" for i in range(14)) + "<p><label>비밀번호 <input id=p type=password value=abcdefgh></label></p>" + "".join(f"<p><button>아래 {i}</button></p>" for i in range(60))
+    subprocess.Popen([str(exe), "--no-first-run", "--no-default-browser-check", f"--user-data-dir={os.environ['TEMP']}\\{sys.argv[2]}", "--enable-smooth-scrolling" if smooth else "--disable-smooth-scrolling", "--window-size=1200,900", "--window-position=10,10", url + "/pw"])
+    until(lambda: "가입" in title(), 40, .01); t = time.perf_counter(); n = 0
+    while not (got := d.uia.password_rects()) and time.perf_counter() - t < 8: n += 1; time.sleep(.03)
+    print("FIRST|the password is known after", round(1000 * (time.perf_counter() - t)), "ms,", n, "looks before had none", got, flush=True); time.sleep(4)
+    read = lambda: tuple((e.name, e.rect[1]) for e in d.uia.elements_in_foreground(states=True) if e.name[:2] in ("위 ", "아래"))
+    def notches(k): 
+        for _ in range(abs(k)): wheel(120 if k > 0 else -120); time.sleep(.01)
+    ways = {"Triple now": lambda k: d.scroll(400, 500, "up" if k > 0 else "down", abs(k)), "one event": lambda k: (ctypes.windll.user32.SetCursorPos(400, 500), wheel(120 * k)), "notches": lambda k: (ctypes.windll.user32.SetCursorPos(400, 500), notches(k)),
+            "one event, and the point asked": lambda k: (ctypes.windll.user32.SetCursorPos(400, 500), wheel(120 * k))}
+    for way, act in ways.items():
+        for i in range(7):
+            time.sleep(1.3); sig = rt.screen.signature; last = sig(); was = read(); t = time.perf_counter(); act(-3 if i % 2 == 0 else 3); acted = time.perf_counter() - t; pic, seen = None, []
+            while (now := time.perf_counter() - t) < 1.3:
+                s = sig()
+                if s != last: pic, last = time.perf_counter() - t, s
+                if "asked" in way: d.uia.element_at(400, 500)
+                at = time.perf_counter() - t; got = read(); seen.append((at, got)); time.sleep(.06)
+            true = seen[-1][1]; late = [a for a, g in seen if g != true]; print("SCROLL|" + json.dumps({"way": way, "acted": round(1000 * acted), "last picture": pic and round(1000 * pic), "last wrong places": round(1000 * late[-1]) if late else None, "looks": len(seen), "moved": was != true}, ensure_ascii=False), flush=True)
 if sys.argv[1] in ("parts", "late"): asyncio.run({"parts": parts, "late": late}[sys.argv[1]]())
-else: {"moves": moves, "lag": lag, "rest": rest}[sys.argv[1]]()
+else: {"moves": moves, "lag": lag, "rest": rest, "scrolls": scrolls}[sys.argv[1]]()
 print("WHERE END", flush=True); os._exit(0)
