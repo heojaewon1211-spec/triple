@@ -137,8 +137,8 @@ def risky_command(text: str, terminal: bool = False) -> str | None:
 
 # Searching is what these are for: what is written there goes to nobody who waits for it.
 _SEARCHES = re.compile(r"(^|\.)((google|bing|duckduckgo|yahoo|ecosia|kagi|youtube|amazon|ebay|wikipedia|perplexity)\.[a-z.]{2,6}|(naver|daum|kakao|zum|nate|coupang|11st|gmarket|danawa|musinsa|aladin|yes24|kyobobook)\.[a-z.]{2,6}|namu\.wiki|chatgpt\.com|claude\.ai)$", re.I)
-_A_MAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-_A_NUMBER = re.compile(r"(?<!\d)(01[016789][-. ]?\d{3,4}[-. ]?\d{4}|\d{6}-?[1-4]\d{6}|(?:\d{4}[- ]){3}\d{4})(?!\d)")
+_A_MAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}(?![\w-])", re.I)
+_A_NUMBER = re.compile(r"(?<![0-9a-z])(01[016789][-. ]?\d{3,4}[-. ]?\d{4}|\d{6}-?[1-4]\d{6}|(?:\d{4}[- ]){3}\d{4})(?![0-9a-z])", re.I)  # not in the middle of a commit's number
 _PACKED = re.compile(r"(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{24,}={0,2}")
 
 

@@ -1244,6 +1244,8 @@ class DirectTools:
             where = {self.uia.leads_to(e) for e in seen[:6]}
             if len(seen) <= 6 and len(where) == 1 and where != {""}:
                 return seen[:1]
+        if 1 < len(seen) <= 6 and all(e.kind == "Button" for e in seen) and hasattr(self.uia, "unfolds_a_list"):
+            seen = [e for e in seen if not self.uia.unfolds_a_list(e)] or seen
         return seen
 
     def find_element(self, text: str) -> str:

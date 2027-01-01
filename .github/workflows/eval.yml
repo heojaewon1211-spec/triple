@@ -31,7 +31,7 @@ jobs:
     timeout-minutes: 25
     strategy:
       fail-fast: false
-      matrix: { what: [pair, guards chrome, guards edge], n: [1, 2, 3], exclude: [{ what: guards chrome, n: 2 }, { what: guards chrome, n: 3 }, { what: guards edge, n: 2 }, { what: guards edge, n: 3 }] }
+      matrix: { what: [guards chrome, guards edge, late chrome, late edge], n: [1] }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
