@@ -160,6 +160,48 @@ def test_the_window_is_kept_while_learning():
     assert steps[0]["window"] == "글 - 메모장" and steps[1]["window"] == "저장" and steps[1]["came_from"] == "글 - 메모장" and "window" not in steps[2]
 
 
+def test_a_window_without_a_title_is_not_the_one_it_was_learned_in():
+    """Notepad was closed and Edge's first screen, which has no title, lay where it had been."""
+    class Closed(Desk):
+        def __init__(self, at):
+            super().__init__([""])
+            self.at = at
+
+        def what_is_at(self, x, y):
+            return self.at
+
+        def place_of(self, name, kind=""):
+            return None
+
+        def press_element(self, name):
+            self.did.append(name)
+            return "OK"
+
+        def screen_to_shot(self, x, y):
+            return x, y
+
+        def click(self, x, y, **_):
+            self.did.append("click")
+            return "OK"
+
+        def scroll(self, x, y, **_):
+            self.did.append("scroll")
+            return "OK"
+
+    page = NS(kind="Document", name="Microsoft Edge", window="")
+    named = {"action": "click", "x": 5, "y": 5, "name": "Text Editor", "kind": "Document", "window": "*제목 없음 - 메모장"}
+    bare = {"action": "scroll", "x": 5, "y": 5, "direction": "down", "amount": 2, "window": "*제목 없음 - 메모장"}
+    for step, at in ((named, page), (bare, NS(kind="Group", name="", window="")), (bare, None), (TYPE, page), ({"action": "key", "keys": "Return", "window": "일기 - 메모장"}, page)):
+        d = Closed(at)
+        assert "stopped at step 1/1" in replay([step], d, wait_s=0) and d.did == [], step
+
+
+def test_a_dialog_without_a_title_of_the_same_program():
+    step = {**TYPE, "app": "notepad.exe"}
+    assert "done" in replay([step], Desk([""], app="C:\\x\\notepad.exe"), wait_s=0)
+    assert "stopped" in replay([step], Desk([""], app="C:\\x\\msedge.exe"), wait_s=0)
+
+
 # Claude's limit -------------------------------------------------------------------------------------------
 def test_the_limit_is_told_before_it_is_over():
     line = {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", "resetsAt": 1798650000, "rateLimitType": "five_hour", "utilization": 0.91}}

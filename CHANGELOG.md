@@ -49,6 +49,8 @@ Put right:
   once. Wrong before in 17 of 56 scrolls, now in none of 56. And **the first picture of a browser that had just been started showed a password field** (4 of 4, now 0 of 4): a page names its fields only for somebody who asks, and the first answer
   comes without them.
 - "열기" in the box where a file is chosen was "more than one": the arrow of the list beside it has the same name.
+- **A learned task went on after its window was closed**: a window without a title was taken for the one it was learned in, so a click, the words and Enter could land in it (Edge's first screen, where Notepad had been). A window without a
+  title no longer counts, except a dialog of the same program.
 - A timer never rings before its time (it could by up to a second). "다음 달 3일은 무슨 요일이야?" is answered. An answer of Claude without words is no longer an empty bubble. "다음 탭" is pressed once more when nothing at all changed.
   A radio button that is only called "남" or "여" is found; so is the link in a line of a menu that has the same name.
 - **A date in a form that had one before**: every second time nothing was filled in and Triple said it was, because the browser told the old date late. Now it is looked at after it was typed (0 of 80 wrong on a real Chrome, 20 of 40 before).
