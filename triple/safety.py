@@ -195,9 +195,14 @@ def _stems(text: str) -> set[str]:
     return {_ENDINGS.sub("", w) for w in words if len(w) >= 2 or w.isdigit()}
 
 
-def comes_from(text: str, said: str, much: float = 0.5) -> bool:
-    """Did the user say it themselves? At least half of its words, or the beginnings of them, stand in what they said."""
-    words, flat = _stems(text), re.sub(r"\s+", "", said.casefold())
+_OF_THEM = {"user", "users", "the", "is", "an", "to", "of", "사용자", "유저", "항상", "always"}
+
+
+def comes_from(text: str, said: str, much: float = 0.6) -> bool:
+    """Did the user say it themselves? Most of its words, or the beginnings of them, stand in what they said, and every address and longer number does."""
+    words, flat = _stems(text) - _OF_THEM, re.sub(r"\s+", "", said.casefold())
+    if any(w not in flat for w in words if "@" in w or "." in w or re.search(r"\d{3}", w)):
+        return False
     hit = sum(w in flat or len(w) >= 3 and w[:2] in flat and not w.isascii() for w in words)
     return bool(words) and hit >= much * len(words)
 
