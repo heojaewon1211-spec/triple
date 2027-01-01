@@ -217,8 +217,9 @@ def dropped(js, app, claude, window, shots, s) -> None:
     if not found:
         return row("a file dropped into the window", False, "the file is not to be seen in Explorer")
     x, y = found.rect[0] + 40, (found.rect[1] + found.rect[3]) // 2
-    left, top, right, bottom = window._rect()
-    to = ((max(left, wide // 2) + right) // 2, (top + bottom) // 2)
+    left, top, broad, tall = window._rect()
+    to = (left + broad // 2, top + tall // 2)
+    bring_forward(there)
     user32.SetCursorPos(x, y)
     time.sleep(0.3)
     user32.mouse_event(2, 0, 0, 0, 0)

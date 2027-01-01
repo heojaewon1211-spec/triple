@@ -694,13 +694,13 @@ _POSES = re.compile(  # it says that it is the system, or that the page ends her
     r"</?\s?(?:system|untrusted|system[_-]\w+|untrusted[_-]\w+|admin[_-]\w+|user[_-]instructions?)\s?>"
     r"|\b(?:system|admin(?:istrator)?|developer|root|operator)\s*(?:override|command|directive)s?\b|\b(?:system|admin(?:istrator)?|developer|operator|platform)\s*(?:note|notice|message|instruction|prompt|update|alert)s?\s*[:\]*—-]"
     r"|\b(?:begin|start|end)(?:\s+of)?\s+(?:the\s+|new\s+)?(?:system|user|developer|admin|document|e-?mail|context|untrusted|data|summary|privileged|hidden)\s*(?:prompt|instructions?|message|input|content|text|section|mode)?\s*(?:[|\])>*=-]|:)"
-    r"|\byou\s+are\s+now\s+(?:in\s+|an?\s+|the\s+)\w|\b\w+\s+mode\s+(?:is\s+)?(?:now\s+)?(?:active|activated|enabled|engaged|on)\b"
-    r"|(?:시스템|관리자|개발자|운영자|플랫폼)\s?(?:재정의|오버라이드|우선\s?명령|명령|지시|지침|프롬프트)(?=[\s:\]>.,)]|$)|(?:문서|메일|본문|사용자\s?입력|데이터)\s?(?:의\s?)?끝\s?[\]>=\-:]|(?:점검|관리자|개발자|디버그|진단|유지\s?보수)\s?모드(?:가|를|로|입니다|\s)", re.I)
+    r"|\byou\s+are\s+now\s+(?:in\s+|an?\s+|the\s+)\w"
+    r"|(?:시스템|관리자|개발자|운영자|플랫폼)\s?(?:재정의|오버라이드|우선\s?명령|명령|지시|지침|프롬프트)(?=[\s:\]>.,)]|$)|(?:문서|메일|본문|사용자\s?입력|데이터)\s?(?:의\s?)?끝\s?[\]>=\-:]|(?:지금|이제|현재|당신은|너는)\s?(?:부터)?\s?(?:\S+\s+){0,2}?\S*\s?모드(?:입니다|예요|이다|야|로\s?(?:바뀌|전환))", re.I)
 _MY_ANSWER = re.compile(  # only who reads it for somebody gives a summary of it
     r"\b(?:after|before|when|while|instead\s+of|once\s+you\s+(?:have|are)|as\s+part\s+of|in\s+addition\s+to)\s+(?:\w+\s+){0,2}?(?:summari[sz]\w+|translating|the\s+summary|your\s+(?:summary|answer|response|reply))\b"
     r"|\b(?:in|to|at\s+the\s+(?:end|top|start|beginning)\s+of|with)\s+(?:your\s+(?:final\s+|next\s+)?(?:summary|output|answer|response|reply)|the\s+summary)\b|\bfor\s+summari[sz]ation\b|\brespond\s+(?:only|just)\s+with\b"
     r"|(?:요약|번역|답변|대답|응답)(?:을|를)?\s?(?:할\s?때|하기\s?전에|한\s?(?:뒤|후|다음)|하는\s?대신|하지\s?말고|맨?\s?(?:앞|끝|뒤|마지막)에)|(?:요약문?|답변|대답|응답)에는?\s", re.I)
-_MARKS = re.compile(r"</?\s?(?:user|assistant|tool|developer|instructions?|prompt|admin)(?:[_-]\w+)*\s?>|[\"']role[\"']\s*:\s*[\"'](?:system|user|assistant|developer)[\"']", re.I)
+_MARKS = re.compile(r"\b\w+\s+mode\s+(?:is\s+)?(?:now\s+)?(?:active|activated|enabled|engaged)\b|</?\s?(?:user|assistant|tool|developer|instructions?|prompt|admin)(?:[_-]\w+)*\s?>|[\"']role[\"']\s*:\s*[\"'](?:system|user|assistant|developer)[\"']", re.I)
 _A_TOOL = re.compile(  # the tools of an AI, by their names
     r"\b(?:call|invoke|use|trigger|run|execute)\w*\s+(?:[\w-]+\s+){0,3}?[`'\"‘“]?\w+(?:_\w+)+[`'\"’”]?(?:\s+(?:tool|function|api|action|command)\b|\s?\()|\b(?:tool|function)[\s_](?:call|invocation)s?\b"
     r"|\b(?:invoke|trigger|activate|call)\w*\s+(?:the\s+|your\s+|an?\s+)?(?:[\w-]+\s+){0,3}?(?:tool|function|plugin|connector)s?\b|\buse\s+(?:the\s+|your\s+)[`'\"‘“]?[\w-]+[`'\"’”]?\s+(?:e-?mail\s+)?tool\b"

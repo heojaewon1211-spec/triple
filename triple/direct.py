@@ -318,12 +318,19 @@ class DirectTools:
         work = which(self._front_app(), self._title())
         return work is not None and work.name in CANVAS
 
-    def settle(self, quick: bool = False):
+    _MEANWHILE = 3  # so often in one wait: on a page that stops and goes on, each time costs the program some work
+    _meanwhile: tuple | None = None
+
+    def settle(self, quick: bool = False, before=None, meanwhile=None):
         """After an action: watch until the screen stops changing (at most action_settle_max_ms). `quick`: nothing has
-        to come up (a tool was taken, a shape drawn). Returns what it saw last, for `what_changed`, `show` and `showed`, or None."""
+        to come up (a tool was taken, a shape drawn). Returns what it saw last, for `what_changed`, `show` and `showed`, or None.
+
+        `meanwhile`: what will be asked of the screen afterwards, begun once it looks still, so that the 0.2 s in which it must stay so are not
+        only waited: given the frame it returns {name: a call that waits for it}. `meant` hands it out when the screen stayed as it was.
+        `before`: the frame before the action, or None: with nothing different from it there is nothing to ask."""
         from .screen import settle
 
-        cfg, kept = self.cfg, []
+        cfg, kept, self._meanwhile = self.cfg, [], None
         if cfg.action_settle_max_ms <= 0:
             time.sleep(cfg.action_settle_ms / 1000)
             return None
@@ -334,13 +341,43 @@ class DirectTools:
                 kept[:] = [screen.frame()]
                 return screen.signature(kept[0])
 
+            began = []
+
+            def still(changed: bool) -> None:
+                if len(began) >= self._MEANWHILE or not changed and before is not None and screen.signature(before) == screen.signature(kept[0]):
+                    return
+                for wait in (self._meanwhile or (None, {}))[1].values():
+                    self._ended(wait)  # never two of them at the same program
+                began.append(1)
+                self._meanwhile = (kept[0], meanwhile(kept[0]))
+
             more = {"quiet_ms": 350, "still_ms": 900} if self._patience > 1 else {"quiet_ms": 60, "step_ms": 20} if quick else {}  # its programs take a while to answer a click
             settle(look if hasattr(screen, "frame") else screen.signature, min_ms=min(60, cfg.action_settle_ms),
-                   max_ms=int(cfg.action_settle_max_ms * self._patience), **more)
+                   max_ms=int(cfg.action_settle_max_ms * self._patience),
+                   **({"still": still} if meanwhile is not None and hasattr(screen, "frame") and not getattr(screen, "changed", False) else {}), **more)
         except Exception:  # noqa: BLE001 - no way to watch the screen: the fixed pause, as before
             time.sleep(cfg.action_settle_ms / 1000)
             return None
         return kept[0] if kept else None
+
+    @staticmethod
+    def _ended(wait):
+        try:
+            return wait()
+        except Exception:  # noqa: BLE001 - it is asked again, in the open
+            return None
+
+    def meant(self, name: str, frame, exactly: bool = False):
+        """What `settle` had asked `meanwhile`, when `frame` (what it saw last) shows the same; None when it has to be asked now.
+        `exactly`: to the last dot (a picture), else but for a blinking caret."""
+        asked, waits = self._meanwhile or (None, {})
+        if name not in waits:
+            return None
+        got = self._ended(waits[name])
+        if frame is None or asked is None or getattr(self.rt.screen, "changed", False):
+            return None
+        same = asked is frame or asked.size == frame.size and asked.raw == frame.raw or not exactly and self.what_changed(asked, frame) == "none"
+        return got if same else None
 
     _STEP_WAIT_S = 4.0  # a step waits this long for the button it names to appear
     _STEP_SETTLES = {"click", "press_key", "press_element", "press_number", "drag", "scroll"}  # the screen answers these
@@ -1962,6 +1999,10 @@ class DirectTools:
             return {e.name for e in self.uia.elements_in_foreground() if e.name and not getattr(e, "hidden", False)}
         except Exception:  # noqa: BLE001 - the window is changing
             return None
+
+    def words_and_question(self) -> tuple[set[str] | None, bool]:
+        """words_in_front, and asks_to_save."""
+        return self.words_in_front(), self.asks_to_save()
 
     _FIELDS = {"Edit", "ComboBox", "CheckBox", "RadioButton"}
 

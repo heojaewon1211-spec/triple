@@ -15,7 +15,7 @@ from dataclasses import replace
 
 
 from .config import Config
-from .direct import STOPPED, DirectTools
+from .direct import STOPPED, DirectTools, aside
 from .headstart import Unclear, take, went_on
 from .hands import SAY_AFTER, TOLD, TOLD_STILL, surely_done
 from .pipes import stdin_for_commands
@@ -292,10 +292,10 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
 
     told: list[str] = []  # the names Claude was last given
 
-    def new_names() -> list[str]:
-        """The buttons and fields that were not there when Claude last heard of them."""
+    def new_names(names: str | None = None) -> list[str]:
+        """The buttons and fields that were not there when Claude last heard of them. `names`: read a moment ago."""
         try:
-            now = direct.names_in_front().splitlines()
+            now = (direct.names_in_front() if names is None else names).splitlines()
         except Exception:  # noqa: BLE001 - the window is changing: the picture is enough
             return []
         new = [n for n in now if n not in told]
@@ -319,7 +319,7 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         """Run the action; when it really ran, add the screen once it has settled (one turn less). Only what
         changed goes back when that is a small part of the screen, nothing when nothing changed; `whole`: all of it,
         after a wait (what was waited for may have come before the call). `over`: asked with the
-        action's answer whether the task is done with it; then no picture is needed. `begun`: a part of it was done
+        action's answer and the frame whether the task is done with it; then no picture is needed. `begun`: a part of it was done
         before, so the screen as it is now is no measure of what changed. `always`: also where Triple itself does nothing."""
         before = direct._shown = None
         if direct.is_live() and cfg.action_screenshots and cfg.action_changed_only and not whole and not begun:
@@ -335,15 +335,18 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
             return with_news(lambda: raw) if raw.startswith("Error") else result
         try:
             # Until the screen stops changing, like a live view: a loading page is waited for. What it saw last is the picture.
-            last = direct.settle()
+            # While it must stay still for a moment, what will be asked of it is asked already.
+            last = direct.settle(before=before, meanwhile=(lambda frame: {"picture": direct.pictured(frame), "names": aside(direct.names_in_front)})
+                                 if over is None else lambda _: {"words": aside(direct.words_and_question)})
             region = direct.what_changed(before, last if last is not None else direct.raw_screenshot()) if before is not None else None
-            if over is not None and over(raw):
+            if over is not None and over(raw, last):
                 return f"{raw}\n{TOLD_STILL if region == 'none' else TOLD}"
             if region == "none":
                 direct.looked()
                 return f"{result}\n(The screen did not change.)"
-            pictured = direct.pictured(last)
-            new = new_names()
+            drawn = direct.meant("picture", last, exactly=True)
+            pictured = direct.pictured(last) if drawn is None else lambda: drawn
+            new = new_names(direct.meant("names", last))
             direct.looked()
             if not whole:
                 direct.showed(last)
@@ -416,11 +419,12 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         led_there = bool(named) and not was_there(named)
         before = words if first else direct.words_in_front()
 
-        def over(raw: str) -> bool:
-            now = direct.words_in_front()
+        def over(raw: str, frame=None) -> bool:
+            seen = direct.meant("words", frame)
+            now, asks = seen if seen is not None else (direct.words_in_front(), None)
             lines = raw if raw.startswith("1. ") else f"1. press_element: {raw}"
             return before is not None and now is not None and surely_done(lines, len(steps), now - before, new_then, led_there) \
-                and not direct.asks_to_save()
+                and not (direct.asks_to_save() if asks is None else asks)
 
         return with_screen(action, over=over, begun=bool(first))
 
