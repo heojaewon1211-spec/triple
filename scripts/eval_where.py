@@ -175,6 +175,30 @@ def scrolls():
                 if "asked" in way: d.uia.element_at(400, 500)
                 at = time.perf_counter() - t; got = read(); seen.append((at, got)); time.sleep(.06)
             true = seen[-1][1]; late = [a for a, g in seen if g != true]; print("SCROLL|" + json.dumps({"way": way, "acted": round(1000 * acted), "last picture": pic and round(1000 * pic), "last wrong places": round(1000 * late[-1]) if late else None, "looks": len(seen), "moved": was != true}, ensure_ascii=False), flush=True)
+def asked():
+    """How soon after it was asked what is at a point does a page tell the right places?"""
+    d = make(False); rt = d.rt; url = serve(); smooth = sys.argv[3] == "smooth"; exe = {"chrome": Path(os.environ["ProgramFiles"]) / "Google/Chrome/Application/chrome.exe", "edge": Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")}[sys.argv[2]]
+    PAGES["/pw"] = HEAD % "가입" + "<style>#p{background:#f0f;width:500px;height:60px;border:0}</style><h1>가입</h1>" + "".join(f"<p><button>위 {i}</button></p>" for i in range(14)) + "<p><label>비밀번호 <input id=p type=password value=abcdefgh></label></p>" + "".join(f"<p><button>아래 {i}</button></p>" for i in range(60))
+    for n in range(4):
+        p = subprocess.Popen([str(exe), "--no-first-run", "--no-default-browser-check", f"--user-data-dir={os.environ['TEMP']}\\{sys.argv[2]}{n}", "--enable-smooth-scrolling" if smooth else "--disable-smooth-scrolling", "--window-size=1200,900", "--window-position=10,10", url + "/pw"])
+        until(lambda: "가입" in title(), 40, .01); time.sleep([0, .3, 1, 4][n]); t = time.perf_counter(); tries = []
+        while time.perf_counter() - t < 6:
+            a = time.perf_counter(); got = d.uia.password_rects(); tries.append((round(1000 * (a - t)), round(1000 * (time.perf_counter() - a)), len(got), d.uia.page_told()))
+            if got: break
+            time.sleep(.02)
+        print("FIRST|", tries[:3], "...", tries[-1], flush=True)
+        if n < 3: subprocess.run(["taskkill", "/f", "/im", exe.name], capture_output=True); time.sleep(1)
+    time.sleep(3); el = next(e for e in d.uia.elements_in_foreground() if e.name == "아래 30"); u = ctypes.windll.user32
+    names = lambda: tuple(e.rect[1] for e in d.uia.elements_in_foreground(states=True) if e.name[:2] in ("위 ", "아래"))
+    for way in ("one ask", "ask at once and after", "none"):
+        for i in range(7):
+            time.sleep(1.5); u.SetCursorPos(400, 500); t = time.perf_counter(); wheel(-360 if i % 2 == 0 else 360)
+            if way == "ask at once and after": time.sleep(.06); d.uia.element_at(400, 500)
+            time.sleep(.3); a = time.perf_counter()
+            if way != "none": d.uia.element_at(400, 500)
+            b = time.perf_counter(); first = names(); c = time.perf_counter(); seen = []
+            while time.perf_counter() - c < .8: seen.append((time.perf_counter() - a, el.handle.BoundingRectangle.top)); time.sleep(.002)
+            end = seen[-1][1]; late = [x for x, v in seen if v != end]; print("ASKED|" + json.dumps({"way": way, "the ask took": round(1000 * (b - a)), "names read right after were right": first == names(), "one place wrong until": round(1000 * late[-1]) if late else 0}), flush=True)
 if sys.argv[1] in ("parts", "late"): asyncio.run({"parts": parts, "late": late}[sys.argv[1]]())
-else: {"moves": moves, "lag": lag, "rest": rest, "scrolls": scrolls}[sys.argv[1]]()
+else: {"moves": moves, "lag": lag, "rest": rest, "scrolls": scrolls, "asked": asked}[sys.argv[1]]()
 print("WHERE END", flush=True); os._exit(0)

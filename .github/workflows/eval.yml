@@ -31,7 +31,7 @@ jobs:
     timeout-minutes: 15
     strategy:
       fail-fast: false
-      matrix: { what: [scrolls chrome smooth, scrolls chrome plain, scrolls edge smooth, scrolls edge plain], n: [1] }
+      matrix: { what: [asked chrome smooth, asked edge smooth, asked chrome plain], n: [1] }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
