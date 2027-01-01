@@ -172,3 +172,13 @@ def test_who_never_tells_is_waited_for_only_a_moment(at):
     time.sleep(max(0.0, 0.55 - (time.monotonic() - begun)))
     begun = time.monotonic()
     assert t.type_text("나") == "OK" and time.monotonic() - begun < 0.1  # long after the click nothing is waited for
+
+
+def test_in_the_page_of_a_document_nothing_is_waited_for(at):
+    import time
+
+    t, uia, ex, _ = at("chrome.exe", PAGE, title="문서 - Google Docs")
+    uia.describe_focused, uia.describe_at = lambda: E("문서 내용", "Edit", (0, -900, 10, -880)), lambda x, y: PAGE
+    t.click(100, 115)
+    begun = time.monotonic()
+    assert t.type_text("가") == "OK" and time.monotonic() - begun < 0.1
