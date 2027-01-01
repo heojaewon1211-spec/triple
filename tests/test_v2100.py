@@ -114,3 +114,27 @@ def test_the_tab_just_gone_to_is_the_one_that_is_closed(desk, monkeypatch, to, w
     monkeypatch.setattr(ex, "run", lambda *a: at.append(time.monotonic()) or run(*a))
     assert t.press_key(to) == "OK" and t.press_key("ctrl+w") == "OK"
     assert (at[1] - at[0] >= 0.45) is waits and [c[1]["text"] for c in ex.calls] == [to, "ctrl+w"]
+
+
+def test_what_was_just_typed_is_read_to_its_end(desk):  # noqa: F811
+    """A program takes typed keys one by one: read 20 ms after typing, the note ended with "A" where "ABC" was typed."""
+    import time
+
+    t, uia, _, _ = desk()
+    began = []
+
+    def before(n):  # one more letter every 20 ms
+        began.append(time.monotonic())
+        return "가나다 ABC"[:int((time.monotonic() - began[0]) / 0.02)][-n:]
+    uia.text_before_caret = before
+    uia.text_in_front = lambda: before(99)
+    assert t.type_text("가나다 ABC") == "OK" and t.read_page().endswith("가나다 ABC")
+    asked = len(began)
+    assert t.read_page().endswith("가나다 ABC") and len(began) == asked + 1  # once after typing, not at every look
+
+    for there in (None, "자동으로 고친 말"):  # a field that does not tell is not waited for, one that writes it otherwise not for long
+        uia.text_before_caret, uia.text_in_front = (lambda n, there=there: there), (lambda: "다른 글")
+        t.type_text("가나다")
+        at = time.monotonic()
+        t.read_page()
+        assert time.monotonic() - at < (0.3 if there is None else 1.5)
