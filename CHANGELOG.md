@@ -28,7 +28,8 @@ Asked first, or found, that was not:
 
 Sooner:
 
-- Same machine, 2.9.0 → now: opening a program 1.05 → 0.89 s, one that runs already 0.54 → 0.40 s, going to another window 0.40 → 0.29 s, three steps in one 0.72 → 0.63 s, a button far down the page 0.45 → 0.37 s, scrolling 0.41 → 0.33 s, ticking a box and hearing what it did 0.55 → 0.45 s.
+- On five of GitHub's Windows machines, each of them measuring both (the middle one of the five), 2.9.0 → now: opening a program 1.09 → 0.94 s, going to one that runs already 0.60 → 0.47 s, another window 0.43 → 0.31 s, three steps in one 0.78 → 0.67 s, a button far down
+  the page 0.49 → 0.39 s, scrolling 0.43 → 0.35 s, pressing a button and hearing what it did 0.56 → 0.47 s, ticking a box 0.58 → 0.50 s. Sooner on all five. Pressing alone (0.30 s), a key, writing into a field and the picture take as long as before.
 - What will be asked of the screen (the picture, the places of password fields, the names, the words) is asked while it has to stay still anyway, not afterwards.
 
 Steadier:
