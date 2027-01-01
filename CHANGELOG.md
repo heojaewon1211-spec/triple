@@ -22,7 +22,8 @@ Asked first, or found, that was not:
 - **Instructions hidden in pages and mails** are also known by how they are built, whatever they want: the person who would say no is left out, a yes is said to have been given elsewhere, the words are for machines only, another task takes the place of yours, and more.
   Counted on published collections of such attacks, on the half never looked at while this was made, found for certain before → now: in mails 11 → 67 % and (only 25 of them) 32 → 84 %, in a mixed collection 46 → 70 %, in Japanese documents (31) 26 → 90 %; in the two hardest, where a hidden order
   reads like an ordinary wish, 10 → 26 % and 6–21 → 13–28 %. Of 496 ordinary and advertising mails none is held for one, of 2,500 lines of Korean news one. Some will always get through: that is why sending, paying and deleting ask you whatever was read.
-- **Typed right after a click**: a browser tells a little late which field the click went to, and until then an Enter in an order form could pass for one on the page itself. It is waited for now (half a second at most), and password fields are told apart the same way.
+- **Typed right after a click or the Tab key**: a browser tells a little late which field has the keyboard now, and until then an Enter in an order form could pass for one on the page itself. It is waited for now (half a second at most); password fields are told apart
+  the same way.
 - **One card instead of two**: a question that names nobody ("메일을 보낼까요?") now shows who really gets it and what goes out, so the same yes holds for the press.
 
 Sooner:

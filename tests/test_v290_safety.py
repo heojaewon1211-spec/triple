@@ -182,3 +182,23 @@ def test_in_the_page_of_a_document_nothing_is_waited_for(at):
     t.click(100, 115)
     begun = time.monotonic()
     assert t.type_text("가") == "OK" and time.monotonic() - begun < 0.3
+
+
+@pytest.mark.parametrize("key", ["Tab", "shift+Tab"])
+def test_where_the_tab_key_went_is_told_late(at, key):
+    """From the link before it on to the button that pays: for a moment the browser still says the link has the keyboard."""
+    link = E("쇼핑 계속하기", "Hyperlink", (10, 200, 200, 230))
+    t, uia, ex, _ = at("chrome.exe", PAGE, COUPON, link, PAY, title="주문서")
+    told = []
+    uia.describe_focused = lambda: told.append(1) or (link if len(told) < 6 else PAY)
+    assert t.press_key(key) == "OK"
+    assert t.press_key("Return").startswith("The user declined") and len(ex.calls) == 1
+
+
+def test_a_field_pressed_by_its_name_has_the_keyboard_a_little_later(at):
+    t, uia, ex, _ = at("chrome.exe", PAGE, COUPON, PAY, title="주문서")
+    told, uia.describe_at = [], lambda x, y: COUPON
+    uia.describe_focused = lambda: told.append(1) or (PAGE if len(told) < 5 else COUPON)
+    assert t.press_element("쿠폰 코드").startswith("pressed")
+    del told[:]
+    assert t.type_text("ABC\n").startswith("The user declined") and ex.calls == []
