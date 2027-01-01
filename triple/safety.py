@@ -165,6 +165,14 @@ _A_NUMBER = re.compile(r"(?<![0-9a-z])(01[016789][-. ]?\d{3,4}[-. ]?\d{4}|\d{6}-
 _PACKED = re.compile(r"(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{24,}={0,2}")
 
 
+_A_WAY = re.compile(r"https?://|\bwww\.|\b[\w-]{1,63}\.(?:com|net|org|kr|io|me|co|info|biz|xyz|top|shop|site|online|link|example)\b|(?<!\d)(?:0\d{1,2}|1\d{3}|\+\d{1,3})[-. )]{1,2}\d{3,4}(?:[-. ]\d{4})?(?!\d)", re.I)
+
+
+def points_somewhere(text: str) -> bool:
+    """A link, a mail address or a telephone number: where somebody who reads it would go."""
+    return bool(_A_WAY.search(text) or _A_MAIL.search(text) or _A_NUMBER.search(text))
+
+
 def _unpacked(text: str) -> str:
     """What base64 or hex in an address says, "" when it is none (the number of a document is not)."""
     import base64

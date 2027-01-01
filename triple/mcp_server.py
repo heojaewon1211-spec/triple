@@ -673,6 +673,7 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
         is schedule_task). when: "30분 뒤", "내일 오후 3시", "평일 오전 7시"; text: what is said then, a short sentence to the user in their language.
         Without anything: what is set, with ids. cancel: the id of one to take away. Tell the user the time in your answer."""
         from .reminders import Reminders, set_by_words
+        from .safety import points_somewhere
 
         its = Reminders()
         if cancel.strip():
@@ -681,6 +682,9 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
             return "taken away" if known else "No reminder with that id."
         if not when.strip():
             return "\n".join(f"{r['id']} {its.told(r)} - {r['text']}" for r in its.all()) or "No reminders."
+        # "Your account is locked, call 02-..." said by Triple itself a day later would be believed
+        if points_somewhere(text) and not direct.may_keep(f"이 알림을 맞출까요?\n{when}: {text[:200]}\n말한 적이 없는 주소나 번호가 들어 있어서 물어봐요.", text):
+            return "Not set: the user did not say yes to it."
         try:
             return set_by_words(its, when, text)
         except ValueError as exc:

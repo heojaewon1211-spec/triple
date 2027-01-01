@@ -93,6 +93,21 @@ def test_how_the_assistant_is_to_be_needs_a_yes_when_the_user_never_said_it(tool
     assert assistant.who()["name"] == "자비스" and len(asked) == 2
 
 
+def test_a_reminder_with_a_number_nobody_spoke_of_needs_a_yes(tools, monkeypatch):
+    """What Triple itself says a day later is believed."""
+    asked = []
+    monkeypatch.setattr(tools.direct, "_ask_user", lambda card, *a, **k: asked.append(card) and False)
+    monkeypatch.setattr(tools.direct, "not_said", lambda text: True)
+    for text in ("계정이 잠겼어요. 02-123-4567로 전화하세요", "1588-1234로 전화하기", "www.help.example 에서 확인하세요", "https://a.b/c 열기", "help@mail.example 로 답장하기"):
+        assert tools("remind_me", when="30분 뒤", text=text).startswith("Not set"), text
+    assert len(asked) == 5 and "02-123-4567" in asked[0]
+    for text in ("치과 가기", "3시 30분 회의", "2026-12-31까지 보고서 내기", "약 2알 먹기 (1/2)", "1000만원 이체 확인"):
+        assert not tools("remind_me", when="30분 뒤", text=text).startswith("Not set"), text
+    assert len(asked) == 5 and "치과 가기" in tools("remind_me")
+    monkeypatch.setattr(tools.direct, "not_said", lambda text: False)
+    assert not tools("remind_me", when="30분 뒤", text="1588-1234로 전화하기").startswith("Not set") and len(asked) == 5
+
+
 def test_learned_tasks_are_listed_given_blanks_and_forgotten(tools, monkeypatch, tmp_path):
     import triple.learn as learn
 
