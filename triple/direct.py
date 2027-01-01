@@ -1902,6 +1902,9 @@ class DirectTools:
     _FOCUS_COMES_S = 0.5
     _tabbed: tuple = (0.0, None)  # when Triple pressed Tab last in a browser, and what had the keyboard then
     _TAB_KEYS = (normalize_combo("Tab"), normalize_combo("shift+Tab"))
+    _GOES_TO_A_TAB = tuple(map(normalize_combo, ("ctrl+Tab", "ctrl+shift+Tab", "ctrl+Page_Down", "ctrl+Page_Up", "ctrl+t", "ctrl+shift+t", *(f"ctrl+{i}" for i in range(1, 10)))))
+    _CLOSES_A_TAB = (normalize_combo("ctrl+w"), normalize_combo("ctrl+F4"))
+    _to_a_tab = 0.0  # when Triple went to another tab last
     _NO_FIELD = ("Document", "Pane", "Group", "Image", "Custom", "Table", "DataItem")  # not "Text": the words of a label hand the click on to their field
 
     def _focused_after_the_click(self):
@@ -3537,10 +3540,15 @@ class DirectTools:
         was = self._look_of(rt) if opens_list else None
         tabs = mode == "drive" and name == "key" and self.uia is not None and normalize_combo(str(params.get("text", ""))) in self._TAB_KEYS and exe_of(self._front_app()) in BROWSERS
         had = self._focused() if tabs else None
+        combo = normalize_combo(str(params.get("text", ""))) if name == "key" else None
+        if combo in self._CLOSES_A_TAB and (left := self._to_a_tab + 0.5 - time.monotonic()) > 0:
+            time.sleep(left)  # a browser hands the key to the tab it is still showing: that one would be closed, not the one just gone to
         try:
             result = self._address(rt, params["text"]) if name == "type" and self._in_the_address_bar else rt.executor.run(name, params)
             self._in_the_address_bar = mode == "drive" and name == "key" and normalize_combo(str(params.get("text", ""))) in self._ADDRESS_KEYS \
                 and exe_of(self._front_app()) in BROWSERS
+            if combo in self._GOES_TO_A_TAB:
+                self._to_a_tab = time.monotonic()
             if tabs:
                 self._tabbed = (time.monotonic(), (had.name, had.kind, had.rect) if had is not None else None)
             if coord and name.endswith("_click"):

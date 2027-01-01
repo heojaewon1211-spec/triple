@@ -6,6 +6,7 @@ import time
 
 import pytest
 from test_app import make, until_ended  # noqa: F401 - a fixture
+from test_fast_paths import desk  # noqa: F401 - a fixture
 
 from triple import pace
 from triple.claude_session import ToolUse
@@ -101,3 +102,15 @@ def test_said_in_the_middle_of_a_task_the_task_goes_on(make, tmp_path):  # noqa:
     a.send("원래 속도로")
     until_ended(a)
     assert pace.now("fast", tmp_path / "runtime.json") is None and len(a.sessions[0].sent) == 1  # Claude was not asked
+
+
+@pytest.mark.parametrize("to, waits", [("ctrl+9", True), ("ctrl+Tab", True), ("ctrl+t", True), ("ctrl+c", False)])
+def test_the_tab_just_gone_to_is_the_one_that_is_closed(desk, monkeypatch, to, waits):  # noqa: F811
+    """Edge hands a key to the tab it is still showing: "마지막 탭" and "탭 닫아줘" in one breath closed the tab before."""
+    import time
+
+    t, _, ex, _ = desk()
+    at, run = [], ex.run
+    monkeypatch.setattr(ex, "run", lambda *a: at.append(time.monotonic()) or run(*a))
+    assert t.press_key(to) == "OK" and t.press_key("ctrl+w") == "OK"
+    assert (at[1] - at[0] >= 0.45) is waits and [c[1]["text"] for c in ex.calls] == [to, "ctrl+w"]
