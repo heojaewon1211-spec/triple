@@ -1,4 +1,4 @@
-"""What goes wrong on real PCs, done to the installed Triple 2.9.0.   python eval_errors.py broken|fuzz|clash|claude   (this Python has psutil and mcp)"""
+"""What goes wrong on real PCs, done to the installed Triple 2.10.0.   python eval_errors.py broken|fuzz|clash|claude   (this Python has psutil and mcp)"""
 import asyncio, collections, ctypes, json, os, random, re, shutil, subprocess, sys, tempfile, threading, time, traceback
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent)); sys.stdout.reconfigure(encoding="utf-8")

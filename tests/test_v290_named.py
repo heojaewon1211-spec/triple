@@ -56,6 +56,8 @@ def test_the_user_is_asked_anew_about_somebody_else(desk):  # noqa: F811
 
 
 def test_a_yes_to_the_second_question_uses_up_the_first(desk):  # noqa: F811
-    t, _, _, ov = made(desk, "김민수")
+    t, uia, _, ov = made(desk, "김민수")
+    form, uia.elements = uia.elements, []  # asked before the mail was there: nothing could be said of it
     t.confirm("메일을 보낼까요?")
+    uia.elements = form
     assert t.press_element("보내기").startswith("pressed") and len(ov.confirms) == 2 and t._approvals == []

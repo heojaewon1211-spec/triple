@@ -1,4 +1,4 @@
-"""Is a newer Triple really put in from the window of an earlier one? Installed 2.8.9 (this code) -> 2.9.0, on a real Windows."""
+"""Is a newer Triple really put in from the window of an earlier one? Installed 2.9.9 (this code) -> 2.10.0, on a real Windows."""
 import hashlib
 import json
 import os
@@ -7,6 +7,7 @@ import sys
 import time
 from pathlib import Path
 
+OLD = sys.argv[1] if len(sys.argv) > 1 else "2.9.9"
 PY = r"C:\Program Files\Triple\python\python.exe"
 bad = 0
 
@@ -58,7 +59,7 @@ def until(what, seconds):
 old, new = (next(Path(d).glob("*.msi")).resolve() for d in ("earlier", "msi"))
 sha = hashlib.sha256(new.read_bytes()).hexdigest()
 r = subprocess.run(["msiexec", "/i", str(old), "/qn"])
-row("2.8.9 installed", version() == "2.8.9", (r.returncode, version()))
+row(f"{OLD} installed", version() == OLD, (r.returncode, version()))
 row("it knows that its installer put it in", ask("from triple.updates import by_msi; print(by_msi())") == "True")
 row("another Python does not", subprocess.run([sys.executable, "-c", "from triple.updates import by_msi; print(by_msi())"], capture_output=True, text=True, env={**os.environ, "PYTHONPATH": "."}).stdout.strip() == "False")
 
@@ -80,12 +81,12 @@ before = config.read_bytes()
 def go(msi, sum_):
     """As the button does it: from a running pythonw, which then ends."""
     subprocess.Popen([PY.replace("python.exe", "pythonw.exe"), "-I", "-c",
-                      f"from pathlib import Path; from triple.updates import install, folder; import shutil, time; folder().mkdir(parents=True, exist_ok=True); p=folder()/'Triple-2.9.0-x64.msi'; shutil.copy(r'{msi}', p); install(p, '{sum_}', '2.9.0'); time.sleep(2)"])
+                      f"from pathlib import Path; from triple.updates import install, folder; import shutil, time; folder().mkdir(parents=True, exist_ok=True); p=folder()/'Triple-2.10.0-x64.msi'; shutil.copy(r'{msi}', p); install(p, '{sum_}', '2.10.0'); time.sleep(2)"])
 
 
 (Path(os.environ["LOCALAPPDATA"], "triple", "update") / "code.txt").unlink(missing_ok=True)
 go(new, "0" * 64)  # changed after it was compared
-row("a file changed afterwards is not installed; Triple opens again", bool(until(apps, 90)) and version() == "2.8.9", (version(), apps()))
+row("a file changed afterwards is not installed; Triple opens again", bool(until(apps, 90)) and version() == OLD, (version(), apps()))
 time.sleep(3)
 subprocess.run(["taskkill", "/f", "/im", "pythonw.exe"], capture_output=True)
 (Path(os.environ["LOCALAPPDATA"], "triple", "update") / "code.txt").unlink(missing_ok=True)
@@ -98,9 +99,9 @@ log = place / "install.log"
 if log.exists():
     text = log.read_bytes(); text = text.decode("utf-16" if text[:2] == b"\xff\xfe" else "mbcs", "replace")
     print("\n".join([line for line in text.splitlines() if line.strip()][-45:]), flush=True)
-row("2.9.0 is there", version() == "2.9.0", (version(), f"{time.time() - t:.0f} s"))
+row("2.10.0 is there", version() == "2.10.0", (version(), f"{time.time() - t:.0f} s"))
 row("its window is open again", bool(until(apps, 60)), (apps(), f"{time.time() - t:.0f} s"))
 row("the downloaded file is gone", bool(until(lambda: not list(Path(os.environ["LOCALAPPDATA"], "triple", "update").glob("*.msi")), 30)))
 row("what the user had is there", config.read_bytes() == before)
-row("only one is listed", listed() == ["2.9.0"], listed())
+row("only one is listed", listed() == ["2.10.0"], listed())
 sys.exit(bool(bad))

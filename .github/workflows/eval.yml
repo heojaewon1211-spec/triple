@@ -1,4 +1,4 @@
-name: Evaluation of 2.9.0
+name: Evaluation of 2.10.0
 on:
   push:
     branches: ["claude/funny-gates-xo3gsr"]
@@ -20,11 +20,41 @@ jobs:
         if: contains(github.event.head_commit.message, '[update]')
         shell: bash
         run: |
-          sed -i 's/2\.9\.0/2.8.9/' triple/__init__.py pyproject.toml plugins/triple/.claude-plugin/plugin.json plugins/triple/hooks/register.tsx
+          sed -i 's/2\.10\.0/2.9.9/' triple/__init__.py pyproject.toml plugins/triple/.claude-plugin/plugin.json plugins/triple/hooks/register.tsx
           powershell -ExecutionPolicy Bypass -File installer/build-msi.ps1 -OutDir earlier
       - uses: actions/upload-artifact@v6
         if: contains(github.event.head_commit.message, '[update]')
         with: { name: earlier, path: "earlier/*.msi", retention-days: 5 }
+  cover:
+    if: contains(github.event.head_commit.message, '[cover]')
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: { part: [tests, windows, apps, more] }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - run: python -m pip install -q -e ".[dev,mcp,voice,windows,edge]" playwright psutil "coverage>=7.10"
+      - run: python scripts/eval_cover.py ${{ matrix.part }}
+        continue-on-error: true
+        env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }
+      - uses: actions/upload-artifact@v6
+        with: { name: "cover-${{ matrix.part }}", path: covdata, include-hidden-files: true, retention-days: 3 }
+  cover-report:
+    needs: cover
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - run: python -m pip install -q "coverage>=7.10"
+      - uses: actions/download-artifact@v7
+        with: { pattern: "cover-*", path: all }
+      - run: python scripts/eval_cover.py report
+        env: { PYTHONUTF8: "1" }
+
   upgrade:
     if: contains(github.event.head_commit.message, '[upgrade]')
     runs-on: windows-latest
@@ -116,6 +146,9 @@ jobs:
     needs: msi
     runs-on: windows-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix: { old: ["2.9.9", "2.9.0"] }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v7
@@ -124,7 +157,11 @@ jobs:
         with: { name: earlier, path: earlier }
       - uses: actions/setup-python@v6
         with: { python-version: "3.12" }
-      - run: python scripts/eval_update.py
+      - run: rm earlier/*.msi; gh release download v2.9.0 --repo ${{ github.repository }} --pattern "*.msi" --dir earlier
+        if: matrix.old == '2.9.0'
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+      - run: python scripts/eval_update.py ${{ matrix.old }}
         env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }
   soak:
     if: contains(github.event.head_commit.message, '[soak]')
@@ -267,7 +304,7 @@ jobs:
           "installed: exit $($p.ExitCode), $([int]((Get-Date) - $t).TotalSeconds) s"
           "TRIPLE_PYTHON=C:\Program Files\Triple\python\python.exe" >> $env:GITHUB_ENV
       - run: python -m pip install -q psutil "mcp" pillow
-      - run: gh release download v2.8.1 --repo ${{ github.repository }} --pattern "*.msi" --dir old
+      - run: gh release download v2.9.0 --repo ${{ github.repository }} --pattern "*.msi" --dir old
         env: { GH_TOKEN: "${{ github.token }}" }
       - run: python scripts/eval_installed.py ${{ matrix.part }}
         env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }

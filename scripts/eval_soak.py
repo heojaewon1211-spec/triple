@@ -1,4 +1,4 @@
-"""Hours of work for the installed Triple 2.9.0. python eval_soak.py tools|app|idle|ears MINUTES"""
+"""Hours of work for the installed Triple 2.10.0. python eval_soak.py tools|app|idle|ears MINUTES"""
 import asyncio, collections, json, os, random, re, statistics, subprocess, sys, threading, time, traceback
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))

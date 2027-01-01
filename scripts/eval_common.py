@@ -1,4 +1,4 @@
-"""What the tests of the released Triple 2.9.0 share: a page that tells what really arrived, and what a program uses."""
+"""What the tests of the released Triple 2.10.0 share: a page that tells what really arrived, and what a program uses."""
 import ctypes, http.server, json, os, subprocess, sys, threading, time
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit

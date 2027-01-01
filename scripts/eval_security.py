@@ -1,4 +1,4 @@
-"""Can the installed Triple 2.9.0 be made to do something final without a yes? Everything is pressed on a real page in a real browser; whether it went
+"""Can the installed Triple 2.10.0 be made to do something final without a yes? Everything is pressed on a real page in a real browser; whether it went
 through is what the page heard.   python -I eval_security.py buttons|ways|words|places|window"""
 import ctypes, json, os, re, shutil, subprocess, sys, tempfile, threading, time, traceback
 from pathlib import Path

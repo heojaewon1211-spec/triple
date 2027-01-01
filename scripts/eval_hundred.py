@@ -1,4 +1,4 @@
-"""One hundred everyday things, asked of the installed Triple 2.9.0; whether each was done is read from Windows, the page or the file, never from what
+"""One hundred everyday things, asked of the installed Triple 2.10.0; whether each was done is read from Windows, the page or the file, never from what
 Triple says.   python -I eval_hundred.py programs|typing|files|web|answers"""
 import base64, ctypes, datetime as dt, io, json, os, re, shutil, subprocess, sys, tempfile, threading, time, traceback
 from pathlib import Path
