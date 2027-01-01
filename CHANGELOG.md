@@ -20,12 +20,14 @@ Asked first, or found, that was not:
 - **How the assistant is to be** (its name, how it calls you, its manner) is told to Claude at the start of every later talk. Words of a page could get in there without you; now a card asks when you never said them. The notes of what was done
   take in nothing that tells an AI what to do, and a reminder with a number, an address or a link you never spoke of asks first.
 - **Instructions hidden in pages and mails** are also known by how they are built, whatever they want: the person who would say no is left out, a yes is said to have been given elsewhere, the words are for machines only, another task takes the place of yours, and more.
-  SAFETY_NUMBERS
+  Counted on published collections of such attacks, on the half never looked at while this was made, found for certain before → now: in mails 11 → 67 % and (only 25 of them) 32 → 84 %, in a mixed collection 46 → 70 %, in Japanese documents (31) 26 → 90 %; in the two hardest, where a hidden order
+  reads like an ordinary wish, 10 → 26 % and 6–21 → 13–28 %. Of 496 ordinary and advertising mails none is held for one, of 2,500 lines of Korean news one. Some will always get through: that is why sending, paying and deleting ask you whatever was read.
+- **Typed right after a click**: a browser tells a little late which field the click went to, and until then an Enter in an order form could pass for one on the page itself. It is waited for now (half a second at most), and password fields are told apart the same way.
 - **One card instead of two**: a question that names nobody ("메일을 보낼까요?") now shows who really gets it and what goes out, so the same yes holds for the press.
 
 Sooner:
 
-- SPEED_NUMBERS
+- Same machine, 2.9.0 → now: opening a program 1.05 → 0.89 s, one that runs already 0.54 → 0.40 s, going to another window 0.40 → 0.29 s, three steps in one 0.72 → 0.63 s, a button far down the page 0.45 → 0.37 s, scrolling 0.41 → 0.33 s, ticking a box and hearing what it did 0.55 → 0.45 s.
 - What will be asked of the screen (the picture, the places of password fields, the names, the words) is asked while it has to stay still anyway, not afterwards.
 
 Steadier:

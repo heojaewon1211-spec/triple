@@ -144,7 +144,7 @@ def test_the_fixed_phrases_do_not_get_worse():
 def test_a_browser_that_tells_the_new_focus_late(at, before, act):
     """Clicked into the coupon field and typed on at once: Enter would pay, and for a moment the browser still says the page has the keyboard."""
     t, uia, ex, _ = at("chrome.exe", PAGE, COUPON, PAY, title="주문서")
-    told = []
+    told, uia.describe_at = [], lambda x, y: COUPON
     uia.describe_focused = lambda: told.append(1) or (before if len(told) < 5 else COUPON)
     assert t.click(100, 115) == "OK"
     del told[:]
@@ -154,7 +154,7 @@ def test_a_browser_that_tells_the_new_focus_late(at, before, act):
 def test_a_password_field_that_is_told_late(at):
     secret = E("암호", "Edit", (10, 100, 200, 130), is_password=True)
     t, uia, ex, _ = at("chrome.exe", PAGE, secret, title="로그인")
-    told = []
+    told, uia.describe_at = [], lambda x, y: secret
     uia.describe_focused = lambda: told.append(1) or (PAGE if len(told) < 5 else secret)
     t.click(100, 115)
     del told[:]
@@ -165,10 +165,20 @@ def test_who_never_tells_is_waited_for_only_a_moment(at):
     import time
 
     t, uia, ex, _ = at("chrome.exe", PAGE, title="그림")
-    uia.describe_focused = lambda: PAGE
+    uia.describe_focused, uia.describe_at = lambda: PAGE, lambda x, y: None  # not known what is there
     t.click(100, 115)
     begun = time.monotonic()
     assert t.type_text("가") == "OK" and time.monotonic() - begun < 0.9
     time.sleep(max(0.0, 0.55 - (time.monotonic() - begun)))
     begun = time.monotonic()
     assert t.type_text("나") == "OK" and time.monotonic() - begun < 0.1  # long after the click nothing is waited for
+
+
+def test_in_the_page_of_a_document_nothing_is_waited_for(at):
+    import time
+
+    t, uia, ex, _ = at("chrome.exe", PAGE, title="문서 - Google Docs")
+    uia.describe_focused, uia.describe_at = lambda: E("문서 내용", "Edit", (0, -900, 10, -880)), lambda x, y: PAGE
+    t.click(100, 115)
+    begun = time.monotonic()
+    assert t.type_text("가") == "OK" and time.monotonic() - begun < 0.3

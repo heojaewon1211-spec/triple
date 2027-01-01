@@ -1900,15 +1900,20 @@ class DirectTools:
 
     _clicked: tuple = (0.0, 0, 0)  # when and where on the screen Triple clicked last
     _FOCUS_COMES_S = 0.5
+    _NO_FIELD = ("Document", "Pane", "Group", "Image", "Custom", "Table", "DataItem")  # not "Text": the words of a label hand the click on to their field
 
     def _focused_after_the_click(self):
         """What has the keyboard, once the click before has arrived there: a browser tells it up to a few tenths late, and what is typed right after the click
         would be looked at as if it went to what had the keyboard before (an Enter in a form that pays, a password field)."""
         from .uia import inside
 
-        el, (at, x, y) = self._focused(), self._clicked
+        el, (at, x, y), looked = self._focused(), self._clicked, False
         while time.monotonic() - at < self._FOCUS_COMES_S and exe_of(self._front_app()) in BROWSERS \
                 and not (el is not None and el.kind in (*self._IN_A_FORM, *self._PRESSING) and inside((x, y), el.rect)):  # the page itself is where it always was
+            if not looked and time.monotonic() - at > 0.15:  # by then the browser tells what is there
+                there, looked = self.what_is_at(x, y), True
+                if there is not None and there.kind in self._NO_FIELD:
+                    break  # the page of a document, a sheet, a drawing: nothing comes that would be told late
             time.sleep(0.03)
             el = self._focused()
         return el
