@@ -25,13 +25,26 @@ Asked first, or found, that was not:
 - In a terminal: the whole line is looked at before Enter, also what stood there before. Deleting a single file, emptying one, handling a secret key and download-and-run in more ways.
 - Sentences on pages that give orders to the AI, now also in eight more languages. `scripts/phrases.py` counts them for each version, and a version that finds fewer does not pass. With 2.8.1 → now: of 79 known ones 68 → 77 found for certain
   and 73 → 79 at least as possible; of 25 the rules were never tuned on, 2 → 8 and 11 → 17. **So most new ones are still not found for certain**, which is why an approval lapses after anything new was read. False alarms: 1 of 50, as before.
+- **The windows of banks are private**: black in every picture, and none of their words told, until you say yes on a card; then for ten minutes, that window only. To press there stays yours. Articles, mails and searches about banks are not banks.
+  Off with 설정 > 은행 창 가리기 (`mask_banks`).
+- **A yes holds for what the question named.** "민수에게 메일을 보낼까요?" is no yes to send it to another address, to three more people or for another sum: the card comes again with what is really there, and says why. A question that named nobody
+  is asked again as well, so it can come twice where it came once before.
+- **Commands that send something of this PC away** (curl with data or a file, scp, rsync, rclone, cloud copies, mail from the command line, names hidden in an address) **or let others in** (ngrok, ssh -R, a shared folder, a web server for everybody).
+  Downloading, `git push` to where the project already goes and everything to this PC itself ask nothing.
+- **An address that takes your data along**: Enter in the address bar when a mail address, a phone number, a long text or text packed as base64 or hex stands in it. Not for search engines, and not for an address you gave yourself.
+- **A file for a web page** that you did not speak of, and **what Triple is to remember, or to do by itself every day**, when you never said it: both are ways a page could get hold of more than one task.
+- What was read and speaks to an AI now carries a note for Claude that it is not from you.
 
 Sooner:
 
+- On GitHub's Windows machine, before and after, medians of two runs each: @@NUMBERS@@
+  A still screen was taken four times after each step; once does for all of it now. The names in the window and the places of password fields are read at the same time. A single press is as quick as before: what it waits for is the screen to be still.
+- What Claude gets is shorter: answers in words came packed in a second form, and the descriptions of the tools are an eighth smaller. At rest, the file that tells of a stop is read again only when it was written.
 - A picture of the screen with many windows open: a window that looks exactly as it did is not looked through again for password fields.
 
 Put right:
 
+- @@SCROLL@@
 - A timer never rings before its time (it could by up to a second). "다음 달 3일은 무슨 요일이야?" is answered. An answer of Claude without words is no longer an empty bubble. "다음 탭" is pressed once more when nothing at all changed.
   A radio button that is only called "남" or "여" is found; so is the link in a line of a menu that has the same name.
 - **A date in a form that had one before**: every second time nothing was filled in and Triple said it was, because the browser told the old date late. Now it is looked at after it was typed (0 of 80 wrong on a real Chrome, 20 of 40 before).

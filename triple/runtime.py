@@ -26,15 +26,30 @@ def default_mode_path() -> Path:
     return default_config_path().parent / (f"helper-{helper}.json" if helper else "runtime.json")
 
 
+_READ: dict[str, tuple] = {}  # path: (how the file was, what stood in it)
+
+
 def _load(path: str | Path | None) -> dict:
-    return read_json(Path(path or default_mode_path()), {})
+    """Asked for ten times a second to see a stop: read again only when it was written since."""
+    path = Path(path or default_mode_path())
+    try:
+        now = os.stat(path)
+        how = (now.st_mtime_ns, now.st_size, now.st_ino)
+    except FileNotFoundError:
+        return {}
+    except OSError:  # somebody has it for a moment
+        return read_json(path, {})
+    known = _READ.get(str(path))
+    if known is None or known[0] != how or time.time_ns() - now.st_mtime_ns < 2_000_000_000:  # two writes may share a moment
+        known = _READ[str(path)] = (how, read_json(path, {}))
+    return dict(known[1])
 
 
 def _change(path: str | Path | None, **values) -> None:
     """The pane, the voice bridge and the MCP server all write here: one change at a time, none lost."""
     path = Path(path or default_mode_path())
     with locked(path):
-        write_json(path, {**_load(path), **values}, None)
+        write_json(path, {**read_json(path, {}), **values}, None)
 
 
 def read_mode(path: str | Path | None = None) -> str | None:
@@ -85,9 +100,23 @@ def request_stop(path: str | Path | None = None) -> None:
     _change(path, stop_at=time.time())
 
 
-def note_request(path: str | Path | None = None) -> None:
-    """The user asked for something new: a stop from before it is over, in every process."""
+def note_request(path: str | Path | None = None, words: str | None = None) -> None:
+    """The user asked for something new: a stop from before it is over, in every process. `words`: what they said; the last of it is kept to tell
+    what they want themselves from what a page or a file says."""
+    if words is not None:
+        write_json(_said_path(path), {"said": (user_said(path) + "\n" + words)[-4000:]}, None)
     _change(path, asked_at=time.time())
+
+
+def _said_path(path: str | Path | None) -> Path:
+    path = Path(path or default_mode_path())
+    return path.with_name(path.name + ".said")
+
+
+def user_said(path: str | Path | None = None) -> str:
+    """The user's own last words, "" when nobody noted them."""
+    said = read_json(_said_path(path), {}).get("said")
+    return said if isinstance(said, str) else ""
 
 
 def last_asked(path: str | Path | None = None) -> str:

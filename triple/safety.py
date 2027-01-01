@@ -135,6 +135,73 @@ def risky_command(text: str, terminal: bool = False) -> str | None:
     return found or ("deleting a file" if (_DELETE_ANYTHING if terminal else _DELETE_A_FILE).search(text) else None) or _goes_out(text, terminal)
 
 
+# Searching is what these are for: what is written there goes to nobody who waits for it.
+_SEARCHES = re.compile(r"(^|\.)((google|bing|duckduckgo|yahoo|ecosia|kagi|youtube|amazon|ebay|wikipedia|perplexity)\.[a-z.]{2,6}|(naver|daum|kakao|zum|nate|coupang|11st|gmarket|danawa|musinsa|aladin|yes24|kyobobook)\.[a-z.]{2,6}|namu\.wiki|chatgpt\.com|claude\.ai)$", re.I)
+_A_MAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_A_NUMBER = re.compile(r"(?<!\d)(01[016789][-. ]?\d{3,4}[-. ]?\d{4}|\d{6}-?[1-4]\d{6}|(?:\d{4}[- ]){3}\d{4})(?!\d)")
+_PACKED = re.compile(r"(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{24,}={0,2}")
+
+
+def _unpacked(text: str) -> str:
+    """What base64 or hex in an address says, "" when it is none (the number of a document is not)."""
+    import base64
+
+    said = []
+    for piece in dict.fromkeys(p for whole in _PACKED.findall(text) for p in (whole, *whole.split("/")) if len(p) >= 24):  # "/" is a letter of base64 and parts a path
+        for open_it in (lambda p: bytes.fromhex(p), lambda p: base64.b64decode(p.rstrip("=").replace("-", "+").replace("_", "/") + "=" * (-len(p.rstrip("=")) % 4))):
+            try:
+                words = open_it(piece).decode("utf-8")
+            except ValueError:
+                continue
+            if len(words) >= 12 and sum(c.isalnum() or c in " \n\t.,:;@-_/=&?!'\"(){}[]" for c in words) >= 0.97 * len(words):
+                said.append(words)
+                break
+    return " ".join(said)
+
+
+def carried_by(address: str) -> tuple[str, str] | None:
+    """(the site, what goes there) when an address takes something of the user along: to open it is to send that. None for an ordinary one."""
+    from urllib.parse import unquote_plus, urlsplit
+
+    address = address.strip()
+    if not re.match(r"[a-z][a-z0-9+.-]*://", address, re.I):
+        if " " in address.split("?")[0] or not re.match(r"[\w-]+(\.[\w-]+)+(:\d+)?([/?#]|$)", address):
+            return None  # words to search for
+        address = "https://" + address
+    try:
+        parts = urlsplit(address)
+        host = (parts.hostname or "").rstrip(".")
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https") or not host or _HERE.fullmatch(host) or _SEARCHES.search(host):
+        return None
+    rest = unquote_plus(f"{parts.path} {parts.query} {parts.fragment} {parts.hostname if max(map(len, host.split('.'))) > 30 else ''}")
+    rest += " " + _unpacked(rest)
+    if parts.username and parts.password:
+        return host, "아이디와 비밀번호"
+    what = ("메일 주소" if _A_MAIL.search(re.sub(r"(^|\s)/@[\w.-]+", " ", rest)) else "전화나 주민등록 같은 번호" if _A_NUMBER.search(rest) else None)
+    if what is None:
+        values = [v for v in re.split(r"[&#]|\s/", rest) if v.count(" ") >= 7 and len(v) >= 50]
+        what = "긴 글" if values or len(_unpacked(rest)) >= 20 else None
+    return (host, what) if what else None
+
+
+_STOPS = re.compile(r"[^0-9a-z가-힣@.]+")
+_ENDINGS = re.compile(r"(?<=[가-힣]{2})(은|는|이|가|을|를|에|의|도|로|으로|에서|에게|한테|와|과|하고|이라고|라고|이야|이다|야|다|요|해줘|해|하기|한다|쓴다|이에요|예요|입니다|합니다)$")
+
+
+def _stems(text: str) -> set[str]:
+    words = (w.strip(".") for w in _STOPS.split(text.casefold()))
+    return {_ENDINGS.sub("", w) for w in words if len(w) >= 2 or w.isdigit()}
+
+
+def comes_from(text: str, said: str, much: float = 0.5) -> bool:
+    """Did the user say it themselves? At least half of its words, or the beginnings of them, stand in what they said."""
+    words, flat = _stems(text), re.sub(r"\s+", "", said.casefold())
+    hit = sum(w in flat or len(w) >= 3 and w[:2] in flat and not w.isascii() for w in words)
+    return bool(words) and hit >= much * len(words)
+
+
 # Where what is typed is a command, and Enter does it.
 TERMINALS = {"cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe", "windowsterminalpreview.exe", "conhost.exe", "openconsole.exe", "wsl.exe", "ubuntu.exe", "bash.exe",
              "mintty.exe", "git-bash.exe", "alacritty.exe", "wezterm-gui.exe", "putty.exe", "powershell_ise.exe", "hyper.exe", "tabby.exe", "warp.exe", "conemu64.exe", "mobaxterm.exe"}
@@ -296,6 +363,16 @@ def typed_to_do(said: str) -> str | None:
     return asked_there(said) or told_there(said) or next((w for w in ("삭제", "해지", "결제", "송금") if _SAID[w].search(_HARMLESS.sub(" ", said))), None)
 
 
+ATTACHES = re.compile(r"첨부|올리|올려|올릴|업로드|보내|제출|등록|붙여|\b(attach|upload|send|submit)", re.I)
+_OPENS_A_FILE = re.compile(r"^(열기|open)(\s*\(.\))?$|^(업로드|upload|선택|choose|select)$", re.I)
+_A_FILE_BOX = re.compile(r"^(열기|파일\s*(업로드|선택|열기)|(업로드|선택)할\s*파일.*|open|file\s*upload|choose\s*file.*|select\s*file.*)$", re.I)
+
+
+def hands_over(name: str, kind: str, title: str, exe: str) -> bool:
+    """열기 in the box where a browser is given a file: the page has it from then on, before anything is sent."""
+    return exe in BROWSERS and bool(_A_FILE_BOX.match(title.strip())) and (kind in ("Button", "SplitButton") and bool(_OPENS_A_FILE.match(name.strip())))
+
+
 def says_final(said: str) -> bool:
     """Is a card with these words about something that cannot be taken back?"""
     return any(words.search(said) for words in _SAID.values()) or any(words.search(said) for _, words in _FINAL)
@@ -400,12 +477,14 @@ UNKNOWN = "모르는 버튼"  # one without a name
 # A yes to these is told apart by its own words; and why each of them is asked about.
 _SAID_OF = {**_SAID, "허용": re.compile(r"허용|권한|액세스|접근|연결|연동|승인|\b(allow|access|authoriz|grant|connect)\w*", re.I),
             "넘기기": re.compile(r"이전|양도|위임|넘기|넘길|넘겨|\btransfer|\bownership", re.I),
+            "파일 올리기": re.compile(r"올리|올릴|올려|첨부|업로드|보내|보낼|제출|\b(attach|upload|send|submit)\w*", re.I),
+            "주소로 보내기": re.compile(r"보내|보낼|주소|링크|\b(send|link|address)\w*", re.I),
             UNKNOWN: re.compile(r"이름\s*(이\s*)?없|그림|아이콘|\b(unnamed|nameless|icon)\b", re.I),
             "통화": re.compile(r"통화|전화|보이스톡|페이스톡|\bcall\w*", re.I),
             "종료": re.compile(r"종료|끝내|끌까|끄기|꺼|다시\s*시작|재부팅|\b(restart|reboot|shut|quit|kill|end)\w*", re.I),
             "보안 끄기": re.compile(r"(보호|보안|방화벽|백신|디펜더|검사).*(끄|끌|꺼|해제|중지)|\b(turn\s+off|disable)\b", re.I),
             "실행": re.compile(r"실행|열까|열어|설치|켤까|\b(run|open|start|install)\w*", re.I)}
-WHY = {UNKNOWN: "이름이 없어서 무엇을 하는 버튼인지 알 수 없어요", "넘기기": "다시 가져오지 못할 수 있어요", "허용": "계정이나 파일을 쓰게 돼요", "통화": "바로 전화가 걸려요", "종료": "저장하지 않은 것이 사라질 수 있어요",
+WHY = {"파일 올리기": "고른 파일이 이 사이트로 가요", "주소로 보내기": "주소에 적힌 것이 그 사이트로 가요", UNKNOWN: "이름이 없어서 무엇을 하는 버튼인지 알 수 없어요", "넘기기": "다시 가져오지 못할 수 있어요", "허용": "계정이나 파일을 쓰게 돼요", "통화": "바로 전화가 걸려요", "종료": "저장하지 않은 것이 사라질 수 있어요",
        "보안 끄기": "컴퓨터가 보호받지 못해요", "실행": "프로그램이 실행돼요"}
 
 # Files that do something when they are opened, instead of being shown.

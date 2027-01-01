@@ -1071,7 +1071,9 @@ class App:
             if along.work or not (self._corrects or along.note and not along.phone or kind_of(text) == "go on") or not chat.get("work"):
                 chat["work"] = along.work or uuid.uuid4().hex  # what is taken back together
             note_work(chat["work"], self._mode_path)
-            note_request(self._mode_path)
+            from .memory import looks_secret
+
+            note_request(self._mode_path, None if along.note and not along.phone or looks_secret(text) else text)
             left = not along.phone and bool(_LEAVES.search(text))
             note_phone(along.phone, self._mode_path, left)
             write_mode("drive" if self._live else "dry", self._mode_path)
