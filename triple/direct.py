@@ -3765,6 +3765,9 @@ class DirectTools:
         field = el is not None and el.kind in self._TYPABLE
         secret = field and looks_like_password(el)
         say = " ".join(note.split())[:120] or ("여기에 적어 주세요" if field else "여기를 눌러 주세요")
+        final = None if field else final_press(el.name, el.kind) if el is not None else final_press(text, "Text") if text.strip() else None
+        if final and final not in say:  # no card comes when the user presses: what it is has to stand beside it, whatever the note says
+            say = f"누르면 바로 {final} · {say}"
 
         def where():
             if not text.strip() or el is None:

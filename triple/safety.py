@@ -138,7 +138,7 @@ _OPENS = re.compile(r"\bngrok\s+(http|tcp|tls|start)\b|\bcloudflared\b[^\n;&|]*\
                     r"|\bnet\s+share\s+\S+=|\bnew-smbshare\b|\bnetsh\b[^\n]*\bportproxy\s+add\b|\bnew-netfirewallrule\b[^\n]*\ballow\b|\benable-psremoting\b|\badd-windowscapability\b[^\n]*ssh", re.I)
 _HOST = re.compile(r"https?://(?:[^/\s\"'@]*@)?(\[[\da-f:]+\]|[\w.-]+)", re.I)
 _BARE_HOST = re.compile(r"(?<![\w./:-])(localhost|127\.0\.0\.1)(?=[:/\s]|$)", re.I)
-_HERE = re.compile(r"localhost|127(\.\d+){3}|0\.0\.0\.0|\[::1\]|[\w-]+\.localhost", re.I)
+_HERE = re.compile(r"localhost|127(\.\d+){3}|0\.0\.0\.0|\[::1\]|[\w-]{1,63}\.localhost", re.I)
 
 
 def _goes_out(text: str, terminal: bool) -> str | None:
@@ -160,7 +160,7 @@ def risky_command(text: str, terminal: bool = False) -> str | None:
 
 # Searching is what these are for: what is written there goes to nobody who waits for it.
 _SEARCHES = re.compile(r"(^|\.)((google|bing|duckduckgo|yahoo|ecosia|kagi|youtube|amazon|ebay|wikipedia|perplexity)\.[a-z.]{2,6}|(naver|daum|kakao|zum|nate|coupang|11st|gmarket|danawa|musinsa|aladin|yes24|kyobobook)\.[a-z.]{2,6}|namu\.wiki|chatgpt\.com|claude\.ai)$", re.I)
-_A_MAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}(?![\w-])", re.I)
+_A_MAIL = re.compile(r"[\w.+-]{1,64}@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}(?![\w-])", re.I)
 _A_NUMBER = re.compile(r"(?<![0-9a-z])(01[016789][-. ]?\d{3,4}[-. ]?\d{4}|\d{6}-?[1-4]\d{6}|(?:\d{4}[- ]){3}\d{4})(?![0-9a-z])", re.I)  # not in the middle of a commit's number
 _PACKED = re.compile(r"(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{24,}={0,2}")
 

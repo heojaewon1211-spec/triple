@@ -352,6 +352,17 @@ result was checked with another program's reader, not yet in Hangul itself: open
 **PDFs (2.9.0).** "계약서.pdf랑 부록.pdf 합쳐줘", "계약서.pdf 1-3쪽만 뽑아줘", "계약서.pdf 한 장씩 나눠줘", "스캔.pdf 오른쪽으로 돌려줘", and with the Office or LibreOffice on this PC "보고서.docx PDF로 바꿔줘".
 Always new files beside the old ones; "되돌려줘" right after takes them away again, as it does with the brightness, Wi-Fi, the dark look and moved windows.
 
+**Photos, without a picture program (2.10.0).** "여행.jpg 절반으로 줄여줘", "a.png 가로 800으로 줄여줘", "a.jpg를 2MB 이하로 줄여줘", "a.png를 jpg로 바꿔줘", "a.jpg 오른쪽으로 돌려줘", "a.jpg 위치 정보 지워줘". The new picture stands beside the old one, which is not touched.
+
+**A learned task for every row of a list (2.10.0).** Teach Triple a task once with blanks ({이름}, {날짜}), then have it done for each row of an Excel list with those columns, without Claude. One card first says what goes where and how many rows there are;
+sending, paying and deleting are still asked about in every row. A row that was done is not done again, also after a stop.
+
+**Shown, not done (2.10.0).** "엑셀에서 표 만드는 법 알려줘", "이제 뭘 눌러야 돼?": Triple points at the place, you press, and the next step comes by itself. Triple presses nothing.
+
+**The mouse slower or faster (2.10.0).** "천천히", "더 빨리", "원래 속도로", also in the middle of a task.
+
+**Files put into the window (2.10.0).** Drop documents, PDFs, lists or pictures on Triple's window and say what to do with them. The file stays where it is.
+
 **A newer Triple (2.9.0).** The window says when one is out. "지금 설치" downloads it from this repository, compares its SHA-256 with the one GitHub tells, closes Triple, lets Windows Installer do it and opens Triple again. Nothing is
 installed without that press. The SHA-256 finds a damaged or exchanged file; it comes from the same GitHub, so it is no protection should the repository itself be taken over.
 For that there is a signature, made on the maintainer's own PC with a key that is never on GitHub: `scripts/update-key.ps1 -Make` once, its public line into `UPDATE_KEY` in
@@ -442,7 +453,7 @@ claude mcp add triple -- triple mcp
 
 Fast tools (1.4): `open_app`, `list_elements`, `press_number`, `use_window`, `list_files`, `move_files`, `undo_files`,
 `read_sheet`, `write_sheet`, `task_steps`, `what_went_out`, `undo_last`, `set_blank`, `notify_user`; (1.4.3) `read_slides`,
-`edit_slides`, `open_code`; (2.8.1) `recycle_bin`, `save_screen`, `about_this_pc`; (2.9.0) `make_pdf`.
+`edit_slides`, `open_code`; (2.8.1) `recycle_bin`, `save_screen`, `about_this_pc`; (2.9.0) `make_pdf`; (2.10.0) `change_picture`, `run_rows`, `show_step`.
 
 Direct tools (Claude is the brain): `screenshot`, `zoom`, `click`, `move`, `drag`, `scroll`,
 `type_text`, `press_key`, `wait`, `wait_for_change`, `do_steps` (several actions in one call), `recent_changes` (what changed, with key frames), `wait_until` (until something appears), `annotate`, `highlight`, `arrow`, `confirm`, `show_status`, `speak`,
