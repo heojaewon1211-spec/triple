@@ -101,6 +101,9 @@ def test_the_file_of_a_stop_is_read_again_only_when_it_was_written(tmp_path, mon
     runtime.request_stop(path)
     os.utime(path, (1_700_000_000, 1_700_000_000))  # written long ago
     reads.clear()
-    assert all(runtime.stop_requested_after(0, path) for _ in range(20)) and len(reads) == 1
+    real, as_it_is = os.stat, os.stat(path)
+    with monkeypatch.context() as m:  # a virus scanner that has the file for a moment makes Windows tell it otherwise, and then it is read once more, as it should be
+        m.setattr(os, "stat", lambda p, *a, **k: as_it_is if str(p) == str(path) else real(p, *a, **k))
+        assert all(runtime.stop_requested_after(0, path) for _ in range(20)) and len(reads) == 1
     runtime.write_busy(True, path)
     assert runtime.read_busy(path) and runtime.stop_requested_after(0, path)
