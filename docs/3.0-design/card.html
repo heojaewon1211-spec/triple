@@ -1,0 +1,23 @@
+<!doctype html><meta charset=utf-8><style>
+@font-face{font-family:P;src:url(../../triple/appui/PretendardVariable.woff2);font-weight:45 920}
+*{box-sizing:border-box;margin:0}body{font:15px/1.5 P;letter-spacing:-.01em;word-break:keep-all;width:1100px;height:600px;position:relative;overflow:hidden;background:var(--d)}
+body.light{--d:#dfe6f0;--w:#fff;--l:#e6eaf1;--t:#c9d1de}body.dark{--d:#2a2f3a;--w:#16181d;--l:#272a32;--t:#3a3f4a}
+.win{position:absolute;inset:44px 70px -40px;background:var(--w);border-radius:12px;box-shadow:0 20px 60px -20px #0005;display:grid;grid-template-columns:210px 1fr}
+.win div{padding:30px 24px;border-right:1px solid var(--l)}.win i{display:block;height:11px;border-radius:6px;background:var(--l);margin-bottom:17px}.win i.b{background:var(--t);height:15px;margin-bottom:24px}
+.card{position:absolute;left:50%;translate:-50% 0;top:64px;width:460px;background:#141A24;color:#F4F6FA}
+.old{border:1px solid #2C3545;border-top:4px solid #FFB547;padding:14px 20px 16px}.old small{color:#FFB547;font-weight:700;font-size:12px}.old h1{font-size:17px;margin:4px 0 10px}
+.old table{background:#1C2330;width:100%;border-spacing:0;padding:8px 12px}.old td{font-size:13.5px;padding:3px 10px 3px 0;vertical-align:top}.old td:first-child{color:#8C96A8;font-size:12px;width:70px;padding-top:5px}
+.old .bar{height:4px;background:#2C3545;margin:14px 0 12px}.old .bar b{display:block;height:4px;width:62%;background:#FFB547}.old footer{display:flex;gap:8px;align-items:center}.old footer span{flex:1;color:#8C96A8;font-size:12px}.old footer a{padding:7px 18px;font-weight:700;font-size:13.5px;background:#2C3545}.old footer a+a{background:#FFB547;color:#141A24}
+.new{border-radius:22px;padding:22px 24px 20px;box-shadow:0 0 0 1px #2C3545,0 26px 60px -16px #000a}
+.new h1{display:flex;align-items:center;gap:11px;font-size:16px;font-weight:650;color:#FFB547;letter-spacing:-.02em}.new h1 svg{width:20px;height:23px;overflow:visible}
+.new .who{margin:16px 0 14px}.new .who small{display:block;color:#9BA6B9;font-size:13px}.new .who b{display:block;font-size:30px;line-height:1.25;font-weight:740;letter-spacing:-.045em;overflow-wrap:anywhere}
+.new dl{display:grid;grid-template-columns:auto 1fr;gap:5px 16px;border-top:1px solid #2C3545;padding-top:13px;font-size:15px}.new dt{color:#9BA6B9}.new dd{margin:0}
+.new footer{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:20px}.new footer a{position:relative;overflow:hidden;height:46px;border-radius:13px;display:flex;align-items:center;justify-content:center;gap:8px;font-weight:680;background:#232C3B}.new footer a+a{background:#FFB547;color:#141A24}
+.new footer a i{position:absolute;inset:0 38% 0 0;background:#3A465B}.new footer a span{position:relative}.new footer a span+span{color:#C3CBD9;font-weight:500;font-variant-numeric:tabular-nums}
+</style><body><div class=win><div><i class=b></i><i></i><i></i><i style="width:70%"></i><i></i><i style="width:60%"></i></div><div style="border:0"><i class=b style="width:40%"></i><i style="width:64%"></i><i style="width:58%"></i><i style="width:80%"></i><i style="width:72%"></i><i style="width:76%"></i><i style="width:30%"></i></div></div><div id=c></div>
+<script>
+const q=new URLSearchParams(location.search);document.body.className=q.get('t')
+const M={mail:['메일을 보낼까요?',['받는 사람','minsu@example.com'],['제목','1월 견적서'],['내용','“견적서 보내 드려요. 내일 뵙겠습니다”']],pay:['결제할까요?',['화면의 금액','129,000원'],['받는 곳','한빛문구'],['창','주문서 - Chrome']]}[q.get('m')],[a,...r]=M
+document.getElementById('c').innerHTML=q.get('v')==='old'?`<div class="card old"><small>확인이 필요해요</small><h1>${a}</h1><table>${r.map(([k,v])=>`<tr><td>${k}<td>${v}`).join('')}</table><div class=bar><b></b></div><footer><span>12.4초 뒤 취소</span><a>취소</a><a>지금 실행</a></footer></div>`
+:`<div class="card new"><h1><svg viewBox="12 10 76 86" fill="#FFB547" stroke="#FFB547" stroke-width="5" stroke-linejoin="round"><path d="M23 20 L23 74 L41 57 Z"/><path d="M33 17 L78 50 L50 51 Z"/><path d="M47.19 66.67 A5.5 5.5 0 0 1 56.81 61.33 L66.81 79.33 A5.5 5.5 0 0 1 57.19 84.67 Z"/></svg>${a}</h1><div class=who><small>${r[0][0]}</small><b>${r[0][1]}</b></div><dl>${r.slice(1).map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl><footer><a><i></i><span>취소</span><span>12초</span></a><a>지금 실행</a></footer></div>`
+</script>
