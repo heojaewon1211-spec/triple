@@ -35,6 +35,7 @@ from .nudges import KINDS
 from .pc import is_slow
 from .plan import Plan
 from .runtime import default_mode_path, hands_held, hands_paused, hold_hands, note_phone, note_request, note_work, pause_hands, request_stop, stop_requested_after, write_busy, write_mode
+from .where import python_here as console_python
 
 MODELS = ("auto", "opus", "sonnet", "haiku")  # auto: Haiku for one easy thing, Sonnet for a short task on the screen, else Opus
 INSTALL_PAGE = "https://code.claude.com/docs/en/setup"
@@ -125,12 +126,6 @@ def signed_in(claude: str, run=subprocess.run) -> bool | None:
     except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
         return None
     return said if isinstance(said, bool) else None
-
-
-def console_python() -> str:
-    exe = Path(sys.executable)
-    plain = exe.with_name("python.exe")
-    return str(plain if exe.name.lower() == "pythonw.exe" and plain.is_file() else exe)
 
 
 class Chats:

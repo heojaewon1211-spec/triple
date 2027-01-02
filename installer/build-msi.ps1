@@ -36,7 +36,7 @@ $version = (& $py -I -c "import importlib.metadata as m; print(m.version('triple
 Run $py @("-I", "-c", "import triple, triple.app, faster_whisper, sherpa_onnx, sounddevice, mcp, tkinter, uiautomation, edge_tts, webview; print('imports ok')")
 # Half the files, and compiled here: Program Files is read-only. -B: what this step itself loads is not written down with a time in it.
 Run $py @("-I", "-B", (Join-Path $PSScriptRoot "trim.py"), $pydir)
-Run $py @("-I", "-B", "-c", "import triple, triple.app, triple.agent, anthropic, faster_whisper, sherpa_onnx, sounddevice, mcp, triple.mcp_server, tkinter, uiautomation, edge_tts, webview, clr, openpyxl, docx, pptx, pypdf, olefile, xlrd, numpy, win32api, pystray, winrt.windows.media.ocr; anthropic.Anthropic(api_key='x'); print('imports ok after trimming')")
+Run $py @("-I", "-B", "-c", "import triple, triple.app, triple.agent, anthropic, faster_whisper, sherpa_onnx, sounddevice, mcp, triple.mcp_server, tkinter, uiautomation, edge_tts, webview, clr, openpyxl, docx, pptx, pypdf, olefile, xlrd, numpy, win32api, pystray, pi_heif, winrt.windows.media.ocr; anthropic.Anthropic(api_key='x'); print('imports ok after trimming')")
 # pip's Scripts\*.exe point at this build folder, not the installed one: the launchers use python -m.
 Get-ChildItem (Join-Path $pydir "Scripts") -Filter "*.exe" -ErrorAction SilentlyContinue | Remove-Item -Force
 
@@ -44,6 +44,8 @@ Get-ChildItem (Join-Path $pydir "Scripts") -Filter "*.exe" -ErrorAction Silently
 Copy-Item (Join-Path $PSScriptRoot "app\*.cmd") (Join-Path $stage "app")
 Copy-Item (Join-Path $PSScriptRoot "bin\*.cmd") (Join-Path $stage "bin")
 Copy-Item (Join-Path $root "LICENSE") (Join-Path $stage "app\LICENSE.txt")
+Copy-Item (Join-Path $PSScriptRoot "licenses") (Join-Path $stage "app\licenses") -Recurse
+Run $py @("-I", "-B", (Join-Path $PSScriptRoot "notices.py"), $pydir, (Join-Path $stage "app\THIRD-PARTY.txt"))
 # docs\(getting started, Korean).md: named by Python so this script stays ASCII for Windows PowerShell.
 Run $py @("-I", "-c", "import shutil, sys; shutil.copy(sys.argv[1] + '/docs/\uc2dc\uc791\ud558\uae30.md', sys.argv[2])", $root, (Join-Path $stage "app\Getting-Started-ko.txt"))
 Copy-Item (Join-Path $root "triple\appui\triple.ico") $stage

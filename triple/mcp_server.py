@@ -881,7 +881,7 @@ def create_server(cfg: Config, runtime_factory=None, direct_factory=None, task_t
     def change_picture(files: list[str], size: str = "", to: str = "", turn: int = 0, strip: bool = False) -> str:
         """New picture files out of photos, upright; the ones given (files, or a folder for all in it) are never changed. size: "50%", "1920"
         (longer side), "가로800", "세로600", "2MB" (at most) or "small". to: jpg, png, webp, gif, bmp, tiff, pdf. turn: 90, 180 or 270 to the right.
-        strip: without the place, the camera and the time hidden in it. No HEIC. undo_last takes them back."""
+        strip: without the place, the camera and the time hidden in it. HEIC and AVIF are read and become jpg. undo_last takes them back."""
         return direct.change_picture(files, size, to, turn, strip)
 
     @server.tool()

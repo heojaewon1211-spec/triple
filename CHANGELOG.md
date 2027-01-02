@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.10.1
+
+- "이거 끝나면 알려줘", said of something that is over already, was watched for twelve hours without a word: only what came afterwards counted. Triple now says at once that the window already tells so ("업로드가 완료되었습니다"), looks for eight seconds whether anything still
+  moves, and then tells you, or does what was to be done then. An old "완료" beside something that still goes on ("업로드 중 40%") does not count.
+- A command that ends without a word, or with one Triple does not know ("1 file(s) copied."), is told as well: a command window that takes the next command is done with the last one.
+- **Photos of an iPhone or a Galaxy (HEIC), and AVIF**, are read: "IMG_0001.heic를 jpg로 바꿔줘", made smaller, turned, the place taken out, whole folders. They become JPGs (a PNG where one can see through). What reads HEIC dies of some damaged files,
+  so each is read in a small process of its own: Triple then only says that the photo is damaged.
+- Taking the place out of a JPEG left the picture as it is only when the camera had been held level. A photo taken upright was packed anew and lost a little. Now only what is hidden goes, however the camera was held; the one note that stays says which side is up.
+- The installer tells whose work it carries, under which licence, and where the source is (`THIRD-PARTY.txt` and the folder `licenses`). Parts under the GPL and LGPL were in it before, without that.
+
 ## 2.10.0
 
 Six new things, and what kept the scores of 2.9.0 under 100 taken on one by one.
