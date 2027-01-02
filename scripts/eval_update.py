@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 OLD = sys.argv[1] if len(sys.argv) > 1 else "2.9.9"
+NEW = sys.argv[2] if len(sys.argv) > 2 else "2.10.1"
 PY = r"C:\Program Files\Triple\python\python.exe"
 bad = 0
 
@@ -99,9 +100,9 @@ log = place / "install.log"
 if log.exists():
     text = log.read_bytes(); text = text.decode("utf-16" if text[:2] == b"\xff\xfe" else "mbcs", "replace")
     print("\n".join([line for line in text.splitlines() if line.strip()][-45:]), flush=True)
-row("2.10.0 is there", version() == "2.10.0", (version(), f"{time.time() - t:.0f} s"))
+row(f"{NEW} is there", version() == NEW, (version(), f"{time.time() - t:.0f} s"))
 row("its window is open again", bool(until(apps, 60)), (apps(), f"{time.time() - t:.0f} s"))
 row("the downloaded file is gone", bool(until(lambda: not list(Path(os.environ["LOCALAPPDATA"], "triple", "update").glob("*.msi")), 30)))
 row("what the user had is there", config.read_bytes() == before)
-row("only one is listed", listed() == ["2.10.0"], listed())
+row("only one is listed", listed() == [NEW], listed())
 sys.exit(bool(bad))

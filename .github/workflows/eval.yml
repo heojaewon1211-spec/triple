@@ -148,7 +148,7 @@ jobs:
       - run: python scripts/eval_released.py msi/Triple-2.10.1-x64.msi 2.10.1
         if: matrix.how == 'new'
         env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }
-      - run: python scripts/eval_update.py 2.10.0
+      - run: python scripts/eval_update.py 2.10.0 2.10.1
         if: matrix.how == 'update'
         env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }
       - run: '& "C:\Program Files\Triple\python\python.exe" -I scripts\photo_check.py'
