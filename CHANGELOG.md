@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.10.1
+
+- "이거 끝나면 알려줘", said of something that is over already, was watched for twelve hours without a word: only what came afterwards counted. Triple now says at once that the window already tells so ("업로드가 완료되었습니다"), looks for eight seconds whether anything still
+  moves, and then tells you, or does what was to be done then. An old "완료" beside something that still goes on ("업로드 중 40%") does not count.
+- A command that ends without a word, or with one Triple does not know ("1 file(s) copied."), is told as well: a command window that takes the next command is done with the last one.
+
 ## 2.10.0
 
 Six new things, and what kept the scores of 2.9.0 under 100 taken on one by one.
