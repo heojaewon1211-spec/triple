@@ -131,6 +131,39 @@ jobs:
       - run: python -m pip install -q -e ".[mcp,windows]" psutil
       - run: python scripts/eval_rare.py ${{ matrix.what }} ${{ matrix.what == 'text' && 12 || 22 }}
         env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }
+  released:
+    if: contains(github.event.head_commit.message, '[released]')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix: { how: [new, update] }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - run: gh release download v2.10.0 --repo ${{ github.repository }} --pattern "*.msi" --dir msi; gh release download v2.9.0 --repo ${{ github.repository }} --pattern "*.msi" --dir earlier; sha256sum msi/*.msi
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+      - run: python scripts/eval_released.py msi/Triple-2.10.0-x64.msi 2.10.0
+        if: matrix.how == 'new'
+        env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }
+      - run: python scripts/eval_update.py 2.9.0
+        if: matrix.how == 'update'
+        env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }
+  cared:
+    if: contains(github.event.head_commit.message, '[cared]')
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix: { n: [1, 2, 3, 4] }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.11" }
+      - run: python -m pip install -q -e ".[mcp,windows]"
+      - run: python scripts/care_check.py --test-machine
   held:
     if: contains(github.event.head_commit.message, '[held]')
     runs-on: windows-latest
