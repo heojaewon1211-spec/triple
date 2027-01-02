@@ -142,15 +142,17 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with: { python-version: "3.12" }
-      - run: gh release download v2.10.0 --repo ${{ github.repository }} --pattern "*.msi" --dir msi; gh release download v2.9.0 --repo ${{ github.repository }} --pattern "*.msi" --dir earlier; sha256sum msi/*.msi
+      - run: gh release download v2.10.1 --repo ${{ github.repository }} --pattern "*.msi" --dir msi; gh release download v2.10.0 --repo ${{ github.repository }} --pattern "*.msi" --dir earlier; sha256sum msi/*.msi
         shell: bash
         env: { GH_TOKEN: "${{ github.token }}" }
-      - run: python scripts/eval_released.py msi/Triple-2.10.0-x64.msi 2.10.0
+      - run: python scripts/eval_released.py msi/Triple-2.10.1-x64.msi 2.10.1
         if: matrix.how == 'new'
         env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }
-      - run: python scripts/eval_update.py 2.9.0
+      - run: python scripts/eval_update.py 2.10.0
         if: matrix.how == 'update'
         env: { PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" }
+      - run: '& "C:\Program Files\Triple\python\python.exe" -I scripts\photo_check.py'
+        shell: pwsh
   cared:
     if: contains(github.event.head_commit.message, '[cared]')
     runs-on: windows-latest
