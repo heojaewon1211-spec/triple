@@ -16,6 +16,7 @@ from .lookout import _WENT_WRONG
 
 LONGEST_S = 12 * 3600
 STILL_S = 90
+QUIET_S = 8  # so long nothing moves before what was over from the start is called over
 _TELL = r"\s*(?P<phone>(?:내\s*)?(?:폰|핸드폰|휴대폰)으로\s*)?(?:(?:바로|좀|나한테|나|저|꼭)\s*){0,2}(?:알려|말해|얘기해|불러|알림\s*(?:줘|해|보내))\s*(?:줘요|줘|주세요|줄래|봐)?$"
 _DO = r"\s*(?P<then>\S.{0,70}?(?:줘요|줘|주세요|줄래|해|하자))$"
 # "에러 나면 어떻게 해야 해", "설치 끝나면 재부팅해야 해?", "답장 오면 뭐라고 할지 생각해줘": asked now, nothing to wait for.
@@ -37,6 +38,12 @@ _CAME = re.compile(rf"^(?:(?P<who>\S.{{0,20}}?)(?:한테서?|에게서?|께서?|
 _ENOUGH = re.compile(r"^(?:이제\s*)?(?:그만\s*(?:봐|지켜봐|기다려)|감시\s*(?:는\s*|좀\s*)?(?:그만\S*|취소\S*|멈춰)|(?:지켜보|기다리)(?:는|던)\s?(?:거|것)\s*(?:은\s*|를\s*|좀\s*)?(?:그만|취소)\S*|안\s?(?:지켜봐|기다려))\s*(?:도\s?(?:돼|되|괜찮아)|줘|주세요)?(?:요)?$")
 _SAYS_OVER = re.compile(r"완료|끝났|끝남|마쳤|마침|성공|실패|오류|에러|중단(?:됨|되었|됐)|취소됨|\b(?:finished|completed?|done|success(?:ful(?:ly)?)?|succeeded|failed|failure|error|aborted)\b|(?<!\d)100\s?%", re.I)
 _NOT_YET = re.compile(r"완료(?:하려면|되면|까지|할|예정|하기|하지|율|되지)|끝나|남음|남았|남은|예상|remaining|\bleft\b|\bto complete\b|not\s+(?:complete|done|finished)|\b0\s+(?:errors?|failed)", re.I)
+# Said of something that is over, not only a word about it ("완료된 작업", "오류 신고").
+_IS_OVER = re.compile(r"완료\s?(?:됐|되었|됨|했|하였|입니다|\s*[.!]?$)|끝났|끝남|마쳤|(?:성공|실패)(?:했|하였|함|입니다|\s*[.!]?$)|(?:중단|취소)(?:됐|되었|됨)|\b(?:finished|completed?|succeeded|successful(?:ly)?|failed|done|aborted)\b|(?<!\d)100\s?%", re.I)
+_GOES_ON = re.compile(rf"(?:{_WORK}|다운로드|다운|내려받기|연결|실행|준비|확인|[가-힣]는)\s?중(?![가-힣]*[요간심])|잠시만|기다려|기다리|남은\s?시간|남음|남았|in progress|please wait|remaining|\bleft\b"
+                      r"|\b(?:(?:up|down)?loading|installing|building|compiling|rendering|processing|copying|running|testing|converting|encoding|syncing|saving|exporting|preparing|waiting|pending)\b", re.I)
+# Where a command window takes the next command, and what was typed there.
+_PROMPT = re.compile(r"^(?:\([^)]{1,40}\)\s*)?(?:(?:PS\s+)?[A-Za-z]:\\[^<>|\"]*>|PS\s+[^<>|\"]{1,200}>|[\w.-]+@[\w.-]+:[^$#]{0,200}[$#]|[$>](?=\s|$)|>>>)(?P<ran>.*)$")
 _PERCENT = re.compile(r"(?<![\d.])(\d{1,3})(?:\.\d+)?\s?%")
 _PARTS = {".crdownload", ".part", ".partial", ".download", ".opdownload", ".!ut"}
 
@@ -70,6 +77,36 @@ def _core(title: str) -> str:
     return _bare(re.sub(r"\d+(?:\.\d+)?\s?%?|[^\w\s]", " ", title))
 
 
+def _ready(lines: list[str]) -> bool:
+    """A command window that waits for the next command: the last one is over, whether it said so or not."""
+    last = next((t for t in reversed(lines) if t.strip()), "")
+    hit = _PROMPT.match(last.strip())
+    return bool(hit and not hit["ran"].strip())
+
+
+def _last_run(lines: list[str]) -> list[str]:
+    """What the last command of a command window wrote."""
+    lines = [t.strip() for t in lines if t.strip()]
+    at = max((n for n, t in enumerate(lines) if (hit := _PROMPT.match(t)) and hit["ran"].strip()), default=-1)
+    return [t for t in lines[at + 1:] if not _PROMPT.match(t)]
+
+
+def over_already(title: str, lines: list[str], flows: bool) -> str | None:
+    """The words by which a window says that it is over, "" when it is without a word, None when it is not or nobody can tell.
+    `flows`: one text from the top down, the newest last (a command window); in a page what goes on can stand anywhere."""
+    ready = flows and _ready(lines)
+    text = _last_run(lines) if flows else [title, *lines]
+    at = next((n for n in range(len(text) - 1, -1, -1) if len(text[n]) <= 160 and _IS_OVER.search(text[n]) and not _NOT_YET.search(text[n]) and not _GOES_ON.search(text[n])), None)
+    if ready:
+        return text[at] if at is not None else ""
+    if at is None:
+        return None
+    rest = [title, *text[at + 1:]] if flows else text
+    if any(len(t) <= 160 and (_GOES_ON.search(t) or any(int(p) < 100 for p in _PERCENT.findall(t))) for t in rest):
+        return None
+    return text[at]
+
+
 @dataclass
 class Awaited:
     how: str
@@ -88,6 +125,8 @@ class Awaited:
     moves: int = 0
     percent: int | None = None
     happened: tuple | None = None  # while Triple was busy
+    already: str | None = None  # it said so before it was watched (over_already)
+    ran: bool = False  # it did not wait for a command when this began
 
     def look(self, now: float, source) -> tuple[str, list[dict]] | None:
         """(what to say, its buttons) when it happened."""
@@ -122,7 +161,7 @@ class Awaited:
         title, lines = got
         if self.how != "over" and _core(title) != _core(self.title) or self.how == "over" and _core(self.title) and not (set(re.findall(r"\w{2,}", title)) & set(re.findall(r"\w{2,}", self.title))):
             return None  # another tab, another document in it: not what is waited for
-        text = [title, *lines]
+        text, flows = [title, *lines], bool(getattr(source, "flows", False))
         new = [t for t in text if t not in self.known]
         if self.how == "gone":
             return (f"'{self.words}' 표시가 없어졌어요.", show) if lines and not any(_bare(self.words) in _bare(t) for t in text) else None
@@ -138,7 +177,12 @@ class Awaited:
         for t in new:
             if len(t) <= 160 and _SAYS_OVER.search(t) and not _NOT_YET.search(t):
                 return f"끝났어요: \"{t[:80]}\"", show
+        if self.ran and flows and _ready(lines):  # the next command can be typed: whatever it was, it is over
+            said = _last_run(lines)
+            return "끝났어요" + (f": \"{said[-1][:80]}\"" if said else "."), show
         percents = [int(p) for t in text if len(t) <= 160 for p in _PERCENT.findall(t) if int(p) <= 100]
+        if text == [self.title, *self.lines] and now - self.moved >= (STILL_S if self.moves else QUIET_S) and (there := over_already(title, lines, flows)) is not None:
+            return "이미 끝난 것 같아요" + (f": \"{there[:80]}\"" if there else "."), show
         if text != [self.title, *self.lines]:
             had, self.percent = self.percent, (max(percents) if percents else None)
             self.title, self.lines, self.moved, self.moves = title, lines, now, self.moves + 1
@@ -154,6 +198,7 @@ class Eyes:
 
     def __init__(self) -> None:
         self.uia = None
+        self.flows = False  # what was read last is one text from the top down, as in a command window
 
     def front(self) -> int:
         from .apps import front_window, is_own, visible_windows
@@ -178,11 +223,13 @@ class Eyes:
         user32.GetWindowTextW(ctypes.c_void_p(hwnd), title, 512)
         self.uia = self.uia or make_uia()
         lines: list[str] = []
+        self.flows = False
         if self.uia is not None:
             self.uia.target = hwnd
             try:
                 found = self.uia.text_in_front(4000)
-                lines = of_a_text(found) if isinstance(found, str) else lines_of(found)
+                self.flows = isinstance(found, str)
+                lines = of_a_text(found) if self.flows else lines_of(found)
             except Exception:  # noqa: BLE001 - busy, or it tells nothing: its title then
                 pass
         return title.value, lines[-1500:]
@@ -242,6 +289,8 @@ def _begin(want: dict, eyes) -> Awaited:
     if want["do"] == "over":
         percents = [int(p) for t in (title, *lines) if len(t) <= 160 for p in _PERCENT.findall(t) if int(p) <= 100]
         one.percent = max(percents) if percents else None
+        flows = bool(getattr(eyes, "flows", False))
+        one.already, one.ran = over_already(title, lines, flows), not _ready(lines)
     return one
 
 
@@ -255,4 +304,7 @@ def told(one: Awaited) -> str:
     if one.how in ("download", "notice"):
         what = one.about.removesuffix(" 알리기").split(' "')[0]
         return f"네, {what} {after}"
+    if one.already is not None:
+        there = f"창에는 이미 \"{one.already[:60]}\"라고 나와 있어요" if one.already else "창은 이미 끝난 것 같아요"
+        return f"'{one.title[:30]}' {there}. 잠깐 더 보고 {after}"
     return f"네, '{one.title[:30]}' 창을 지켜보다가 {_when(one.how, one.words)} {after}"

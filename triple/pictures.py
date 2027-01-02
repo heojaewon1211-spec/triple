@@ -1,12 +1,17 @@
 """Picture files made smaller, turned, saved as another kind or without what is hidden in them, without a picture program (2.10.0). Pillow does it.
 
 What is there is never changed: the new picture stands beside it. It always stands upright as the camera meant it, and its colours stay those of its profile.
+2.10.1: the HEIC of an iPhone or a Galaxy is read as well (by pi-heif, in triple/phonephoto.py), and so is AVIF. They are not made here: what becomes of them is a JPG.
 """
 
 from __future__ import annotations
 
+import base64
+import importlib.util
 import io
+import json
 import re
+import subprocess
 import warnings
 from pathlib import Path
 
@@ -14,7 +19,8 @@ MOST = 300  # pictures in one go
 _SAVES = {"jpg": "JPEG", "png": "PNG", "webp": "WEBP", "gif": "GIF", "bmp": "BMP", "tiff": "TIFF", "pdf": "PDF"}
 _ALSO = {"jpeg": "jpg", "jfif": "jpg", "tif": "tiff", "피디에프": "pdf", "제이피지": "jpg", "피엔지": "png", "웹피": "webp"}
 PICTURES = {".jpg", ".jpeg", ".jfif", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff"}
-_PHONE = {".heic", ".heif", ".hif", ".avif"}  # Pillow alone does not open these
+_PHONE = {".heic", ".heif", ".hif", ".avif"}  # read, and never made
+_BRANDS = {b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"hevm", b"hevs", b"mif1", b"msf1", b"avif", b"avis"}  # the same by what stands in the file
 _USUAL = 1920  # "make it smaller", without a number: fine on a screen and in a message
 _ORIENTATION, _PLACE = 0x0112, 0x8825
 _TOLD = {0x010E, 0x010F, 0x0110, 0x0131, 0x0132, 0x013B, 0x8298, 0x8769, _PLACE}  # what it shows, the camera, the program, when, who, whose, how it was lit, where
@@ -25,7 +31,7 @@ def kind_of(said: str) -> str:
     want = str(said).strip().lower().lstrip(".")
     want = _ALSO.get(want, want)
     if want and want not in _SAVES:
-        raise ValueError(f"{said!r}: one of {', '.join(_SAVES)}" + (" (HEIC can neither be opened nor made here yet)" if "." + want in _PHONE else ""))
+        raise ValueError(f"{said!r}: one of {', '.join(_SAVES)}" + (" (HEIC and AVIF are read here, not made)" if "." + want in _PHONE else ""))
     return want
 
 
@@ -54,11 +60,42 @@ def size_of(said: str) -> tuple[str, float]:
     return {"가로": "wide", "너비": "wide", "폭": "wide", "w": "wide", "wide": "wide", "세로": "high", "높이": "high", "h": "high", "high": "high"}.get(hit[1] or "", "long"), int(hit[2])
 
 
+def _phone_photo(path: Path, kind: str):
+    """A HEIC or an AVIF, upright. It is read in a process of its own: see triple/phonephoto.py."""
+    from PIL import Image
+
+    from . import phonephoto
+    from .where import python_here
+
+    places = {str(Path(spec.origin).parent.parent) for spec in map(importlib.util.find_spec, ("PIL", "pi_heif")) if spec and spec.origin}
+    try:
+        done = subprocess.run([python_here(), "-I", phonephoto.__file__, str(path), *sorted(places)], stdin=subprocess.DEVNULL, capture_output=True,
+                              timeout=120, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except subprocess.TimeoutExpired:
+        raise ValueError(f"{path.name} took more than two minutes to read") from None
+    if done.returncode == phonephoto.NOT_THERE:
+        raise ValueError(f"{path.name}: {kind} pictures cannot be opened with what is installed here. Open it in Windows' own Photos and save a copy as JPG, or set the iPhone to 설정 > 카메라 > 포맷 > 높은 호환성")
+    head, _, points = done.stdout.partition(b"\n")
+    try:
+        told = json.loads(head) if done.returncode == 0 else {}
+        frames = told["frames"]
+        img = Image.frombytes(told["mode"], tuple(told["size"]), points) if frames == 1 else None
+    except (ValueError, KeyError, TypeError):
+        raise ValueError(f"{path.name} cannot be read (damaged, much too large, or no picture?)") from None
+    if img is None:
+        raise ValueError(f"{path.name} moves or has {frames} pictures in it: changing it here would keep only one of them")
+    img.format = told["format"]
+    img.info |= {k: base64.b64decode(told[k]) for k in ("exif", "icc_profile") if told[k]}
+    return img
+
+
 def _open(path: Path):
     from PIL import Image, UnidentifiedImageError
 
-    if path.suffix.lower() in _PHONE:
-        raise ValueError(f"{path.name}: {path.suffix[1:].upper()} pictures cannot be opened here yet. Open it in Windows' own Photos and save a copy as JPG, or set the iPhone to 설정 > 카메라 > 포맷 > 높은 호환성")
+    with open(path, "rb") as file:
+        head = file.read(12)
+    if head[4:8] == b"ftyp" and head[8:] in _BRANDS:  # by what it is: a HEIC is often named .jpg
+        return _phone_photo(path, "AVIF" if head[8:11] == b"avi" else "HEIC")
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -157,8 +194,9 @@ def _hidden(img, strip: bool) -> dict:
     return kept
 
 
-def _bare_jpeg(data: bytes) -> bytes:
-    """A JPEG without all that was written about it, and without a second picture behind it. Nothing is packed anew."""
+def _bare_jpeg(data: bytes, held: int = 1) -> bytes:
+    """A JPEG without all that was written about it, and without a second picture behind it. Nothing is packed anew.
+    held: how the camera was held (2 to 8) is the one note written in again, or a photo taken upright would lie on its side."""
     out, at = bytearray(data[:2]), 2
     while at + 4 <= len(data):
         if data[at] != 0xFF:
@@ -180,6 +218,11 @@ def _bare_jpeg(data: bytes) -> bytes:
                 if at < 0:
                     at = len(data)
             out += data[end:at]
+    if held != 1:
+        at = 2
+        while out[at:at + 2] == b"\xff\xe0":
+            at += 2 + int.from_bytes(out[at + 2:at + 4], "big")
+        out[at:at] = b"\xff\xe1\x00\x22Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0" + bytes([held]) + bytes(7)
     return bytes(out + b"\xff\xd9")
 
 
@@ -216,19 +259,20 @@ def change(path: Path, size: str = "", to: str = "", turn: int = 0, strip: bool 
         raise ValueError("what is to be done with it: size, to, turn or strip?")
     img = _open(path)
     if kind not in _SAVES:  # its name says nothing: what it really is
-        kind = next((k for k, v in _SAVES.items() if v == {"MPO": "JPEG"}.get(img.format, img.format)), "png")
-    hidden, before = _hidden(img, strip), img.size
-    upright = img.getexif().get(_ORIENTATION, 1) in (0, 1)
-    same = img.format in ("JPEG", "MPO") and kind == "jpg" and upright and not turn and not how
-    if same and not strip:
+        kind = next((k for k, v in _SAVES.items() if v == {"MPO": "JPEG"}.get(img.format, img.format)),
+                    "jpg" if img.format in ("HEIF", "AVIF") and img.mode[-1] != "A" else "png")
+    held = img.getexif().get(_ORIENTATION, 1)
+    held = held if held in range(2, 9) else 1
+    hidden, before = _hidden(img, strip), img.size if held < 5 else img.size[::-1]
+    same = img.format in ("JPEG", "MPO") and kind == "jpg" and not turn and not how
+    if same and held == 1 and not strip:
         raise ValueError(f"{path.name} is a JPG already")
-    if same:
-        data, now = _bare_jpeg(path.read_bytes()), img.size  # only what is hidden goes: the picture itself stays point for point
+    if same and strip:
+        data, now = _bare_jpeg(path.read_bytes(), held), before  # only what is hidden goes: the picture itself stays point for point
     else:
         new = _plain(ImageOps.exif_transpose(img))
         if turn:
             new = new.transpose({90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}[turn])
-        before = before if upright or img.getexif().get(_ORIENTATION) < 5 else before[::-1]
         if how == "bytes":
             data, now = _under(new, kind, hidden, n, path.name)
         else:

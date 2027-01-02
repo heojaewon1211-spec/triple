@@ -193,3 +193,71 @@ def test_the_file_itself_is_opened(made, eyes, monkeypatch):  # noqa: F811
     eyes.files = [], ["표.xlsx"]
     made.care.look_after(1)
     assert opened == [str(Path("Downloads") / "표.xlsx")] and "열었어요" in made.toasts[0][1] and not made.app.asked
+
+
+DONE, GOES = ("올리기", ["파일 올리기", "업로드가 완료되었습니다", "완료되면 여기에 표시됩니다"]), ("올리기", ["a.mp4 완료", "b.mp4 업로드 중 40%"])
+
+
+def test_what_was_over_before_it_was_watched(made, eyes):  # noqa: F811
+    """Only new words counted: a page that said 완료 from the start was watched for twelve hours."""
+    eyes.wins[1] = DONE
+    assert _ask(made, "이거 끝나면 알려줘") == "'올리기' 창에는 이미 \"업로드가 완료되었습니다\"라고 나와 있어요. 잠깐 더 보고 알려 드릴게요."
+    at = made.care.awaited[0].moved
+    made.care.look_after(at + awaited.QUIET_S - 1)
+    assert not made.toasts  # something may still move
+    made.care.look_after(at + awaited.QUIET_S + 1)
+    assert made.toasts[0][1] == "이미 끝난 것 같아요: \"업로드가 완료되었습니다\"" and made.toasts[0][2] == ["보기"] and not made.care.awaited
+
+
+def test_over_before_and_something_to_do_then(made, eyes):  # noqa: F811
+    eyes.wins[1] = DONE
+    assert _ask(made, "업로드 끝나면 링크 복사해줘").endswith("잠깐 더 보고 \"링크 복사해줘\" 할게요.")
+    made.care.look_after(made.care.awaited[0].moved + 1)
+    assert not made.app.asked
+    made.care.look_after(made.care.awaited[0].moved + awaited.QUIET_S + 1)
+    assert made.app.asked == ["링크 복사해줘"]
+
+
+def test_an_old_word_beside_what_goes_on(made, eyes):  # noqa: F811
+    eyes.wins[1] = GOES
+    assert _ask(made, "이거 끝나면 알려줘").startswith("네, '올리기' 창을 지켜보다가")
+    made.care.look_after(made.care.awaited[0].moved + 1000)
+    assert not made.toasts and made.care.awaited
+    eyes.wins[1] = DONE  # it moved: what it says now is new
+    made.care.look_after(made.care.awaited[0].moved + 1004)
+    assert made.toasts[0][1] == "끝났어요: \"업로드가 완료되었습니다\""
+
+
+def test_it_moves_after_all(made, eyes):  # noqa: F811
+    eyes.wins[1] = ("올리기", ["a.mp4 완료"])
+    _ask(made, "이거 끝나면 알려줘")
+    at = made.care.awaited[0].moved
+    eyes.wins[1] = ("올리기", ["a.mp4 완료", "b.mp4"])
+    made.care.look_after(at + 4)
+    made.care.look_after(at + 4 + awaited.QUIET_S + 1)
+    assert not made.toasts  # the word is the one of the file before
+    made.care.look_after(at + 4 + awaited.STILL_S + 1)
+    assert "이미 끝난 것 같아요" in made.toasts[0][1]
+
+
+def test_a_command_window_that_takes_the_next_command(made, eyes):  # noqa: F811
+    eyes.flows = True
+    eyes.wins[1] = ("명령 프롬프트", ["C:\\일> build", "Build succeeded", "C:\\일> copy a b"])  # the word is of the command before
+    assert _ask(made, "이거 끝나면 알려줘").startswith("네, ")
+    made.care.look_after(made.care.awaited[0].moved + 1000)
+    assert not made.toasts
+    eyes.wins[1] = ("명령 프롬프트", [*eyes.wins[1][1], "1 file(s) copied.", "C:\\일>"])
+    made.care.look_after(made.care.awaited[0].moved + 1004)
+    assert made.toasts[0][1] == "끝났어요: \"1 file(s) copied.\"" and not made.care.awaited
+    assert _ask(made, "이거 끝나면 알려줘") == "'명령 프롬프트' 창은 이미 끝난 것 같아요. 잠깐 더 보고 알려 드릴게요."
+    made.care.look_after(made.care.awaited[0].moved + awaited.QUIET_S + 1)
+    assert made.toasts[1][1] == "이미 끝난 것 같아요."
+
+
+@pytest.mark.parametrize("title, lines, flows, says", [
+    ("렌더링 100%", ["영상"], False, "렌더링 100%"), ("x", ["중요한 작업이 완료되었습니다"], False, "중요한 작업이 완료되었습니다"), ("x", ["설치 완료", "이 중 하나를 고르세요"], False, "설치 완료"),
+    ("x", ["업로드 완료까지 1분 남음"], False, None), ("x", ["완료된 작업", "오류 신고"], False, None), ("x", ["이전 설치 완료", "설치 중입니다"], False, None), ("x", ["Setup completed", "Downloading..."], False, None), ("x", ["안녕"], False, None),
+    ("Work", ["10%", "50%", "Build succeeded"], True, "Build succeeded"), ("Work", ["Build succeeded", "Compiling b.c"], True, None), ("sh", ["me@pc:~/x$ sleep 3"], True, None), ("sh", ["me@pc:~/x$ sleep 3", "me@pc:~/x$ "], True, ""),
+    ("ps", ["PS C:\\a> build", "Build failed", "PS C:\\a>"], True, "Build failed"), ("py", [">>> f()", "3", ">>>"], True, "")])
+def test_over_already(title, lines, flows, says):
+    assert awaited.over_already(title, lines, flows) == says

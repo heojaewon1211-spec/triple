@@ -29,15 +29,20 @@ def known_pythons(path: Path | None = None) -> list[str]:
     return [line.strip() for line in lines if line.strip()]
 
 
+def python_here(python: str | None = None) -> str:
+    """This Python as a program that can be listened to: python.exe where pythonw.exe (no console, no output) runs Triple."""
+    exe = Path(python or sys.executable)
+    plain = exe.with_name("python.exe")
+    return str(plain if exe.name.lower() == "pythonw.exe" and plain.is_file() else exe)
+
+
 def remember_python(python: str | None = None, path: Path | None = None) -> None:
     """Put this Python first. Never raises: not being able to write must not stop Triple."""
     try:
         path = path or pythons_path()
-        exe = Path(python or sys.executable)
-        if exe.name.lower() == "pythonw.exe" and exe.with_name("python.exe").is_file():
-            exe = exe.with_name("python.exe")  # the pane needs its output
+        exe = python_here(python)  # the pane needs its output
         old = known_pythons(path)
-        new = [str(exe)] + [p for p in old if p.lower() != str(exe).lower() and Path(p).is_file()]
+        new = [exe] + [p for p in old if p.lower() != exe.lower() and Path(p).is_file()]
         new = new[:KEEP]
         if new == old:
             return

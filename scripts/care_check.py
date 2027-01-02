@@ -273,6 +273,16 @@ PAGE = """<!doctype html><meta charset=utf-8><title>올리기</title><h1>파일 
 CONSOLE = "$Host.UI.RawUI.WindowTitle='Work 1'; 1..6 | % { \"step $_ of 6\"; Start-Sleep 2 }; 'Build succeeded'; Start-Sleep 90"
 
 
+def over_before(eyes, words) -> tuple:
+    """이거 끝나면 알려줘, said when it was over already: told after a moment, not never."""
+    from triple import awaited
+
+    one = awaited.begin(awaited.understand("이거 끝나면 알려줘"), eyes)
+    print("  ", awaited.told(one), flush=True)
+    got = until(lambda: one.look(time.time(), eyes), 20, 1.0)
+    return bool(got) and got[0].startswith("이미 끝난 것 같아요") and any(w in got[0] for w in words), got and got[0]
+
+
 def waited_for() -> None:
     """이거 끝나면 알려줘: a page and a console, each behind another window, and a notification."""
     import tempfile
@@ -284,16 +294,17 @@ def waited_for() -> None:
     folder = Path(tempfile.mkdtemp())
     (folder / "up.html").write_text(PAGE, encoding="utf-8")
     edge = next((p for p in (Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"), Path(r"C:\Program Files\Microsoft\Edge\Application\msedge.exe")) if p.exists()), None)
-    started = [subprocess.Popen(["conhost.exe", "powershell", "-NoProfile", "-Command", CONSOLE])]
-    if edge:
-        started.append(subprocess.Popen([str(edge), f"--user-data-dir={folder / 'p'}", "--no-first-run", "--new-window", (folder / "up.html").as_uri()]))
+    started = []
     for what, title in [("a console", "Work 1"), *([("a page", "올리기")] if edge else [])]:
+        # each only when its turn comes: a page opened beside the console was over before anyone watched it
+        started.append(subprocess.Popen(["conhost.exe", "powershell", "-NoProfile", "-Command", CONSOLE] if what == "a console" else
+                                        [str(edge), f"--user-data-dir={folder / 'p'}", "--no-first-run", "--new-window", (folder / "up.html").as_uri()]))
         hwnd = until(lambda: next((h for h, t in visible_windows().items() if title in t), 0), 25)
         if not hwnd:
             check(f"{what} is there to be watched", False, list(visible_windows().values()))
             continue
         eyes.front = lambda h=hwnd: h
-        until(lambda: eyes.window(hwnd)[1], 8)
+        until(lambda: any(w in line for line in eyes.window(hwnd)[1] for w in ("step", "업로드")), 8)
         t = time.perf_counter()
         one = awaited.begin(awaited.understand("이거 끝나면 알려줘"), eyes)
         took = (time.perf_counter() - t) * 1000
@@ -301,8 +312,17 @@ def waited_for() -> None:
         over = window("full") if what == "a page" else None  # something else covers the whole screen
         got = until(lambda: one.look(time.time(), eyes), 40, 1.0)
         check(f"{what}: told when it is over", bool(got) and ("완료되었습니다" in got[0] or "succeeded" in got[0]), got and got[0])
+        check(f"{what}: that it was over already", *over_before(eyes, ("완료되었습니다", "succeeded")))
         if over:
             over.kill()
+    started.append(subprocess.Popen('conhost.exe cmd /k "title Work 2 & ping -n 8 127.0.0.1 > nul"'))  # ends without a word
+    hwnd = until(lambda: next((h for h, t in visible_windows().items() if "Work 2" in t), 0), 25)
+    eyes.front = lambda: hwnd
+    one = awaited.begin(awaited.understand("이거 끝나면 알려줘"), eyes)
+    print("  ", awaited.told(one), one.lines[:6], flush=True)
+    got = until(lambda: one.look(time.time(), eyes), 25, 1.0)
+    check("a command that ends without a word", bool(got) and got[0].startswith("끝났어요"), (got and got[0], eyes.window(hwnd)))
+    check("a command window where nothing runs", *over_before(eyes, ("이미 끝난 것 같아요.",)))
     one = awaited.begin(awaited.understand("Kim한테 답장 오면 알려줘"), eyes)
     subprocess.run(["powershell", "-NoProfile", "-Command", OTHER], capture_output=True, timeout=60)
     got = until(lambda: one.look(time.time(), eyes), 12)
