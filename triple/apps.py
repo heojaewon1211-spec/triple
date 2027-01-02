@@ -751,7 +751,7 @@ def open_and_wait(target: str, timeout: float = 6.0, should_stop=lambda: False, 
     known = "설정" if target.startswith("ms-settings:") else name  # each of its pages comes in the one window of the settings
     closing, asked = bool(_begun(name)), time.time()
     start(target)
-    begun = time.monotonic()
+    begun, tries = time.monotonic(), 0
     look = begun + 1.0
     deadline, last = begun + timeout, begun + timeout * _WHILE_STARTING
 
@@ -777,11 +777,13 @@ def open_and_wait(target: str, timeout: float = 6.0, should_stop=lambda: False, 
         if new:
             front = front_window()
             hwnd = front if front in new else new[0]
-            for _ in range(5):
-                if bring_forward(hwnd) or front_window() == hwnd:
-                    return brought(hwnd, visible_windows().get(hwnd, now[hwnd]))
-                time.sleep(0.1)
-            return ""  # there, but behind another window: nothing may be typed as if it were in front
+            if bring_forward(hwnd) or front_window() == hwnd:
+                return brought(hwnd, visible_windows().get(hwnd, now[hwnd]))
+            tries += 1
+            if tries >= 30:
+                return ""  # there, but behind another window: nothing may be typed as if it were in front
+            time.sleep(0.1)  # a program that is just starting puts up a window for a moment before its own one: looked at anew each time
+            continue
         front = front_window()
         if name and front != first and front not in now and time.monotonic() - begun > 0.7 and _exe(front) in _exes(name):
             return brought(front, name)  # its window has no title: a welcome, a question before it begins

@@ -357,6 +357,7 @@ def run(hidden: bool = False, on_ready=None) -> int:
                 leave()
 
         threading.Thread(target=drawn, name="triple-drawn", daemon=True).start()
+        threading.Thread(target=take_drops, name="triple-drops", daemon=True).start()
         _shortcut(app._cfg().type_hotkey, lambda: app._write(marked_text(), window.expand))
         if on_ready is not None:
             threading.Thread(target=on_ready, args=(page, app, window, leave), daemon=True).start()
@@ -372,6 +373,20 @@ def run(hidden: bool = False, on_ready=None) -> int:
             if show_app_after(started):
                 started = time.time()
                 window.expand()
+
+    def take_drops() -> None:
+        """Files put into the window: only the web view's own side is told where they are, the page is not."""
+        def dropped(event: dict) -> None:
+            files = (event.get("dataTransfer") or {}).get("files") or []
+            named = [(str(f.get("name") or ""), f.get("pywebviewFullPath")) for f in (files.values() if isinstance(files, dict) else files) if isinstance(f, dict)]
+            if named:
+                app._dropped(named)
+
+        try:
+            if page.events.loaded.wait(60):
+                page.dom.document.on("drop", dropped)
+        except Exception as exc:  # noqa: BLE001 - the page says by itself that it heard nothing
+            print(f"[triple] files cannot be dropped: {type(exc).__name__}: {exc}", file=sys.stderr)
 
     page.events.closing += closing
     try:

@@ -34,7 +34,9 @@ Run $py @("-m", "ensurepip", "--upgrade")
 Run $py @("-m", "pip", "install", "--no-warn-script-location", "--disable-pip-version-check", "${root}[mcp,voice,windows,edge]")
 $version = (& $py -I -c "import importlib.metadata as m; print(m.version('triple'))").Trim()
 Run $py @("-I", "-c", "import triple, triple.app, faster_whisper, sherpa_onnx, sounddevice, mcp, tkinter, uiautomation, edge_tts, webview; print('imports ok')")
-& $py -m compileall -q -j 0 (Join-Path $pydir "Lib") | Out-Null  # faster starts; Program Files is read-only
+# Half the files, and compiled here: Program Files is read-only. -B: what this step itself loads is not written down with a time in it.
+Run $py @("-I", "-B", (Join-Path $PSScriptRoot "trim.py"), $pydir)
+Run $py @("-I", "-B", "-c", "import triple, triple.app, triple.agent, anthropic, faster_whisper, sherpa_onnx, sounddevice, mcp, triple.mcp_server, tkinter, uiautomation, edge_tts, webview, clr, openpyxl, docx, pptx, pypdf, olefile, xlrd, numpy, win32api, pystray, winrt.windows.media.ocr; anthropic.Anthropic(api_key='x'); print('imports ok after trimming')")
 # pip's Scripts\*.exe point at this build folder, not the installed one: the launchers use python -m.
 Get-ChildItem (Join-Path $pydir "Scripts") -Filter "*.exe" -ErrorAction SilentlyContinue | Remove-Item -Force
 

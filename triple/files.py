@@ -265,11 +265,11 @@ def keep_write(path: Path, copy: Path | None) -> None:
         pass
 
 
-def keep_new(paths: list[Path]) -> None:
-    """These files are new, made in one go: 되돌리기 takes them away again."""
+def keep_new(paths: list[Path], folders: list[Path] = ()) -> None:
+    """These files are new, made in one go (and the folders for them): 되돌리기 takes them away again."""
     record = moves_path()
     try:
-        batch = {"id": time.time_ns(), "work": work_now(), "at": time.strftime("%Y-%m-%d %H:%M"), "moves": [], "folders": [],
+        batch = {"id": time.time_ns(), "work": work_now(), "at": time.strftime("%Y-%m-%d %H:%M"), "moves": [], "folders": [str(f) for f in folders],
                  "made": [[str(p), _mark(p)] for p in paths]}
         with locked(record):
             write_json(record, _latest([*read_json(record, []), batch]), None)
@@ -290,6 +290,11 @@ def _unmake(batch: dict) -> tuple[list[str], list[str]]:
             gone.append(name)
         except OSError:
             left.append(name)
+    for folder in batch.get("folders", []):
+        try:
+            os.rmdir(folder)  # only when empty
+        except OSError:
+            pass
     return gone, left
 
 

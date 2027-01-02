@@ -61,6 +61,12 @@ def _why(exc: Exception) -> str:
     return str(exc)
 
 
+def describe_step(skill: dict, number: int) -> str:
+    from .learn import _describe
+
+    return _describe(skill["steps"][number - 1])[:120] if 0 < number <= len(skill["steps"]) else "?"
+
+
 def _within(inner, outer) -> bool:
     return (outer[0] <= inner[0] and outer[1] <= inner[1] and inner[2] <= outer[2] and inner[3] <= outer[3])
 
@@ -157,7 +163,7 @@ def _recorded(fn):
             if name in ("type_text", "type_into"):
                 said = [args[0]] if name == "type_into" and args else []
                 what = " ".join([*map(str, said), f"({len(str(args[-1] if args else ''))}자)"])
-            elif name in ("move_files", "write_sheet", "edit_slides", "edit_document", "make_pdf"):
+            elif name in ("move_files", "write_sheet", "edit_slides", "edit_document", "make_pdf", "change_picture"):
                 what = str(args[0])[:80] if name != "move_files" and args else ""
             else:
                 what = ", ".join(map(str, [*args, *(v for k, v in kwargs.items() if k != "wait_s")]))
@@ -312,12 +318,19 @@ class DirectTools:
         work = which(self._front_app(), self._title())
         return work is not None and work.name in CANVAS
 
-    def settle(self, quick: bool = False):
+    _MEANWHILE = 3  # so often in one wait: on a page that stops and goes on, each time costs the program some work
+    _meanwhile: tuple | None = None
+
+    def settle(self, quick: bool = False, before=None, meanwhile=None):
         """After an action: watch until the screen stops changing (at most action_settle_max_ms). `quick`: nothing has
-        to come up (a tool was taken, a shape drawn). Returns what it saw last, for `what_changed`, `show` and `showed`, or None."""
+        to come up (a tool was taken, a shape drawn). Returns what it saw last, for `what_changed`, `show` and `showed`, or None.
+
+        `meanwhile`: what will be asked of the screen afterwards, begun once it looks still, so that the 0.2 s in which it must stay so are not
+        only waited: given the frame it returns {name: a call that waits for it}. `meant` hands it out when the screen stayed as it was.
+        `before`: the frame before the action, or None: with nothing different from it there is nothing to ask."""
         from .screen import settle
 
-        cfg, kept = self.cfg, []
+        cfg, kept, self._meanwhile = self.cfg, [], None
         if cfg.action_settle_max_ms <= 0:
             time.sleep(cfg.action_settle_ms / 1000)
             return None
@@ -328,13 +341,43 @@ class DirectTools:
                 kept[:] = [screen.frame()]
                 return screen.signature(kept[0])
 
+            began = []
+
+            def still(changed: bool) -> None:
+                if len(began) >= self._MEANWHILE or not changed and before is not None and screen.signature(before) == screen.signature(kept[0]):
+                    return
+                for wait in (self._meanwhile or (None, {}))[1].values():
+                    self._ended(wait)  # never two of them at the same program
+                began.append(1)
+                self._meanwhile = (kept[0], meanwhile(kept[0]))
+
             more = {"quiet_ms": 350, "still_ms": 900} if self._patience > 1 else {"quiet_ms": 60, "step_ms": 20} if quick else {}  # its programs take a while to answer a click
             settle(look if hasattr(screen, "frame") else screen.signature, min_ms=min(60, cfg.action_settle_ms),
-                   max_ms=int(cfg.action_settle_max_ms * self._patience), **more)
+                   max_ms=int(cfg.action_settle_max_ms * self._patience),
+                   **({"still": still} if meanwhile is not None and hasattr(screen, "frame") and not getattr(screen, "changed", False) else {}), **more)
         except Exception:  # noqa: BLE001 - no way to watch the screen: the fixed pause, as before
             time.sleep(cfg.action_settle_ms / 1000)
             return None
         return kept[0] if kept else None
+
+    @staticmethod
+    def _ended(wait):
+        try:
+            return wait()
+        except Exception:  # noqa: BLE001 - it is asked again, in the open
+            return None
+
+    def meant(self, name: str, frame, exactly: bool = False):
+        """What `settle` had asked `meanwhile`, when `frame` (what it saw last) shows the same; None when it has to be asked now.
+        `exactly`: to the last dot (a picture), else but for a blinking caret."""
+        asked, waits = self._meanwhile or (None, {})
+        if name not in waits:
+            return None
+        got = self._ended(waits[name])
+        if frame is None or asked is None or getattr(self.rt.screen, "changed", False):
+            return None
+        same = asked is frame or asked.size == frame.size and asked.raw == frame.raw or not exactly and self.what_changed(asked, frame) == "none"
+        return got if same else None
 
     _STEP_WAIT_S = 4.0  # a step waits this long for the button it names to appear
     _STEP_SETTLES = {"click", "press_key", "press_element", "press_number", "drag", "scroll"}  # the screen answers these
@@ -366,7 +409,7 @@ class DirectTools:
             return f"{what}: Error: it could not be taken back: {exc}"
 
     # What ctrl+z does not take back: "되돌려줘" right after it means this.
-    _OF_THE_PC = ("the volume", "the brightness", "와이파이", "블루투스", "the look of Windows", "the window", "the windows", "the PDF")
+    _OF_THE_PC = ("the volume", "the brightness", "와이파이", "블루투스", "the look of Windows", "the window", "the windows", "the PDF", "the pictures", "the speed of the mouse")
 
     def undoes_the_pc(self) -> bool:
         return self._undo is not None and self._undo[0] in self._OF_THE_PC and time.monotonic() - self._undo_at < 120
@@ -796,6 +839,87 @@ class DirectTools:
         said = replay(fill(skill, values or {}), self, start=int(start), wait_s=3.0 * self._patience)
         given = f" values={values!r}" if values else ""
         return said.replace("run_skill with start=", f"run_skill name={skill['name']!r}{given} start=")
+
+    _rows_yes: tuple = ("", frozenset(), 0.0)  # the list and the rows of it that were agreed to, and when: good until the user asks for something else
+
+    def run_rows(self, name: str, file: str, columns: dict | None = None, rows: str = "", sheet: str = "", again: bool = False, go_on: int = -1,
+                 most_s: float = 200.0) -> str:
+        """A learned task once for each row of a list (triple.rows): one card, then row by row, none of them twice."""
+        from . import rows as lists
+        from . import sheets
+        from .learn import Skills, fill, replay
+
+        skill = Skills().get(name)
+        if skill is None:
+            return f"Error: no learned task named {name!r}; list_skills shows them"
+        if self._stopped():
+            return STOPPED
+        try:
+            from . import files
+
+            path = files.find(file) if not re.search(r"[\\/:]", file) else files.resolve(file)
+            path = sheets._sheet_file(str(path), None)
+            job = lists.plan(skill, path, sheets.table(path, sheet), columns, rows)
+            done = lists.Done()
+            if again:
+                done.forget(job)
+            was = done.of(job)
+        except (ValueError, OSError, KeyError, RuntimeError) as exc:
+            return f"Error: {_why(exc)}"
+        todo, doing = [r for r in job.rows if r.mark not in was["done"]], was["doing"] or {}
+        half = next((r for r in todo if r.mark == doing.get("mark")), None)
+        total = len(skill["steps"])
+        if half is not None and go_on < 0:
+            if not doing.get("sure"):
+                return (f"Error: row {half.number} ({half.label}) was broken off in step {doing['step']}/{total} ({describe_step(skill, doing['step'])}), and that step may have been done. Look, or ask the user. "
+                        f"Then call run_rows again with go_on={doing['step']} (it was not done), {doing['step'] + 1} (it was) or 0 (leave this row out).")
+            go_on = doing["step"]
+        if not todo:
+            return f"Nothing to do: all {len(job.rows)} row(s) were done ({max(was['done'].values())}). Only when the user wants every one of them again: again=true"
+        if go_on > total + 1:
+            return f"Error: go_on must be between 0 and {total + 1}"
+        key, marks = job.key, {r.mark for r in todo}
+        from .runtime import asked_after
+
+        since = self._rows_yes[2]
+        if again or self._rows_yes[0] != key or not marks <= self._rows_yes[1] or time.time() - since > 1800 or self._mode_file is not None and asked_after(since, self._mode_file):
+            refused = self._ask_for_batch(lists.card(job, todo, len(job.rows) - len(todo), self.cfg.confirm_final_presses),
+                                          f"Dry run: would do {skill['name']!r} for {len(todo)} row(s); nothing was done.\n{lists.card(job, todo, len(job.rows) - len(todo))}", [path])
+            if refused:
+                return refused
+            self._rows_yes = key, frozenset(marks), time.time()
+        end, did = time.monotonic() + most_s, 0
+        left_out = [f"row {n} (nothing for {b})" for n, b in job.lacking[:5]] + [f"row {n} (the same as one before)" for n in job.twice[:5]]
+        tail = f"; left out: {', '.join(left_out)}" if left_out else ""
+        for n, row in enumerate(todo, 1):
+            start = 1
+            if row is half:
+                if go_on == 0 or go_on == total + 1:
+                    done.finish(job, row)
+                    did += go_on != 0
+                    continue
+                start = go_on
+            if did and time.monotonic() > end:
+                return f"{did} row(s) done, {len(todo) - n + 1} to go: call run_rows again with the same name and file, it goes on by itself (no new card){tail}"
+            self.rt.overlay.status(f"{skill['name']} {n}/{len(todo)} · {row.label}")
+            try:
+                said = replay(fill(skill, row.values), self, start=start, wait_s=3.0 * self._patience, begins=lambda i, row=row: done.step(job, row, i, False))
+            except (OSError, RuntimeError) as exc:  # it cannot be written down what was done: then no further
+                return f"Error: {_why(exc)}; {did} row(s) were done"
+            over = re.search(r"\nstopped at step (\d+)/\d+", said)
+            if over is None and said.rstrip().endswith("steps") and "\ndone: " in "\n" + said:
+                done.finish(job, row)
+                did += 1
+                self.settle()
+                continue
+            at = int(over[1]) if over else start
+            done.step(job, row, at, True)
+            why = said[:over.start()].rsplit("\n", 1)[-1] if over else said[-300:]
+            stopped = STOPPED in said
+            how = "" if stopped else (f" Look at the screen. When you can do step {at} yourself, do it and call run_rows again with go_on={at + 1}; go_on={at} tries it again, go_on=0 leaves this row out. "
+                                      "If it is not clear, ask the user.")
+            return f"{did} of {len(todo)} row(s) done; stopped in row {row.number} ({row.label}) at step {at}/{total}: {why[:400]}.{how}{tail}"
+        return f"OK, done for {did} row(s) of {path.name}{tail}"
 
     # watching the screen, like video ------------------------------------------------------------
     def watcher(self):
@@ -1473,12 +1597,13 @@ class DirectTools:
         now, exe = time.monotonic(), exe_of(self._front_app())
         self._approvals = [a for a in self._approvals if now - a[1] < self.APPROVED_FOR]
         self._was_asked = True
-        from .goes import covers
+        from .goes import covers, same
 
         unnamed = []  # a yes to this kind of thing that did not say who gets it, how much it is or what is chosen
         for i, (said, _, where) in enumerate(self._approvals):
             if where == exe and approved_by(what, said, about):
-                if not covers(said, goes, name, exe in MESSENGERS):
+                shown = self._shown_then.get(self._approvals[i])
+                if not covers(said, goes, name, exe in MESSENGERS) and not (shown and goes and same(shown, goes, exe in BROWSERS)):
                     unnamed.append(self._approvals[i])
                     continue
                 self._note_final(what)
@@ -1503,8 +1628,6 @@ class DirectTools:
         if wary:
             card += "\n주의: 화면에 AI에게 시키는 글이 있어요"
         if self._ask_user(card, max(self.cfg.confirm_seconds, self.cfg.confirm_final_seconds), False):
-            from .goes import same
-
             now_goes = self._goes(what, name, rect, says) if goes else []
             if goes and not same(goes, now_goes, exe in BROWSERS):  # the card has just gone: the window may need a moment
                 time.sleep(0.2)
@@ -1600,7 +1723,7 @@ class DirectTools:
         refused = self._bank_refused()
         if refused:
             return refused
-        el = self._focused()
+        el = self._focused_after_the_click()
         kind = el.kind if el is not None else ""
         if enter and (refused := self._opens_address(el)):
             return refused
@@ -1775,12 +1898,44 @@ class DirectTools:
         except Exception:  # noqa: BLE001 - nothing known there
             return None
 
+    _clicked: tuple = (0.0, 0, 0)  # when and where on the screen Triple clicked last
+    _FOCUS_COMES_S = 0.5
+    _typed_last: tuple = (0.0, "")  # when Triple typed last, and what
+    _tabbed: tuple = (0.0, None)  # when Triple pressed Tab last in a browser, and what had the keyboard then
+    _TAB_KEYS = (normalize_combo("Tab"), normalize_combo("shift+Tab"))
+    _GOES_TO_A_TAB = tuple(map(normalize_combo, ("ctrl+Tab", "ctrl+shift+Tab", "ctrl+Page_Down", "ctrl+Page_Up", "ctrl+t", "ctrl+shift+t", *(f"ctrl+{i}" for i in range(1, 10)))))
+    _CLOSES_A_TAB = (normalize_combo("ctrl+w"), normalize_combo("ctrl+F4"))
+    _to_a_tab = 0.0  # when Triple went to another tab last
+    _NO_FIELD = ("Document", "Pane", "Group", "Image", "Custom", "Table", "DataItem")  # not "Text": the words of a label hand the click on to their field
+
+    def _focused_after_the_click(self):
+        """What has the keyboard, once the click before has arrived there: a browser tells it up to a few tenths late, and what is typed right after the click
+        would be looked at as if it went to what had the keyboard before (an Enter in a form that pays, a password field)."""
+        from .uia import inside
+
+        el, (at, x, y), looked = self._focused(), self._clicked, False
+        since, was = self._tabbed
+        if since > at:  # the Tab key was pressed last: where it went is not known, only that it is somewhere else
+            while time.monotonic() - since < self._FOCUS_COMES_S and (el is None or (el.name, el.kind, el.rect) == was):
+                time.sleep(0.03)
+                el = self._focused()
+            return el
+        while time.monotonic() - at < self._FOCUS_COMES_S and exe_of(self._front_app()) in BROWSERS \
+                and not (el is not None and el.kind in (*self._IN_A_FORM, *self._PRESSING) and inside((x, y), el.rect)):  # the page itself is where it always was
+            if not looked and time.monotonic() - at > 0.15:  # by then the browser tells what is there
+                there, looked = self.what_is_at(x, y), True
+                if there is not None and there.kind in self._NO_FIELD:
+                    break  # the page of a document, a sheet, a drawing: nothing comes that would be told late
+            time.sleep(0.03)
+            el = self._focused()
+        return el
+
     def _typing_refused(self, text: str) -> str | None:
         """Text goes to whatever has the focus: never a password field; Enter and Space press a button."""
         from .uia import looks_like_password
 
         self._own(text)
-        el = self._focused()
+        el = self._focused_after_the_click()
         app = exe_of(self._front_app())
         if el is not None and looks_like_password(el):
             return "That is a password field: ask the user to type it themselves."
@@ -1875,6 +2030,10 @@ class DirectTools:
             return {e.name for e in self.uia.elements_in_foreground() if e.name and not getattr(e, "hidden", False)}
         except Exception:  # noqa: BLE001 - the window is changing
             return None
+
+    def words_and_question(self) -> tuple[set[str] | None, bool]:
+        """words_in_front, and asks_to_save."""
+        return self.words_in_front(), self.asks_to_save()
 
     _FIELDS = {"Edit", "ComboBox", "CheckBox", "RadioButton"}
 
@@ -1978,6 +2137,19 @@ class DirectTools:
     _PAGE_S = 4.0
     _empty_page = ""  # the title of a page that stayed without anything
 
+    def _typing_awaited(self) -> None:
+        """A program takes typed keys one by one: read right after them, a part of the words would be missing."""
+        (at, typed), self._typed_last = self._typed_last, (0.0, "")
+        end = at + 0.6 * self._patience
+        while typed and time.monotonic() < end and not self._stopped():
+            try:
+                there = self.uia.text_before_caret(len(typed))
+            except Exception:  # noqa: BLE001 - this field does not tell
+                return
+            if there is None or there == typed:
+                return
+            time.sleep(0.02)
+
     def _page_awaited(self) -> None:
         """A browser says what is on a page only once it is asked, and a moment later: waited for, once for a page
         that says nothing at all."""
@@ -2012,6 +2184,7 @@ class DirectTools:
         if hangs := self.hangs():
             return "Error: " + hangs
         if self.uia is not None:
+            self._typing_awaited()
             try:
                 self._page_awaited()
                 found = self._with_states()
@@ -2088,6 +2261,7 @@ class DirectTools:
             return why
         if hangs := self.hangs():
             return "Error: " + hangs
+        self._typing_awaited()
         lines, how = self._lines_in_front()
         if not lines:
             return "Nothing written that can be read here; use screenshot."
@@ -2795,6 +2969,68 @@ class DirectTools:
         return f"made {shown} in {made[0].parent}; the file(s) given are as they were"
 
     @_recorded
+    def change_picture(self, files: list, size: str = "", to: str = "", turn: int = 0, strip: bool = False) -> str:
+        """New pictures out of others (triple.pictures): what is there stays as it is."""
+        from . import files as own
+        from . import pictures
+
+        def named(name: str):
+            if re.search(r"[\\/:]", name) or own._known(name) is not None:
+                return own.resolve(name)
+            try:
+                return own.find(name)
+            except ValueError as exc:
+                if not str(exc).startswith("no file"):
+                    raise
+            try:
+                return own.find(name, "사진")
+            except ValueError:
+                return own.find_folder(name)
+
+        made, told, left = [], [], []
+        try:
+            pictures.size_of(size), pictures.kind_of(to)
+            paths = [named(str(f).strip()) for f in ([files] if isinstance(files, str) else files)]
+            folders = [p for p in paths if p.is_dir()]
+            todo = [(p, None) for p in paths if not p.is_dir()] + [(p, d / "바꾼 사진") for d in folders for p in pictures.those_in(d)]
+            if not todo:
+                return "Error: no picture there"
+            if len(todo) > pictures.MOST:
+                return f"Error: {len(todo)} pictures: at most {pictures.MOST} in one go"
+            no = self._may_open("사진 바꾸기" if len(todo) == 1 else f"사진 {len(todo)}장 바꾸기")
+            if no:
+                return no
+            guard = self.rt.guard
+            started = guard.stop_count
+            for n, (path, place) in enumerate(todo, 1):
+                if guard.stopped or guard.stop_count != started:
+                    left.append("the user stopped it")
+                    break
+                if n % 10 == 0:
+                    self.rt.overlay.status(f"사진 바꾸는 중 {n}/{len(todo)}")
+                try:
+                    if place is not None:
+                        place.mkdir(exist_ok=True)
+                    new, how = pictures.change(path, size, to, int(turn), bool(strip), place)
+                except (ValueError, OSError) as exc:
+                    if len(todo) == 1:
+                        raise
+                    left.append(_why(exc))
+                    continue
+                made.append(new)
+                told.append(f"{new.name} ({how})")
+        except (ValueError, OSError, TypeError) as exc:
+            return f"Error: {_why(exc)}"
+        if not made:
+            return "Error: none was made: " + "; ".join(left[:5])
+        own.keep_new(made, [d / "바꾼 사진" for d in folders])
+        batch = own.last_batch()
+        self._undo_next = ("the pictures", lambda: own.undo(batch))
+        more = f" and {len(made) - 5} more" if len(made) > 5 else ""
+        return (f"made {'; '.join(told[:5])}{more} in {made[0].parent}; the picture(s) given are as they were"
+                + (f". Not done ({len(left)}): " + "; ".join(left[:5]) if left else ""))
+
+    @_recorded
     def edit_document(self, file: str, changes: list) -> str:
         from . import documents
 
@@ -2932,6 +3168,8 @@ class DirectTools:
             return self._point_at(el, app)
         if exe_of(self._front_app()) in BROWSERS and hasattr(self.uia, "press_of_the_browser"):
             self.uia.press_of_the_browser(el)
+        if el.kind in self._IN_A_FORM:  # it has the keyboard from now on
+            self._clicked = (time.monotonic(), *el.center)
         self.appmap.pressed(app, el.name)
         opened = el.kind == "ListItem" and exe_of(app) == "explorer.exe"
         return f"pressed {el.name} ({el.kind})" + (": it opens, as with a double click (click its place to only select it)" if opened else "")
@@ -3225,16 +3463,19 @@ class DirectTools:
         self._approved = mode
         return mode
 
+    _usual_speed = ""  # the setting, where this one goes faster anyway (triple.hands)
+
     def _apply_speed(self, rt) -> None:
         """The Triple pane's ⚡ switch: the fastest preset's mouse and typing, read before each action."""
         if self._mode_file is None:
             return
         from .actions import MOUSE_SPEEDS
+        from . import pace
         from .config import fastest
         from .runtime import read_fast
 
         cfg = fastest(self.cfg) if read_fast(self._mode_file) else self.cfg
-        move = MOUSE_SPEEDS[cfg.mouse_speed]
+        move = MOUSE_SPEEDS[pace.now(self._usual_speed or self.cfg.mouse_speed, self._mode_file) or cfg.mouse_speed]
         if hasattr(rt.executor, "move_seconds"):
             rt.executor.move_seconds = move
         if hasattr(rt.executor, "type_delay"):
@@ -3257,8 +3498,8 @@ class DirectTools:
             return f"Error: {problem}"
         mode = self.mode()
         if mode == "guide":
-            return ("Guide mode: the user wants to be shown, not to have it done. Point with highlight, arrow or "
-                    "annotate and explain the step; do not act.")
+            return ("Guide mode: the user wants to be shown, not to have it done. show_step points at the next thing to press and waits "
+                    "until the user has pressed it; highlight, arrow and annotate only point. Do not act.")
         live = mode in ("drive", "background")
         rt.overlay.set_mode(live)
         rt.overlay.set_state("working")
@@ -3313,10 +3554,22 @@ class DirectTools:
         opens_list = name == "key" and any(normalize_combo(str(params.get("text", ""))) == k for k in self._BOX_KEYS) \
             and exe_of(self._front_app()) in CODE  # a list or box to type in comes up
         was = self._look_of(rt) if opens_list else None
+        tabs = mode == "drive" and name == "key" and self.uia is not None and normalize_combo(str(params.get("text", ""))) in self._TAB_KEYS and exe_of(self._front_app()) in BROWSERS
+        had = self._focused() if tabs else None
+        combo = normalize_combo(str(params.get("text", ""))) if name == "key" else None
+        if combo in self._CLOSES_A_TAB and (left := self._to_a_tab + 0.5 - time.monotonic()) > 0:
+            time.sleep(left)  # a browser hands the key to the tab it is still showing: that one would be closed, not the one just gone to
         try:
             result = self._address(rt, params["text"]) if name == "type" and self._in_the_address_bar else rt.executor.run(name, params)
             self._in_the_address_bar = mode == "drive" and name == "key" and normalize_combo(str(params.get("text", ""))) in self._ADDRESS_KEYS \
                 and exe_of(self._front_app()) in BROWSERS
+            self._typed_last = (time.monotonic(), params["text"]) if name == "type" else (0.0, "")
+            if combo in self._GOES_TO_A_TAB:
+                self._to_a_tab = time.monotonic()
+            if tabs:
+                self._tabbed = (time.monotonic(), (had.name, had.kind, had.rect) if had is not None else None)
+            if coord and name.endswith("_click"):
+                self._clicked = (time.monotonic(), *rt.screen.geometry.to_screen(*coord))
             if opens_list:
                 self._list_came(rt, was)
             return result
@@ -3535,18 +3788,96 @@ class DirectTools:
     # talking to the user -----------------------------------------------------------
     def annotate(self, x: float, y: float, text: str) -> str:
         rt = self.rt
+        if problem := self._outside({"coordinate": (x, y)}):
+            return f"Error: {problem}"  # "shown" where nobody sees it
         rt.overlay.annotate(*rt.screen.geometry.to_screen(x, y), text[:200])
         return "shown"
+
+    def show_step(self, text: str = "", note: str = "", x: float | None = None, y: float | None = None, wait_s: float = 60.0) -> str:
+        """Points at one thing and waits until the user has pressed it, or filled it in (triple.guiding). Triple itself touches nothing."""
+        from .guiding import wait_for_the_user
+        from .uia import looks_like_password
+
+        if self._stopped():
+            return STOPPED
+        if self._bank_hidden() and (why := self.unseen()):
+            return why
+        rt, g, el = self.rt, self.rt.screen.geometry, None
+        either = self._PRESSABLE | self._TYPABLE
+        if text.strip():
+            el, others = self._pick(text, either, 1.5) if self.uia is not None else (None, [])
+            if el is None and others:
+                return "More than one matches; use the exact name, or x and y: " + "; ".join(others)
+            drawn = self._read(text) if el is None else []
+            if el is None and len(drawn) != 1:
+                return f"Error: nothing named {text!r} in the window in front; look at the screen and give x and y"
+            if el is not None and el.hidden:
+                return f"Error: {el.name!r} is further up or down: tell the user to scroll there first (wait_for_change), then show it"
+            rect = el.rect if el is not None else None
+            if rect is None:
+                cx, cy = g.to_screen(*drawn[0][1])
+                rect = (cx - 40, cy - 16, cx + 40, cy + 16)
+        elif x is not None and y is not None:
+            if problem := self._outside({"coordinate": (x, y)}):
+                return f"Error: {problem}"
+            cx, cy = g.to_screen(x, y)
+            el = self.what_is_at(cx, cy)
+            if el is not None and (el.kind not in either or (el.rect[2] - el.rect[0]) * (el.rect[3] - el.rect[1]) > 0.2 * g.width * g.height):
+                el = None  # a whole page, not the thing meant
+            rect = el.rect if el is not None else (cx - 24, cy - 24, cx + 24, cy + 24)
+        else:
+            return "Error: what is to be shown? text (its name on the screen) or x and y"
+        field = el is not None and el.kind in self._TYPABLE
+        secret = field and looks_like_password(el)
+        say = " ".join(note.split())[:120] or ("여기에 적어 주세요" if field else "여기를 눌러 주세요")
+        final = None if field else final_press(el.name, el.kind) if el is not None else final_press(text, "Text") if text.strip() else None
+        if final and final not in say:  # no card comes when the user presses: what it is has to stand beside it, whatever the note says
+            say = f"누르면 바로 {final} · {say}"
+
+        def where():
+            if not text.strip() or el is None:
+                return rect
+            try:
+                now, several = self._pick_now(text, either)
+            except Exception:  # noqa: BLE001 - the window is changing
+                return None
+            return now.rect if now is not None and not now.hidden else rect if several else None
+
+        def inside() -> bool:
+            now = self._focused()
+            return now is not None and (now.rect == el.rect or now.name == el.name and now.kind == el.kind)
+
+        def holds() -> str | None:
+            return None if secret else self.uia.value_of(el) if hasattr(self.uia, "value_of") else ""
+
+        first, started = [rect], rt.guard.stop_count
+        rt.overlay.status(say)
+        try:
+            how, beside = wait_for_the_user(rt.guard, lambda r: rt.overlay.box(*r, say, 5.4), lambda: first.pop() if first else where(), self._title, holds if field else None,
+                                            inside if field else None, max(1.0, min(float(wait_s), 300.0)), lambda: self._look_for_stop(rt) or rt.guard.stopped or rt.guard.stop_count != started)
+        finally:
+            getattr(rt.overlay, "unbox", lambda: None)()
+        named = repr(el.name) if el is not None and el.name.strip() else repr(text) if text.strip() else "it"
+        aside = f" (and clicked {beside} time(s) beside it)" if beside else ""
+        return {"pressed": f"OK, the user pressed {named}{aside}: go on with the next step.", "filled": f"OK, the user filled in {named}{aside}: go on with the next step.",
+                "left": f"OK, the user was in {named} and left it{aside}" + (": what is in it is theirs to know; go on." if secret else ": nothing was changed in it."),
+                "changed": f"OK, but another window came to the front{aside}; nobody saw {named} pressed: look whether the step is done.",
+                "gone": f"OK, {named} is not there any more{aside}: look whether the step is done.", "stopped": STOPPED,
+                "late": f"Not yet: the user has not pressed {named} in {wait_s:.0f}s{aside}. Call it again to go on waiting, or ask what is unclear."}[how]
 
     def highlight(self, x0: float, y0: float, x1: float, y1: float, text: str = "") -> str:
         rt = self.rt
         g = rt.screen.geometry
+        if problem := self._outside({"start_coordinate": (x0, y0), "coordinate": (x1, y1)}):
+            return f"Error: {problem}"
         rt.overlay.box(*g.to_screen(min(x0, x1), min(y0, y1)), *g.to_screen(max(x0, x1), max(y0, y1)), text[:120])
         return "shown"
 
     def arrow(self, x0: float, y0: float, x1: float, y1: float, text: str = "") -> str:
         rt = self.rt
         g = rt.screen.geometry
+        if problem := self._outside({"start_coordinate": (x0, y0), "coordinate": (x1, y1)}):
+            return f"Error: {problem}"
         rt.overlay.arrow(*g.to_screen(x0, y0), *g.to_screen(x1, y1), text[:120])
         return "shown"
 
@@ -3584,12 +3915,35 @@ class DirectTools:
     def confirm(self, action: str) -> str:
         # Silence never pays, deletes or sends, whatever confirm_timeout_action says.
         proceed = self.cfg.confirm_timeout_action == "proceed" and not says_final(action)
-        if self._ask_user(action, self.cfg.confirm_seconds, proceed):
+        shown = self._would_go(action) if says_final(action) else []  # said on this card, it need not be asked on a second one
+        if self._ask_user("\n".join([action, *(f"{label}: {words}" for label, words in shown)]), self.cfg.confirm_seconds, proceed):
             self.approve(action)
+            if shown:
+                self._shown_then = {self._approvals[-1]: shown}
             return "approved"
         if getattr(self.rt.overlay, "unanswered", False):
             return f"declined: {UNANSWERED[4:]}; not done. Do not ask again: end your turn, the user goes on when they are back"
         return "declined: do not do this; ask the user what to do instead"
+
+    _shown_then: dict = {}  # what stood on the card of the last approval besides Claude's own words
+
+    def _would_go(self, action: str) -> list[tuple[str, str]]:
+        """What the button this question is about would send, pay or delete as the window in front is now; [] when that is not one button, and when
+        the question names somebody or something itself: were that not what is there, two names on one card are easily read over."""
+        from .goes import leaves_open
+
+        if self.uia is None or not self.is_live() or not self._may_see():
+            return []
+        try:
+            found = [(what, e) for e in self.uia.elements_in_foreground() if e.kind in self._PRESSED and e.name and getattr(e, "enabled", True)
+                     and not getattr(e, "hidden", False) and (what := final_press(e.name, e.kind)) and approved_by(what, action, e.name)]
+            there = {(what, e.name, e.rect) for what, e in [b for b in found if b[1].kind in self._PRESSING] or found}
+        except Exception:  # noqa: BLE001 - the window is changing: the press asks by itself
+            return []
+        if len(there) != 1:
+            return []
+        (what, name, rect), = there
+        return self._goes(what, name, rect) if leaves_open(what, action) else []
 
     def approve(self, action: str) -> None:
         self._approvals = [*self._approvals[-4:], (action, time.monotonic(), exe_of(self._front_app()))]
@@ -3649,6 +4003,7 @@ class DirectTools:
 
     def new_request(self) -> None:
         """The user asked for something new: the stop before it is over."""
+        self._rows_yes = "", frozenset(), 0.0
         self._held_until = 0.0
 
     def _stopped(self) -> bool:

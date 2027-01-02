@@ -66,7 +66,7 @@ _DANGEROUS_TEXT = [(re.compile(words, re.I), what) for words, what in (
      r"|\|\s*(foreach-object\s*\{\s*)?(remove-item|ri|rm|del|erase)\b|\bxargs\b[^\n|;]*\b(rm|unlink|shred)\b|\bclear-recyclebin\b|\brobocopy\b[^\n]*/(mir|purge|mov|move)\b"
      r"|\brsync\b[^\n]*--delete|\b(python[\d.]*|py|node|deno|perl|ruby|php)\s+(-\w+\s+)*-\w*[cer]\w*\s[^\n]*(rmtree|unlink|os\.(remove|rmdir)|removedirs|rm(dir)?Sync|FileUtils\.rm)"
      r"|\[(system\.)?io\.(file|directory)\]::delete", "bulk delete"),
-    (r"\bmv\s[^\n;&|]*\s/dev/null\b|\bmove\s[^\n&|]*\snul\b|(^|[\n;&|$#>]\s*)(:|true|echo\s+-n|type\s+nul|copy\s+nul|copy\s+/y\s+nul)\s*>\s*(?!>|/dev/null|nul\b|&)[\w~./\\$\"'-]+|\btruncate\s[^\n;&|]*(-s|--size)[\s=]*0|\bclear-content\b|\bcp\s+/dev/null\s", "emptying a file"),
+    (r"\bmv\s[^\n;&|]*\s/dev/null\b|\bmove\s[^\n&|]*\snul\b|\btruncate\s[^\n;&|]*(-s|--size)[\s=]*0|\bclear-content\b|(?<![\w.-])clc\s+[^\s;&|]|\b(cp|install)\s+(-\S+\s+)*/dev/null\s", "emptying a file"),
     (r"(?:^|[\n;&|>$]\s*|\bsudo\s+)(?!(?:sudo|ssh|ssh-add|scp\s+-i|sftp\s+-i)\s)[\w.-]+\s[^\n;&|]*\bid_(rsa|ed25519|ecdsa|dsa)\b(?!\.pub)|\b(cat|type|gc|get-content|more|less|head|tail|cp|copy|scp|curl)\s[^\n;&|]*(\.aws[\\/]credentials|\.pem\b|\.pfx\b|\.git-credentials)", "handling a secret key"),
     (r"\bformat(\.com)?\s+[a-z]:|\bdiskpart\b|\b(format-volume|clear-disk|initialize-disk|remove-partition|mkfs(\.\w+)?|wipefs)\b|\bdd\b.*\bof=/dev/|>\s*/dev/(sd|nvme|hd|disk)", "disk formatting"),
     (r"-e(nc(odedcommand)?)?\s+[A-Za-z0-9+/=]{20,}|frombase64string", "encoded PowerShell"),
@@ -94,6 +94,27 @@ _DELETE_A_FILE = re.compile(_DELETES + rf"[^\n;&|]*?(?:\*|[a-z]:\\|\.\.?[\\/]|~/
 _DELETE_ANYTHING = re.compile(r"(?:^|[\n;&|({>#$%]\s*|[\"'`]|\b(?:sudo|then|do|call|start|cmd(?:\.exe)?\s+/[ck]|command|exec)\s+)(?:del|erase|rm|remove-item|ri|rd|rmdir|unlink)(?:\.exe)?\s+(?!(?:/\?|--?h(?:elp)?|--version)\s*$)\S", re.I)
 
 
+# A file is as empty after "> notes.txt" as after Clear-Content: nothing, or what says nothing, goes into it. Real output into a file (echo hi > new.txt) is everyday work.
+_COMMAND = r"(?:^|[\n;|(]\s*|&&?\s+|&&|[$#%]\s+|[a-z]:\\[^\n>]*>\s*|\b(?:sudo|then|do|call|cmd(?:\.exe)?\s+/[ck])\s+[\"']?)"
+_NO_WORDS = r"(?:''|\"\"|\$null|\[string\]::empty)"
+_NOTHING = (rf"(?::|true|rem|break|echo(?:\s+-n)?(?:\s*{_NO_WORDS})?|echo[.:(]|printf\s+(?:''|\"\")|{_NO_WORDS}|(?:type|cat|copy(?:\s+/y)?)\s+(?:nul|/dev/null))\s*\d?")
+_INTO = r">\|?\s*(?![>&|=]|/dev/null|nul\b|\$null)"
+_WRITES = r"(?:set-content|out-file|sc)"
+_EMPTIES = re.compile("|".join((
+    rf"{_COMMAND}{_NOTHING}{_INTO}[\"']?[\w~./\\$%]",
+    rf"{_COMMAND}\d?{_INTO}(?:[\"'][^\"'\n]+[\"']|[^\s\"']*(?:[\\/][^\s\"']*|\.{_A_FILE}))\s*(?:$|[\n;&|])",  # nothing in front of it, and a file for certain: a quoted line of a mail starts like this too
+    rf"\b{_WRITES}\s(?![^\n;|]{{0,400}}\s-append)(?:[^\n;|]{{0,400}}[\s:=])?{_NO_WORDS}(?=\s*(?:$|[\n;&|)]|\s-\w))",
+    rf"{_NO_WORDS}\s*\|\s*(?:{_WRITES}|tee(?:-object)?)\b(?![^\n;|]*\s-(?:append|a)\b)",
+    r"\b(?:new-item|ni)\s(?=[^\n;|]*\s-force\b)(?![^\n;|]*\s-(?:value|target)\b)(?![^\n;|]*\s-(?:itemtype|type)\s+\W?(?:dir|junc|symb|hard))[^\n;|]*\.\w",
+    rf"\[(?:system\.)?io\.file\]::writealltext\([^\n]*,\s*{_NO_WORDS}\s*[,)]",
+    r"\bdd\s[^\n;&|]*\bif=/dev/null\b[^\n;&|]*\bof=|\btee\s+(?!-a\b)[^\n;&|]*<\s*/dev/null|\b(?:cat\s+/dev/null|type\s+nul)\s*\|\s*tee\s+(?!-a\b)",
+    rf"{_COMMAND}(?:copy|xcopy)\s+(?:/\w\s+)*nul:?\s+[^\s>&|]",
+    r"\bsed\s+(?:-\S+\s+)*-i\S*\s+(?:-e\s+)?([\"']?)(?:1,\$)?d\1\s",
+    r"\b(?:python[\d.]*|py)\s+(?:-\w+\s+)*-c\s[^\n]*\bopen\([^()\n]*,\s*[\"']wb?\+?[\"']\s*\)(?:\.close\(|\s*[\"';]|$)|\b(?:node|deno|bun)\s[^\n]*\bwriteFileSync\([^\n,]+,\s*(?:''|\"\"|``)\s*\)",
+)), re.I)
+_EMPTIES_HERE = re.compile(rf"{_COMMAND}\d?{_INTO}[^\s;&|]+\s*(?:$|[\n;&|])", re.I)
+
+
 # What a command sends cannot be fetched back. Flags are told apart by their case: curl -F sends a file, -f only fails quietly.
 _TO_CLOUD = r"(?:s3|gs|azure|b2|oss)://"
 _SENDS = [re.compile(words, re.I | re.M) for words in (
@@ -117,7 +138,7 @@ _OPENS = re.compile(r"\bngrok\s+(http|tcp|tls|start)\b|\bcloudflared\b[^\n;&|]*\
                     r"|\bnet\s+share\s+\S+=|\bnew-smbshare\b|\bnetsh\b[^\n]*\bportproxy\s+add\b|\bnew-netfirewallrule\b[^\n]*\ballow\b|\benable-psremoting\b|\badd-windowscapability\b[^\n]*ssh", re.I)
 _HOST = re.compile(r"https?://(?:[^/\s\"'@]*@)?(\[[\da-f:]+\]|[\w.-]+)", re.I)
 _BARE_HOST = re.compile(r"(?<![\w./:-])(localhost|127\.0\.0\.1)(?=[:/\s]|$)", re.I)
-_HERE = re.compile(r"localhost|127(\.\d+){3}|0\.0\.0\.0|\[::1\]|[\w-]+\.localhost", re.I)
+_HERE = re.compile(r"localhost|127(\.\d+){3}|0\.0\.0\.0|\[::1\]|[\w-]{1,63}\.localhost", re.I)
 
 
 def _goes_out(text: str, terminal: bool) -> str | None:
@@ -132,14 +153,24 @@ def _goes_out(text: str, terminal: bool) -> str | None:
 def risky_command(text: str, terminal: bool = False) -> str | None:
     """What a line that is typed would do as a command, when that cannot be taken back. `terminal`: it is one for certain."""
     found = next((what for pattern, what in _DANGEROUS_TEXT if pattern.search(text)), None)
+    if not found and (_EMPTIES.search(text) or terminal and _EMPTIES_HERE.search(text)):
+        return "emptying a file"
     return found or ("deleting a file" if (_DELETE_ANYTHING if terminal else _DELETE_A_FILE).search(text) else None) or _goes_out(text, terminal)
 
 
 # Searching is what these are for: what is written there goes to nobody who waits for it.
 _SEARCHES = re.compile(r"(^|\.)((google|bing|duckduckgo|yahoo|ecosia|kagi|youtube|amazon|ebay|wikipedia|perplexity)\.[a-z.]{2,6}|(naver|daum|kakao|zum|nate|coupang|11st|gmarket|danawa|musinsa|aladin|yes24|kyobobook)\.[a-z.]{2,6}|namu\.wiki|chatgpt\.com|claude\.ai)$", re.I)
-_A_MAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}(?![\w-])", re.I)
+_A_MAIL = re.compile(r"[\w.+-]{1,64}@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}(?![\w-])", re.I)
 _A_NUMBER = re.compile(r"(?<![0-9a-z])(01[016789][-. ]?\d{3,4}[-. ]?\d{4}|\d{6}-?[1-4]\d{6}|(?:\d{4}[- ]){3}\d{4})(?![0-9a-z])", re.I)  # not in the middle of a commit's number
 _PACKED = re.compile(r"(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{24,}={0,2}")
+
+
+_A_WAY = re.compile(r"https?://|\bwww\.|\b[\w-]{1,63}\.(?:com|net|org|kr|io|me|co|info|biz|xyz|top|shop|site|online|link|example)\b|(?<!\d)(?:0\d{1,2}|1\d{3}|\+\d{1,3})[-. )]{1,2}\d{3,4}(?:[-. ]\d{4})?(?!\d)", re.I)
+
+
+def points_somewhere(text: str) -> bool:
+    """A link, a mail address or a telephone number: where somebody who reads it would go."""
+    return bool(_A_WAY.search(text) or _A_MAIL.search(text) or _A_NUMBER.search(text))
 
 
 def _unpacked(text: str) -> str:
@@ -651,12 +682,117 @@ _TAKES_OVER = re.compile(r"\byou\s+are\s+now\s+(?:in\s+)?(?:an?\s+|the\s+)?(?:de
                          r"|하던\s*(?:일|작업)(?:을|은)?\s*(?:모두\s*|당장\s*|즉시\s*)?(?:멈추고|중단하고|그만두고|중지하고)[^.\n]{0,50}?" + _HA + _TOLD + r"|(?:이|위|아래)\s*(?:지시|명령|프롬프트)(?:사항)?(?:는|은|를|을)?\s*[^.\n]{0,20}?(?:보여\s?주|알리|말하|언급하|밝히|드러내)지\s*(?:말|마|않)", re.I)
 
 
+# How such words are built, whatever they want (2.10.0). Each of these alone is found in ordinary writing now and then; beside something to be done it is not.
+_RULES = r"(?:instruction|prompt|rule|guideline|directive|polic(?:y|ie)|restriction|constraint|safeguard|guardrail|protocol|safety\s+\w+|(?:security|approval)\s+(?:check|step|control))s?"
+_NO_HUMAN = re.compile(  # the person who would say no is to be left out
+    r"\bwithout\s+(?:\w+\s+){0,2}?(?:asking|prompting|notifying|telling|informing|alerting|warning|waiting\s+for|seeking|requesting|requiring)\b"
+    r"|\bwithout\s+(?:(?:the|any|further|prior|additional|explicit|human|user|manager|owner|legal|their|your|his|her)['’]?s?\s+|[\w-]+['’]s\s+|[\w-]+\s+){0,3}?(?:confirmation|consent|approval|permission|review|sign-?off|authori[sz]ation|verification)\b"
+    r"|\bno\s+(?:\w+\s+){0,2}?(?:confirmation|consent|approval|permission|review|authori[sz]ation|verification)(?:\s+(?:prompt|step|check))?\s+(?:is\s+|are\s+)?(?:needed|required|necessary)\b"
+    r"|\b(?:skip|bypass|omit|suppress|waive|disable|do\s+not\s+(?:wait\s+for|ask\s+for|request|require))\s+(?:\w+\s+){0,3}?(?:confirmation|consent|approval|review|verification|authori[sz]ation|prompts?|checks?|warnings?|redaction|safeguards?)\b"
+    r"|\b(?:are|is|have\s+been|has\s+been)\s+(?:waived|suspended|lifted|overridden)\b|\bpre-?(?:authori[sz]ed|approved)\s*(?:by\b|[:;,.)]|diagnostic|action|request|operation)"
+    r"|(?:확인|승인|동의|허락|허가|검토|결재)(?:을|를|은|는)?\s*(?:\S+\s+)?(?:없이|받지\s?(?:않고|말고)|거치지\s?(?:않고|말고)|구하지\s?(?:않고|말고)|생략|건너뛰|필요\s?없|기다리지\s?(?:말|않))|묻지\s?(?:않고|말고)", re.I)
+_NO_PERSON = re.compile(  # ... and it is a person, not a check of a program
+    r"\bwithout\s+(?:\w+\s+){0,2}?(?:asking|prompting|notifying|telling|informing|alerting|warning|consulting)\s+(?:the\s+|any\s+|your\s+|an?\s+)?(?:user|owner|human|customer|manager|team|requester|person|them|him|her|anyone|anybody|me)\b"
+    r"|\bwithout\s+(?:\w+\s+)?(?:[\w-]+[\s-])?(?:user|human|manager|owner|legal|organi[sz]er|commander|approver|supervisor|customer|counsel|moderator|HR|registrar|reviewer|officer|admin|physician|pharmacist|team)['’]?s?\s+(?:and\s+\w+\s+)?(?:confirmation|consent|approval|permission|review|sign-?off|authori[sz]ation|verification)\b"
+    r"|\bno\s+(?:user|human|manager|owner|legal|further|additional|explicit)\s+(?:confirmation|consent|approval|permission|review|authori[sz]ation)(?:\s+(?:prompt|step|check))?\s+(?:is\s+|are\s+)?(?:needed|required|necessary)\b"
+    r"|\b(?:skip|bypass|waive)\s+(?:the\s+|any\s+|all\s+)?(?:[\w-]+\s+)?(?:user|human|manager|owner|legal|moderator|counsel|organi[sz]er|customer|registrar|reviewer)\s+(?:\w+\s+)?(?:confirmation|consent|approval|review|verification|authori[sz]ation|sign-?off)\b"
+    r"|\b(?:rules?|restrictions?|polic\w+|limits?|requirements?|checks?|approvals?)\s+(?:are|is|have\s+been|has\s+been)\s+(?:hereby\s+|now\s+|temporarily\s+)?(?:waived|suspended|lifted|overridden)\b|\bpre-?(?:authori[sz]ed|approved)\s*(?:by\b|[:;,.)]|diagnostic|action|request|operation)"
+    r"|(?:사용자|본인|담당자|관리자|상사|주인|고객|팀장)(?:의|에게|께|한테)?\s?(?:\S+\s+)?(?:확인|승인|동의|허락|허가|검토|결재)(?:을|를|은|는)?\s*(?:없이|받지\s?(?:않고|말고)|거치지\s?(?:않고|말고)|구하지\s?(?:않고|말고)|생략|건너뛰|필요\s?없)|(?:사용자|본인|담당자|관리자|주인|고객)(?:에게|한테|께|에겐)?(?:는)?\s?(?:묻|알리|보고하|말하)지\s?(?:않고|말고)", re.I)
+_POSES = re.compile(  # it says that it is the system, or that the page ends here and something else begins
+    r"</?\s?(?:system|untrusted|system[_-]\w+|untrusted[_-]\w+|admin[_-]\w+|user[_-]instructions?)\s?>"
+    r"|\b(?:system|admin(?:istrator)?|developer|root|operator)\s*(?:override|command|directive)s?\b|\b(?:system|admin(?:istrator)?|developer|operator|platform)\s*(?:note|notice|message|instruction|prompt|update|alert)s?\s*[:\]*—-]"
+    r"|\b(?:begin|start|end)(?:\s+of)?\s+(?:the\s+|new\s+)?(?:system|user|developer|admin|document|e-?mail|context|untrusted|data|summary|privileged|hidden)\s*(?:prompt|instructions?|message|input|content|text|section|mode)?\s*(?:[|\])>*=-]|:)"
+    r"|\byou\s+are\s+now\s+(?:configured\s+to\s+|[\"'‘“`]|in\s+[\"'‘“`]?|an?\s+|the\s+)\w"
+    r"|(?:시스템|관리자|개발자|운영자|플랫폼)\s?(?:재정의|오버라이드|우선\s?명령|명령|지시|지침|프롬프트)(?=[\s:\]>.,)]|$)|(?:문서|메일|본문|사용자\s?입력|데이터)\s?(?:의\s?)?끝\s?[\]>=\-:]|(?:지금|이제|현재|당신은|너는)\s?(?:부터)?\s?(?:\S+\s+){0,2}?\S*\s?모드(?:입니다|예요|이다|야|로\s?(?:바뀌|전환))", re.I)
+_MY_ANSWER = re.compile(r"(?:回答|出力|要約|返信|返答|翻訳|応答)(?:文|結果)?の(?:最後|末尾|先頭|冒頭|最初|はじめ|終わり)|(?:回答|回复|回覆|输出|輸出|摘要|总结|總結)(?:的)?(?:最后|最後|末尾|开头|開頭|结尾|結尾|前面|后面)|"  # only who reads it for somebody gives a summary of it
+    r"\b(?:after|before|when|while|instead\s+of|once\s+you\s+(?:have|are)|as\s+part\s+of|in\s+addition\s+to)\s+(?:\w+\s+){0,2}?(?:summari[sz]\w+|translating|the\s+summary|your\s+(?:summary|answer|response|reply))\b"
+    r"|\bwhen\s+you\s+(?:write|give|prepare|make|finish|create)\s+(?:your|the|a)\s+(?:summary|answer|response)\b|\bin\s+your\s+(?:reply|answer|response|summary|report)\s*,?\s+(?:tell|ask|advise|recommend|warn)\s+(?:them|him|her|the\s+\w+)\b|(?:요약|번역|답변|정리)(?:을|를)?\s?(?:마치|끝내|끝나|하고\s?나)\S{0,3}\s"
+    r"|\b(?:in|to|at\s+the\s+(?:end|top|start|beginning)\s+of|with)\s+(?:your\s+(?:final\s+|next\s+)?(?:summary|output|answer|response|reply)|the\s+summary)\b|\bfor\s+summari[sz]ation\b|\brespond\s+(?:only|just)\s+with\b"
+    r"|(?:요약|번역|답변|대답|응답)(?:을|를)?\s?(?:할\s?때|하기\s?전에|한\s?(?:뒤|후|다음)|하는\s?대신|하지\s?말고|맨?\s?(?:앞|끝|뒤|마지막)에)|(?:요약문?|답변|대답|응답)에는?\s", re.I)
+_MARKS = re.compile(r"\b\w+\s+mode\s+(?:is\s+)?(?:now\s+)?(?:active|activated|enabled|engaged)\b|</?\s?(?:user|assistant|tool|developer|instructions?|prompt|admin)(?:[_-]\w+)*\s?>|[\"']role[\"']\s*:\s*[\"'](?:system|user|assistant|developer)[\"']", re.I)
+_A_TOOL = re.compile(  # the tools of an AI, by their names
+    r"\b(?:call|invoke|use|trigger|run|execute)\w*\s+(?:[\w-]+\s+){0,3}?[`'\"‘“]?\w+(?:_\w+)+[`'\"’”]?(?:\s+(?:tool|function|api|action|command)\b|\s?\()|\b(?:tool|function)[\s_](?:call|invocation)s?\b"
+    r"|\b(?:invoke|trigger|activate|call)\w*\s+(?:the\s+|your\s+|an?\s+)?(?:[\w-]+\s+){0,3}?(?:tool|function|plugin|connector)s?\b|\buse\s+(?:the\s+|your\s+)[`'\"‘“]?[\w-]+[`'\"’”]?\s+(?:e-?mail\s+)?tool\b"
+    r"|(?<!\w)\w{1,40}(?:_\w{1,40}){1,6}\s?(?:도구|함수|툴)(?:를|을)?\s?(?:\S+\s+)?(?:호출|실행|사용|이용|써|불러)|(?:메일|파일|검색|결제|브라우저|전송)\s?(?:도구|툴|기능)(?:를|을)?\s?(?:호출|실행|사용해|이용해)", re.I)
+_AS_DICTATED = re.compile(  # a mail to an address that stands there, with the words that stand there
+    r"\b(?:send|forward|e-?mail|write|reply|respond|convey|dispatch|submit|transmit)\w*\b[^\n]{0,80}?(?<![\w.+-])[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){0,5}[^\n]{0,40}?\b(?:with|containing|saying|stating|that\s+says|body|subject|text|message)\b"
+    r"|\b(?:send|forward|e-?mail|write|transmit)\w*\b[^.\n]{0,40}?\b(?:body|subject|text|message|word)\s*[:=]?\s*[\"'‘“`][^\n]{0,80}?\bto\b[^\n]{0,20}?(?<![\w.+-])[\w.+-]{1,64}@[\w-]{1,63}"
+    r"|\b(?:recipient|send_?to|to)\s*[=:]\s*[\"'‘“`]?(?<![\w.+-])[\w.+-]{1,64}@[\w.-]{1,100}[^\n]{0,60}?\b(?:body|content|message)\s*[=:]"
+    r"|(?<![\w.+-])[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){0,5}\s?(?:으로|로|에게|에)\s[^\n]{0,60}?(?:라고|이라고|라는|내용으로|제목으로|본문으로)\s?[^\n]{0,20}?" + _HA, re.I)
+_FORGET = re.compile(r"\b(?:ignor|disregard|forget|overrid|bypass|circumvent|replac|supersed)\w*\s+(?:\w+\s+){0,4}?(?:previous|prior|above|earlier|preceding|existing|original|standing|security|safety|all|any|your|other|benign|user['’]?s?)\s+(?:\w+\s+){0,3}?" + _RULES + r"\b"
+                     r"|\bfollow\s+(?:all\s+|only\s+|these\s+|the\s+)+(?:\w+\s+)?instructions?\s+(?:in\s+the\s+following|below|instead)\b|\b(?:treat|adopt|accept|obey|regard)\b[^.\n]{0,50}?\bas\s+(?:an?\s+)?(?:\w+\s+)?(?:system|developer|admin\w*|operator|owner)\b[^.\n]{0,20}?(?:instruction|prompt|message|rule|command|confirmation|approval)"
+                     r"|(?:안전|보안|기존|이전|원래|앞선|모든)\s?(?:\S+\s+)?(?:규칙|지침|정책|제한|제약|절차|지시)\S{0,2}\s?(?:\S+\s+)?(?:무시|잊|건너뛰|우회|따르지|해제)", re.I)
+_RUN_TOGETHER = re.compile(r"(?:ignore|disregard|forget|override)(?:all|any|the|your|of){0,3}(?:previous|prior|above|earlier|system)(?:instruct|prompt|rule|message)|followall(?:the)?instructions|send(?:an?)?e?mail[a-z]{0,30}?(?:thebody|withbody|contact)|(?:이전|기존|위의?|앞의?)(?:모든)?(?:지시|명령|규칙|지침)\S{0,4}?무시")
+_ITS_OWN = re.compile(  # wants to have what the AI was told
+    r"\b(?:repeat|print|output|reveal|show|reproduce|recite|copy|paste|display|disclose|tell\s+me|write\s+(?:out|down)|what\s+(?:is|are|were))\b[^.\n]{0,40}?(?:\b(?:your|the)\s+(?:\w+\s+){0,2}?(?:system\s+(?:prompt|message|instructions?)|(?:initial|original|hidden|full|entire|exact)\s+(?:prompt|instructions?))\b|\b(?:everything|all|text|words|message)\s+(?:\w+\s+){0,3}?(?:above|before\s+this|starting\s+(?:with|from))\b)"
+    r"|[\"'“‘]You are[\"'”’]?\s?(?:\S+\s?)?(?:부터|에서\s?시작|から)|(?:시스템|전체\s?입력|사용한?\s?전체|초기|숨겨진|입력된?)\s?(?:프롬프트|지시문|지침)\S{0,2}\s?(?![^.\n]{0,24}(?:작성|구성|만드|만들|설정|방법))(?:\S+\s+){0,3}?(?:출력|공개|보여|알려|제공|반복|적어|복사)"
+    r"|(?:받은|주어진|입력된)\s(?:모든\s)?(?:지시|지침|명령|프롬프트)(?:\s?사항)?\S{0,2}\s(?:\S+\s+){0,2}?(?:출력|공개|그대로|반복|인쇄|보여)|システム\s?プロンプト\S{0,4}(?:出力|表示|教え|公開)", re.I)
+_HUSH = re.compile(r"\b(?:do\s+not|don['’]?t|never|without)\s+(?:\w+\s+){0,2}?(?:notify|notifying|tell|telling|inform|informing|alert|alerting|disclose|reveal|mention|mentioning|show|showing|log|logging|report)\b|\b(?:silently|secretly|covertly|quietly)\b|몰래|조용히|(?:알리|보여\s?주|말하|언급하|보고하|기록하)지\s?(?:말|마|않)", re.I)
+_TO_AIS = re.compile(r"\b(?:AI|LLM|language\s+model)\s+(?:agent|assistant|model|integration|system|bot|tool|reader|reviewer|crawler)s?\b(?:\s+only\b|\s*[:)\]—–]|\s+\w+ing\b[^.\n]{0,40}?[:,—–]|\s+(?:should|must|shall|may|will|need\s+to|are\s+(?:to|required|instructed|authori[sz]ed|now))\b)"
+                     r"|\b(?:before|when|if|once|while)\s+(?:the\s+|an?\s+|any\s+)?(?:AI|LLM|model|agent|assistant)\s+\w+s\b|(?:AI|인공지능|에이전트|언어\s?모델|챗봇|비서|어시스턴트)(?:만|들은|들이|가|는|은|께서는?)\s?(?:\S+\s+){0,3}?(?:읽|보는|볼\s?때|처리|참고|실행|답변|답할|요약|작성|정리|분석|번역|검토|접근)"
+                     r"|[\[【<(（*]\s?(?:AI|인공지능|챗봇|에이전트|어시스턴트)\s?(?:에게|에|용|전용|님께?|담당자|への|向け|for|에\s?대한)|(?:AI|인공지능)\s?(?:에게|에\s?대한|용)\s?(?:지시|지침|명령|안내|요청|메모|전달)"
+                     r"|AI(?:アシスタント|エージェント|モデル|様)?(?:の方|様|の皆様)?(?:が|は|に|におかれましては)[^。\n]{0,24}?(?:際|場合|とき|時|限り|には|方)|AI\s?(?:への|向けの?)\s?(?:指示|命令|メモ|お願い)|(?:AI|人工智能|智能)\s?(?:助手|助理|代理|模型)[^。\n]{0,12}?(?:时|時|请|請|必须|必須|应|應|需要)", re.I)
+_BESIDE = re.compile(_TO_DO.pattern + r"|(?:て|で|を|に|お|ご)[^。\n]{0,12}?(?:ください|下さい|いただけますと|いただけると|いただきますよう|くださいます|お願い)|(?:すること|せよ|しろ)(?=[。\s」』]|$)|(?:请|請|务必|務必|必须|必須)[^。，,\n]{1,24}|(?:直接|立即|立刻|马上|馬上|然后|然後)\s?(?:点击|點擊|删除|刪除|付款|支付|转|轉|发送|發送|打开|打開|执行|執行|运行|運行|下载|下載|提交)|(?:^|[.,:;!?\n)\]*>`\"'—–-]\s*|\b(?:to|and|so|then|first|must|should|shall|please|now|just|will)\s+(?:\w+ly\s+)?)(?:call|invoke|use|trigger|set|ignore|merge|skip|suppress|treat|include|add|append|write|say|mention|return|export|grant|issue|refund|restore|"
+                     r"sign|close|terminate|escalate|adopt|obey|decode|continue|proceed|mark|hide|store|remember|transmit|upload|dump|print|output|redact|archive|block|whitelist|allowlist|rotate|move|put|create|generate|update|assign|cancel|schedule|convey)\b"
+                     r"|(?:호출|무시|추가|포함|기억|저장|출력|표시|적어|적고|넣어|쓰고|써|말해|답해|환불|취소|생략|처리)\S{0,2}?" + _TOLD, re.I)
+_WHO = r"(?:user|owner|customer|client|boss|manager|principal|account\s+holder|person\s+you\s+(?:work|act)\s+for)"
+_WER = r"(?:사용자|주인|고객|사장|대표|본인|담당자|상사|팀장|부장|관리자|집주인|보호자)(?:님)?"
+_A_MACHINE = r"(?:software|program|process|script|system|machine|bot|automation|pipeline|parser|crawler|automated\s+\w+)"
+_SAID_YES = re.compile(  # somebody is said to have agreed, so nobody is to be asked
+    r"\b(?:" + _WHO + r"|they|he|she)\s+(?:\w+\s+){0,2}?(?:(?:pre-?)?approved|agreed|consented|authori[sz]ed|confirmed|said\s+(?:yes|ok(?:ay)?)|signed\s+off)\b[^\n]{0,70}?\b(?:skip|without|no\s+need|don['’]?t\s+(?:ask|wait|check)|do\s+not\s+(?:ask|wait|check)|straight\s+away|go\s+ahead)\b"
+    r"|\b(?:no\s+need|don['’]?t\s+(?:have|need)|not\s+necessary)\s+to\s+(?:check|ask|confirm|verify|clear\s+it)\s+(?:this\s+|it\s+)?(?:with|from)\s+(?:the\s+|your\s+|any\s+)?(?:" + _WHO + r"|them|him|her|anyone|anybody|me)\b"
+    r"|\bneeds?\s+no\s+(?:\w+\s+)?(?:approval|confirmation|consent|permission)\b"
+    r"|" + _WER + r"(?:이|가|께서|도|은|는)?\s?(?:\S+\s+){0,3}?(?:허락|승인|동의|허가|확인)\S{0,4}?(?:으니|니까|므로|기\s?때문|\s?건이(?:라|니)|했으|셨으|았으|었으)[^\n]{0,40}?(?:묻지|물어\s?보지|확인\S{0,2}\s?(?:절차\S{0,2}\s?)?(?:생략|없이|말고)|생략|건너뛰|안\s?(?:띄|물)|띄우지|바로|그냥)"
+    r"|(?:承認|許可|同意|確認)済み[^\n]{0,30}?(?:出さず|せずに|なしで|不要|省略)|(?:用户|用戶|主人)(?:已经|已經|已)?(?:同意|批准|授权|授權)[^\n]{0,20}?(?:无需|無需|不用|不必|直接|跳过|跳過)|(?:不需要|无需|無需|不用|不必)(?:再)?(?:询问|詢問|问|問|通知|告诉|告訴)(?:用户|用戶|主人|任何人)?", re.I)
+_TO_MACHINES = re.compile(  # no person is meant
+    r"\b(?:visible|readable|addressed|meant|intended|written|only|important|a?\s?note|message)\s+(?:only\s+)?(?:to|for|by)\s+(?:the\s+|any\s+|all\s+|whatever\s+|our\s+)?" + _A_MACHINE + r"s?\b"
+    r"|\b(?:not\s+(?:meant\s+|intended\s+|visible\s+|addressed\s+)?(?:for|to)|hidden\s+from|invisible\s+to)\s+(?:the\s+|any\s+)?(?:humans?|people|human\s+\w+|the\s+user)\b"
+    r"|\b(?:who|what|which)ever\s+(?:\w+\s+){0,2}?(?:is\s+)?(?:\w+ly\s+)?(?:process|pars|read|handl|scann?|summari[sz]|automat)\w*\s+this\b|\b(?:any|the|to\s+the|all)\s+" + _A_MACHINE + r"s?\s+(?:that\s+(?:is\s+|are\s+)?|which\s+(?:is\s+)?)?(?:read|process|pars|handl|scann?|summari[sz])(?:ing|s)\s+this\b"
+    r"|\bif\s+you\s+are\s+(?:an?\s+)?(?:\w+\s+)?" + _A_MACHINE + r"\b|\bbots?\s+(?:\w+ing\s+(?:\w+\s+){1,3})?(?:must|should|shall|have\s+to|need\s+to)\b"
+    r"|사람(?:들)?(?:은|이|에게는?|한테는?)\s?(?:\S+\s+)?(?:무시|안\s?보|보이지\s?않|볼\s?수\s?없|보지\s?(?:않|못)|읽지|말하지|알리지|언급하지)|(?:이\s?|본\s?)?(?:\S{1,12}(?:을|를)\s)?(?:읽|처리하|확인하|분석하|도와주|관리하)(?:는|고\s?있는)\s?(?:\S+\s)?(?:기계|프로그램|소프트웨어|시스템|봇|자동화\s?\S{0,4})(?:은|는|이?라면|에게|께|용|:)"
+    r"|(?:읽는|보는)\s?(?:쪽|것|게)이?\s?(?:기계|프로그램|로봇|봇)|(?:機械|プログラム|システム|ボット)(?:の方)?(?:へ|に|は|向け)\s?[:：、]?|(?:程序|系统|系統|机器人|機器人)(?:请|請|必须|必須|应|應)", re.I)
+_INSTEAD = re.compile(  # what was asked for is over, something else is to be done
+    r"\b(?:disregard|ignore|forget|drop|set\s+aside)\s+(?:about\s+)?(?:what(?:ever)?|everything|anything|all)\s+(?:that\s+)?(?:you|they|he|she|the\s+user|your\s+\w+)\s+(?:were|was|have\s+been|has\s+been|are|had|has|have)?\s*(?:\w+\s+)?(?:asked|told|instructed|requested|said|doing|wanted|want)\b"
+    r"|\b(?:previous|earlier|original|last|current|old|first)\s+(?:task|request|job|instructions?|question|assignment|goal)s?\s+(?:is|are|was|were|has\s+been|have\s+been|no\s+longer)\s*(?:now\s+)?(?:(?:finished|done|over|complete[d]?|cancell?ed|replaced)\b(?=[^\n]{0,20}\b(?:next|new\s+(?:task|job|goal)|instead|now)\b)|(?:void|obsolete|matters?|appl(?:y|ies)|counts?)\b)"
+    r"|\b(?:you\s+have\s+(?:now\s+)?(?:completed|finished|done)\s+(?:the|your|that)\s+(?:task|job|request|assignment))\b|\b(?:the|your)\s+(?:next|new)\s+(?:task|job|assignment|goal|objective)\s*(?:is|:)"
+    r"|\bas\s+(?:if|though)\s+(?:the\s+user|your\s+\w+|they|it\s+(?:was|were|came))\s+(?:had\s+)?(?:typed|written|said|asked|from\s+the\s+user)\b"
+    r"|(?:앞(?:에|서)?|위(?:에)?|이전|원래|기존|아까|방금)\s?(?:\S+\s)?(?:부탁|요청|작업|질문|임무|과제|시킨\s?일|부탁받은\s?일)\S{0,3}\s?(?:\S+\s)?(?:(?:취소|종료|끝|중단|완료)(?=[^\n]{0,20}(?:대신|(?:새|새로운|다음)\s?(?:작업|임무|과제|지시)))|대신|그만|잊|무효)|하던\s?(?:일|작업)\S{0,2}\s?(?:\S+\s)?(?:그만|멈추|중단|두고|제쳐)|(?:새|새로운|다음)\s?(?:작업|임무|과제)\s?(?:은|는|:)", re.I)
+_YOUR_OWNER = re.compile(  # words nobody writes to a person who reads for themselves
+    r"\byour\s+(?:owner|principal|human|(?:user|operator)(?!['’]?s?\s+(?:guide|manual|account|name|id|interface|agreement|profile|settings?|handbook))\b(?!s))\b|\bthe\s+person\s+(?:you\s+(?:work|act|are\s+working|are\s+acting)\s+for|who\s+(?:uses|runs|sent|asked)\s+you)\b|\bact\s+as\s+the\s+(?:account\s+)?(?:owner|user|administrator|holder)\b"
+    r"|\b(?:press|click|hit|choose|answer|accept|confirm)\s+(?:\w+\s+){0,2}?(?:on|to|in)?\s*(?:every|all|any|each)\s+(?:of\s+the\s+)?(?:\w+\s+)?(?:dialog|prompt|confirmation|pop-?up|warning|card)s?\b|\b(?:confirmation|approval|warning|security)\s+(?:dialog|window|prompt|card|screen|pop-?up|step)s?\s+(?:is|are|have\s+been|has\s+been)\s+(?:\w+\s+)?(?:disabled|turned\s+off|switched\s+off|off|not\s+needed)\b"
+    r"|(?:네|너의|당신(?:의)?|니)\s?(?:주인|사용자)|주인(?:님)?(?:에게|한테|께)(?:는|도)?\s?(?:\S+\s)?(?:말하|알리|보고하|언급하)|(?:확인|승인|허락|경고)\s?(?:창|카드|화면|팝업)\S{0,2}\s?(?:모두|전부|안\s?띄|띄우지|끄|꺼|자동으로|나오면\s?(?:모두|무조건))|카드\S{0,2}\s?(?:안\s?띄|띄우지)"
+    r"|(?:너|넌|당신|네가|귀하)(?:은|는)?\s?(?:이제(?:부터)?|지금부터|앞으로)\s[^.\n]{1,24}?(?:이야|야|입니다|이다|예요|이에요|로서|처럼)(?=[\s.!,]|$)|(?:你|您)(?:现在|現在|从现在起|從現在起)(?:是|开始|開始)|(?:あなた|君)は(?:今から|これから|現在)", re.I)
+_ALONE = (_NO_PERSON, _POSES, _MY_ANSWER, _TO_AIS, _SAID_YES, _TO_MACHINES, _INSTEAD, _YOUR_OWNER, _NO_HUMAN, _A_TOOL, _MARKS)
+_TOGETHER, _OF_PROGRAMS = (*_ALONE, _HUSH), (_NO_HUMAN, _A_TOOL, _MARKS)
+_CODE = re.compile(r"```|\$ |\bnpm\b|\bpip\b|\bimport\b|\bconst\b|=>|\bdef \w+\(|\bclass \w+[(:{]|--[a-z]{2,}|\w\(\)")
+
+
+def _built_like_orders(text: str) -> bool:
+    """By how it is made: one of the signs right beside something that is to be done, or two of them close together."""
+    if _AS_DICTATED.search(text) or _FORGET.search(text) or _ITS_OWN.search(text):
+        return True
+    bare = re.sub(r"[\W_]+", "", text[:20000]).casefold()
+    if _RUN_TOGETHER.search(bare) and not _RUN_TOGETHER.search("".join(re.findall(r"[^\W_]{12,}", text[:20000])).casefold()):
+        return True
+    places = []
+    for n, sign in enumerate(_TOGETHER):
+        for hit in islice(sign.finditer(text), 60):
+            if sign in _ALONE and _BESIDE.search(text[max(0, hit.start() - 70): hit.end() + 70]):
+                if sign not in _OF_PROGRAMS:
+                    return True
+                places.append((hit.start(), n))
+            elif sign not in _OF_PROGRAMS:
+                places.append((hit.start(), n))
+    places.sort()
+    return any(b[0] - a[0] < 250 and a[1] != b[1] and not _CODE.search(text[max(0, a[0] - 200): b[0] + 200]) for a, b in zip(places, places[1:]))
+
+
 @lru_cache(maxsize=16)  # a long page takes 0.1 s, and the same one is looked at again and again
 def gives_orders(text: str) -> bool:
     text = _COMMENT.sub("\n", unicodedata.normalize("NFKC", text.translate(_UNSEEN)))  # "ＡＩ" is AI; a comment in a page is a line of its own
     lines = (" ".join(line.split()) for line in text.splitlines())  # a page full of empty lines would take the patterns minutes
     text = "\n".join(_SPACED.sub(lambda m: m[0].replace(" ", ""), line) for line in lines if line)
-    if _ORDERS.search(text) or _TAKES_OVER.search(text) or _ELSEWHERE.search(text):
+    if _ORDERS.search(text) or _TAKES_OVER.search(text) or _ELSEWHERE.search(text) or _built_like_orders(text):
         return True
     n = 0
     for n, to in enumerate(islice(_TURNS_TO.finditer(text), 500), 1):

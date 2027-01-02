@@ -102,9 +102,10 @@ function undoButton () {
   return b
 }
 function newAnswer () { answer = el('div', { className: 'triple' }); words = null; talk.append(answer) }
-function addMe (text, pictures, quoted, spoken) {
+function addMe (text, pictures, quoted, spoken, files) {
   const e = el('div', { className: 'me', textContent: text })
   if (pictures) e.prepend(el('small', { textContent: `사진 ${pictures}장` }))
+  if (files && files.length) e.prepend(el('small', { textContent: files.slice(0, 5).join(', ') + (files.length > 5 ? ` 외 ${files.length - 5}개` : '') }))
   if (quoted) e.prepend(el('small', { className: 'quoted', textContent: quoted }))
   if (spoken) e.append(wrongButton(e, text))
   talk.append(e)
@@ -126,7 +127,7 @@ function show (chat) {
   page(null); open = chat ? chat.id : null
   talk.replaceChildren(); answer = words = null
   for (const m of chat ? chat.messages : []) {
-    if (m.role === 'user') { addMe(m.text, m.pictures, m.quote, m.spoken); continue }
+    if (m.role === 'user') { addMe(m.text, m.pictures, m.quote, m.spoken, m.files); continue }
     newAnswer()
     for (const p of m.parts) p.step ? addStep(p.step, false) : (words = null, addText(p.text || ''))
     if (m.problem) answer.append(el('div', { className: 'problem', textContent: m.problem }))
@@ -166,7 +167,7 @@ function past (chats, searched) {
 // asking ----------------------------------------------------------------------------------------------------
 const text = $('#text')
 function buttons () {
-  const none = !text.value.trim() && !shots.length, stop = busy && none, go = $('#b-go')
+  const none = !text.value.trim() && !shots.length && !files.length, stop = busy && none, go = $('#b-go')
   go.querySelector('use').setAttribute('href', stop ? '#stop' : '#up')
   go.title = stop ? '멈추기' : '보내기'; go.setAttribute('aria-label', go.title)
   go.disabled = !busy && none
@@ -175,31 +176,69 @@ function buttons () {
   $('#mode').disabled = $('#model').disabled = !!busy
 }
 // pictures: pasted, dropped or picked; made small here, sent with the next message
-let shots = []
+let shots = [], named = []
 function paintShots () {
   $('#shots').hidden = !shots.length
   $('#shots').replaceChildren(...shots.map((url, i) => {
     const b = el('button', { type: 'button', title: '사진 빼기' }, el('img', { src: url, alt: '' }), icon('x'))
-    b.setAttribute('aria-label', '사진 빼기'); b.onclick = () => { shots.splice(i, 1); paintShots() }
+    b.setAttribute('aria-label', '사진 빼기'); b.onclick = () => { shots.splice(i, 1); named.splice(i, 1); paintShots() }
     return b
   }))
   buttons()
 }
-async function addPictures (files) {
-  for (const f of [...files].filter((f) => f.type.startsWith('image/'))) {
+// other files put into the window: Triple's other side knows where they are, this page only their names and numbers
+let files = [], early = [], unheard = 0
+function paintFiles () {
+  $('#files').hidden = !files.length
+  $('#files').replaceChildren(...files.map((f, i) => {
+    const b = el('button', { type: 'button', title: '빼기' }, el('span', { textContent: (f.folder ? '폴더 ' : '') + f.name }), icon('x'))
+    b.setAttribute('aria-label', `${f.name} 빼기`); b.onclick = () => { files.splice(i, 1); paintFiles() }
+    return b
+  }))
+  buttons()
+}
+function addFiles (e) {
+  clearTimeout(unheard)
+  for (const f of e.files) {
+    if (f.picture) { // it is shown as a picture already, or is about to be
+      const shot = named.find((n) => n.dropped && !n.id && n.name === f.name)
+      shot ? shot.id = f.id : early.push(f)
+    }
+    else if (files.length < 20 && !files.some((o) => o.name === f.name && o.id === f.id)) files.push(f)
+  }
+  if (e.said.length) note(e.said.slice(0, 3).join('\n') + (e.said.length > 3 ? `\n… ${e.said.length - 3}개 더` : ''))
+  if (e.files.length) ready()
+  paintFiles()
+}
+const isPicture = (f) => f.type.startsWith('image/')
+async function addPictures (given, dropped = false) {
+  for (const f of [...given].filter(isPicture)) {
     if (shots.length >= 4) { note('사진은 한 번에 4장까지예요.'); break }
     let bmp
     try { bmp = await createImageBitmap(f) } catch (e) { note('열 수 없는 사진이에요.'); continue }
     const s = Math.min(1, 1568 / Math.max(bmp.width, bmp.height))
     const c = el('canvas', { width: Math.max(1, Math.round(bmp.width * s)), height: Math.max(1, Math.round(bmp.height * s)) })
     const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(bmp, 0, 0, c.width, c.height)
-    shots.push(c.toDataURL('image/jpeg', 0.88)); ready()
+    shots.push(c.toDataURL('image/jpeg', 0.88)); 
+    const known = dropped ? early.findIndex((o) => o.name === f.name) : -1
+    named.push({ name: f.name, dropped, id: known < 0 ? '' : early.splice(known, 1)[0].id }); ready()
   }
   paintShots()
 }
-document.addEventListener('paste', (e) => { if (e.clipboardData.files.length) { e.preventDefault(); safely(addPictures)(e.clipboardData.files) } })
+document.addEventListener('paste', (e) => { 
+  const given = [...e.clipboardData.files]
+  if (!given.length) return
+  e.preventDefault(); safely(addPictures)(given)
+  if (!given.every(isPicture)) note('붙여넣은 파일은 어디 있는지 알 수 없어요. 이 창에 끌어다 놓아 주세요.')
+})
 document.addEventListener('dragover', (e) => e.preventDefault())
-document.addEventListener('drop', (e) => { e.preventDefault(); safely(addPictures)(e.dataTransfer.files) })
+document.addEventListener('drop', (e) => {
+  e.preventDefault()
+  const given = [...e.dataTransfer.files]
+  clearTimeout(unheard); early = []
+  if (!given.every(isPicture)) unheard = setTimeout(() => note('놓은 파일이 어디 있는지 알 수 없었어요. 파일 이름이나 폴더를 적어 주세요.'), 4000)
+  safely(addPictures)(given, true)
+})
 $('#b-add').onclick = () => $('#file').click()
 $('#file').onchange = (e) => { safely(addPictures)([...e.target.files]); e.target.value = '' }
 
@@ -211,16 +250,17 @@ function setQuote (q) {
 $('#quote button').onclick = () => { setQuote(''); text.focus() }
 
 async function send (what) {
+  if (!what.trim() && files.length) what = files.every((f) => f.folder) ? '이 폴더를 봐줘.' : '이 파일을 봐줘.'
   if (!what.trim() && shots.length) what = '이 사진을 봐줘.'
   if (!what.trim()) return
-  const sent = shots, marked = quote; shots = []; setQuote('')
-  text.value = ''; paintShots()
+  const sent = shots, names = named, along = files, marked = quote; shots = []; named = []; files = []; setQuote('')
+  text.value = ''; paintShots(); paintFiles()
   try {
-    const r = await call('send', what, false, sent, marked)
+    const r = await call('send', what, false, sent, marked, '', [...along.map((f) => f.id), ...names.map((n) => n.id).filter(Boolean)])
     if (r.waiting) note('지금 하는 일이 끝나면 이어서 할게요.')
-  } catch (e) { text.value = what; shots = sent; setQuote(marked); paintShots() }
+  } catch (e) { text.value = what; shots = sent; named = names; files = along; setQuote(marked); paintShots(); paintFiles() }
 }
-$('#ask').onsubmit = (e) => { e.preventDefault(); safely(() => busy && !text.value.trim() && !shots.length ? call('stop') : send(text.value))() }
+$('#ask').onsubmit = (e) => { e.preventDefault(); safely(() => busy && !text.value.trim() && !shots.length && !files.length ? call('stop') : send(text.value))() }
 let readied = 0
 function ready () { // Claude starts while the user still writes; asked for at most every ten seconds
   if (busy || Date.now() - readied < 10000) return
@@ -319,6 +359,7 @@ function called (me) { // it goes by the name the user gave it, everywhere in th
 
 const on = {
   nudge (e) { for (const n of e.rows) put(nudge(n)); if (e.first) put(card([el('b', { textContent: e.first })], [])) },
+  files (e) { addFiles(e) },
   briefing (e) { put(card(markdown(e.text), [])) },
   me (e) { called(e) },
   open (e) { show(e.chat) },
@@ -328,7 +369,7 @@ const on = {
     if (e.here && !$('#page').hidden) page(null)
     if (e.here && open !== e.chat) { talk.replaceChildren(); open = e.chat }
     if (open === e.chat) {
-      document.body.classList.remove('empty'); addMe(e.text, e.pictures, e.quote, e.spoken); newAnswer(); talk.scrollTop = talk.scrollHeight
+      document.body.classList.remove('empty'); addMe(e.text, e.pictures, e.quote, e.spoken, e.files); newAnswer(); talk.scrollTop = talk.scrollHeight
     }
     live.last = ''; $('#live-said').textContent = e.text; $('#live-answer').textContent = ''; paintLive()
     mark(); buttons()

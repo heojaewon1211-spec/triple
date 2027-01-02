@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections import deque
 
 
 class Guard:
@@ -25,6 +26,7 @@ class Guard:
         self._last_esc = 0.0
         self._lock = threading.Lock()
         self._listeners: list = []
+        self.presses: deque = deque(maxlen=32)  # (when, x, y) of the user's own clicks, for who waits for one (triple.guiding)
 
     # state -------------------------------------------------------------------
     def mark_injected(self) -> None:
@@ -105,6 +107,11 @@ class Guard:
         elif max(abs(x - x0), abs(y - y0)) >= self._SHAKE_PX:
             self.on_user_input(now, injected)
 
+    def on_press(self, x: float, y: float, injected: bool | None = None, now: float | None = None) -> None:
+        now = time.monotonic() if now is None else now
+        if not self._ours(now, injected):
+            self.presses.append((now, x, y))
+
     def on_escape(self, now: float | None = None, injected: bool | None = None) -> None:
         now = time.monotonic() if now is None else now
         if self._ours(now, injected):
@@ -132,6 +139,8 @@ class Guard:
             self.on_mouse_move(x, y, flag(rest))
 
         def on_click(x, y, button, pressed, *rest):
+            if pressed:
+                self.on_press(x, y, flag(rest))
             self.on_user_input(injected=flag(rest))
 
         def on_scroll(x, y, dx, dy, *rest):

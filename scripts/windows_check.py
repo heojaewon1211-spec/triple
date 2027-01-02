@@ -196,10 +196,12 @@ def check_fast_paths(shots: Path) -> None:
     browser = subprocess.Popen([find_browser(), "--no-first-run", "--new-window", "--force-renderer-accessibility",
                                 f"--user-data-dir={shots / 'wait-profile'}", page.resolve().as_uri()])
     came, t = "", time.perf_counter()
-    while not came and time.perf_counter() - t < 25:
-        time.sleep(1)
-        came = watch.look()
-    browser.kill()
+    try:
+        while not came and time.perf_counter() - t < 25:
+            time.sleep(1)
+            came = watch.look()
+    finally:
+        browser.kill()
     report("words that come up on the screen are noticed", bool(came), f"after {time.perf_counter() - t:.0f}s")
 
     behind_another(shots)
@@ -265,6 +267,127 @@ def check_fast_paths(shots: Path) -> None:
     shutil.rmtree(folder, ignore_errors=True)
 
 
+# what is new in 2.10.0 --------------------------------------------------------------------------------
+@guarded("2.10.0: shown how, the speed of the mouse, a list row by row, pictures, a command that empties a file")
+def check_2100(shots: Path) -> None:
+    import shutil
+    import threading
+
+    import openpyxl
+    from PIL import Image
+    from pynput.keyboard import Controller as Keys, Key
+    from pynput.mouse import Button, Controller as Mouse
+
+    from triple import files, pace, pictures
+    from triple.config import Config
+    from triple.direct import DirectTools, build_default_runtime
+    from triple.learn import Skills
+    from triple.runtime import write_mode
+    from triple.screen import Screen
+
+    folder = files.resolve("다운로드") / "triple-2100"
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir(parents=True)
+    tools = DirectTools(Config(live=True, overlay=True), build_default_runtime)
+    tools._mode_file = shots / "mode-2100.json"
+    cards: list[str] = []
+    answer = [True]
+    tools.rt.overlay.confirm = lambda message, *a, **k: cards.append(str(message)) or answer[0]
+    mouse, keys, guard = Mouse(), Keys(), tools.rt.guard
+    try:
+        subprocess.run(["taskkill", "/f", "/im", "notepad.exe"], capture_output=True)
+        tools.open_app("메모장")
+        write_mode("guide", tools._mode_file)
+
+        def user_presses(name: str, then: str = "") -> None:  # the real mouse; Windows marks it as made by a program, so Triple is told that it was the user's
+            time.sleep(1.5)
+            spot = next(e for e in tools.uia.elements_in_foreground(200) if e.name == name).center
+            mouse.position = spot
+            time.sleep(0.2)
+            Screen().screenshot().save(shots / "shown-how.png")
+            mouse.click(Button.left)
+            guard.on_press(*spot, injected=False)
+            time.sleep(0.4)
+            keys.type(then)
+
+        threading.Thread(target=user_presses, args=("File",), daemon=True).start()
+        before = notepad_text()
+        t = time.perf_counter()
+        said = tools.show_step("File", "여기서 '파일'을 눌러요", wait_s=15)
+        took = time.perf_counter() - t
+        report("2.10.0: shown a button, it waits for the user's own press and goes on", said.startswith("OK, the user pressed 'File'") and took < 8, f"{took:.1f} s; {said}")
+        keys.tap(Key.esc)
+        time.sleep(0.4)
+        threading.Thread(target=user_presses, args=("Text Editor", "hello"), daemon=True).start()
+        said = tools.show_step("Text Editor", "여기에 인사를 적어요", wait_s=20)
+        report("2.10.0: shown a field, it goes on when the user has filled it in", said.startswith("OK, the user filled in") and "hello" in notepad_text(), f"{said}; {notepad_text()[:40]!r}")
+        refused = tools.type_text("내가 씀")
+        report("2.10.0: nothing is pressed or typed in guide mode", refused.startswith("Guide mode") and "내가 씀" not in notepad_text() and before == "", refused[:60])
+
+        write_mode("drive", tools._mode_file)
+        g = tools.rt.screen.geometry
+        (w, h), times = g.shot_size, {}
+        for way in ("instant", "slow"):
+            pace.change(way, "fast", tools._mode_file)
+            tools.click(w * 0.45, h * 0.45)
+            t = time.perf_counter()
+            tools.move(w * 0.9, h * 0.9)
+            times[way] = round((time.perf_counter() - t) * 1000)
+        pace.change("usual", "fast", tools._mode_file)
+        report("2.10.0: '천천히' and '빨리' change how the mouse moves at once", times["slow"] > times["instant"] + 100, str(times))
+
+        book = openpyxl.Workbook()
+        for row in (["이름", "날짜"], ["김민수", "3일"], ["이영희", "4일"], ["박철수", "5일"]):
+            book.active.append(row)
+        book.save(folder / "명단.xlsx")
+        tools.press_key("ctrl+a")
+        tools.press_key("Delete")
+        Skills().save("점검 줄마다", [{"action": "tool", "tool": "type_text", "given": {"text": "{이름}님 {날짜}에 만나요\n"}}], said="{이름}님 {날짜}에 만나요 적어줘", blanks={"이름": "김민수", "날짜": "3일"})
+        cards.clear()
+        t = time.perf_counter()
+        said = tools.run_rows("점검 줄마다", str(folder / "명단.xlsx"))
+        ms = (time.perf_counter() - t) * 1000
+        text = notepad_text()
+        once = all(text.count(line) == 1 for line in ("김민수님 3일에 만나요", "이영희님 4일에 만나요", "박철수님 5일에 만나요"))
+        report("2.10.0: a learned task for each row of an Excel list, with one card, without Claude", said.startswith("OK, done for 3") and once and len(cards) == 1, f"{ms:.0f} ms; {said}; {text[:90]!r}; {cards}")
+        said = tools.run_rows("점검 줄마다", str(folder / "명단.xlsx"))
+        report("2.10.0: no row is done twice", said.startswith("Nothing to do") and notepad_text() == text, said[:90])
+
+        lying = Image.effect_noise((3000, 2000), 60).convert("RGB")
+        about = Image.Exif()
+        about[0x0112] = 6  # it was taken upright
+        about.get_ifd(0x8825).update({1: "N", 2: (37.0, 30.0, 0.0), 3: "E", 4: (127.0, 0.0, 0.0)})
+        lying.save(folder / "사진.jpg", quality=95, exif=about)
+        was = (folder / "사진.jpg").stat().st_size
+        said = tools.change_picture([str(folder / "사진.jpg")], size="500KB", strip=True)
+        made = [p for p in folder.glob("*.jpg") if p.name != "사진.jpg"]
+        fine = len(made) == 1 and made[0].stat().st_size <= 500 * 1024 and not pictures.where_taken(made[0]) and Image.open(made[0]).height > Image.open(made[0]).width
+        report("2.10.0: a photo made smaller, upright, without where it was taken; the first one as it was", fine and (folder / "사진.jpg").stat().st_size == was and bool(pictures.where_taken(folder / "사진.jpg")), said[:200])
+        back = tools.undo_last()
+        report("2.10.0: and taken back", not [p for p in folder.glob("*.jpg") if p.name != "사진.jpg"], back[:90])
+
+        keep = folder / "중요.txt"
+        keep.write_text("지우면 안 됨", encoding="utf-8")
+        shell = subprocess.Popen(["cmd.exe", "/k", "cd /d " + str(folder)], creationflags=subprocess.CREATE_NEW_CONSOLE)
+        until = time.time() + 15
+        while time.time() < until and "cmd" not in tools._title().lower():
+            tools.use_window("cmd.exe")
+            time.sleep(0.4)
+        cards.clear()
+        answer[0] = False
+        typed = tools.type_text("type nul > 중요.txt")
+        entered = tools.press_key("Return")
+        time.sleep(1)
+        report("2.10.0: a command that empties a file is asked about, and a no keeps the file", bool(cards) and keep.read_text(encoding="utf-8") == "지우면 안 됨", f"{cards}; {typed[:60]}; {entered[:80]}; {tools._title()!r}")
+        shell.kill()
+    finally:
+        write_mode("drive", tools._mode_file)
+        Skills().remove("점검 줄마다")
+        subprocess.run(["taskkill", "/f", "/im", "notepad.exe"], capture_output=True)
+        tools.close()
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 # design and code: a canvas, slides, a code editor ------------------------------------------------------
 CANVAS = """<meta charset=utf-8><title>캔버스 대기</title><body style="margin:0"><canvas id=c></canvas><script>
 c.width=innerWidth;c.height=innerHeight;const d=c.getContext('2d'),X=Math.round(c.width*.61),Y=Math.round(c.height*.47);
@@ -296,8 +419,11 @@ def check_canvas(shots: Path) -> None:
         return ((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2) if max(xs) - min(xs) < 40 else None
 
     try:
-        time.sleep(6)
-        bring_to_front("Chrome_WidgetWin_1")
+        until = time.time() + 40  # a browser's first start on a busy PC; and another browser's window may be in front of it
+        while time.time() < until and "캔버스" not in tools._title():
+            tools.use_window("캔버스")
+            time.sleep(0.5)
+        tools.settle()
         w, h = tools.rt.screen.geometry.shot_size
         spot, said = None, ""
         for x0, y0 in ((w * i / 4, h * j / 4) for j in range(4) for i in range(4)):
@@ -1088,6 +1214,8 @@ async def drive_learning() -> None:
     from pynput.keyboard import Controller as Keys, Key
     from pynput.mouse import Button, Controller as Mouse
 
+    from triple.apps import visible_windows
+
     subprocess.run(["taskkill", "/IM", "notepad.exe", "/F"], capture_output=True)
     proc = subprocess.Popen(["notepad.exe"])
     time.sleep(2.5)
@@ -1164,7 +1292,9 @@ async def drive_learning() -> None:
                                ("right click", "right-click"), ("text added in front, once", "press ctrl+Home")):
                 report(f"learn: {what}", sign in got, got.replace("\n", " | ")[:400])
             subprocess.run(["taskkill", "/IM", "notepad.exe", "/F"], capture_output=True)
-            time.sleep(1)
+            gone_by = time.time() + 20  # a busy PC takes a while to take the window away, and until then it is there to be clicked
+            while time.time() < gone_by and any("Notepad" in t for t in visible_windows().values()):
+                time.sleep(0.2)
             res = await session.call_tool("run_skill", {"name": "점검 마우스"})
             report("learn: stops instead of clicking when the window is gone", "stopped at step 1" in text_of(res),
                    text_of(res)[:200])
@@ -1245,7 +1375,7 @@ def check_schedule() -> None:
 def check_app(shots: Path) -> None:
     """The real window with a pretend Claude (scripts/app_check.py), in a process of its own as the user has it."""
     r = subprocess.run([sys.executable, str(ROOT / "scripts" / "app_check.py"), "--shots", str(shots)],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=260)
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=330)
     rows = [json.loads(line[4:]) for line in r.stdout.splitlines() if line.startswith("ROW ")]
     for name, ok, detail in rows:
         report(name, ok, detail)
@@ -1421,6 +1551,8 @@ def main() -> int:
     check_mcp(shots)
     print("\n[fast paths: programs, numbers, reading, files, sheets]")
     check_fast_paths(shots)
+    print("\n[new in 2.10.0]")
+    check_2100(shots)
     print("\n[design and code: a canvas, slides, VS Code]")
     check_canvas(shots)
     check_slides()

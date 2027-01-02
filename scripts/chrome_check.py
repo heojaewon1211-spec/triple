@@ -376,7 +376,7 @@ def check(which: str, look: bool, web: bool) -> None:
         go(tools, base + "/shop")
         until(lambda: "No element" not in tools.find_element("상품 검색"), 6)
         address = title()
-        for words, there in (("새 탭 열어줘", lambda: title() != address), ("맨 앞 탭으로 가줘", lambda: True), ("마지막 탭으로 가줘", lambda: title() != address), ("탭 닫아줘", lambda: title() == address)):
+        for words, there in (("새 탭 열어줘", lambda: title() != address), ("맨 앞 탭으로 가줘", lambda: address.split(" - ")[0] in title()), ("마지막 탭으로 가줘", lambda: address.split(" - ")[0] not in title()), ("탭 닫아줘", lambda: title() == address)):
             said, s = timed(reflex, words)
             row(f"tabs: {words}", isinstance(said, str) and not isinstance(said, Handoff) and until(there, 4), f"{s:.2f} s {said!r} {title()!r}")
         said, s = timed(reflex, "노트북 검색해줘")
