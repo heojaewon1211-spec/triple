@@ -352,7 +352,7 @@ result was checked with another program's reader, not yet in Hangul itself: open
 **PDFs (2.9.0).** "계약서.pdf랑 부록.pdf 합쳐줘", "계약서.pdf 1-3쪽만 뽑아줘", "계약서.pdf 한 장씩 나눠줘", "스캔.pdf 오른쪽으로 돌려줘", and with the Office or LibreOffice on this PC "보고서.docx PDF로 바꿔줘".
 Always new files beside the old ones; "되돌려줘" right after takes them away again, as it does with the brightness, Wi-Fi, the dark look and moved windows.
 
-**Photos, without a picture program (2.10.0).** "여행.jpg 절반으로 줄여줘", "a.png 가로 800으로 줄여줘", "a.jpg를 2MB 이하로 줄여줘", "a.png를 jpg로 바꿔줘", "a.jpg 오른쪽으로 돌려줘", "a.jpg 위치 정보 지워줘". The new picture stands beside the old one, which is not touched.
+**Photos, without a picture program (2.10.0).** "여행.jpg 절반으로 줄여줘", "a.png 가로 800으로 줄여줘", "a.jpg를 2MB 이하로 줄여줘", "a.png를 jpg로 바꿔줘", "a.jpg 오른쪽으로 돌려줘", "a.jpg 위치 정보 지워줘". The new picture stands beside the old one, which is not touched. HEIC and AVIF photos are read too, and become JPGs (2.10.1).
 
 **A learned task for every row of a list (2.10.0).** Teach Triple a task once with blanks ({이름}, {날짜}), then have it done for each row of an Excel list with those columns, without Claude. One card first says what goes where and how many rows there are;
 sending, paying and deleting are still asked about in every row. A row that was done is not done again, also after a stop.

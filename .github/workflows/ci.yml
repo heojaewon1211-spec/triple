@@ -350,6 +350,14 @@ jobs:
           if (-not (Test-Path "$env:PUBLIC\Desktop\Triple.lnk")) { throw "no desktop shortcut" }
           & $py -I scripts\app_check.py --installed --shots .; if ($LASTEXITCODE) { throw "the installed window" }
           if (-not (Test-Path "C:\Program Files\Triple\python\pythonw.exe")) { throw "no pythonw.exe for the windowless shortcuts" }
+          foreach ($f in "LICENSE.txt", "THIRD-PARTY.txt", "licenses\GPL-3.txt", "licenses\LGPL-3.txt", "python\LICENSE.txt") {
+            if (-not (Test-Path "C:\Program Files\Triple\$f")) { throw "missing $f" }
+          }
+          Get-Content "C:\Program Files\Triple\THIRD-PARTY.txt" -Encoding utf8
+          # Photos of phones, with a console and as Triple's own window runs (pythonw)
+          & $py -I scripts\photo_check.py; if ($LASTEXITCODE) { throw "phone photos" }
+          $p = Start-Process "C:\Program Files\Triple\python\pythonw.exe" -ArgumentList "-I scripts\photo_check.py --told photos.txt" -Wait -PassThru
+          Get-Content photos.txt -Encoding utf8; if ($p.ExitCode) { throw "phone photos without a console: $($p.ExitCode)" }
           & $py -I scripts\settings_check.py $py "C:\Program Files\Triple\Triple-Settings.cmd"; if ($LASTEXITCODE) { throw "the settings window" }
           & "C:\Program Files\Triple\bin\triple.cmd" report --no-open --no-bench; if ($LASTEXITCODE) { throw "triple report" }
           # As it is on a real PC: the window beside the clock, and Triple's tools started by the Claude app.
