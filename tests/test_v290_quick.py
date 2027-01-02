@@ -96,7 +96,8 @@ def test_the_file_of_a_stop_is_read_again_only_when_it_was_written(tmp_path, mon
     from triple import runtime
 
     path, reads = tmp_path / "mode", []
-    monkeypatch.setattr(runtime, "read_json", lambda p, default, _was=runtime.read_json: reads.append(1) or _was(p, default))
+    # only of this file: what earlier tests left running (triple-stop-file) looks at its own ten times a second
+    monkeypatch.setattr(runtime, "read_json", lambda p, default, _was=runtime.read_json: (str(p) == str(path) and reads.append(1)) or _was(p, default))
     assert not runtime.stop_requested_after(0, path) and not reads
     runtime.request_stop(path)
     os.utime(path, (1_700_000_000, 1_700_000_000))  # written long ago
