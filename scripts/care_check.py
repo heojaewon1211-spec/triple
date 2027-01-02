@@ -284,16 +284,17 @@ def waited_for() -> None:
     folder = Path(tempfile.mkdtemp())
     (folder / "up.html").write_text(PAGE, encoding="utf-8")
     edge = next((p for p in (Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"), Path(r"C:\Program Files\Microsoft\Edge\Application\msedge.exe")) if p.exists()), None)
-    started = [subprocess.Popen(["conhost.exe", "powershell", "-NoProfile", "-Command", CONSOLE])]
-    if edge:
-        started.append(subprocess.Popen([str(edge), f"--user-data-dir={folder / 'p'}", "--no-first-run", "--new-window", (folder / "up.html").as_uri()]))
+    started = []
     for what, title in [("a console", "Work 1"), *([("a page", "올리기")] if edge else [])]:
+        # each only when its turn comes: a page opened beside the console was over before anyone watched it
+        started.append(subprocess.Popen(["conhost.exe", "powershell", "-NoProfile", "-Command", CONSOLE] if what == "a console" else
+                                        [str(edge), f"--user-data-dir={folder / 'p'}", "--no-first-run", "--new-window", (folder / "up.html").as_uri()]))
         hwnd = until(lambda: next((h for h, t in visible_windows().items() if title in t), 0), 25)
         if not hwnd:
             check(f"{what} is there to be watched", False, list(visible_windows().values()))
             continue
         eyes.front = lambda h=hwnd: h
-        until(lambda: eyes.window(hwnd)[1], 8)
+        until(lambda: any(w in line for line in eyes.window(hwnd)[1] for w in ("step", "업로드")), 8)
         t = time.perf_counter()
         one = awaited.begin(awaited.understand("이거 끝나면 알려줘"), eyes)
         took = (time.perf_counter() - t) * 1000
